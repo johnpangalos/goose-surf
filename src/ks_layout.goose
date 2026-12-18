@@ -3243,7 +3243,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.ih = ih;
     if legend >= 0 { box_relink(es, b, legend, legend_at); }
     if lines != 0 && es.clamp.over && es.clamp.box >= 0 { clamp_lines(es); }
-    if content == 0.0 && !anon && (kind == BX_BLOCK || kind == BX_GRID) &&
+    if content == 0.0 && !anon && (kind == BX_BLOCK || kind == BX_GRID || kind == BX_FLEX && es.boxes[b].first < 0) &&
         es.boxes[b].node >= 0 && sel_editing_host(es, es.boxes[b].node) { content = line_height(es, st); }
     let laid_out_content = content;
     if sz_less & 2 != 0 { content = max(0.0, fallback); }
@@ -6717,6 +6717,16 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         cpos += lc + xgap + cstep;
         ln += 1;
     }
+    // Record the final line assignment before discarding the flex
+    // measurements. Re-layout replaces an earlier measurement.
+    if b == es.lane_root { es.flex_stacks.resize(es.stack_base); }
+    if b == es.lane_root && es.lane_h > 0.0 && !row && !rev && lines > 1 && ch > 0.0 &&
+        !has_collapse && !vertical_context(es, b) && vedge(es, b) == 0.0 &&
+        bx_mt(es, b) == 0.0 && may_cut(es, b) {
+        for i in mark..end {
+            es.flex_stacks.push(FlexStack { box: es.fx[i].box as i32, line: es.fx[i].line as i32 });
+        }
+    }
     // Keep the visual block order after the temporary flex items go away.
     // Wrapped columns are parallel flows, not a single stack of items.
     if es.paginating && b < es.page_boxes.len { es.page_boxes[b].first_item = -1; }
@@ -6747,6 +6757,10 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     if row && ch >= 0.0 && !es.boxes[b].anon && (layout_flags(es, st) & LF_NO_ASPECT) == 0 &&
         s_kw(es, st, X_HEIGHT) == W_AUTO {
         content_cross = if !wraps && lines == 1 { flex_line_cross(es, b, mark, end, 0, true, first_strut).size } else { total_cross };
+    }
+    if row && b == es.lane_root && es.lane_h > 0.0 && ch < 0.0 && !has_collapse &&
+        !wrap_rev && !vertical_context(es, b) && vedge(es, b) == 0.0 && bx_mt(es, b) == 0.0 && may_cut(es, b) {
+        content_cross += column_flex_rows(es, b, mark, end, es.lane_h);
     }
     es.fx.resize(mark);
     if row { return content_cross; }

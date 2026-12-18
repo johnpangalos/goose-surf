@@ -367,13 +367,147 @@ fn column_line_min(es: Es&, st: i64, name: const u8[:], n: i64) -> i64 {
     }
     return 2;
 }
+// In a flex row each stack of indivisible blocks consumes the column
+// independently. Only the tallest continuation moves the next row.
+fn column_flex_rows(es: Es&, b: i64, mark: i64, end: i64, height: f64) -> f64 {
+    // Check the whole flow before shifting boxes. Mixed content and
+    // explicit breaks still need the ordinary break search.
+    var parallel = false;
+    for i in mark..end {
+        let c = es.fx[i].box;
+        let x = es.boxes[c];
+        if x.anon || x.ifc && x.first >= 0 || x.kind != BX_BLOCK || !may_cut(es, c) || clips_content(es, c) ||
+            es.styles[x.st].broken || vedge(es, c) != 0.0 || lb_mt(es, x) != 0.0 || lb_mb(es, x) != 0.0 { return 0.0; }
+        if i > mark && es.fx[i - 1].line == es.fx[i].line {
+            if x.y != es.boxes[es.fx[i - 1].box].y { return 0.0; }
+            parallel = true;
+        }
+        var d = x.first;
+        var y = 0.0;
+        while d >= 0 {
+            let child = es.boxes[d];
+            if child.out < 3 {
+                if child.out != 0 || child.anon || !column_monolith(es, d) || child.h > height ||
+                    abs_f(child.y - y) > 0.01 || es.styles[child.st].broken { return 0.0; }
+                y += child.h;
+            }
+            d = child.next;
+        }
+    }
+    if !parallel { return 0.0; }
+    var i = mark;
+    var shift = 0.0;
+    while i < end {
+        let first = i;
+        let top = es.boxes[es.fx[i].box].y + shift;
+        let free = height - (top - floor(top / height) * height);
+        var extent = 0.0;
+        var advance = 0.0;
+        while i < end && es.fx[i].line == es.fx[first].line {
+            let item = es.boxes[es.fx[i].box];
+            extent = max(extent, item.h);
+            var d = item.first;
+            while d >= 0 && es.boxes[d].out >= 3 { d = es.boxes[d].next; }
+            if d >= 0 && es.boxes[d].h > free + 0.01 { advance = free; }
+            i += 1;
+        }
+        shift += advance;
+        var longest = extent;
+        for j in first..i {
+            let c = es.fx[j].box;
+            let x = es.boxes[c];
+            es.boxes[c].y += shift;
+            var extra = 0.0;
+            var inner = 0.0;
+            var d = x.first;
+            while d >= 0 {
+                let child = es.boxes[d];
+                if child.out >= 3 {
+                    bx_set_suy(es, d, lb_suy(es, child) + extra);
+                } else {
+                    let pos = top + advance + child.y + extra;
+                    let room = height - (pos - floor(pos / height) * height);
+                    if child.h > room + 0.01 { extra += room; }
+                    es.boxes[d].y += extra;
+                    inner = child.y + child.h + extra;
+                }
+                d = child.next;
+            }
+            if extra > 0.0 && s_auto(es, x.st, X_HEIGHT) {
+                let h = clamp_h(es, c, inner, -1.0);
+                es.boxes[c].h = max(x.h, h);
+                longest = max(longest, es.boxes[c].h);
+            }
+        }
+        if longest > extent {
+            for j in first..i {
+                let c = es.fx[j].box;
+                if s_auto(es, es.boxes[c].st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH {
+                    let h = clamp_h(es, c, longest, -1.0);
+                    es.boxes[c].h = h;
+                }
+            }
+            shift += longest - extent;
+        }
+    }
+    return shift;
+}
+// Wrapped flex columns progress independently. Compute breaks in
+// order-modified document order while keeping the tree in paint order.
+// A break inside one line cannot consume space in a neighboring line.
+fn flex_stack_cuts(es: Es&, b: i64, height: f64) -> f64 {
+    let q = es.boxes[b];
+    let um = es.cut_units.len;
+    let forced = es.cut_next;
+    var at = es.stack_base;
+    var total = q.h;
+    while at < es.flex_stacks.len {
+        let start = at;
+        let line = es.flex_stacks[at].line;
+        let cm = es.cuts.len;
+        es.cut_next = false;
+        var end = 0.0;
+        while at < es.flex_stacks.len && es.flex_stacks[at].line == line {
+            let item = es.flex_stacks[at].box;
+            let x = es.boxes[item];
+            let unit = es.cut_units.len;
+            cut_box(es, item, 0.0, true);
+            // Forced boundaries preserve the following margin. Break
+            // before the margin box even if its border starts earlier.
+            if unit < es.cut_units.len && es.cut_units[unit].forced && lb_mt(es, x) != 0.0 {
+                es.cut_units[unit].y0 = x.y - lb_mt(es, x);
+                es.flex_stacks[at].forced = true;
+            }
+            end = max(end, x.y + x.h);
+            at += 1;
+        }
+        // An indivisible descendant can overflow the final item.
+        // Reserve its starting column without advancing the container
+        // through all of the ink below that column.
+        for j in um..es.cut_units.len {
+            let u = es.cut_units[j];
+            end = max(end, if u.whole { u.y0 + 0.03 } else { u.y1 });
+        }
+        join_column_runs(es, um, height);
+        let _short = cut_at(es, um, 0.0, end, height);
+        let count = es.cuts.len - cm;
+        for i in start..at {
+            es.flex_stacks[i].cut = cm as i32;
+            es.flex_stacks[i].count = count as i32;
+        }
+        total = max(total, ((count - 1) as f64) * height + end - es.cuts[cm + count - 1].start);
+        es.cut_units.resize(um);
+    }
+    es.cut_next = forced;
+    return total;
+}
 recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     let x = es.boxes[b];
     // An empty editing host still has a caret line. Like a text line
     // it stays with the start padding, and the end padding can advance
     // as a separate unit when the line already fills the column.
     if fixed && x.first < 0 && !x.anon && x.node >= 0 && s_auto(es, x.st, X_HEIGHT) &&
-        (x.kind == BX_BLOCK || x.kind == BX_GRID && s_kw(es, x.st, X_DISPLAY) == W_GRID_LANES) &&
+        (x.kind == BX_BLOCK || x.kind == BX_FLEX || x.kind == BX_GRID && s_kw(es, x.st, X_DISPLAY) == W_GRID_LANES) &&
         sel_editing_host(es, x.node) {
         let line = x.h - lb_pb(es, x) - lb_bb(es, x);
         for side in 2 {
@@ -385,6 +519,11 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
                 es.cut_units[es.cut_units.len - 1].monolith = true;
             }
         }
+        return;
+    }
+    if fixed && x.kind == BX_FLEX && es.lane_root == b && es.stack_base < es.flex_stacks.len {
+        let used = flex_stack_cuts(es, b, es.lane_h);
+        cut_unit(es, top, top + used, true);
         return;
     }
     if fixed && column_parallel(es, b) && (x.kind == BX_ROW ||
@@ -449,12 +588,21 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         }
         let orphans = column_line_min(es, x.st, "orphans", n);
         let widows = column_line_min(es, x.st, "widows", n);
+        // Extra space before a deferred line can expand an auto-sized
+        // flow, except when stretched into a definite row.
+        var grows = x.anon || s_auto(es, x.st, X_HEIGHT);
+        if grows && x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX && flex_is_row(es, x.parent) &&
+            !s_auto(es, es.boxes[x.parent].st, X_HEIGHT) && item_align(es, x.parent, b) == W_STRETCH { grows = false; }
         var i: i64 = 0;
         while i < n {
             var e = i + 1;
             if i == 0 && !resumes { e = min(n, orphans); }
             if n - e < widows && (i > 0 || resumes) { e = n; }
             let a = es.col_lines[lb_ln(es, x) + i];
+            // Relax line-count constraints when the group cannot
+            // fit even in an empty column. Keep each line intact.
+            if grows && es.lane_h > 0.0 && e > i + 1 &&
+                es.col_lines[lb_ln(es, x) + e - 1].y1 - a.y0 > es.lane_h + 0.01 { e = i + 1; }
             let z = es.col_lines[lb_ln(es, x) + e - 1];
             cut_unit(es, top + a.y0, top + z.y1, false);
             let k = es.cut_units.len - 1;
@@ -779,6 +927,28 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             shift_column_line(es, l, dx, dy);
         }
         if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, bottom); }
+    }
+    if x.kind == BX_FLEX && es.lane_root == b && es.stack_base < es.flex_stacks.len && es.flex_stacks[es.stack_base].count > 0 {
+        let old_m = es.cut_m;
+        let old_n = es.cut_n;
+        let old_top = es.cut_top;
+        es.cut_top = 0.0;
+        for i in es.stack_base..es.flex_stacks.len {
+            let item = es.flex_stacks[i];
+            es.cut_m = item.cut;
+            es.cut_n = item.count;
+            cut_move(es, item.box, ox - nx, 0.0, 0.0, 0.0, false, item.forced);
+        }
+        es.cut_top = old_top;
+        es.cut_m = old_m;
+        es.cut_n = old_n;
+        var abs = x.first;
+        while abs >= 0 {
+            if es.boxes[abs].out >= 3 { cut_move(es, abs, ox, oy, nx, ny); }
+            abs = es.boxes[abs].next;
+        }
+        column_baselines(es, b);
+        return;
     }
     if x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && lb_sl_n(es, x) > 1 {
         cut_flex_stack(es, b, oy);
@@ -1374,7 +1544,7 @@ fn column_sections(es: Es&, b: i64, first: i64, header: i64, footer: i64) {
         if es.slices.len - base > 1 { mark_column_copies(es, g, base, es.slices.len - base); }
     }
 }
-recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, positioned: bool = false) {
+recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, positioned: bool = false, force_margin: bool = false) {
     let x = es.boxes[c];
     if x.kind == BX_INLINE {
         var ch = x.first;
@@ -1383,6 +1553,9 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     if x.kind == BX_TEXT || x.kind == BX_BR || x.inl && x.out == 0 { return; }
     if x.out >= 3 && !positioned {
+        // The block inset or flex alignment chooses the column in
+        // place_abs. Keep the inline static coordinate local until then.
+        if x.parent >= 0 && flex_column_root(es, c, x.parent) >= 0 { return; }
         let xsux = lb_sux(es, x);
         let xsuy = lb_suy(es, x);
         let anchor = oy + xsuy;
@@ -1398,7 +1571,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     let fx = ox + x.x;
     let fy = oy + x.y;
-    var k = cut_column(es, fy);
+    var k = cut_column(es, if force_margin { fy - min(lb_mt(es, x), 0.0) } else { fy });
     // A zero-size monolith fits at the very end of this column.
     // Its overflow remains anchored here even if a sibling moves on.
     if k > 0 && x.h == 0.0 && column_monolith(es, c) &&
@@ -1638,8 +1811,11 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     let rtl = is_rtl(es, b);
     let fill, _f = kept_of(es, st, "column-fill", "-webkit-column-fill", "column-fill", false);
     let full = fill >= 0 && str_eq_ascii(es, fill, "auto");
-    // Make the first column's available height known while a leading
-    // grid still has its lane assignments and spans.
+    // Retain the leading grid or flex container's line assignments
+    // and scope their column breaks to this layout pass.
+    let saved_base = es.stack_base;
+    es.stack_base = es.flex_stacks.len;
+    let saved_cuts = es.cuts.len;
     let old_h = es.lane_h;
     let old_root = es.lane_root;
     es.lane_h = if full { ch } else { -1.0 };
@@ -1648,8 +1824,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
     var tall = 0.0;
     if es.boxes[b].ifc { tall = lay_inline(es, b, w, ch); } else { tall = lay_blocks(es, b, w, ch, false); }
     es.col_deep -= 1;
-    es.lane_h = old_h;
-    es.lane_root = old_root;
+    es.lane_h = ch;
     if es.boxes[b].ifc {} else { bx_set_ln_n(es, b, 0); }
     for i in es.fl_mark..es.floats.len { tall = max(tall, es.floats[i].y1); }
     es.floats.resize(es.fl_mark);
@@ -1819,6 +1994,11 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             bx_set_b1(es, b, last_line);
         } else { column_baselines(es, b); }
     }
+    es.cuts.resize(saved_cuts);
+    es.flex_stacks.resize(es.stack_base);
+    es.stack_base = saved_base;
+    es.lane_h = old_h;
+    es.lane_root = old_root;
     return y;
 }
 // The lines between b's columns.

@@ -60,6 +60,75 @@ for (const flow of ['column nowrap', 'row wrap']) {
     }
   }
 }
+// The two parallel flex lines need different breaks. Change the
+// order independently of document order and check every fragment.
+for (const flow of ['wrap', 'wrap-reverse']) for (const dir of ['ltr','rtl']) {
+  for (const gap of [0, 12]) for (const order of [0, -1]) {
+    const css = `main{width:${240+gap*3}px;columns:4;column-gap:${gap}px;column-fill:auto;height:80px;direction:${dir}}
+      section{display:flex;flex-flow:column ${flow};height:320px;position:relative}
+      div{width:30px;flex:none} div:nth-child(even){background:teal}
+      aside{contain:size} article{position:absolute;background:orange;width:8px;height:20px}`;
+    const box = (h, props='') => `<div style="height:${h}px;${props}"></div>`;
+    const pack = (a,b,props='') => `<div style="${props}"><aside style="height:${a}px"></aside><aside style="height:${b}px"></aside></div>`;
+    const inst = `order:${order};`;
+    const avoid = 'break-inside:avoid;';
+    const forced = 'break-before:column;';
+    const bodies = [
+      ['avoid',box(135,avoid)+box(120,avoid+inst)+box(105,avoid)+box(110,avoid)+box(70,avoid)],
+      ['expand',pack(70,50)+pack(25,65,inst)+box(60)+pack(40,70)+pack(20,50)+box(75)],
+      ['forced',box(105)+box(150,forced+'margin-top:-15px;')+box(125)+box(160,forced)],
+      ['inset',pack(70,50)+box(110,avoid+inst)+box(140)+box(115,avoid)+'<article style="top:90px"></article>'],
+      ['bottom',pack(70,50)+box(110,avoid+inst)+box(140)+box(115,avoid)+'<article style="bottom:20px;left:8px"></article>'],
+      ['cross',pack(70,50)+box(110,avoid+inst)+box(140)+box(115,avoid)+'<article style="top:70px;left:30px"></article>']
+    ];
+    for (const [kind,body] of bodies) {
+      if (kind === 'forced' && order) continue;
+      cases.push([[kind,flow,dir,gap,order].join(' '),build(css,body)]);
+    }
+  }
+}
+// Each item has its own breaks, but the row has one shared height.
+for (const flow of ['row', 'row-reverse']) for (const dir of ['ltr','rtl']) {
+  for (const gap of [0, 8]) {
+    const css = `main{width:${240+gap*4}px;columns:5;column-gap:${gap}px;direction:${dir}}
+      section{flex-flow:${flow} wrap} div{width:24px} article{position:absolute;background:orange;width:8px;height:20px}`;
+    const item = (sizes, props='', end='') => '<div style="'+props+'">'+
+      sizes.map(h=>'<aside style="height:'+h+'px"></aside>').join('')+end+'</div>';
+    const stack = item([64,24]);
+    const peer = item([],'height:160px');
+    const bodies = [
+      ['peer',stack+peer],
+      ['fixed-row',item([64,24],'position:relative;height:88px','<article style="top:88px"></article>')+peer],
+      ['both',stack+item([56,32])],
+      ['wrap-row',stack+item([56,32])+item([32,64])+stack+peer],
+      ['anchor',item([64,24],'position:relative','<article></article>')+item([56,32])]
+    ];
+    for (const [kind,body] of bodies) cases.push([[kind,flow,dir,gap].join(' '),build(css,body)]);
+  }
+}
+// An inset on a positioned grandchild may resolve against either box.
+for (const flow of ['row', 'column']) for (const dir of ['ltr','rtl']) {
+  for (const positioned of ['static','relative']) for (const top of [0,70,100]) for (const left of ['auto','3px']) {
+    const css = `main{direction:${dir}}section{position:relative;flex-direction:${flow};height:240px}
+      div{position:${positioned};height:240px}article{position:absolute;background:teal;top:${top}px;bottom:0;left:${left};width:20px}`;
+    cases.push([['nested',flow,dir,positioned,top,left].join(' '),build(css,'<div><article></article></div>')]);
+  }
+}
+// Static alignment comes from the flexbox even when the outer box is positioned.
+for (const flow of ['row','column']) for (const dir of ['ltr','rtl']) {
+  for (const align of ['center','flex-end']) {
+    const css = `main{position:relative;direction:${dir}}section{flex-direction:${flow};height:240px;
+      justify-content:${align};align-items:${align}} article{position:absolute;background:teal;width:16px;height:40px}`;
+    cases.push([['outer',flow,dir,align].join(' '),build(css,'<article></article>')]);
+  }
+}
+// An overflowing child starts a continuation but adds no empty column after it.
+for (const flow of ['wrap','wrap-reverse']) for (const dir of ['ltr','rtl']) {
+  const css = `main{direction:${dir}}section{flex-flow:column ${flow};height:80px}div{width:40px}`;
+  const line = '<div style="height:48px"></div><div style="height:32px">'+
+    '<aside style="height:48px"></aside><aside style="height:112px"></aside></div>';
+  cases.push([['overflow',flow,dir].join(' '),build(css,line+line)]);
+}
 const expression = `[...document.querySelectorAll('article,section,div,aside')].map(e=>[...e.getClientRects()].map(r=>[r.x,r.y,r.width,r.height]))`;
 await compareLayout(cases, viewport, expression);
 console.log('Offline flex columns: '+cases.length+' fixtures match Chromium for geometry and all viewport RGB pixels');

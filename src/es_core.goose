@@ -725,6 +725,8 @@ struct ColUnit {
     forced: bool, row_start: bool = false, soft: bool, collapsed: bool = false, whole: bool = false,
     monolith: bool = false, fit_end: f32 = 0.0, table: i32 = -1, clip_end: f32 = -1.0, widow_line: i32 = -1, before: i32 = 0, after: i32 = 0
 }
+// Each wrapped flex item points at the breaks for its own line.
+struct FlexStack { box: i32, line: i32, forced: bool = false, cut: i32 = 0, count: i32 = 0 }
 // The break point and the start of content after discarding leading margins.
 struct ColCut {
     at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
@@ -1422,6 +1424,7 @@ root struct Es {
     subs: SubGrid[>..] = [], sub_at: f64[>..] = [], gn_sub: i64 = -1,
     tinfo: TInfo[>..] = [], tcells: GItem[>..] = [], trows: i64[>..] = [], tcols: i64[>..] = [], tedge: TEdge[>..] = [], tlines: f64[>..] = [], tc: TCol[>..] = [],
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
+    flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, lane_root: i64 = -1,
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     has_text_trim: bool = false,

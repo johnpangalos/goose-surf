@@ -164,7 +164,7 @@ def write_agreement(path, rows, exact):
                                 offset(row["ref"], exact)])
 
 
-def box_errors(page, exact):
+def box_errors(page, exact, *, fragments=False):
     """Return differing box indices, or None if indices aren't comparable."""
     goose, chrome = page["goose"], page["chromium"]
     if len(goose) != len(chrome):
@@ -173,12 +173,30 @@ def box_errors(page, exact):
     for i, (left, right) in enumerate(zip(goose, chrome)):
         if (left["tag"], left["id"]) != (right["tag"], right["id"]):
             return None
-        a, b = left["rect"], right["rect"]
-        if not exact:
-            a, b = edges(a), edges(b)
+        if fragments:
+            # Compare whole sequences per element. A missing first
+            # fragment shouldn't make every later index look wrong.
+            a, b = left.get("fragments", []), right.get("fragments", [])
+            if not exact:
+                a, b = list(map(edges, a)), list(map(edges, b))
+        else:
+            a, b = left["rect"], right["rect"]
+            if not exact:
+                a, b = edges(a), edges(b)
         if a != b:
             result.add(i)
     return result
+
+
+def changed_matches(before, after, exact, *, fragments=False):
+    """Compare element indices only when the Chromium capture stayed stable."""
+    if before["chromium"] != after["chromium"]:
+        return None
+    prev = box_errors(before, exact, fragments=fragments)
+    now = box_errors(after, exact, fragments=fragments)
+    if prev is None or now is None:
+        return None
+    return prev - now, now - prev
 
 
 def write_changes(path, checked, old, rows, exact):
@@ -187,27 +205,35 @@ def write_changes(path, checked, old, rows, exact):
         table = csv.writer(output, delimiter="\t", lineterminator="\n")
         table.writerow(["path", "page", "geometry", "box errors before", "box errors after",
                         "boxes fixed", "boxes lost", "differing pixels before",
-                        "differing pixels after", "pixel delta", "first offset before", "first offset after"])
+                        "differing pixels after", "pixel delta", "first offset before", "first offset after",
+                        "fragment lists fixed", "fragment lists lost"])
         for name in checked:
             for side in ("test", "ref"):
                 before, after = old[name][side], rows[name][side]
                 if before == after:
                     continue
                 prev, now = box_errors(before, exact), box_errors(after, exact)
-                fixed = lost = "-"
-                # Count gains and losses only against an unchanged
-                # Chromium capture, with matching box order in both runs.
-                if prev is not None and now is not None and before["chromium"] == after["chromium"]:
-                    fixed, lost = len(prev - now), len(now - prev)
+                bounds = changed_matches(before, after, exact)
+                lists = changed_matches(before, after, exact, fragments=True)
+                fixed, lost = map(len, bounds) if bounds else ("-", "-")
                 a, b = before["differentPixels"], after["differentPixels"]
                 table.writerow([name, side, "exact" if exact else "rounded",
                                 len(prev) if prev is not None else "box-order",
                                 len(now) if now is not None else "box-order",
-                                fixed, lost, a, b, b - a, offset(before, exact), offset(after, exact)])
+                                fixed, lost, a, b, b - a, offset(before, exact), offset(after, exact),
+                                *(map(len, lists) if lists else ("-", "-"))])
 
 
 def losses(old, new, exact):
     for side in ("test", "ref"):
+        if old[side] == new[side]:
+            continue
+        # A page may still differ overall while an individual item
+        # regresses, even with identical bounding boxes and pixels.
+        for fragments, name in [(False, "bounds"), (True, "fragments")]:
+            changes = changed_matches(old[side], new[side], exact, fragments=fragments)
+            if changes and changes[1]:
+                yield f"{side} lost {name} at indices {sorted(changes[1])}"
         for key in ("firstRoundedBox", "firstRoundedFragment"):
             if not old[side][key] and new[side][key]:
                 yield f"{side} lost {key.removeprefix('firstRounded').lower()} match"
