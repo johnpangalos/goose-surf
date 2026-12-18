@@ -213,64 +213,82 @@ exposed `ScrollTimeline` or `ViewTimeline`.
 
 ### Scroll and view timelines
 
-Both hosts now pass the **20 original checks** from
-[#125](https://github.com/mewhhaha/goose-surf/issues/125).
-The [expanded comparison](scroll-timelines.tsv) covers 50 scroll
-timeline and 40 view timeline files outside the Kitesurf selection.
-Each file uses its own assertions or reference page.
+Both Goose hosts passed **90/90 timeline files** and **109/111 CSS files**
+at [`4273498`](https://github.com/mewhhaha/goose-surf/commit/4273498).
+These are the [20 checks from #125](https://github.com/mewhhaha/goose-surf/issues/125),
+70 more files in the same two directories and 111 separate tests from
+`scroll-animations/css`. The latter directory also contains 12 reference
+pages. Each WPT file uses its own assertions or reference page. All 173
+files that passed in Chromium passed in Goose.
 
-| Browser | Original 20 | All 90 |
-| --- | ---: | ---: |
-| Goose native and Node at `b1d6861` | 0 | 3 |
-| Goose native and Node at `b916c09` | 20 | 59 |
-| Goose native and Node at `ef29a44` | 20 | 68 |
-| Chromium 159 | 19 | 83 |
+| Browser | Original 20 | [All 90](scroll-timelines.tsv) | [Additional CSS](scroll-timeline-css.tsv) |
+| --- | ---: | ---: | ---: |
+| Goose native and Node at `b1d6861` | 0 | 3 | Unmeasured |
+| Goose native and Node at `b916c09` | 20 | 59 | Unmeasured |
+| Goose native and Node at `ef29a44` | 20 | 68 | 55 |
+| Goose native and Node at `b6f679c` | 20 | 90 | 94 |
+| Goose native and Node at `4273498` | 20 | 90 | 109 |
+| Chromium 159 | 19 | 83 | 90 |
 
-Sampling the scroll position once per frame keeps layout changes
-from feeding back into the same animation sample. The first change
-added timeline sources, axes, insets and attachment ranges. The next
-nine passes came from playback and timing changes. The
-[direct checks](../test/playwright-features.mjs) compare forward
-and backward scrolling, inactive timelines, resizing, pausing and
-playback rates. All nine rate and direction samples matched Chromium,
-including the time reported while reversal is pending.
+The animation sampler takes one scroll snapshot per frame. Layout
+provides the untransformed position, containing block and travel of
+sticky boxes. A change to a sibling's class can reattach an animation
+to another named timeline. Generated boxes have their own geometry,
+while the public source is the originating element. The existing document
+timeline tests held at 123/124, including all 116 expected Kitesurf passes.
 
-Goose and Chromium passed 67 files in common. Chromium missed
-`scroll-timeline-invalidation.html` with 28.421% instead of the
-expected 60% after an animated resize. Both Goose hosts passed it.
-Of the 22 remaining Goose misses, Chromium passed 16. Six files
-failed in both browsers. Three of those had different non-passing
-subtests covering CSS ranges, view insets and view range strings.
+The [direct checks](../test/playwright-features.mjs) cover scrolling
+in both directions, inactive timelines, resizing, pausing, rate changes,
+sticky range crossings and overflow across containing blocks. In the
+[vertical translation fixture](../test/fixtures/scroll-translate.html),
+a 50 px scroll moved 100 px in Goose because anchoring compensated for
+the animation's own movement. Accounting for individual transforms fixed
+the extra movement. Across five variants the [paired probe](../tools/compare-timelines.mjs)
+matched Chromium on 30 scroll samples and all five final screenshots.
 
-Issue #125 stays open. Two programmatic keyframe tests need named
-timeline offsets. A larger change would let the animation sampler
-use layout's containing blocks and pre-transform geometry. That could
-address several sticky, transformed and absolutely positioned cases,
-but would need a consistent layout snapshot when animation changes
-the scrollable area. The existing document timeline checks held at
-123/124 files, including all 116 expected Kitesurf passes.
+**Two files still fail in both browsers** with the same four failing
+subtests. Both failures count in the CSS totals.
+
+- `scroll-timeline-multi-pass.tentative.html` expects one initial resize
+  entry. The first observer returns the function created by `t.step_func`
+  without calling it. Its event list stays empty in both browsers. The
+  later assertions about an additional layout pass remain unverified.
+- `view-timeline-animation.html` expects a z-index of 100 at the end of
+  a range after the fill mode changes to `none`. For the vertical case
+  both engines returned 99 at 199 px and the underlying −1 at 200 px.
+  With forwards fill both returned 100 at 200 px and 201 px. The
+  horizontal and multiple-timeline cases also failed in both browsers.
+
+Chromium missed seven files from the original two directories, including
+`scroll-timeline-invalidation.html` where a resize produced 28.421%
+instead of the expected 60%. It also missed 19 CSS files that passed in
+Goose. The linked tables record each browser's result separately.
 
 To rerun with the [pinned runners](../ROADMAP.md#animation-checks),
-start in the repository root with Chromium 159 configured. The
-comparison writes subtest names, statuses and occurrence counts to
-`subtests.tsv`. A zero count means the failure was absent from that
-run's log. Unexecuted tests can also produce a zero.
+start in the repository root with Chromium 159 configured. The comparison
+writes non-passing subtest names and counts to `subtests.tsv`. An absent
+failure can mean a subtest never ran.
 
 ```sh
 export TESTS="$PWD/out/scroll-tests.json" ONCE=1 WORKERS=5 TIMEOUT=31000 VERIFY_MANIFEST=1
-python3 - <<'PY'
-import csv, json, os
-with open('docs/scroll-timelines.tsv') as f, open(os.environ['TESTS'], 'w') as out:
+for set in scroll-timelines scroll-timeline-css; do
+  python3 - "$set" <<'PY'
+import csv, json, os, sys
+with open('docs/' + sys.argv[1] + '.tsv') as f, open(os.environ['TESTS'], 'w') as out:
     json.dump([row['path'] for row in csv.DictReader(f, delimiter='\t')], out)
 PY
-WPT_LOOPBACK_SITES=1 KS_HOST="$PWD/out/ks-serve" RESULTS=out/scroll-native.json node test/wpt-suite.mjs --list
-KS_HOST= RESULTS=out/scroll-node.json node test/wpt-suite.mjs --list
-KS_HOST= RESULTS=out/scroll-chrome.json node test/wpt-suite.mjs --list --chromium
-python3 tools/compare-wpt.py 'docs/scroll-timelines.tsv::b1d6861 native' out/scroll-native.json \
-  --peer out/scroll-node.json --reference out/scroll-chrome.json --subtests --out out/scroll-comparison
-node test/playwright-features.mjs --chromium scrollTimelines scrollTimelineRates
-KS_HOST= node test/playwright-features.mjs scrollTimelines scrollTimelineRates
-KS_HOST="$PWD/out/ks-serve" node test/playwright-features.mjs scrollTimelines scrollTimelineRates
+  WPT_LOOPBACK_SITES=1 KS_HOST="$PWD/out/ks-serve" RESULTS="out/$set-native.json" node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS="out/$set-node.json" node test/wpt-suite.mjs --list
+  KS_HOST= RESULTS="out/$set-chrome.json" node test/wpt-suite.mjs --list --chromium
+  python3 tools/compare-wpt.py "docs/$set.tsv::ef29a44 native" "out/$set-native.json" \
+    --peer "out/$set-node.json" --reference "out/$set-chrome.json" --subtests --out "out/$set-comparison"
+done
+unset TESTS
+set -- scrollTimelines scrollTimelineRates viewTimelineGeometry scrollTimelineOverflow
+node test/playwright-features.mjs --chromium "$@"
+KS_HOST= node test/playwright-features.mjs "$@"
+KS_HOST="$PWD/out/ks-serve" node test/playwright-features.mjs "$@"
+node tools/compare-timelines.mjs "$KITESURF_TEST_DEPS/node_modules/playwright-core" "$CHROMIUM" test/fixtures/scroll-translate.html
 ```
 
 ## Verified closures on December 17

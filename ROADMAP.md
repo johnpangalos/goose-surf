@@ -20,11 +20,12 @@ covers 834 files from 34 open issues at `6b154a0`. After the
 at `1f00ee7`, both hosts passed all 125 focus and access key assertions
 and all 55 applicable headless keyboard and focus tests.
 At `b1d6861`, [8,008 animated heights and ratios](docs/issue-review.md#animated-sizes-and-timeline-apis)
-matched Chromium 159. At `ef29a44`, both hosts passed the 20 original
-[scroll and view timeline checks](docs/issue-review.md#scroll-and-view-timelines)
-and **68 of 90** on the expanded selection, up from three. Chromium
-passed 83. [Issue #125](https://github.com/mewhhaha/goose-surf/issues/125)
-tracks the remaining 22, including sticky geometry and keyframe offsets.
+matched Chromium 159. At `4273498`, both hosts passed **90/90**
+[scroll and view timeline files](docs/issue-review.md#scroll-and-view-timelines)
+and **109/111** [related CSS files](docs/scroll-timeline-css.tsv).
+Chromium passed 83 and 90 respectively. Both remaining CSS failures
+also occur in Chromium. The comparison covers all original tests from
+[issue #125](https://github.com/mewhhaha/goose-surf/issues/125).
 
 At `db54237`, both hosts passed **1,020 of 1,054** [Grid Lanes files](docs/grid-lanes.tsv),
 up from 1,002. Nine gains came from [subgrids](docs/issue-review.md#inherited-lanes-and-computed-tracks)
