@@ -13697,24 +13697,36 @@ T.customControlValidity = async ({page}) => {
 };
 
 T.transformCacheTargetGeometry = async ({page}) => {
-  await page.setContent(`<!doctype html>
-    <div id="small" style="position:absolute;left:10px;width:80px;height:20px"></div>
-    <div id="large" style="position:absolute;left:10px;width:160px;height:20px"></div>`);
-  const result = await page.evaluate(() => {
-    const targets = [document.querySelector('#small'), document.querySelector('#large')];
-    const starts = targets.map(target => target.getBoundingClientRect().x);
-    const animations = targets.map(target => {
-      const a = target.animate({transform:['translateX(100%)','rotate(0deg)']}, {duration:1000,fill:'both'});
-      a.pause();
-      a.currentTime = 500;
-      return a;
-    });
-    const halfway = targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
-    animations.forEach(a => { a.currentTime = 750; });
-    const later = targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
-    return [halfway, later];
+  await page.setContent('<!doctype html><body></body>');
+  const results = await page.evaluate(() => {
+    const sample = reverse => {
+      const row = document.createElement('div');
+      row.innerHTML = '<div style="position:absolute;left:10px;width:80px;height:20px"></div>' +
+        '<div style="position:absolute;left:10px;width:160px;height:20px"></div>';
+      document.body.append(row);
+      const targets = [...row.children];
+      const starts = targets.map(target => target.getBoundingClientRect().x);
+      const animations = (reverse ? [...targets].reverse() : targets).map(target => {
+        const a = target.animate({transform:['translateX(100%)','rotate(0deg)']}, {duration:1000,fill:'both'});
+        a.pause();
+        a.currentTime = 0;
+        // Bring each track into composition before both share a progress.
+        target.getBoundingClientRect();
+        return a;
+      });
+      const at = time => {
+        animations.forEach(a => { a.currentTime = time; });
+        return targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
+      };
+      const measured = [at(500), at(750)];
+      animations.forEach(a => a.cancel());
+      row.remove();
+      return measured;
+    };
+    return [sample(false), sample(true)];
   });
-  assert.deepEqual(result, [[40,80],[20,40]]);
+  const expected = [[40,80],[20,40]];
+  assert.deepEqual(results, [expected, expected]);
 };
 
 // ---------------------------------------------------------------- runner

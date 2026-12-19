@@ -663,15 +663,18 @@ jobs:
         working-directory: .transform-baseline-ci
         run: bash build.sh --browser
       - name: Compare original transform-cache behavior (diagnostic)
+        working-directory: .transform-baseline-ci
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-          KS_HOST: ${{ github.workspace }}/.transform-baseline-ci/out/ks-serve
+          KS_HOST: out/ks-serve
         run: |
+          test "$(git rev-parse HEAD)" = 3b144a94395c8963779f2243c2de7015cc51c300
+          test -x out/ks-engine && test -s out/assets/web.js
           rc=0
-          node test/playwright-features.mjs transformCacheTargetGeometry > out/pr-wpt/transform-cache-baseline.txt 2>&1 || rc=$?
-          cat out/pr-wpt/transform-cache-baseline.txt
+          node ../test/playwright-features.mjs transformCacheTargetGeometry > ../out/pr-wpt/transform-cache-baseline.txt 2>&1 || rc=$?
+          cat ../out/pr-wpt/transform-cache-baseline.txt
           test "$rc" -le 1
-          grep -Eq '^(ok +|FAIL )transformCacheTargetGeometry' out/pr-wpt/transform-cache-baseline.txt
+          grep -Eq '^(ok +|FAIL )transformCacheTargetGeometry' ../out/pr-wpt/transform-cache-baseline.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
