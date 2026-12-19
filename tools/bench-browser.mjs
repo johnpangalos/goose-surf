@@ -928,14 +928,15 @@ async function measure(lane, i) {
 // process-tree memory after each batch, without forcing a collection.
 // Record process memory first, then collect and inspect the page VM in
 // diagnostic runs. Keep normal measurements free of extra CDP traffic.
-async function heapSampler(context, page) {
-  if (env.HEAP_STATS !== '1') return null;
+async function heapSampler(context, page, mode = env.HEAP_STATS === '1' ? 'forced' : 'off') {
+  assert(['off', 'normal', 'forced'].includes(mode));
+  if (mode === 'off') return null;
   assert.equal(target, 'goose', 'Heap profiling requires the Goose target');
   const session = await context.newCDPSession(page);
   const {targetInfo:{targetId}} = await session.send('Target.getTargetInfo');
   return {
     async read() {
-      await session.send('Kitesurf.boaForceCollect',{targetId});
+      if (mode === 'forced') await session.send('Kitesurf.boaForceCollect',{targetId});
       return session.send('Kitesurf.getMemoryStats',{targetId});
     },
     close: () => session.detach()
@@ -1063,8 +1064,10 @@ async function measureFrames({kind, context, pid}) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
-    const heap = await heapSampler(context, page);
-    if (heap) data.push({removed:0,pss:treeKiB(pid),heap:await heap.read()});
+    const heap = await heapSampler(context, page, env.FRAME_HEAP_MODE);
+    const heapEvery = Number(env.FRAME_HEAP_EVERY ?? 1);
+    assert(Number.isSafeInteger(heapEvery) && heapEvery > 0);
+    if (heap) data.push({removed:0,pss:treeKiB(pid),host:processKiB('/proc/' + pid),heap:await heap.read()});
     for (let batch=0;batch<batches;batch++) {
       const start = performance.now();
       const names = await page.evaluate(([batch, varied]) => Promise.all(Array.from({length:6},(_,i) =>
@@ -1086,7 +1089,8 @@ async function measureFrames({kind, context, pid}) {
       const pss = treeKiB(pid);
       assert(pss > 0);
       const sample = {removed:(batch+1)*6,ms,pss,host:processKiB('/proc/' + pid)};
-      if (heap) sample.heap = await heap.read();
+      if (heap && ((batch + 1) % heapEvery === 0 || batch + 1 === batches))
+        sample.heap = await heap.read();
       data.push(sample);
     }
     if (heap) await heap.close();

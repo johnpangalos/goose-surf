@@ -455,25 +455,24 @@ jobs:
         run: |
           set -o pipefail
           timeout 90s node tools/bench-browser.mjs goose stream | tee out/pr-wpt/live-capture-stages.jsonl
-      - name: Measure normal collection over 42,000 distinct frame removals
+      - name: Attribute growth over 42,000 distinct frame removals
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
-          CHROMIUM_SANDBOX: '1'
           VARIED_FRAMES: '1'
           BATCHES: '7000'
+          FRAME_HEAP_EVERY: '100'
         run: |
-          for browser in goose chromium; do
-            timeout 480s node tools/bench-browser.mjs "$browser" frames > "out/pr-wpt/removed-frames-$browser.json"
+          for mode in normal forced; do
+            FRAME_HEAP_MODE="$mode" timeout 480s node tools/bench-browser.mjs goose frames > "out/pr-wpt/removed-frames-$mode.json"
           done
           python3 - <<'PY'
           import json, statistics
           from pathlib import Path
-          for kind in ('goose', 'chromium'):
-              row = json.loads(Path(f'out/pr-wpt/removed-frames-{kind}.json').read_text())
-              points = row['data']
-              assert row['kind'] == kind and row['workload'] == 'variedFrames'
+          for mode in ('normal', 'forced'):
+              row = json.loads(Path(f'out/pr-wpt/removed-frames-{mode}.json').read_text())
+              points = row['data'][1:]
+              assert row['kind'] == 'goose' and row['workload'] == 'variedFrames'
               assert len(points) == 7000 and points[-1]['removed'] == 42000
               pss = lambda a, b, field: statistics.median(p[field] for p in points[a:b])
               for field in ('pss', 'host'):
@@ -481,9 +480,12 @@ jobs:
                   middle = pss(3500, 4000, field)
                   late = pss(6500, 7000, field)
                   peak = max(p[field] for p in points)
-                  print(kind, field, 'KiB warm/mid/late/peak', warm, middle, late, peak,
+                  print(mode, field, 'KiB warm/mid/late/peak', warm, middle, late, peak,
                         'late KiB/1k removals', round((late-middle)/18, 2))
-              print(kind, 'PSS KiB before opening and after closing test tab:',
+              seen = {p['removed']: p['heap'] for p in row['data'] if 'heap' in p}
+              for n in (0, 7200, 24000, 42000):
+                  print(mode, 'heap snapshot', n, json.dumps(seen[n], sort_keys=True))
+              print(mode, 'PSS KiB before opening and after closing test tab:',
                     row['beforeOpenPss'], row['afterClosePss'])
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
