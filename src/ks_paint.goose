@@ -2582,7 +2582,7 @@ fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
 fn decoration_spacer(c: i64) -> bool {
     // Unicode Zs (space separators); preserved tabs are not spacers.
     return c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
-        c == 0x202F || c == 0x205F || c == 0x3000;
+        c == 0x205F || c == 0x3000;
 }
 // Uninterrupted horizontal text: find the first/last non-spacer on each
 // formatted line in fragment order. Keep layout, selection and wave phase.
@@ -2713,6 +2713,43 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             if b >= 0.0 { x1 = min(x1, b); }
             if x1 <= x0 { return; }
         }
+        var spaces: f64[>..] = [];
+        let text_style = es.boxes[f.box].st;
+        let skip = sv(es, text_style, X_TEXT_DECORATION_SKIP_SPACES).s;
+        if owner >= 0 && turn == 0 && skip >= 0 && str_eq_ascii(es, skip, "all") {
+            let text_face = style_face(es, text_style);
+            let text_size = s_fs(es, text_style);
+            let spacing = s_len(es, text_style, X_LETTER_SPACING, 0.0);
+            for k in fi..last + 1 {
+                let g = visible_fragment(es, k);
+                if g.rev || spacing < 0.0 { continue; }
+                let left = x + g.x - f.x;
+                var pen = left;
+                var prev: i64 = -1;
+                var pf: i64 = -1;
+                var i: i64 = 0;
+                while i < g.n {
+                    let shown, glyph, used, ch = next_glyph(es, text_face, g.s + i, g.s + g.n, spacing == 0.0);
+                    i += used;
+                    if prev >= 0 && pf == shown { pen += pair_px(es, shown, prev, glyph, text_size); }
+                    let to = if i == g.n { left + g.w } else { pen + adv_px(es, shown, glyph, ch, text_size) + spacing };
+                    let space = decoration_spacer(ch) || ch == 9 || ch == 0x202F;
+                    if space || i == g.n && k == last && spacing > 0.0 {
+                        let from = if space { pen - spacing } else { to - spacing };
+                        let a = dev_x(es, from);
+                        let b = dev_x(es, to);
+                        if b > a {
+                            let n = spaces.len;
+                            if n >= 2 && spaces[n - 1] >= a { spaces[n - 1] = max(spaces[n - 1], b); }
+                            else { spaces.push(a); spaces.push(b); }
+                        }
+                    }
+                    pen = to;
+                    prev = glyph;
+                    pf = shown;
+                }
+            }
+        }
         let wm = s_kw(es, es.boxes[f.box].st, X_WRITING_MODE);
         let central = turn != 0 && text_orientation(es, es.boxes[f.box].st) >= 0 && (wm == W_VERTICAL_RL || wm == W_VERTICAL_LR);
         var right = false;
@@ -2746,14 +2783,14 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
                     ink_gaps(es, g, x + deco_start(g, turn) - deco_start(f, turn), top, top + th, min(th, 13.0), turn);
                 }
             }
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, wave_origin);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, wave_origin, spaces[..]);
         }
         es.gaps.clear();
         if (want & 2) != 0 {
             let y = if right { center + edge } else if central { center - edge - th } else { base - asc - max(1.0, floor(th)) };
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, wave_origin);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, wave_origin, spaces[..]);
         }
-        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, wave_origin); }
+        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, wave_origin, spaces[..]); }
     }
 }
 // Is the fragment after fi more of the same text on its line?
@@ -2812,17 +2849,23 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
     es.segs.clear();
 }
 // One line of a decoration, without the parts in es.gaps.
-fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64) {
+fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64, spaces: const f64[:]) {
     var from = x0;
     var i: i64 = 0;
-    loop {
+    var j: i64 = 0;
+    while from < x1 {
+        let ink = i + 1 < es.gaps.len;
+        let space = j + 1 < spaces.len;
         var to = x1;
         var next = x1;
-        if i + 1 < es.gaps.len { to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); }
+        // Walk both gap lists once, preserving the original pattern origin.
+        if space && (!ink || spaces[j] <= es.gaps[i]) {
+            to = min(x1, spaces[j]); next = min(x1, spaces[j + 1]); j += 2;
+        } else if ink {
+            to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); i += 2;
+        }
         if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn, wave_origin); }
         from = max(from, next);
-        if i + 1 >= es.gaps.len || from >= x1 { return; }
-        i += 2;
     }
 }
 fn deco_shape(es: Es&, s: const Shape&, c: i64, turn: i64) {

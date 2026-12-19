@@ -12688,7 +12688,7 @@ T.decorationSkipSpacesModes = async ({page}) => {
   }
   console.log('decoration skip spaces modes', JSON.stringify(result));
   if (!real) {
-    for (const [mode, expected] of [['none',[1,1,1]],['start',[0,1,1]],['end',[1,1,0]],['start end',[0,1,0]]]) {
+    for (const [mode, expected] of [['none',[1,1,1]],['start',[0,1,1]],['end',[1,1,0]],['start end',[0,1,0]],['all',[0,0,0]]]) {
       assert.deepEqual([0,2,4].map(i => Number(result[mode].ink[i] > 0)), expected, mode);
     }
   }
