@@ -13692,7 +13692,7 @@ T.customControlValidity = async ({page}) => {
   const clean = [true,true,false,'',true,true,false,false];
   assert.deepEqual(states, [clean, 'TypeError',
     [true,false,true,'A value is needed.',false,false,true,true],
-    [false,false,true,'',true,true,false,false],
+    [false,false,true,'A value is needed.',true,true,false,false],
     clean, 2]);
 };
 

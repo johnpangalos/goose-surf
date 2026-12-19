@@ -1653,7 +1653,7 @@ class HTMLElement extends Element {
       },
       setValidity(flags, message = '', anchor) {
         requireFormControl();
-        const values = dictionary(flags), next = {};
+        const values = dictionary(flags, "'setValidity' on 'ElementInternals'"), next = {};
         for (const flag of FLAWS) next[flag] = Boolean(values[flag]);
         message = str(message).replace(/\r\n?/g, '\n');
         const invalid = Object.values(next).some(Boolean);
@@ -1678,7 +1678,9 @@ class HTMLElement extends Element {
       get form() { return formAssociated(element) ? formOf(element) : null; },
       get willValidate() { requireFormControl(); return validates(element); },
       get validity() { requireFormControl(); return validityOf(element); },
-      get validationMessage() { requireFormControl(); return messageOf(element); },
+      // The custom element's message is exposed even when disabled;
+      // candidacy still controls checkValidity and the CSS pseudo-classes.
+      get validationMessage() { requireFormControl(); return element[INTERNALS].message; },
       checkValidity() { requireFormControl(); return checkValid(element); },
       reportValidity() {
         requireFormControl();
