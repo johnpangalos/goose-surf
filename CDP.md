@@ -439,9 +439,10 @@ The [inspection check](test/playwright-features.mjs) compares child node
 events, flattened tree order, element paths, hit testing, backend IDs and
 live CSS values with Chromium. The host translates node IDs across frames
 and sends document updates on main-frame navigation. Path inspection
-handles ordinary element children. Shadow piercing, exact stylesheet
-source ranges, shorthand lists and the full set of DOM mutation events
-remain incomplete.
+handles ordinary element children. Focused fixtures cover shadow-tree
+inspection, authored shorthand and custom-property ranges, and live
+attribute-change events. This is not a complete inventory of DOM mutations
+or proof of precise ranges for every CSS grammar.
 
 ## Local request filters
 
