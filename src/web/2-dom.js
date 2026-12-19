@@ -1330,7 +1330,7 @@ const registryFor = el => {
 // A DOM operation enqueues all of its reactions before invoking them.
 // Reentering on a different element drains that element's older callbacks
 // first. The queue stays on the element even across same-origin documents.
-const CE_QUEUE = $.symbol('pending element reactions');
+const CE_QUEUE = $.symbol('pending element reactions'), CE_UPGRADING = $.symbol('current upgrade definition');
 const ceQueue = (batch, el, method, args = []) => {
   const cb = method && el[UP]?.[method];
   if (method && !cb) return;
@@ -1374,13 +1374,14 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
       if (def.observed.includes(n)) attrs.push([n, null, $.attr(el,n), null]);
     }
     hide(el, UP, false);
+    hide(el, CE_UPGRADING, def);
     def.stack.push(el);
     try {
       if (new def.ctor() !== el) throw new TypeError('A custom element upgrade must return the original element');
     } catch (e) {
       def.report(e);
       return;
-    } finally { def.stack.pop(); }
+    } finally { def.stack.pop(); delete el[CE_UPGRADING]; }
     hide(el, UP, def);
     if (def.formAssociated) $.setState(el, $.state(el) | 64);
     if (registry !== defaultRegistry) setRegistry(el, registry);
@@ -1424,6 +1425,7 @@ class CustomElementRegistry {
       def.observed = def.attributeChangedCallback ? ceStrings(ctor.observedAttributes) : [];
       const disabled = ceStrings(ctor.disabledFeatures);
       def.noShadow = disabled.includes('shadow');
+      def.noInternals = disabled.includes('internals');
       def.formAssociated = !!ctor.formAssociated;
       if (def.formAssociated) for (const key of ['formAssociatedCallback','formResetCallback','formDisabledCallback','formStateRestoreCallback']) callback(key);
     } finally { data.running = false; }
@@ -1634,65 +1636,82 @@ class HTMLElement extends Element {
   focus(opts) { focusNode(this, opts); }
   blur() { blurNode(this); }
   attachInternals() {
-    const element = this;
-    const requireFormControl = () => {
-      if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
-    };
-    if (formAssociated(element) && !element[INTERNALS]) hide(element, INTERNALS, { flags: {}, message: '', anchor: element });
-    return {
-      setFormValue(value) {
-        need(1, arguments, "'setFormValue' on 'ElementInternals'");
-        requireFormControl();
-        if (value instanceof FormData) {
-          const snapshot = new FormData();
-          snapshot._l = value._l.map(([name, entry]) => [name, entry]);
-          hide(element, FORMVALUE, snapshot);
-        } else {
-          hide(element, FORMVALUE, value === null || isWebFile(value) ? value : str(value).toWellFormed());
-        }
-      },
-      setValidity(flags, message = '', anchor) {
-        requireFormControl();
-        const values = dictionary(flags, "'setValidity' on 'ElementInternals'"), next = {};
-        for (const flag of FLAWS) next[flag] = Boolean(values[flag]);
-        message = str(message).replace(/\r\n?/g, '\n');
-        const invalid = Object.values(next).some(Boolean);
-        if (invalid && !message) throw new TypeError('An invalid control needs a validation message');
-        if (anchor !== undefined && (!(anchor instanceof HTMLElement) || $.ns(anchor) !== 0)) throw new TypeError('The validation anchor must be an HTML element');
-        const state = element[INTERNALS];
-        state.flags = next;
-        state.message = invalid ? message : '';
-        syncControl(element);
-        if (anchor !== undefined) {
-          let current = anchor;
-          while (current && current !== element && !$.contains(element, current)) {
-            const root = $.root(current);
-            current = $.kind(root) === 11 ? $.hostOf(root) : null;
-          }
-          if (!current) fail('NotFoundError', 'The validation anchor must be within the control');
-        }
-        state.anchor = anchor ?? element;
-      },
-      states: new Set(),
-      shadowRoot: $.shadow(element, false),
-      get form() { requireFormControl(); return formOf(element); },
-      get labels() { requireFormControl(); return labelsOf(element); },
-      get willValidate() { requireFormControl(); return validates(element); },
-      get validity() { requireFormControl(); return validityOf(element); },
-      // The custom element's message is exposed even when disabled;
-      // candidacy still controls checkValidity and the CSS pseudo-classes.
-      get validationMessage() { requireFormControl(); return element[INTERNALS].message; },
-      checkValidity() { requireFormControl(); return checkValid(element); },
-      reportValidity() {
-        requireFormControl();
-        if (!validates(element) || isValid(element)) return true;
-        if (fireSimple(element, 'invalid', false, true) && $.connected(element)) K.focus(element[INTERNALS].anchor);
-        return false;
-      },
-    };
+    if (!(this instanceof HTMLElement)) throw new TypeError('Illegal invocation');
+    const def = this[UP] || this[CE_UPGRADING];
+    if (!def || def.is || def.noInternals || this[ATTACHED_INTERNALS]) {
+      fail('NotSupportedError', 'Element internals cannot be attached to this element');
+    }
+    const internals = Object.create(ElementInternals.prototype);
+    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false) });
+    hide(this, ATTACHED_INTERNALS, internals);
+    if (def.formAssociated) hide(this, INTERNALS, { flags: {}, message: '', anchor: this });
+    return internals;
   }
 }
 tag(HTMLElement, 'HTMLElement');
+const ATTACHED_INTERNALS = $.symbol('attached internals'), INTERNALS_TARGET = $.symbol('internals target');
+const internalsData = i => {
+  const d = i?.[INTERNALS_TARGET];
+  if (!d) throw new TypeError('Illegal invocation');
+  return d;
+};
+const internalsControl = i => {
+  const { element } = internalsData(i);
+  if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
+  return element;
+};
+class ElementInternals {
+  constructor() { throw new TypeError('Illegal constructor'); }
+  setFormValue(value) {
+    need(1, arguments, "'setFormValue' on 'ElementInternals'");
+    const element = internalsControl(this);
+    if (value instanceof FormData) {
+      const snapshot = new FormData();
+      snapshot._l = value._l.map(([name, entry]) => [name, entry]);
+      hide(element, FORMVALUE, snapshot);
+    } else {
+      hide(element, FORMVALUE, value === null || isWebFile(value) ? value : str(value).toWellFormed());
+    }
+  }
+  setValidity(flags, message = '', anchor) {
+    const element = internalsControl(this);
+    const values = dictionary(flags, "'setValidity' on 'ElementInternals'"), next = {};
+    for (const flag of FLAWS) next[flag] = Boolean(values[flag]);
+    message = str(message).replace(/\r\n?/g, '\n');
+    const invalid = Object.values(next).some(Boolean);
+    if (invalid && !message) throw new TypeError('An invalid control needs a validation message');
+    if (anchor !== undefined && (!(anchor instanceof HTMLElement) || $.ns(anchor) !== 0)) throw new TypeError('The validation anchor must be an HTML element');
+    const state = element[INTERNALS];
+    state.flags = next;
+    state.message = invalid ? message : '';
+    syncControl(element);
+    if (anchor !== undefined) {
+      let current = anchor;
+      while (current && current !== element && !$.contains(element, current)) {
+        const root = $.root(current);
+        current = $.kind(root) === 11 ? $.hostOf(root) : null;
+      }
+      if (!current) fail('NotFoundError', 'The validation anchor must be within the control');
+    }
+    state.anchor = anchor ?? element;
+  }
+  get states() { return internalsData(this).states; }
+  get shadowRoot() { return internalsData(this).shadowRoot; }
+  get form() { return formOf(internalsControl(this)); }
+  get labels() { return labelsOf(internalsControl(this)); }
+  get willValidate() { return validates(internalsControl(this)); }
+  get validity() { return validityOf(internalsControl(this)); }
+  // Candidacy does not hide a disabled custom control's stored message.
+  get validationMessage() { return internalsControl(this)[INTERNALS].message; }
+  checkValidity() { return checkValid(internalsControl(this)); }
+  reportValidity() {
+    const element = internalsControl(this);
+    if (!validates(element) || isValid(element)) return true;
+    if (fireSimple(element, 'invalid', false, true) && $.connected(element)) K.focus(element[INTERNALS].anchor);
+    return false;
+  }
+}
+tag(ElementInternals, 'ElementInternals');
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
 // HTML Sanitizer API (setHTML / Sanitizer)

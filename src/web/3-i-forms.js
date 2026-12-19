@@ -41,7 +41,7 @@ const labelControl = l => {
   return $.query(l, any, true).find(labelable) || null;
 };
 const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(c) !== 'input' || c.type !== 'hidden' : !!(customs.size && formAssociated(c)));
-const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.formAssociated); };
+const formAssociated = c => !!(c[UP] || c[CE_UPGRADING])?.formAssociated;
 const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => {
   if (!labelable(n)) return [];
   const root = $.root(n);
