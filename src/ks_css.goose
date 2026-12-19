@@ -4948,6 +4948,11 @@ fn style_partial(es: Es&) {
     // A sole text edit can leave every computed style intact.
     let same = es.flow_ver == es.dom_ver && es.flow_edit > 0 && es.sd_nodes.len == 0;
     if !same {
+        // Highlight selectors and inherited pseudo styles can change even
+        // when ordinary computed values and the box tree are reusable.
+        // Old style indices can survive an incremental cascade.
+        es.hi_cached.clear();
+        es.hi_styles.clear();
         if es.flow_edit < 0 || es.sd_nodes.len != 1 || es.sd_nodes[0] != es.flow_node { es.flow_ver = -1; }
         if es.flow_ver == es.dom_ver {
             cls_cache_gen += 1;

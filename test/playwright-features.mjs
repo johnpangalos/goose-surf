@@ -13780,6 +13780,15 @@ T.staticSelectionDecoration = async ({page, browser}) => {
       await page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const settled = await capture(), repeated = await capture();
+      const rangeText = await page.evaluate(() => getSelection().toString());
+      // Detect a stale paint path separately from a lost DOM range: make a
+      // new selection with the same endpoints without rebuilding any nodes.
+      await page.evaluate(() => {
+        const sel = getSelection(), range = sel.getRangeAt(0).cloneRange();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      });
+      const renewed = await capture();
       await setup('pseudo');
       const pseudo = await capture(), freshStyle = await style();
       await setup('origin');
@@ -13790,7 +13799,8 @@ T.staticSelectionDecoration = async ({page, browser}) => {
       assert(o.size > 100, 'ordinary styling paints both decoration lines');
       console.log('static selection decoration', JSON.stringify({
         partial, changed: c.size, changedStyle, afterFrames: added(settled).size,
-        repeatPixelDelta: delta(settled,repeated) + delta(repeated,settled),
+        repeatPixelDelta: delta(settled,repeated) + delta(repeated,settled), rangeText,
+        renewed: added(renewed).size,
         pseudo: p.size, freshStyle, origin: o.size,
         pseudoOnly: delta(p,o), originOnly: delta(o,p),
       }));
