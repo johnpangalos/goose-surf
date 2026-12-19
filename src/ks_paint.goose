@@ -2579,6 +2579,61 @@ fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
     }
     return position, thickness;
 }
+fn decoration_spacer(c: i64) -> bool {
+    // Unicode Zs (space separators); preserved tabs are not spacers.
+    return c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+        c == 0x202F || c == 0x205F || c == 0x3000;
+}
+// Uninterrupted horizontal text: find the first/last non-spacer on each
+// formatted line in fragment order. Keep layout, selection and wave phase.
+fn decoration_space_edges(es: Es&, fi: i64, last: i64, x: f64) -> f64, f64 {
+    let f = visible_fragment(es, fi);
+    let box = es.boxes[f.box];
+    let parent = box.parent;
+    if parent < 0 || f.rev || es.boxes[parent].first != f.box || es.boxes[parent].last != f.box ||
+        es.boxes[parent].kind == BX_INLINE || is_rtl(es, parent) { return -1.0, -1.0; }
+    let val = sv(es, box.st, X_TEXT_DECORATION_SKIP_SPACES);
+    if val.s < 0 || str_eq_ascii(es, val.s, "none") { return -1.0, -1.0; }
+    let left = has_word(es, val.s, "start");
+    let right = has_word(es, val.s, "end");
+    var a = -1.0;
+    var b = -1.0;
+    if left {
+        var i = fi;
+        while i <= last {
+            let g = visible_fragment(es, i);
+            if g.rev { return -1.0, -1.0; }
+            var j: i64 = 0;
+            while j < g.n && decoration_spacer(es.ltext[g.s + j] as i64) { j += 1; }
+            if j < g.n || i == last {
+                if i > fi || j > 0 {
+                    let pos, _other = part_bounds(es, g, j, j);
+                    a = dev_x(es, x + g.x - f.x + pos);
+                }
+                break;
+            }
+            i += 1;
+        }
+    }
+    if right {
+        var i = last;
+        while i >= fi {
+            let g = visible_fragment(es, i);
+            if g.rev { return -1.0, -1.0; }
+            var j = g.n as i64;
+            while j > 0 && decoration_spacer(es.ltext[g.s + j - 1] as i64) { j -= 1; }
+            if j > 0 || i == fi {
+                if i < last || j < g.n {
+                    let _pos, end = part_bounds(es, g, j, j);
+                    b = dev_x(es, x + g.x - f.x + end);
+                }
+                break;
+            }
+            i -= 1;
+        }
+    }
+    return a, b;
+}
 fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64, through: bool, owner: i64, line_style: i64 = -1, turn: i64 = 0, shadow: i64 = -1, mask: i64 = 7) {
     let f = visible_fragment(es, fi);
     let lines = sv(es, st, X_TEXT_DECORATION_LINE).a as! i64;
@@ -2651,6 +2706,12 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             if decor_box.kind != BX_INLINE && decor_box.kind != BX_TEXT {
                 wave_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
             }
+        }
+        if owner >= 0 && turn == 0 {
+            let a, b = decoration_space_edges(es, fi, last, x);
+            if a >= 0.0 { x0 = max(x0, a); }
+            if b >= 0.0 { x1 = min(x1, b); }
+            if x1 <= x0 { return; }
         }
         let wm = s_kw(es, es.boxes[f.box].st, X_WRITING_MODE);
         let central = turn != 0 && text_orientation(es, es.boxes[f.box].st) >= 0 && (wm == W_VERTICAL_RL || wm == W_VERTICAL_LR);
