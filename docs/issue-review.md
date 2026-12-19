@@ -7606,3 +7606,7 @@ failed the first visit and passed the two-file sequence. The
 [font cache checks](../ROADMAP.md#canvas-text-and-the-font-cache) describe the
 order dependency tracked in #46. The cold and warm runs do not
 replace either first attempt.
+
+### Ruby annotation geometry (#46)
+
+[The three-engine diagnostic](https://github.com/mewhhaha/goose-surf/actions/runs/50533347032) separates line placement, annotation bounds and the inline-block child. Both Goose hosts measure the same child size as Chromium (42×20). For a font-size-zero `rt`, Goose reports a 20px-high annotation rectangle, Chromium reports 0px, and the child remains 20px high. The bare `rtc` also differs in horizontal placement, so the diagnostic now logs computed display and includes an explicit CSS annotation container; the bare result alone is not a comparable layout oracle. A 48px line-height case checks repeated baseline spacing, separately from first-line placement. No ruby implementation change is claimed.

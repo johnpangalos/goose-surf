@@ -12543,11 +12543,18 @@ T.rubyAnnotationGeometry = async ({page}) => {
     p { margin: 0 0 12px; }
     .note { display: inline-block; width: 42px; height: 20px; background: green; }
     .zero { font-size: 0; }
+    .rtc { display: ruby-text-container; }
+    .tall { line-height: 48px; }
     .baseline { display: inline-block; width: 1px; height: 0; }
   </style>
+  <p id="base"><ruby>x</ruby><i class="baseline"></i></p>
   <p id="rtc"><ruby>x<rtc><span class="note"></span></rtc></ruby><i class="baseline"></i></p>
+  <p id="explicit"><ruby>x<span class="rtc"><rt><span class="note"></span></rt></span></ruby><i class="baseline"></i></p>
   <p id="zero"><ruby>x<rt class="zero"><span class="note"></span></rt></ruby><i class="baseline"></i></p>
-  <p id="rt"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>`);
+  <p id="rt"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>
+  <p id="tall" class="tall"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i>
+    <br><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i>
+    <br><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>`);
   const result = await page.evaluate(() => {
     const row = id => {
       const p = document.getElementById(id);
@@ -12556,13 +12563,20 @@ T.rubyAnnotationGeometry = async ({page}) => {
         const r = node.getBoundingClientRect();
         return [r.x - full.x, r.y - full.y, r.width, r.height];
       };
-      return {line:full.height, ruby:bounds(p.querySelector('ruby')),
-        annotation:bounds(p.querySelector('rtc,rt')), child:bounds(p.querySelector('.note')),
-        baseline:bounds(p.querySelector('.baseline'))[1]};
+      const ann = p.querySelector('rtc,.rtc,rt');
+      return {height:full.height, ruby:bounds(p.querySelector('ruby')),
+        display:ann && getComputedStyle(ann).display,
+        annotation:ann && bounds(ann),
+        children:[...p.querySelectorAll('.note')].map(bounds),
+        baselines:[...p.querySelectorAll('.baseline')].map(b => bounds(b)[1])};
     };
-    return Object.fromEntries(['rtc','zero','rt'].map(id => [id,row(id)]));
+    return Object.fromEntries(['base','rtc','explicit','zero','rt','tall'].map(id => [id,row(id)]));
   });
   console.log('ruby annotation geometry', JSON.stringify(result));
+  for (const id of ['rtc','explicit','zero','rt','tall']) {
+    assert(result[id].children.every(([, , width, height]) => width === 42 && height === 20),
+      id + ' keeps the intrinsic inline-block box');
+  }
 };
 
 T.pinnedLatoFirstLine = async ({page}) => {
