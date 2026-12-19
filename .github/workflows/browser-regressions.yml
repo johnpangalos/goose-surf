@@ -747,7 +747,7 @@ jobs:
           python3 - <<'PY'
           import json, statistics
           from pathlib import Path
-          for variant in ('full', 'no-animation', 'no-flush'):
+          for variant in ('full', 'no-animation', 'no-flush', 'translate-only', 'opacity-only'):
               rows = [json.loads(line) for line in Path(f'out/pr-wpt/live-clock-{variant}.jsonl').read_text().splitlines()]
               assert {r['kind'] for r in rows} == {'goose', 'chromium'} and len(rows) == 2
               for row in rows:

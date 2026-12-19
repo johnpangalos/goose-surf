@@ -7626,3 +7626,5 @@ replace either first attempt.
 ### Live frame CPU isolation (#90)
 
 [The same workflow](https://github.com/mewhhaha/goose-surf/actions/runs/50548410415) measured 5.002 vs 3.786 CPU ms per distinct delivered image (Goose vs Chromium). Without capture, Goose's animation-and-update loop used 3.468 CPU ms/callback, unchanged when skipping forced geometry reads; the no-animation control used 2.089. Chromium measured 1.504, 1.496 and 0.865 respectively. The next comparison splits transform interpolation and opacity while preserving frame callbacks, geometry reads and the same scene. These are diagnostics, not a claimed runtime improvement.
+
+[The split run](https://github.com/mewhhaha/goose-surf/actions/runs/50550333936) measured median CPU ms/callback (Goose / Chromium): full 3.763 / 1.647, no animation 2.211 / 0.962, no forced geometry reads 3.623 / 1.570, translate only 3.557 / 1.591, and opacity only 3.351 / 1.459. Both single-property controls retain most of the cost, so the shared sampling and style-update path is a stronger lead than either interpolation alone. This is one runner with three trials per case, not an optimization claim.

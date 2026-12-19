@@ -2692,9 +2692,9 @@ const animNow = st => {
   return clock === null ? null : (clock - st.start) * st.rate;
 };
 const animEnd = st => (st.effect ? st.effect[MOTION].end : 0);
-const animPlayState = st => {
+const animPlayState = (st, sampled = undefined) => {
   if (st.paused) return 'paused';
-  const t = animNow(st);
+  const t = sampled === undefined ? animNow(st) : sampled;
   if (t === null) return st.start === null && !st.pending ? 'idle' : 'running';
   if (st.start === null && !st.pending) return 'paused';
   const rate = st.nextRate ?? st.rate;
@@ -2708,6 +2708,7 @@ const animChanged = (self, st) => {
   if (!st.paused && !moving) K.motionSoon();
 };
 const animSettle = (self, st, explicit = false) => {
+  let sampled;
   // hold at the edges, and say when it is over
   if (st.start !== null && st.timeline && !st.paused && !(st.driven && st.pending) && st.rate !== 0) {
     const clock = animClock(st);
@@ -2718,8 +2719,11 @@ const animSettle = (self, st, explicit = false) => {
     if (st.rate > 0 && now >= end) st.hold = st.hold === null ? end : Math.max(end, st.hold);
     else if (st.rate < 0 && now <= 0) st.hold = st.hold === null ? 0 : Math.min(0, st.hold);
     else st.hold = null;
+    // The internal document clock cannot change within this step. Keep
+    // custom/progress timeline reads on their established path.
+    if (st.timeline === timeline) sampled = st.hold ?? now;
   }
-  if (st.paused || (st.pending && st.autoAlign) || animPlayState(st) !== 'finished') {
+  if (st.paused || (st.pending && st.autoAlign) || animPlayState(st, sampled) !== 'finished') {
     if (st.told) { st.told = false; st.finished = null; }
     return;
   }
