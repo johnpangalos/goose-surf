@@ -124,6 +124,14 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (process.env.WPT_SRC && [
+    '/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html',
+    '/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html',
+    '/common/reftest-wait.js', '/common/rendering-utils.js',
+  ].includes(pathname)) {
+    return send(pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
+      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+  }
   if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
@@ -12567,6 +12575,7 @@ T.rubyAnnotationGeometry = async ({page}) => {
       return {height:full.height, ruby:bounds(p.querySelector('ruby')),
         display:ann && getComputedStyle(ann).display,
         annotation:ann && bounds(ann),
+        inner:id === 'explicit' ? bounds(p.querySelector('rt')) : null,
         children:[...p.querySelectorAll('.note')].map(bounds),
         baselines:[...p.querySelectorAll('.baseline')].map(b => bounds(b)[1])};
     };
@@ -12582,6 +12591,49 @@ T.rubyAnnotationGeometry = async ({page}) => {
   assert(result.rt.annotation[3] > 0 && result.rt.annotation[3] < 20,
     'the regular annotation bounds use the font, not the child height');
   assert.deepEqual(result.tall.baselines,[29,77,125],'explicit leading keeps repeated baselines 48px apart');
+};
+
+T.pinnedSelectionDecoration = async ({page}) => {
+  const width = 800, height = 600;
+  await page.setViewportSize({width,height});
+  const capture = async pathname => {
+    await page.goto(base + pathname);
+    await page.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'));
+    const state = await page.evaluate(() => {
+      const selection = getSelection(), bottom = document.getElementById('bottom-decorated-div');
+      const style = getComputedStyle(bottom, '::selection');
+      const top = document.querySelector('div').getBoundingClientRect();
+      const bounds = bottom.getBoundingClientRect();
+      const selected = selection.getRangeAt(0).getBoundingClientRect();
+      return {bounds:[bounds.x,bounds.y,bounds.width,bounds.height],
+        selected:[selected.x,selected.y,selected.width,selected.height],
+        selection:[style.textDecorationColor,style.textDecorationStyle,style.color],
+        split:(top.bottom + bounds.top) / 2,
+        selectionIsBottom:bottom.contains(selection.anchorNode) && bottom.contains(selection.focusNode)};
+    });
+    assert(state.selectionIsBottom, 'the pinned fixture finished with the bottom paragraph selected');
+    const rgb = colors(await page.screenshot(),width,height);
+    const bands = [{black:0,green:0,yellow:0},{black:0,green:0,yellow:0}];
+    for (let i=0; i<rgb.length; i+=3) {
+      const stats = bands[Math.floor(i/(3*width)) < state.split ? 0 : 1];
+      const r=rgb[i], g=rgb[i+1], b=rgb[i+2];
+      if (r<35 && g<35 && b<35) stats.black++;
+      if (r<35 && g>80 && g<165 && b<35) stats.green++;
+      if (r>230 && g>230 && b<35) stats.yellow++;
+    }
+    return {state,bands,rgb};
+  };
+  const actual = await capture('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html');
+  const reference = await capture('/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html');
+  const differing = [0,0];
+  for (let i=0; i<actual.rgb.length; i+=3) {
+    if (actual.rgb[i] === reference.rgb[i] && actual.rgb[i+1] === reference.rgb[i+1] &&
+        actual.rgb[i+2] === reference.rgb[i+2]) continue;
+    differing[Math.floor(i/(3*width)) < actual.state.split ? 0 : 1]++;
+  }
+  console.log('pinned selection decoration', JSON.stringify({
+    actual:actual.state, reference:reference.state, actualBands:actual.bands, referenceBands:reference.bands, differing,
+  }));
 };
 
 T.pinnedLatoFirstLine = async ({page}) => {

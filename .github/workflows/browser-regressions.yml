@@ -87,7 +87,7 @@ jobs:
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
           path: .wpt-ci
           persist-credentials: false
-      - name: Compare exact first-line Lato reference on both Goose hosts
+      - name: Compare exact Lato and selection references on both Goose hosts
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -96,6 +96,8 @@ jobs:
           rc=0
           KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
+          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration || rc=1
           exit "$rc"
       - name: Check out the pinned WPT runner
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -495,7 +497,7 @@ jobs:
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
           startup_rc=0
