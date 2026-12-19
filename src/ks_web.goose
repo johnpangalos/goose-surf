@@ -519,6 +519,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "selectionRange", 1649);
     web_fn(es, o, "skipsContents", 1650);
     web_fn(es, o, "atScrollOrigin", 1651);
+    web_fn(es, o, "parserForm", 1652);
     web_fn(es, o, "scrollAnchor", 1618);
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
@@ -2762,6 +2763,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             return v_obj(out), true;
         },
         1442 => { return v_bool(node_disabled(es, n)), true; },
+        1652 => {
+            if es.parser_form.count > 0 { return v_node(es, dict_or(es.parser_form, n, -1)), true; }
+            return v_null(), true;
+        },
         _ => { return v_undef(), true; },
     }
 }

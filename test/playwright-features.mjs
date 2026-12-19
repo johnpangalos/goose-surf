@@ -13720,7 +13720,7 @@ T.malformedTableFormOwner = async ({page}) => {
     return {before,moved,afterRemoval,afterReinsert:b.form?.id ?? null};
   });
   assert.equal(actual.before[0], false, 'the parser form is not an ancestor');
-  if (real) assert.deepEqual(actual, {
+  assert.deepEqual(actual, {
     before:[false,'parser-owner','parser-owner',null,['a','b']],
     moved:['other',['b']], afterRemoval:null, afterReinsert:null,
   });

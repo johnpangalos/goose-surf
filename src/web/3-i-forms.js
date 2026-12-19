@@ -30,11 +30,8 @@ const isDatalistEl = d => $.name(d) === 'datalist' && $.ns(d) === 0;
 const formOf = n => {
   const id = $.connected(n) ? $.attr(n, 'form') : null;
   if (id !== null) { const f = id && $.query($.root(n), '#' + CSS.escape(id), false); return resolveRefTarget(f, isFormEl); }
-  const o = n[OWNER_FORM];
-  if (o && $.connected(o) && $.root(o) === $.root(n)) return o;
-  return $.closest(n, 'form');
+  return $.parserForm(n) || $.closest(n, 'form');
 };
-const OWNER_FORM = $.symbol('form owner');
 const labelControl = l => {
   const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*';
   if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return resolveRefTarget(c, labelable); }

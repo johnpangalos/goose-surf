@@ -243,6 +243,7 @@ recursive fn has_sees_under(es: Es&, n: i64) -> bool {
 }
 // An attribute (or state) of element n is changing from was to now (string ids or -1).
 fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
+    if name == A_FORM && was != now && es.parser_form.count > 0 { es.parser_form.remove(n); }
     // :has() invalidation may read and cache the old class list. Drop
     // it after invalidation, just before mutating the attribute.
     mark_attr_change(es, n, name, was, now);
@@ -394,6 +395,13 @@ recursive fn detach_styles(es: Es&, root: i64, motion: bool) {
 fn node_detach(es: Es&, n: i64) {
     let d = es.nodes[n];
     if d.parent < 0 { return; }
+    if es.parser_form.count > 0 && d.kind == NK_ELEMENT {
+        var drop: i64[>..] = [];
+        for control, owner in es.parser_form {
+            if node_contains(es, n, control) || node_contains(es, n, owner) { drop.push(control); }
+        }
+        for control in drop { es.parser_form.remove(control); }
+    }
     if es.hp_observe || (es.hp_slots && nd_shadow(es, d.parent) >= 0) {
         es.hp_changes.push(ParseChange { parent: d.parent, node: n, prev: d.prev, next: d.next, added: false });
     }

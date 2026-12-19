@@ -1177,6 +1177,8 @@ root struct Es {
     hp_fmt: i64[>..] = [],
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
+    // Only the exceptional non-ancestor associations from full HTML parses.
+    parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
     hp_observe: bool = false,
     hp_slots: bool = false,
     hp_custom: bool = false, // registered elements may run constructors during this feed

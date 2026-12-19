@@ -1281,6 +1281,10 @@ fn sel_form_owner(es: Es&, n: i64) -> i64 {
         }
         return -1;
     }
+    if es.parser_form.count > 0 {
+        let parsed = dict_or(es.parser_form, n, -1);
+        if parsed >= 0 { return parsed; }
+    }
     var p = es.nodes[n].parent;
     while p >= 0 && !is_el(es, p, A_FORM) { p = es.nodes[p].parent; }
     return p;
