@@ -627,7 +627,10 @@ K.click = (target, ev, trusted) => {
           return true;
         }
       }
-      if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
+      if (t === 'reset') {
+        const form = formOf(a);
+        if (form) { resetForm(form, true); return true; }
+      }
       if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
       if ($.attr(a, 'popovertarget') !== null) K.buttonWorks(a, target);
       return true;

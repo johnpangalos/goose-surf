@@ -13727,6 +13727,42 @@ T.malformedTableFormOwner = async ({page}) => {
   console.log('malformed table form owners', JSON.stringify(actual));
 };
 
+T.customControlResetOrder = async ({page}) => {
+  await page.setContent('<!doctype html><form><test-form-reset></test-form-reset>' +
+    '<input value="initial"><button type="reset">Reset</button></form>');
+  const actual = await page.evaluate(async () => {
+    const form = document.querySelector('form'), input = form.querySelector('input');
+    const history = [];
+    class CustomReset extends HTMLElement {
+      static formAssociated = true;
+      formResetCallback() { history.push(input.value); }
+    }
+    customElements.define('test-form-reset', CustomReset);
+    CustomReset.prototype.formResetCallback = () => history.push('wrong callback');
+    let canceled = true, events = 0;
+    form.addEventListener('reset', e => {
+      events++;
+      if (events === 1) form.reset();
+      if (canceled) e.preventDefault();
+    });
+    input.value = 'edited';
+    form.reset();
+    const before = [input.value, [...history]];
+    canceled = false;
+    form.reset();
+    const direct = [input.value, [...history]];
+    input.value = 'edited again';
+    form.querySelector('button').click();
+    const click = [input.value, [...history]];
+    await Promise.resolve();
+    return {before,direct,click,after:[...history],events};
+  });
+  assert.deepEqual(actual, {
+    before:['edited',[]], direct:['initial',['initial']],
+    click:['initial',['initial']], after:['initial','initial'], events:3,
+  });
+};
+
 T.customControlValidity = async ({page}) => {
   await page.setContent('<!doctype html><form><test-required-value></test-required-value></form>');
   const states = await page.evaluate(() => {

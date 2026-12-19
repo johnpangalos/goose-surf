@@ -594,7 +594,6 @@ const resetControl = c => {
   }
   else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
-  else if (customs.size && typeof c.formResetCallback === 'function' && formAssociated(c)) guarded(() => c.formResetCallback());
   if (n === 'input' && c.type === 'radio' && c.checked) c.checked = true, $.setState(c, 1);
   if (n === 'input' || n === 'textarea' || n === 'select') {
     $.setState(c, $.state(c) & ~USER_VALIDITY);
@@ -602,6 +601,27 @@ const resetControl = c => {
   }
 };
 const RESETTING = $.symbol('resetting');
+const resetForm = (form, activation) => {
+  if (form[RESETTING]) return;
+  const custom = [];
+  hide(form, RESETTING, true);
+  try {
+    if (!fireSimple(form, 'reset', true, true)) return;
+    for (const control of formControls(form)) {
+      if (control[UP]?.formAssociated) {
+        if (control[UP].formResetCallback) custom.push(control);
+      } else resetControl(control);
+    }
+  } finally { hide(form, RESETTING, false); }
+  if (!custom.length) return;
+  const react = () => {
+    const batch = [];
+    for (const control of custom) ceQueue(batch, control, 'formResetCallback');
+    ceFlush(batch);
+  };
+  if (activation) queueMicrotask(react);
+  else react();
+};
 el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noValidate:b rel', {
   get elements() {
     return cached(this, 'elements', () => {
@@ -620,7 +640,7 @@ el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noVali
     }
     K.requestSubmit(this, b || null);
   },
-  reset() { if (this[RESETTING]) return; hide(this, RESETTING, true); try { if (fireSimple(this, 'reset', true, true)) formControls(this).forEach(resetControl); } finally { hide(this, RESETTING, false); } },
+  reset() { resetForm(this, false); },
   checkValidity() { return formControls(this).filter(c => c.checkValidity || c[INTERNALS]).map(checkValid).every(Boolean); },
   reportValidity() { const bad = formControls(this).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) K.focus(bad[0]); return !bad.length; },
   [Symbol.iterator]() { return this.elements[Symbol.iterator](); },
