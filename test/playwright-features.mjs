@@ -9913,6 +9913,49 @@ T.screencast = async ({ page, context }) => {
   assert.equal(frames.length, count);
   await cdp.detach();
 };
+if (!real) T.castLifecycle = async ({page, context, browser}) => {
+  await page.setViewportSize({width:160,height:100});
+  await page.goto(base + '/two');
+  const paint = color => page.evaluate(c => { document.documentElement.style.background = c; }, color);
+  await paint('red');
+  const cdp = await context.newCDPSession(page), root = await browser.newBrowserCDPSession();
+  const {targetInfo:{targetId}} = await cdp.send('Target.getTargetInfo');
+  const frames = [];
+  cdp.on('Page.screencastFrame', frame => frames.push(frame));
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const next = async index => {
+    const end = Date.now() + 4000;
+    while (!frames[index] && Date.now() < end) await delay(15);
+    assert.ok(frames[index], 'expected frame ' + index);
+    return frames[index];
+  };
+  const ack = frame => cdp.send('Page.screencastFrameAck', {sessionId:frame.sessionId});
+  const pixel = frame => colors(Buffer.from(frame.data,'base64'),160,100).readUIntBE(3*(90*160+150),3);
+  try {
+    await cdp.send('Page.startScreencast', {format:'png',maxWidth:160,maxHeight:100});
+    const first = await next(0);
+    assert.equal(pixel(first), 0xff0000);
+    await ack(first);
+    await delay(300);
+    assert.equal(frames.length, 1, 'a static page must not send duplicate pictures');
+
+    await paint('lime');
+    const beforeNav = await next(1);
+    assert.equal(pixel(beforeNav), 0x00ff00);
+    await page.goto(base + '/fixture.html');
+    await paint('blue');
+    await ack(first);
+    await delay(100);
+    assert.equal(frames.length, 2, 'a stale acknowledgment must not unlock capture after navigation');
+
+    await ack(beforeNav);
+    const afterNav = await next(2);
+    assert.equal(pixel(afterNav), 0x0000ff);
+    assert(afterNav.sessionId > beforeNav.sessionId);
+    await page.close();
+    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).error, 'target not found');
+  } finally { await root.detach(); }
+};
 T.castViewport = async ({page, context}) => {
   await page.setViewportSize({width:320,height:200});
   await page.setContent(`<!doctype html><style>
