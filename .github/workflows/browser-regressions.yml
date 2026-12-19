@@ -263,7 +263,16 @@ jobs:
           ))
           selected.extend(('/css/css-pseudo/selection-originating-decoration-color.html',
                            '/css/css-pseudo/selection-originating-underline-order.html'))
-          assert len(set(selected)) == len(selected) == 218
+          # #82: core growth and JS constructor/value conversion in both globals.
+          selected.extend((
+              '/wasm/core/memory64/memory_grow64.wast.js.html',
+              '/wasm/core/memory64/table_grow64.wast.js.html',
+              '/wasm/jsapi/constructor/instantiate.any.html',
+              '/wasm/jsapi/constructor/instantiate.any.worker.html',
+              '/wasm/jsapi/constructor/multi-value.any.html',
+              '/wasm/jsapi/constructor/multi-value.any.worker.html',
+          ))
+          assert len(set(selected)) == len(selected) == 224
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -320,9 +329,7 @@ jobs:
               row = results['/custom-elements/form-associated/' + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           association = results['/custom-elements/form-associated/form-associated-callback.html']
-          assert association['pass'] >= 4 and all(
-              name == 'Associate by parser, customized at element creation'
-              for name, status, message in association['failed']), association
+          assert association['actual'] == 'PASS' and association['pass'] == 5, association
           for case, count in (('/css/css-values/signs-abs-computed.html', 239),
                               ('/css/css-values/typed_arithmetic.html', 41)):
               row = results[case]
@@ -360,7 +367,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/', '/custom-elements/form-associated/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/', '/custom-elements/form-associated/', '/wasm/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -450,6 +457,9 @@ jobs:
           highlight = [p for p in selected if p.startswith('/css/css-pseudo/selection-originating-')]
           assert len(highlight) == 2
           cases.extend(highlight)
+          wasm = [p for p in selected if p.startswith('/wasm/')]
+          assert len(wasm) == 6
+          cases.extend(wasm)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
