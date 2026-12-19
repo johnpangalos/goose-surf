@@ -160,6 +160,7 @@ jobs:
           selected.append(decor + 'text-shadow/decorations-multiple-zorder.html')
           selected.extend(decor + name + '.html' for name in (
               'text-decoration-inset-011', 'text-decoration-inset-orthogonal-block-001',
+              'text-decoration-inset-percentage-padding',
           ))
           # Separate numeric computation from Typed OM conversion and serialization.
           selected.extend((
@@ -237,7 +238,7 @@ jobs:
               '/css/css-grid/alignment/grid-item-mixed-baseline-001.html',
               '/css/css-grid/parsing/grid-content-sized-columns-resolution.html',
           ))
-          assert len(set(selected)) == len(selected) == 188
+          assert len(set(selected)) == len(selected) == 189
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -303,7 +304,7 @@ jobs:
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
-          assert len(decor) == 15
+          assert len(decor) == 16
           for case, row in sorted(decor.items()):
               print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
@@ -364,7 +365,7 @@ jobs:
           assert len(wheel) == 5
           cases.extend(wheel)
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
-          assert len(decor) == 15
+          assert len(decor) == 16
           cases.extend(decor)
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
           assert len(forms) == 6
@@ -462,7 +463,7 @@ jobs:
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
-          assert len(focused) == 14 and focused <= baseline.keys()
+          assert len(focused) == 15 and focused <= baseline.keys()
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())

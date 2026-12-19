@@ -2398,6 +2398,13 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
             while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
             i = next;
             while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
+            // The decorating inline's own padding and borders are not
+            // painted, but they are part of the percentage basis.
+            let q = es.boxes[owner];
+            if q.kind == BX_INLINE {
+                if turn == 0 { span += lb_pl(es, q) + lb_pr(es, q) + lb_bl(es, q) + lb_br(es, q); }
+                else { span += lb_pt(es, q) + lb_pb(es, q) + lb_bt(es, q) + lb_bb(es, q); }
+            }
         }
         let old = es.cx_st;
         let old_zoom = es.cx_zoom;
