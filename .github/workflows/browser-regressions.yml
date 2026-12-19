@@ -20,6 +20,10 @@ on:
         description: Run the extended frame retention diagnostic
         type: boolean
         default: false
+      cold_canvas:
+        description: Compare the isolated Canvas font fixture in fresh contexts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -194,7 +198,12 @@ jobs:
               '2d.text.measure.baselines', '2d.text.measure.lang', '2d.text.measure.lang.inherit',
               'parent-style-relative-units',
           ))
-          assert len(set(selected)) == len(selected) == 160
+          selected.extend((
+              '/html/semantics/forms/the-button-element/button-type.html',
+              '/html/rendering/non-replaced-elements/form-controls/resets.html',
+              '/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html',
+          ))
+          assert len(set(selected)) == len(selected) == 163
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -227,7 +236,8 @@ jobs:
           assert len(wheel_variants) == 5, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
-          forms = {p: row for p, row in results.items() if p.startswith('/html/semantics/forms/')}
+          forms = {p: row for p, row in results.items() if p.startswith('/html/semantics/forms/')
+                   and not p.endswith('/the-button-element/button-type.html')}
           assert len(forms) == 5
           assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in forms.values()), {
               p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
@@ -250,6 +260,12 @@ jobs:
           print(host, 'canvas files/total assertions',
                 sum(row['actual'] == 'PASS' for row in canvas.values()), '/ 10,',
                 sum(row['pass'] for row in canvas.values()), '/ 11')
+          stable_canvas = {p:r for p,r in canvas.items() if not p.endswith('/2d.text.draw.fontface.notinpage.html')}
+          assert len(stable_canvas) == 9
+          assert all(row['actual'] == 'PASS' for row in stable_canvas.values()), {
+              p:row['actual'] for p,row in stable_canvas.items() if row['actual'] != 'PASS'
+          }
+          assert sum(row['pass'] for row in stable_canvas.values()) == 10
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
@@ -317,8 +333,12 @@ jobs:
           assert len(decor) == 15
           cases.extend(decor)
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
-          assert len(forms) == 5
+          assert len(forms) == 6
           cases.extend(forms)
+          widget_style = [p for p in selected if p.startswith(('/html/rendering/non-replaced-elements/form-controls/',
+                                                             '/html/rendering/widgets/the-select-element/'))]
+          assert len(widget_style) == 2
+          cases.extend(widget_style)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
           selection = [p for p in selected if p.startswith('/selection/')]
@@ -461,6 +481,7 @@ jobs:
           set -o pipefail
           timeout 90s node tools/bench-browser.mjs goose stream | tee out/pr-wpt/live-capture-stages.jsonl
       - name: Compare the Canvas unused font fixture in fresh contexts
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_canvas }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
