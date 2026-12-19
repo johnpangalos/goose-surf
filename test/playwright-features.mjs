@@ -148,6 +148,7 @@ const server = createServer(async (q, r) => {
     Buffer.from('<!doctype html><title>\x93\x8c\x8b\x9e</title><a href="?q=\x93\x8c">Search</a>' +
       '<form method=post action=/echo><input name=q value="\x93\x8c\x8b\x9e&#129311;"><button>Send</button></form>', 'latin1'));
   if (pathname === '/canvas-face') {
+    if (searchParams.has('delayed')) await new Promise(resolve => setTimeout(resolve,250));
     const policy = searchParams.has('fresh') ? 'public, max-age=3600' : 'no-store';
     return send('font/ttf', await readFile(new URL('../fonts/LiberationMono-Regular.ttf', import.meta.url)),
       200, { 'cache-control': policy });
@@ -2385,6 +2386,33 @@ T.canvasFontCache = async ({page}) => {
       assert.equal(first === final, hit);
     }
   }
+};
+T.canvasFontDrawAfterLoad = async ({page}) => {
+  await page.goto(base + '/fixture.html?canvas-font-draw');
+  const result = await page.evaluate(async () => {
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = '@font-face{font-family:CanvasDelayed;src:url(/canvas-face?delayed)}';
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    const ctx = canvas.getContext('2d');
+    const ink = () => ctx.getImageData(0,0,120,40).data;
+    const draw = font => {
+      ctx.clearRect(0,0,120,40);
+      ctx.font = font;
+      ctx.fillText('iiii', 2, 32);
+      return ink();
+    };
+    const equals = (a,b) => a.every((byte,i) => byte === b[i]);
+    const fallback = draw('32px serif');
+    const first = draw('32px CanvasDelayed, serif');
+    const loaded = await document.fonts.load('32px CanvasDelayed', 'iiii');
+    await document.fonts.ready;
+    const beforeRedraw = ink();
+    const final = draw('32px CanvasDelayed, serif');
+    return [equals(fallback, first), equals(first,beforeRedraw), !equals(beforeRedraw,final),
+      final.some(Boolean), loaded.length, loaded[0]?.status, ctx.measureText('iiii').width];
+  });
+  assert.deepEqual(result.slice(0,6), [true,true,true,true,1,'loaded']);
+  assert(result[6] > 70 && result[6] < 80, 'downloaded monospace text width');
 };
 T.fontRanges = async ({page}) => {
   await page.goto(base);

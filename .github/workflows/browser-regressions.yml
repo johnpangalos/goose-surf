@@ -15,6 +15,11 @@ on:
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
+    inputs:
+      frame_retention:
+        description: Run the extended frame retention diagnostic
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,13 +56,13 @@ jobs:
       - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad
       - name: Run regressions on the native host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad
 
       - name: Check out pinned Web Platform Tests
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -455,7 +460,43 @@ jobs:
         run: |
           set -o pipefail
           timeout 90s node tools/bench-browser.mjs goose stream | tee out/pr-wpt/live-capture-stages.jsonl
+      - name: Compare the Canvas unused font fixture in fresh contexts
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          VERIFY_MANIFEST: '1'
+          ONCE: '1'
+          WORKERS: '1'
+          TIMEOUT: '31000'
+        run: |
+          case='/html/canvas/element/text/2d.text.draw.fontface.notinpage.html'
+          printf '["%s"]\n' "$case" > out/pr-wpt/cold-font-tests.json
+          export TESTS="$PWD/out/pr-wpt/cold-font-tests.json"
+          run_case() {
+            local kind="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/cold-font-$kind.json" SUMMARY="$PWD/out/pr-wpt/cold-font-$kind-summary.json" \
+              node test/wpt-suite.mjs --list --fresh-context "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_case node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_case native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_case chromium --chromium
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          cases = json.loads((root / 'cold-font-tests.json').read_text())
+          for host in ('node', 'native', 'chromium'):
+              rows = json.loads((root / f'cold-font-{host}.json').read_text())
+              summary = json.loads((root / f'cold-font-{host}-summary.json').read_text())
+              assert set(rows) == set(cases) and summary['coverage']['ok']
+              row = rows[cases[0]]
+              print(host, row['actual'], 'passing assertions:', row['pass'], json.dumps(row['failed']))
+          PY
       - name: Attribute growth over 42,000 distinct frame removals
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.frame_retention }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve

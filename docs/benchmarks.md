@@ -640,7 +640,11 @@ normal collection or 1,600 with `HEAP_STATS=1`. Each sample records
 the whole browser's PSS in `pss` and the host process's share in `host`,
 both in KiB. The host is already included in the total. The diagnostic
 run collects after every six removals and records the page's estimated
-live heap separately. Compare the same endpoints because caches fill
+live heap separately. To sample every 100 batches instead, use
+`FRAME_HEAP_EVERY=100` with `FRAME_HEAP_MODE=normal` to observe without
+forcing collection, or `FRAME_HEAP_MODE=forced` to force collection only
+at the sample points. The report also includes whole-tree PSS before
+opening the tab and 250 ms after closing it. Compare the same endpoints because caches fill
 and empty during the run.
 
 ## Run the 24 tasks directly
