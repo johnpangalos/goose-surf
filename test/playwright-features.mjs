@@ -14056,6 +14056,37 @@ T.structuredCloneErrorGraph = async ({page}) => {
     return { inputCause: error.cause?.reason ?? null, local, port, echo };
   });
   console.log('structured clone error graph', JSON.stringify(states));
+  if (!real) {
+    const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
+      errorAlias:true, cycle:true, enumerable:false};
+    assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
+  }
+};
+
+T.nestedWorkerReply = async ({page}) => {
+  await page.setContent('<!doctype html><title>Nested worker reply</title>');
+  const states = await page.evaluate(async () => {
+    const run = closeFirst => new Promise(resolve => {
+      const inner = 'onmessage = () => {' + (closeFirst ? 'self.close();' : '') +
+        'self.postMessage("ack"); }; self.postMessage("ready");';
+      const outer = 'const url = URL.createObjectURL(new Blob([' + JSON.stringify(inner) +
+        '], {type:"text/javascript"}));' +
+        'const child = new Worker(url); child.onmessage = ({data}) => {' +
+        ' self.postMessage(data); if (data === "ready") child.postMessage("ping"); };' +
+        'child.onerror = () => self.postMessage("child-error"); self.postMessage("outer-ready");';
+      const url = URL.createObjectURL(new Blob([outer], {type:'text/javascript'}));
+      const worker = new Worker(url), seen = [];
+      const finish = () => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); resolve(seen); };
+      const timer = setTimeout(finish, 2500);
+      worker.onmessage = ({data}) => {
+        seen.push(data);
+        if (data === 'ack' || data === 'child-error') finish();
+      };
+      worker.onerror = () => { seen.push('outer-error'); finish(); };
+    });
+    return {normal:await run(false), closeFirst:await run(true)};
+  });
+  console.log('nested worker reply', JSON.stringify(states));
 };
 
 T.reversedCounterMath = async ({page}) => {
