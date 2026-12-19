@@ -13630,6 +13630,37 @@ T.imageSubmitCoordinates = async ({page}) => {
   ]);
 };
 
+T.customControlFormEntries = async ({page}) => {
+  await page.setContent(`<!doctype html><form>
+    <input name="ordinary" value="native">
+    <test-custom-entry name="scalar"></test-custom-entry>
+    <test-custom-entry></test-custom-entry>
+    <test-custom-entry name="empty"></test-custom-entry>
+    <test-custom-entry name="disabled" disabled></test-custom-entry>
+  </form>`);
+  const result = await page.evaluate(() => {
+    customElements.define('test-custom-entry', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+      get type() { throw new Error('ordinary JS property, not an input type'); }
+    });
+    const form = document.querySelector('form');
+    const [scalar, entries, empty, disabled] = form.querySelectorAll('test-custom-entry');
+    scalar.internals.setFormValue('first');
+    const pair = new FormData();
+    pair.append('multi','one');
+    pair.append('multi','two');
+    entries.internals.setFormValue(pair);
+    empty.internals.setFormValue(null);
+    disabled.internals.setFormValue('not submitted');
+    const before = [...new FormData(form)];
+    scalar.internals.setFormValue('updated');
+    return [before, [...new FormData(form)]];
+  });
+  const expected = (s) => [['ordinary','native'],['scalar',s],['multi','one'],['multi','two']];
+  assert.deepEqual(result, [expected('first'), expected('updated')]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

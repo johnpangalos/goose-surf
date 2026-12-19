@@ -658,29 +658,30 @@ const BUILDING = $.symbol('building'), CLICKED = $.symbol('clicked');
 K.formEntries = (form, submitter, encoding = 'UTF-8') => {
   if (form[BUILDING]) return null;
   hide(form, BUILDING, true);
-  const list = [], add = (n, v) => list.push([n.toWellFormed(), typeof v === 'string' ? v.toWellFormed() : v]);
-  for (const c of formControls(form)) {
-    const t = $.name(c), type = c.type;
-    if ($.disabled(c) || $.closest(c, 'datalist') || ((t === 'button' || (t === 'input' && /^(submit|image|reset|button)$/.test(type))) && c !== submitter)) continue;
-    if (t === 'input' && (type === 'checkbox' || type === 'radio') && !c.checked) continue;
-    const name = $.attr(c, 'name') || '';
-    if (t === 'input' && type === 'image') { const at = c[CLICKED] || [0, 0], p = name ? name + '.' : ''; add(p + 'x', String(at[0])); add(p + 'y', String(at[1])); continue; }
-    const state = c[FORMVALUE];
-    if (state !== undefined) { if (state instanceof FormData) for (const [k, v] of state._l) add(k, v); else if (state !== null && name) add(name, state); continue; }
-    if (!name || t === 'fieldset' || t === 'output' || t === 'object' || t === 'img' || customs.has(t)) continue;
-    if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) add(name, o.value); }
-    else if (type === 'checkbox' || type === 'radio') add(name, $.attr(c, 'value') ?? 'on');
-    else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) add(name, makeFile('', '', 'application/octet-stream')); for (const f of fs) add(name, f); }
-    else if (type === 'hidden' && lc(name) === '_charset_') add(name, encoding);
-    else add(name, c.value);
-    const dir = $.attr(c, 'dirname');
-    if (dir && (t === 'textarea' || /^(hidden|text|search|tel|url|email|password|submit|reset|button)$/.test(type))) add(dir, $.matches(c, ':dir(rtl)') ? 'rtl' : 'ltr');
-  }
-  const data = new FormData();
-  data._l = list;
-  fire(form, new G.FormDataEvent('formdata', { bubbles: true, formData: data }));
-  hide(form, BUILDING, false);
-  return data._l.slice();
+  try {
+    const list = [], add = (n, v) => list.push([n.toWellFormed(), typeof v === 'string' ? v.toWellFormed() : v]);
+    for (const c of formControls(form)) {
+      const t = $.name(c), type = t === 'input' || t === 'button' ? c.type : '';
+      if ($.disabled(c) || $.closest(c, 'datalist') || ((t === 'button' || (t === 'input' && /^(submit|image|reset|button)$/.test(type))) && c !== submitter)) continue;
+      if (t === 'input' && (type === 'checkbox' || type === 'radio') && !c.checked) continue;
+      const name = $.attr(c, 'name') || '';
+      if (t === 'input' && type === 'image') { const at = c[CLICKED] || [0, 0], p = name ? name + '.' : ''; add(p + 'x', String(at[0])); add(p + 'y', String(at[1])); continue; }
+      const state = c[FORMVALUE];
+      if (state !== undefined) { if (state instanceof FormData) for (const [k, v] of state._l) add(k, v); else if (state !== null && name) add(name, state); continue; }
+      if (!name || t === 'fieldset' || t === 'output' || t === 'object' || t === 'img' || customs.has(t)) continue;
+      if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) add(name, o.value); }
+      else if (type === 'checkbox' || type === 'radio') add(name, $.attr(c, 'value') ?? 'on');
+      else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) add(name, makeFile('', '', 'application/octet-stream')); for (const f of fs) add(name, f); }
+      else if (type === 'hidden' && lc(name) === '_charset_') add(name, encoding);
+      else add(name, c.value);
+      const dir = $.attr(c, 'dirname');
+      if (dir && (t === 'textarea' || /^(hidden|text|search|tel|url|email|password|submit|reset|button)$/.test(type))) add(dir, $.matches(c, ':dir(rtl)') ? 'rtl' : 'ltr');
+    }
+    const data = new FormData();
+    data._l = list;
+    fire(form, new G.FormDataEvent('formdata', { bubbles: true, formData: data }));
+    return data._l.slice();
+  } finally { hide(form, BUILDING, false); }
 };
 const FORMVALUE = $.symbol('form value');
 // Names and values as application/x-www-form-urlencoded, in an encoding.
