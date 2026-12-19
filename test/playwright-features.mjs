@@ -13984,9 +13984,10 @@ T.selectionWaveOriginComparison = async ({page}) => {
 T.reversedCounterMath = async ({page}) => {
   const size = 160;
   await page.setViewportSize({width: size, height: size});
-  const capture = async (reset, labels) => {
+  const capture = async (reset, labels, extra = '') => {
     await page.setContent(`<!doctype html><style>
       body { margin: 12px; background: white; font: 28px/1.3 monospace; }
+      ${extra}
       #list { counter-reset: ${reset}; }
       #list > div { counter-increment: step -1; }
       #list > div::before { content: counter(step); }
@@ -14002,6 +14003,11 @@ T.reversedCounterMath = async ({page}) => {
   const implicit = await capture('reversed(step)');
   const zeroExpected = await capture('none', ['-1','-2']);
   const zero = await capture('reversed(step) calc(1 - 1)');
+  const pseudo = (side, display) => `#list::${side} { content: ''; display: ${display}; counter-increment: step -9; }`;
+  const hiddenBefore = await capture('reversed(step)', null, pseudo('before', 'none'));
+  const hiddenAfter = await capture('reversed(step)', null, pseudo('after', 'none'));
+  const visibleAfter = await capture('reversed(step)', null, pseudo('after', 'inline'));
+  const visibleAfterExpected = await capture('none', ['11','10']);
   assert(!expected.pix.equals(implicitExpected.pix), 'the two static references differ');
   if (!real) {
     assert(literal.pix.equals(expected.pix), 'explicit literal paints 6 and 5');
@@ -14017,6 +14023,9 @@ T.reversedCounterMath = async ({page}) => {
     mathLooksImplicit:math.pix.equals(implicitExpected.pix),
     implicitMatches:implicit.pix.equals(implicitExpected.pix),
     zeroMatches:zero.pix.equals(zeroExpected.pix),
+    hiddenBeforeMatches:hiddenBefore.pix.equals(implicitExpected.pix),
+    hiddenAfterMatches:hiddenAfter.pix.equals(implicitExpected.pix),
+    visibleAfterMatches:visibleAfter.pix.equals(visibleAfterExpected.pix),
   }));
 };
 
