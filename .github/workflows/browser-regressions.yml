@@ -314,6 +314,7 @@ jobs:
           assert attached['actual'] == 'PASS' and attached['pass'] == 4, attached
           print(host, 'ElementInternals assertions', 76, '/ 76')
           for name, count in (('form-associated-callback-order', 6),
+                              ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),
                               ('form-upgrade-reactions', 6)):
               row = results['/custom-elements/form-associated/' + name + '.html']

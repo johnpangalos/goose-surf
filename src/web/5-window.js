@@ -1801,6 +1801,15 @@ const settleParsed = () => {
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
   }
+  // The parser links native nodes without going through insertInto.
+  // Refresh only IDs with observers, before the next parser script,
+  // without requesting mutation records for every ordinary element.
+  const ids = faceReactions && document[CE_FORM_IDS];
+  if (ids?.size) {
+    const batch = [];
+    for (const id of ids.keys()) ceRetarget(batch, document, id);
+    ceFlush(batch);
+  }
 };
 // A script element the parser came to: run it, or note what it waits for.
 const parsedScript = n => {

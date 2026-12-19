@@ -962,7 +962,9 @@ const setStringAttribute = (el, n, v) => {
   v = str(v);
   // These names have no element-specific insertion steps. Preserve
   // attribute node identity, observer records and upgrade callbacks.
-  if ((n === 'class' || n === 'id' || n === 'style') && !treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
+  const watchedId = faceReactions && n === 'id' && $.root(el)[CE_FORM_IDS]?.size;
+  if ((n === 'class' || n === 'id' || n === 'style') && !watchedId &&
+      !treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
     $.setAttr(el, n, v);
     return;
   }
@@ -1491,7 +1493,12 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
     if (connected) ceQueue(batch, el, 'connectedCallback');
     if (faceReactions) ceFormState(batch, el);
     ceFlush(batch);
-  } else if (connected) ceCallback(el, 'connectedCallback');
+  } else if (connected) {
+    const batch = [];
+    ceQueue(batch, el, 'connectedCallback');
+    if (faceReactions) ceFormState(batch, el);
+    ceFlush(batch);
+  }
 };
 const upgradeTree = (root, registry = defaultRegistry) => {
   for (const el of customTree(root)) if (el[UP] === undefined && registryFor(el) === registry) upgrade(el, $.connected(el), registry);
