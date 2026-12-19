@@ -74,6 +74,8 @@ jobs:
           KS_HOST=out/ks-serve timeout 25s node test/target-start.mjs
 
       - name: Check out pinned Web Platform Tests
+        id: wpt
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         env:
           # Large shallow packs can get canceled on the HTTP/2 transport.
@@ -85,6 +87,16 @@ jobs:
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
           path: .wpt-ci
           persist-credentials: false
+      - name: Compare exact first-line Lato reference on both Goose hosts
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          rc=0
+          KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
+          exit "$rc"
       - name: Check out the pinned WPT runner
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -450,8 +462,6 @@ jobs:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
           }
-          KITESURF_TEST_DEPS="$PWD/examples" KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine
-          KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
       - name: Compare selected WPT failures with Chromium (diagnostic)

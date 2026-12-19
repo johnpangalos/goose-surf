@@ -4725,11 +4725,13 @@ fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
     let ls = s_len(es, line, X_LETTER_SPACING, 0.0);
     if it.k == IT_SPACE {
         let ws = s_len(es, line, X_WORD_SPACING, 0.0);
-        if es.axis_box < 0 && fs == s_fs(es, own) && ls == s_len(es, own, X_LETTER_SPACING, 0.0) &&
-            ws == s_len(es, own, X_WORD_SPACING, 0.0) {
+        let ordinary_face = style_face(es, own);
+        if face != ordinary_face && es.axis_box < 0 && fs == s_fs(es, own) &&
+            s_kw(es, line, X_TEXT_TRANSFORM) == s_kw(es, own, X_TEXT_TRANSFORM) &&
+            ls == s_len(es, own, X_LETTER_SPACING, 0.0) && ws == s_len(es, own, X_WORD_SPACING, 0.0) {
             // Different fallback lists can select the same space. Retain the
             // original inline advance, not a second rounding of that width.
-            let before, bg, bn, bc = next_glyph(es, style_face(es, own), it.s, it.s + 1, false);
+            let before, bg, bn, bc = next_glyph(es, ordinary_face, it.s, it.s + 1, false);
             let after, ag, an, ac = next_glyph(es, face, it.s, it.s + 1, false);
             if before == after && bg == ag && bn == an && bc == ac { return it.w; }
         }

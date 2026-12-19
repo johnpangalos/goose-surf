@@ -12560,7 +12560,7 @@ T.pinnedLatoFirstLine = async ({page}) => {
         const b = range.getBoundingClientRect();
         chars.push([b.x,b.width]);
       }
-      return {color:getComputedStyle(section).color,
+      return {color:getComputedStyle(section).color, text:node.data,
         first:[first.fontStyle,first.fontSynthesisStyle],
         faces:[...document.fonts].map(f => f.status),
         lines:[rect(paragraph.firstChild),rect(paragraph.lastChild)], chars};
