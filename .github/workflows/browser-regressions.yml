@@ -245,7 +245,16 @@ jobs:
                           for name in ('setValidity-normalize-newlines', 'validation',
                                        'NotSupportedError', 'setFormValue'))
           selected.append('/custom-elements/HTMLElement-attachInternals.html')
-          assert len(set(selected)) == len(selected) == 203
+          # #67: adoption, live queries, namespaces, and reaction order.
+          selected.extend((
+              '/dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html',
+              '/dom/nodes/Node-appendChild-cereactions-vs-script.window.html',
+              '/dom/nodes/ParentNode-replaceChildren.html',
+              '/dom/nodes/ParentNode-querySelector-escapes.html',
+              '/dom/nodes/adoption.window.html',
+              '/html/dom/elements/global-attributes/custom-attrs.html',
+          ))
+          assert len(set(selected)) == len(selected) == 209
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -413,6 +422,9 @@ jobs:
           assert len(form_custom) == 4
           cases.extend(form_custom)
           cases.append('/custom-elements/HTMLElement-attachInternals.html')
+          adoption = [p for p in selected if p.startswith('/dom/nodes/') or p.endswith('/custom-attrs.html')]
+          assert len(adoption) == 6
+          cases.extend(adoption)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
