@@ -14014,6 +14014,50 @@ T.selectionWaveOriginComparison = async ({page}) => {
   }));
 };
 
+T.structuredCloneErrorGraph = async ({page}) => {
+  await page.setContent('<!doctype html><title>Error clone</title>');
+  const states = await page.evaluate(async () => {
+    const cause = { reason: 'inner' };
+    const error = new TypeError('outer', {cause});
+    const graph = {error, duplicate:error, cause};
+    graph.self = graph;
+    const inspect = ({error, duplicate, cause, self}) => ({
+      type: Object.getPrototypeOf(error) === TypeError.prototype,
+      message:error.message,
+      cause:error.cause?.reason ?? null,
+      causeAlias:error.cause === cause,
+      errorAlias:duplicate === error,
+      cycle:self.self === self && self.error === error,
+      enumerable:Object.prototype.propertyIsEnumerable.call(error, 'cause'),
+    });
+    const once = (target, send) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('message timeout')), 2500);
+      target.onmessage = event => { clearTimeout(timer); resolve(event.data); };
+      target.onmessageerror = () => { clearTimeout(timer); reject(new Error('messageerror')); };
+      try { send(); } catch (error) { clearTimeout(timer); reject(error); }
+    });
+    const record = async action => {
+      try { return inspect(await action()); }
+      catch (error) { return {error: error.name, message:error.message}; }
+    };
+    const local = await record(() => structuredClone(graph));
+    const {port1, port2} = new MessageChannel();
+    const port = await record(() => once(port1, () => port2.postMessage(graph)));
+    port1.close();
+    port2.close();
+    const url = URL.createObjectURL(new Blob(['onmessage = event => postMessage(event.data)'], {type:'text/javascript'}));
+    let worker;
+    const echo = await record(() => {
+      worker = new Worker(url);
+      return once(worker, () => worker.postMessage(graph));
+    });
+    worker?.terminate();
+    URL.revokeObjectURL(url);
+    return { inputCause: error.cause?.reason ?? null, local, port, echo };
+  });
+  console.log('structured clone error graph', JSON.stringify(states));
+};
+
 T.reversedCounterMath = async ({page}) => {
   const size = 160;
   await page.setViewportSize({width: size, height: size});
