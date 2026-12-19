@@ -12577,6 +12577,11 @@ T.rubyAnnotationGeometry = async ({page}) => {
     assert(result[id].children.every(([, , width, height]) => width === 42 && height === 20),
       id + ' keeps the intrinsic inline-block box');
   }
+  assert.equal(result.zero.annotation[2],42,'the zero-height annotation keeps its inline width');
+  assert.equal(result.zero.annotation[3],0,'the child can overflow the zero-size annotation');
+  assert(result.rt.annotation[3] > 0 && result.rt.annotation[3] < 20,
+    'the regular annotation bounds use the font, not the child height');
+  assert.deepEqual(result.tall.baselines,[29,77,125],'explicit leading keeps repeated baselines 48px apart');
 };
 
 T.pinnedLatoFirstLine = async ({page}) => {

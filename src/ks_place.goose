@@ -3622,8 +3622,25 @@ fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
                 es.rect_out.push(s.w); es.rect_out.push(s.h);
             }
         } else {
-            es.rect_out.push(q.ax - es.doc_sx); es.rect_out.push(q.ay - es.doc_sy);
-            es.rect_out.push(q.w); es.rect_out.push(q.h);
+            var y = q.ay;
+            var h = q.h;
+            // A horizontal ruby annotation's inline border box is measured
+            // from its own font and baseline, not its overflowing atomic
+            // child. Keep the larger internal box for layout and paint.
+            if !q.vertical_stack && !q.anon && q.st >= 0 &&
+                s_kw(es, q.st, X_DISPLAY) == W_RUBY_TEXT && ruby_empty_atom(es, piece) >= 0 {
+                let base = bx_b0(es, piece);
+                if base >= 0.0 {
+                    let face = style_face(es, q.st);
+                    let size = s_fs(es, q.st);
+                    let up = face_asc(es, face, size);
+                    let down = face_desc(es, face, size);
+                    y += base - up - lb_bt(es, q) - lb_pt(es, q);
+                    h = up + down + lb_bt(es, q) + lb_pt(es, q) + lb_bb(es, q) + lb_pb(es, q);
+                }
+            }
+            es.rect_out.push(q.ax - es.doc_sx); es.rect_out.push(y - es.doc_sy);
+            es.rect_out.push(q.w); es.rect_out.push(h);
         }
         rects_out(es, piece, mark);
         piece = bx_part(es, piece);
