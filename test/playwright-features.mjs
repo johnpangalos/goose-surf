@@ -14098,6 +14098,8 @@ T.nestedWorkerReply = async ({page}) => {
     return {http, httpClose, blob, blobClose};
   });
   console.log('nested worker reply', JSON.stringify(states));
+  const ack = ['outer-ready','ready','ack'];
+  assert.deepEqual(states, {http:ack, httpClose:ack, blob:ack, blobClose:ack});
 };
 
 T.reversedCounterMath = async ({page}) => {

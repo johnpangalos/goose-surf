@@ -373,6 +373,9 @@ jobs:
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           nested = results['/wasm/serialization/module/nested-worker-success.any.worker.html']
           assert nested['actual'] == 'PASS' and nested['pass'] == 1, nested
+          for name in ('worker-post-after-close', 'worker'):
+              row = results['/webmessaging/message-channels/' + name + '.any.worker.html']
+              assert row['actual'] == 'PASS' and row['pass'] == 1, (name, row)
           association = results['/custom-elements/form-associated/form-associated-callback.html']
           assert association['actual'] == 'PASS' and association['pass'] == 5, association
           for case, count in (('/css/css-values/signs-abs-computed.html', 239),

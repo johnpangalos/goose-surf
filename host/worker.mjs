@@ -139,7 +139,11 @@ export class Worker {
     else if (m.post === 'port') this.context.ports.post(m.data, this.#engine);
     else if (m.post === 'broadcast') this.#frame.page.browser.broadcast(this, this.#engine, m.data);
     else if (m.post === 'workerFailed') this.#tell({ type: 'error', plain: true });
-    else if (m.post === 'close') setImmediate(() => this.close());
+    else if (m.post === 'close') {
+      // The guest drops future tasks at close(), but the current task can
+      // still post a reply. Drain through its idle marker before killing it.
+      this.#engine.afterTurn(() => this.close());
+    }
     else if (m.dialog === 'debugger') this.#onPaused(m);
     else if (m.dialog === 'sync') this.#answer(JSON.parse(m.message));
     else if (m.dialog) this.#engine.answerDialog(false, '');
