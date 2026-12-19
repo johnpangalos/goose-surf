@@ -283,6 +283,12 @@ jobs:
           assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in forms.values()), {
               p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
           }
+          custom_base = '/custom-elements/form-associated/ElementInternals-'
+          for name, count in (('NotSupportedError', 1), ('setFormValue', 55),
+                              ('setValidity-normalize-newlines', 2), ('validation', 14)):
+              row = results[custom_base + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          print(host, 'ElementInternals assertions', 72, '/ 72')
           for case, count in (('/css/css-values/signs-abs-computed.html', 239),
                               ('/css/css-values/typed_arithmetic.html', 41)):
               row = results[case]

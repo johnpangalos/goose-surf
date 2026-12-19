@@ -1658,7 +1658,7 @@ class HTMLElement extends Element {
         message = str(message).replace(/\r\n?/g, '\n');
         const invalid = Object.values(next).some(Boolean);
         if (invalid && !message) throw new TypeError('An invalid control needs a validation message');
-        if (anchor !== undefined && !(anchor instanceof Element)) throw new TypeError('The validation anchor must be an element');
+        if (anchor !== undefined && (!(anchor instanceof HTMLElement) || $.ns(anchor) !== 0)) throw new TypeError('The validation anchor must be an HTML element');
         const state = element[INTERNALS];
         state.flags = next;
         state.message = invalid ? message : '';
@@ -1675,7 +1675,8 @@ class HTMLElement extends Element {
       },
       states: new Set(),
       shadowRoot: $.shadow(element, false),
-      get form() { return formAssociated(element) ? formOf(element) : null; },
+      get form() { requireFormControl(); return formOf(element); },
+      get labels() { requireFormControl(); return labelsOf(element); },
       get willValidate() { requireFormControl(); return validates(element); },
       get validity() { requireFormControl(); return validityOf(element); },
       // The custom element's message is exposed even when disabled;
