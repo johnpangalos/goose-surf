@@ -629,7 +629,7 @@ jobs:
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
           focused = {p for p in focused if '/text-decoration-skip-spaces-' not in p}
-          assert len(focused) == 15 and focused <= baseline.keys()
+          assert len(focused) == 16 and focused <= baseline.keys()  # Includes #45 vertical-lr emphasis.
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())

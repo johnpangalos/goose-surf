@@ -12571,6 +12571,28 @@ T.firstLineAfterReflow = async ({page}) => {
   console.log('first line glyph transform', JSON.stringify({
     uppercase: upper.equals(upperRef), unchanged: upper.equals(lowerRef),
   }));
+
+  const widthScene = (content, extra = '') => `<!doctype html><style>
+    body { margin: 8px; background: white; font: 28px/1.5 "Liberation Serif", serif; }
+    ${extra}
+  </style>${content}`;
+  await page.setContent(widthScene('<span>iiii iiii</span><br><span>IIII IIII</span><br><span>IIII</span>'));
+  const [normalWidth, uppercaseWidth, firstWordWidth] = await page.evaluate(() =>
+    [...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width));
+  const width = Math.ceil(Math.max(normalWidth, firstWordWidth) + 1);
+  assert(width < uppercaseWidth, 'the chosen width fits lowercase text but not two uppercase words');
+  const box = 'div { width: ' + width + 'px; }';
+  await page.setContent(widthScene('<div>iiii iiii</div>', box + 'div::first-line { text-transform: uppercase; }'));
+  const reflowed = await image();
+  await page.setContent(widthScene('<div>IIII<br>iiii</div>', box));
+  const brokenRef = await image();
+  await page.setContent(widthScene('<div>iiii iiii</div>', box));
+  const unbrokenRef = await image();
+  assert(!brokenRef.equals(unbrokenRef), 'static wrap references differ');
+  console.log('first line glyph reflow', JSON.stringify({
+    width, normalWidth, uppercaseWidth, firstWordWidth,
+    broke: reflowed.equals(brokenRef), unbroken: reflowed.equals(unbrokenRef),
+  }));
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
