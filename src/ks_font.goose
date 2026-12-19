@@ -325,7 +325,7 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
 }
 // Puts the page's fonts of a family that are nearest to a weight and style on
 // es.links. Prefer stronger layers, then the last declaration within each.
-fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
+fn web_faces(es: Es&, family: i64, weight: f64, italic: bool, synthesis: i64) {
     var cost = 1.0e9;
     for i in es.web_fonts.len {
         let w = es.web_fonts[i];
@@ -336,7 +336,7 @@ fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
         let w = es.web_fonts[es.web_fonts.len - 1 - k];
         if !w.live || w.priority < 0 || w.family != family || w.realm != es.shown || web_cost(w, weight, italic) > cost { continue; }
         var face = -2 - (es.web_fonts.len - 1 - k); // one that's yet to be loaded
-        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic); }
+        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic, synthesis); }
         let link = FaceLink { face: face, at: w.ranges_at, n: w.ranges_n, priority: w.priority };
         var at = es.links.len;
         es.links.push(link);
@@ -390,11 +390,13 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     else if v.a == 1.0 { f = configured_face(es, es.generic_standard, kind); face_load(es, f); }
     else if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
     else {
-        let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
+        let synthesis = (if s_kw(es, st, X_FONT_SYNTHESIS_WEIGHT) == W_NONE { 0 } else { 1 }) +
+            (if s_kw(es, st, X_FONT_SYNTHESIS_STYLE) == W_NONE { 0 } else { 2 });
+        let key = (v.s * 16 + kind * 4 + synthesis) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
         let hit = es.face_of.get(key);
         if hit { f = hit; }
         else {
-            f = face_of_list(es, v.s, weight, italic, kind);
+            f = face_of_list(es, v.s, weight, italic, kind, synthesis);
             es.face_of.insert(key, f);
         }
     }
@@ -429,7 +431,7 @@ fn configured_face(es: Es&, family: i64, kind: i64) -> i64 {
     }
     return 8 + kind;
 }
-fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
+fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64, synthesis: i64 = 3) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
     for i in text.len { if text[i] >= 'A' && text[i] <= 'Z' { text[i] = text[i] + 32; } }
@@ -453,7 +455,7 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
         if z > i {
             let is_gen = is_generic_family(text[i..z]);
             let generic = !quoted && is_gen;
-            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
+            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic, synthesis); }
             if !(quoted && is_gen) {
                 r = family_word(text[i..z]);
                 if generic {

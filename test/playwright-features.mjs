@@ -12563,6 +12563,9 @@ T.fontSynthesisRendering = async ({page}) => {
     italicOffMatches:italicOff.equals(regular), italicOnMatches:italicOn.equals(regular),
     boldToggleIdentical:boldOn.equals(boldOff), italicToggleIdentical:italicOn.equals(italicOff), measures,
   }));
+  assert(regular.equals(boldOff) && regular.equals(italicOff), 'suppression keeps the regular face ink');
+  assert(!regular.equals(boldOn) && !regular.equals(italicOn), 'enabled synthesis paints distinct ink');
+  assert(measures.every(m => m[2] === measures[0][2]), 'synthetic ink never widens the run advance');
 };
 
 T.firstLineAfterReflow = async ({page}) => {
