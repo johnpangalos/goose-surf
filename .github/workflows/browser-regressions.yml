@@ -245,6 +245,13 @@ jobs:
                           for name in ('setValidity-normalize-newlines', 'validation',
                                        'NotSupportedError', 'setFormValue'))
           selected.append('/custom-elements/HTMLElement-attachInternals.html')
+          # #70: record each lifecycle failure before wiring reactions.
+          selected.extend('/custom-elements/form-associated/' + name + '.html'
+                          for name in ('form-associated-callback',
+                                       'form-associated-callback-order',
+                                       'form-associated-callback-form-attribute-removal',
+                                       'form-disabled-callback', 'form-disabled-legend',
+                                       'form-upgrade-reactions'))
           # #67: adoption, live queries, namespaces, and reaction order.
           selected.extend((
               '/dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html',
@@ -256,7 +263,7 @@ jobs:
           ))
           selected.extend(('/css/css-pseudo/selection-originating-decoration-color.html',
                            '/css/css-pseudo/selection-originating-underline-order.html'))
-          assert len(set(selected)) == len(selected) == 211
+          assert len(set(selected)) == len(selected) == 217
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -424,7 +431,7 @@ jobs:
           assert len(grid) == 9
           cases.extend(grid)
           form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
-          assert len(form_custom) == 4
+          assert len(form_custom) == 10
           cases.extend(form_custom)
           cases.append('/custom-elements/HTMLElement-attachInternals.html')
           adoption = [p for p in selected if p.startswith('/dom/nodes/') or p.endswith('/custom-attrs.html')]
