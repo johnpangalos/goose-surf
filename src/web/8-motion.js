@@ -2658,7 +2658,17 @@ const rangeScale = st => {
 };
 const publicTime = (st, n) => n === null || !st.driven ? n : CSSFACTORIES.percent(n / progressScale(st) * rangeScale(st));
 const toLocalTime = (st, v) => {
-  if (!st.driven) return +v;
+  if (!st.driven) {
+    if (v instanceof G.CSSNumericValue) {
+      // A time-valued Typed OM expression must convert to milliseconds;
+      // dimensionless numbers are also accepted as milliseconds.
+      try { return G.CSSNumericValue.prototype.to.call(v, 'ms').value; }
+      catch { return G.CSSNumericValue.prototype.to.call(v, 'number').value; }
+    }
+    const value = +v;
+    if (!Number.isFinite(value)) throw new TypeError('Expected finite animation time');
+    return value;
+  }
   if (v?.unit !== 'percent') throw new TypeError('Expected percentage time');
   return v.value * progressScale(st) / (rangeScale(st) || 1);
 };
@@ -2868,13 +2878,16 @@ class Animation extends EventTarget {
       st.paused = st.hold !== null;
     } else {
       st.start = start; st.hold = null; st.paused = false;
-      if (st.driven) {
+      // An explicit start-time seek can place the playhead beyond an
+      // endpoint. Hold that exact position instead of clamping it on the next tick.
+      if (st.driven || st.rate !== 0) {
         const t = animNow(st);
         if (t !== null && (st.rate > 0 ? t >= animEnd(st) : t <= 0)) st.hold = t;
       }
     }
     if (st.kind === 'css' && paused !== st.paused) st.scriptPlay = true;
     animChanged(this, st);
+    if (!st.driven) animSettle(this, st);
   }
   get currentTime() { return publicTime(this[MOTION], animNow(this[MOTION])); }
   set currentTime(v) {
