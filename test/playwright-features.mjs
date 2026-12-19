@@ -12537,6 +12537,34 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.rubyAnnotationGeometry = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0; font: 16px/normal "Liberation Serif", serif; }
+    p { margin: 0 0 12px; }
+    .note { display: inline-block; width: 42px; height: 20px; background: green; }
+    .zero { font-size: 0; }
+    .baseline { display: inline-block; width: 1px; height: 0; }
+  </style>
+  <p id="rtc"><ruby>x<rtc><span class="note"></span></rtc></ruby><i class="baseline"></i></p>
+  <p id="zero"><ruby>x<rt class="zero"><span class="note"></span></rt></ruby><i class="baseline"></i></p>
+  <p id="rt"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>`);
+  const result = await page.evaluate(() => {
+    const row = id => {
+      const p = document.getElementById(id);
+      const full = p.getBoundingClientRect();
+      const bounds = node => {
+        const r = node.getBoundingClientRect();
+        return [r.x - full.x, r.y - full.y, r.width, r.height];
+      };
+      return {line:full.height, ruby:bounds(p.querySelector('ruby')),
+        annotation:bounds(p.querySelector('rtc,rt')), child:bounds(p.querySelector('.note')),
+        baseline:bounds(p.querySelector('.baseline'))[1]};
+    };
+    return Object.fromEntries(['rtc','zero','rt'].map(id => [id,row(id)]));
+  });
+  console.log('ruby annotation geometry', JSON.stringify(result));
+};
+
 T.pinnedLatoFirstLine = async ({page}) => {
   const width = 800, height = 600;
   await page.setViewportSize({width,height});
