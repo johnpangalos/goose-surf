@@ -238,7 +238,10 @@ jobs:
               '/css/css-grid/alignment/grid-item-mixed-baseline-001.html',
               '/css/css-grid/parsing/grid-content-sized-columns-resolution.html',
           ))
-          assert len(set(selected)) == len(selected) == 189
+          # #124: all nine space-skipping render references are diagnostic.
+          selected.extend(decor + f'text-decoration-skip-spaces-{number:03}.html'
+                          for number in range(1, 10))
+          assert len(set(selected)) == len(selected) == 198
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -304,7 +307,7 @@ jobs:
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
-          assert len(decor) == 16
+          assert len(decor) == 25
           for case, row in sorted(decor.items()):
               print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
@@ -365,7 +368,7 @@ jobs:
           assert len(wheel) == 5
           cases.extend(wheel)
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
-          assert len(decor) == 16
+          assert len(decor) == 25
           cases.extend(decor)
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
           assert len(forms) == 6
@@ -463,6 +466,7 @@ jobs:
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
+          focused = {p for p in focused if '/text-decoration-skip-spaces-' not in p}
           assert len(focused) == 15 and focused <= baseline.keys()
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
