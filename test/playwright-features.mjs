@@ -12552,7 +12552,9 @@ T.firstLineAfterReflow = async ({page}) => {
   const wideRef = await image();
   await page.setContent(html(11, '<span>one two</span> three', true));
   const replacedRef = await image();
-  console.log('first line after reflow', JSON.stringify([narrow.equals(narrowRef),wide.equals(wideRef),replaced.equals(replacedRef)]));
+  const matched = [narrow.equals(narrowRef),wide.equals(wideRef),replaced.equals(replacedRef)];
+  console.log('first line after reflow', JSON.stringify(matched));
+  if (!real) assert.deepEqual(matched, [true,true,true]);
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {

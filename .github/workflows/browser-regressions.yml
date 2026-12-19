@@ -418,7 +418,7 @@ jobs:
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
-          assert len(decor) == 25
+          assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           for case, row in sorted(decor.items()):
               print(host, 'decoration', row['actual'], case)
           detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
@@ -487,7 +487,7 @@ jobs:
           assert len(wheel) == 5
           cases.extend(wheel)
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
-          assert len(decor) == 25
+          assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           cases.extend(decor)
           forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
           assert len(forms) == 6
@@ -511,7 +511,7 @@ jobs:
           assert len(shadow) == 7
           cases.extend(shadow)
           display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
-          assert len(display_ui) == 9
+          assert len(display_ui) == 10  # Includes #45 display-first-line-001.
           cases.extend(display_ui)
           grid = [p for p in selected if p.startswith('/css/css-grid/')]
           assert len(grid) == 9
