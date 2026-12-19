@@ -634,7 +634,13 @@ K.click = (target, ev, trusted) => {
 };
 
 // ------------------------------------------------------------------ forms
-const isSubmitButton = n => { const t = $.name(n), type = n.type; return $.ns(n) === 0 && ((t === 'input' && (type === 'submit' || type === 'image')) || (t === 'button' && type === 'submit')); };
+const isSubmitButton = n => {
+  if ($.ns(n) !== 0) return false;
+  const tag = $.name(n);
+  if (tag === 'button') return n.type === 'submit';
+  if (tag === 'input') { const type = n.type; return type === 'submit' || type === 'image'; }
+  return false;
+};
 const BUILDING = $.symbol('building'), CLICKED = $.symbol('clicked');
 // The names and values a form sends; null while it is already at it.
 K.formEntries = (form, submitter, encoding = 'UTF-8') => {
@@ -742,7 +748,7 @@ const implicitSubmit = n => {
   const f = formOf(n);
   if (!f) return;
   const all = formControls(f);
-  const b = all.find(c => c.type === 'submit' || c.type === 'image');
+  const b = all.find(isSubmitButton);
   if (b) { if (!$.disabled(b)) K.click(b, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true); return; }
   if (all.filter(c => $.name(c) === 'input' && TYPED.includes(c.type)).length <= 1) K.requestSubmit(f, null);
 };

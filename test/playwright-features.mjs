@@ -13530,6 +13530,44 @@ T.defaultButtonFormOwner = async ({page}) => {
   ]);
 };
 
+T.implicitSubmitRealButton = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <button id="outside" form="owner">Outside</button>
+    <form id="owner">
+      <test-submit-like></test-submit-like>
+      <input id="field" name="query">
+      <button id="inside">Inside</button>
+    </form>`);
+  await page.evaluate(() => {
+    customElements.define('test-submit-like', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.attachInternals(); }
+      get type() { return 'submit'; }
+    });
+    const trace = [], form = document.getElementById('owner');
+    window.formTrace = trace;
+    for (const id of ['outside','inside']) {
+      document.getElementById(id).addEventListener('click', () => trace.push('click:' + id));
+    }
+    form.querySelector('test-submit-like').addEventListener('click', () => trace.push('click:custom'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      trace.push('submit:' + (event.submitter?.id || 'none'));
+    });
+  });
+  const pressEnter = async () => {
+    await page.locator('#field').press('Enter');
+    return await page.evaluate(() => window.formTrace.splice(0));
+  };
+  assert.deepEqual(await pressEnter(), ['click:outside','submit:outside']);
+  await page.evaluate(() => { document.getElementById('outside').disabled = true; });
+  assert.deepEqual(await pressEnter(), []);
+  await page.evaluate(() => { document.getElementById('outside').removeAttribute('form'); });
+  assert.deepEqual(await pressEnter(), ['click:inside','submit:inside']);
+  await page.evaluate(() => { document.getElementById('inside').remove(); });
+  assert.deepEqual(await pressEnter(), ['submit:none']);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
