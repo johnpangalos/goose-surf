@@ -13277,6 +13277,44 @@ T.selectionDecorationMoves = async ({page}) => {
 
 };
 
+T.decorationInsetBoxEdges = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width: size, height: size});
+  await page.setContent(`<!doctype html><style>
+    body { margin: 20px; background: white; }
+    #line { font: 24px/2 monospace; color: transparent; }
+    #decor { margin-inline: 5px 13px; padding-inline: 11px 17px;
+      border-inline: solid transparent; border-inline-width: 3px 7px;
+      text-decoration: underline blue 4px; text-decoration-skip-ink: none;
+      text-decoration-inset: 20% 10%; }
+  </style><div id="line"><span id="decor">AA<b>BB</b>CC</span></div>`);
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'sideways-lr']) {
+    const inlineSize = await page.evaluate(mode => {
+      document.querySelector('#line').style.writingMode = mode;
+      const inline = document.querySelector('#decor');
+      inline.style.textDecorationInset = '20% 10%';
+      const box = inline.getBoundingClientRect();
+      return mode === 'horizontal-tb' ? box.width : box.height;
+    }, mode);
+    assert(inlineSize > 80, mode + ' has a nonempty inline border box');
+    const ink = async () => {
+      const px = colors(await page.screenshot(), size, size);
+      const positions = [];
+      for (let i = 0; i < px.length; i += 3)
+        if (px[i] < 95 && px[i+1] < 95 && px[i+2] > 170) positions.push(i / 3);
+      return positions;
+    };
+    const relative = await ink();
+    await page.evaluate(n => { document.querySelector('#decor').style.textDecorationInset = n; },
+      (inlineSize / 5) + 'px ' + (inlineSize / 10) + 'px');
+    const absolute = await ink();
+    await page.evaluate(() => { document.querySelector('#decor').style.textDecorationInset = '0px'; });
+    const full = await ink();
+    assert(relative.length > 30 && full.length > relative.length, mode + ' paints a trimmed underline');
+    assert.deepEqual(relative, absolute, mode + ' uses the inline border-box size, excluding margins');
+  }
+};
+
 T.nestedDecorationOrder = async ({page}) => {
   const size = 200;
   await page.setViewportSize({width: size, height: size});
