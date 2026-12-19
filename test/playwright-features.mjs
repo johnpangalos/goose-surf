@@ -13732,37 +13732,51 @@ T.transformCacheTargetGeometry = async ({page}) => {
 T.staticSelectionDecoration = async ({page}) => {
   const size = 240;
   await page.setViewportSize({width: size, height: size});
-  await page.setContent(`<!doctype html><style>
-    body { margin: 20px; background: white; }
-    #target { font: 20px/3 monospace; color: blue; white-space: pre;
-      text-decoration-skip-ink: none; text-decoration-skip-spaces: none; }
-    #target::selection { color: blue; background: transparent; }
-    #target.pseudo::selection, #target.origin {
-      text-decoration: wavy blue underline overline 4px;
-    }
-  </style><div id="target">AAAA BBBB</div>`);
-  const ink = async mode => {
-    await page.evaluate(mode => {
-      const t = document.querySelector('#target'), sel = window.getSelection();
-      t.className = mode;
-      if (!sel.rangeCount) {
-        const range = document.createRange();
-        range.selectNodeContents(t);
-        sel.addRange(range);
+  const setup = async mode => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 20px; background: white; }
+      #target { font: 20px/3 monospace; color: blue; white-space: pre;
+        text-decoration-skip-ink: none; text-decoration-skip-spaces: none; }
+      #target::selection { color: blue; background: transparent; }
+      #target.pseudo::selection, #target.origin {
+        text-decoration-line: underline overline;
+        text-decoration-style: wavy;
+        text-decoration-color: blue;
+        text-decoration-thickness: 4px;
       }
-    }, mode);
+    </style><div class="${mode}" id="target">AAAA BBBB</div>`);
+    await page.evaluate(() => {
+      const t = document.querySelector('#target'), sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+  };
+  const capture = async () => {
     const pixels = colors(await page.screenshot(), size, size);
     const blue = new Set();
     for (let i = 0; i < pixels.length; i += 3)
       if (pixels[i] < 100 && pixels[i+1] < 100 && pixels[i+2] > 170) blue.add(i / 3);
     return blue;
   };
-  const bare = await ink(''), pseudo = await ink('pseudo'), origin = await ink('origin');
+  const style = () => page.evaluate(() => {
+    const s = getComputedStyle(document.querySelector('#target'), '::selection');
+    return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationThickness, s.textDecorationColor];
+  });
+  await setup('');
+  const bare = await capture();
+  await page.evaluate(() => { document.querySelector('#target').className = 'pseudo'; });
+  const changed = await capture(), changedStyle = await style();
+  await setup('pseudo');
+  const pseudo = await capture(), freshStyle = await style();
+  await setup('origin');
+  const origin = await capture();
   const added = set => new Set([...set].filter(pixel => !bare.has(pixel)));
-  const p = added(pseudo), o = added(origin);
+  const p = added(pseudo), o = added(origin), c = added(changed);
   assert(o.size > 100, 'ordinary styling paints both decoration lines');
   console.log('static selection decoration', JSON.stringify({
-    pseudo: p.size, origin: o.size,
+    changed: c.size, changedStyle, pseudo: p.size, freshStyle, origin: o.size,
     pseudoOnly: [...p].filter(pixel => !o.has(pixel)).length,
     originOnly: [...o].filter(pixel => !p.has(pixel)).length,
   }));
