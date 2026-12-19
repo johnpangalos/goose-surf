@@ -213,7 +213,19 @@ jobs:
               '/shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html',
               '/shadow-dom/wheel-event-related-target.html',
           ))
-          assert len(set(selected)) == len(selected) == 170
+          # #55: keep CSS parsing and the three document modes distinguishable.
+          selected.extend((
+              '/css/css-ui/parsing/canonical-order-outline-sub-properties-001.html',
+              '/css/css-ui/parsing/cursor-computed.html',
+              '/css/css-ui/parsing/outline-valid.html',
+              '/css/css-overflow/parsing/overflow-clip-margin-computed.html',
+              '/css/css-display/parsing/display-computed.html',
+              '/quirks/percentage-height-calculation.html',
+              '/quirks/hashless-hex-color/limited-quirks.html',
+              '/quirks/hashless-hex-color/no-quirks.html',
+              '/quirks/hashless-hex-color/quirks.html',
+          ))
+          assert len(set(selected)) == len(selected) == 179
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -363,6 +375,9 @@ jobs:
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
           assert len(shadow) == 7
           cases.extend(shadow)
+          display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
+          assert len(display_ui) == 9
+          cases.extend(display_ui)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
