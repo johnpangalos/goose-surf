@@ -225,7 +225,19 @@ jobs:
               '/quirks/hashless-hex-color/no-quirks.html',
               '/quirks/hashless-hex-color/quirks.html',
           ))
-          assert len(set(selected)) == len(selected) == 179
+          # #37: stable Grid layout and track resolution, without tentative grid lanes.
+          selected.extend((
+              '/css/css-grid/abspos/grid-abspos-staticpos-align-self-safe-001.html',
+              '/css/css-grid/alignment/grid-baseline-align-001.html',
+              '/css/css-grid/alignment/grid-baseline-justify-001.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-001.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-002.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-003.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-004.html',
+              '/css/css-grid/alignment/grid-item-mixed-baseline-001.html',
+              '/css/css-grid/parsing/grid-content-sized-columns-resolution.html',
+          ))
+          assert len(set(selected)) == len(selected) == 188
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -378,6 +390,9 @@ jobs:
           display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
           assert len(display_ui) == 9
           cases.extend(display_ui)
+          grid = [p for p in selected if p.startswith('/css/css-grid/')]
+          assert len(grid) == 9
+          cases.extend(grid)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
