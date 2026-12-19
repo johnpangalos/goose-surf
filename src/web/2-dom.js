@@ -1540,6 +1540,7 @@ class CustomElementRegistry {
     } finally { data.running = false; }
     data.defs.set(name, def);
     if (def.formAssociatedCallback || def.formDisabledCallback) faceReactions = true;
+    if (def.formAssociatedCallback) domWatch[5] = true;
     ctorNames.set(ctor, def);
     if (this === defaultRegistry) {
       // Only a successful constructor installs the custom prototype.

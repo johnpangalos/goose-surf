@@ -27,6 +27,17 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/custom-form-parser': `<!doctype html><script>
+    customElements.define('test-form-parser', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.history = []; }
+      connectedCallback() { this.history.push('connected'); }
+      formAssociatedCallback(form) { this.history.push(form?.id ?? null); }
+    });
+  </script>
+  <form id="inside"><test-form-parser id="a"></test-form-parser></form>
+  <test-form-parser id="b" form="later"></test-form-parser><form id="later"></form>
+  <test-form-parser id="c" form="renamed"></test-form-parser><form id="rename-me"></form>`,
   '/fixed-button': `<!doctype html><button style="position:fixed;top:15px;left:25px;width:50px;height:30px">Hit</button>
     <script>
       window.received = [];
@@ -13660,6 +13671,24 @@ T.customControlFormEntries = async ({page}) => {
   });
   const expected = (s) => [['ordinary','native'],['scalar',s],['multi','one'],['multi','two']];
   assert.deepEqual(result, [expected('first'), expected('updated')]);
+};
+
+T.customControlParserAndId = async ({page}) => {
+  await page.goto(base + '/custom-form-parser');
+  const actual = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const input = byId('c'), form = byId('rename-me');
+    form.setAttribute('id', 'renamed');
+    form.id = 'gone';
+    form.id = 'renamed';
+    form.removeAttribute('id');
+    return [byId('a').history, byId('b').history, input.history];
+  });
+  assert.deepEqual(actual, [
+    ['connected', 'inside'],
+    ['connected', 'later'],
+    ['connected', 'renamed', null, 'renamed', null],
+  ]);
 };
 
 T.customControlValidity = async ({page}) => {

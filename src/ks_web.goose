@@ -1106,6 +1106,9 @@ fn simple_attribute(es: Es&, op: i64, base: i64, argc: i64, n: i64, ws: i64) -> 
             str_eq_ascii(es, name, "title") || str_eq_ascii(es, name, "role") { key = intern(es, name); }
         else { return false; }
     }
+    // An ID can retarget a custom form control elsewhere in the tree.
+    // Only that operation needs the JS path when such callbacks exist.
+    if key == A_ID && es.els[ws + 5] != PV_FALSE { return false; }
     text_escape(es, value);
     attr_set(es, n, key, value.r);
     es.stack[base - 2] = v_undef();
@@ -1135,7 +1138,7 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
     }
     if op == 5 || op == 9 { return false; } // guarded in scan_items and host_get
     let w = es.dom_watch;
-    if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 5 || es.objs[w].el_cap < 5 { return false; }
+    if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 6 || es.objs[w].el_cap < 6 { return false; }
     let ws: i64 = es.objs[w].el_start;
     let u4 = es.els[ws + 4];
     if u4 != PV_FALSE && u4 != PV_UNDEF && u4 != PV_NULL && truthy(es, val_unpack(u4)) { return false; }

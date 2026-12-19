@@ -22,7 +22,8 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // The VM checks these private live collections before entering a native
 // DOM method. The collector compacts ranges and iterators in place
 // after tracing their owning wrappers and any current selection.
-const domWatch = [observers, ranges, iterators, customs, false];
+// The last flag says an ID write may retarget a custom form control.
+const domWatch = [observers, ranges, iterators, customs, false, false];
 let document = $.document();
 K.document = document;
 const roGetter = (n, get) => {
