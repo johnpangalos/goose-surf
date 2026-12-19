@@ -12596,9 +12596,10 @@ T.rubyAnnotationGeometry = async ({page}) => {
 T.pinnedSelectionDecoration = async ({page}) => {
   const width = 800, height = 600;
   await page.setViewportSize({width,height});
-  const capture = async pathname => {
+  const capture = async (pathname, explicitColor = false) => {
     await page.goto(base + pathname);
     await page.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'));
+    if (explicitColor) await page.addStyleTag({content:'::selection { color: black !important; }'});
     const state = await page.evaluate(() => {
       const selection = getSelection(), bottom = document.getElementById('bottom-decorated-div');
       const style = getComputedStyle(bottom, '::selection');
@@ -12631,9 +12632,48 @@ T.pinnedSelectionDecoration = async ({page}) => {
         actual.rgb[i+2] === reference.rgb[i+2]) continue;
     differing[Math.floor(i/(3*width)) < actual.state.split ? 0 : 1]++;
   }
+  const explicit = await capture('/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html', true);
   console.log('pinned selection decoration', JSON.stringify({
     actual:actual.state, reference:reference.state, actualBands:actual.bands, referenceBands:reference.bands, differing,
+    explicitBands:explicit.bands, explicitMatches:explicit.rgb.equals(actual.rgb),
   }));
+  assert.equal(differing[0],0,'the moved selection leaves no stale decoration pixels in the first paragraph');
+  assert.deepEqual(actual.state.selected,reference.state.selected,'the final selection has the same bounds');
+};
+
+T.decorationSkipSpacesModes = async ({page}) => {
+  const width = 300, height = 120;
+  await page.setViewportSize({width,height});
+  const result = {};
+  for (const mode of ['none','start','end','start end','all']) {
+    await page.setContent(`<!doctype html><style>
+      body {margin:20px; background:white;}
+      #line {font:24px/2 monospace; white-space:pre-wrap;
+        text-decoration:underline 3px blue; text-decoration-skip-ink:none;
+        text-decoration-skip-spaces:${mode};}
+    </style><div id="line">  AAA   BBB  </div>`);
+    const data = await page.evaluate(() => {
+      const line = document.querySelector('#line'), node = line.firstChild, r = document.createRange();
+      const bounds = [1,3,6,9,11].map(i => {
+        r.setStart(node,i); r.setEnd(node,i+1);
+        const box = r.getBoundingClientRect();
+        return Math.round(box.x + box.width/2);
+      });
+      return {bounds,computed:getComputedStyle(line).getPropertyValue('text-decoration-skip-spaces')};
+    });
+    const rgb = colors(await page.screenshot(),width,height);
+    const ink = data.bounds.map(x => {
+      let count=0;
+      for (let y=0;y<height;y++) {
+        const i=(y*width+x)*3;
+        if (rgb[i]<60 && rgb[i+1]<60 && rgb[i+2]>190) count++;
+      }
+      return count;
+    });
+    assert(ink[1] > 0 && ink[3] > 0, 'both word centers are underlined');
+    result[mode] = {computed:data.computed, ink};
+  }
+  console.log('decoration skip spaces modes', JSON.stringify(result));
 };
 
 T.pinnedLatoFirstLine = async ({page}) => {

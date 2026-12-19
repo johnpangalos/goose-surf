@@ -96,8 +96,8 @@ jobs:
           rc=0
           KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
-          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration || rc=1
-          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration || rc=1
+          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes || rc=1
           exit "$rc"
       - name: Check out the pinned WPT runner
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -497,7 +497,7 @@ jobs:
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration decorationSkipSpacesModes
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
           startup_rc=0
