@@ -12531,6 +12531,36 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.inspectorLiveCascadeComparison = async ({ page, context }) => {
+  await page.setContent(`<!doctype html><style>.box { opacity: .8; } .box.hot { opacity: .4; }</style>
+    <div id="probe" class="box">probe</div>`);
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('DOM.enable');
+    await client.send('CSS.enable');
+    const {root} = await client.send('DOM.getDocument', {depth:-1});
+    const {nodeId} = await client.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#probe'});
+    const values = [];
+    const read = async () => {
+      const {computedStyle} = await client.send('CSS.getComputedStyleForNode', {nodeId});
+      values.push(computedStyle.find(prop => prop.name === 'opacity')?.value ?? null);
+    };
+    const seen = [];
+    client.on('DOM.attributeModified', e => {
+      if (e.nodeId === nodeId && e.name === 'class') seen.push(['set', e.value]);
+    });
+    client.on('DOM.attributeRemoved', e => {
+      if (e.nodeId === nodeId && e.name === 'class') seen.push(['remove']);
+    });
+    await read();
+    await page.evaluate(() => document.getElementById('probe').classList.add('hot'));
+    await read();
+    await page.evaluate(() => document.getElementById('probe').removeAttribute('class'));
+    await read();
+    console.log('inspector live cascade', JSON.stringify({values, seen}));
+  } finally { await client.detach(); }
+};
+
 T.inspectorDomMutations = async ({ page, context }) => {
   await page.setContent(`<!doctype html>
     <div id="root"><p id="p1" data-a="1">hi</p></div>
