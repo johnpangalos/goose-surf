@@ -13729,7 +13729,7 @@ T.transformCacheTargetGeometry = async ({page}) => {
   assert.deepEqual(results, [expected, expected]);
 };
 
-T.staticSelectionDecoration = async ({page}) => {
+T.staticSelectionDecoration = async ({page, browser}) => {
   const size = 240;
   await page.setViewportSize({width: size, height: size});
   const setup = async mode => {
@@ -13764,22 +13764,43 @@ T.staticSelectionDecoration = async ({page}) => {
     const s = getComputedStyle(document.querySelector('#target'), '::selection');
     return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationThickness, s.textDecorationColor];
   });
-  await setup('');
-  const bare = await capture();
-  await page.evaluate(() => { document.querySelector('#target').className = 'pseudo'; });
-  const changed = await capture(), changedStyle = await style();
-  await setup('pseudo');
-  const pseudo = await capture(), freshStyle = await style();
-  await setup('origin');
-  const origin = await capture();
-  const added = set => new Set([...set].filter(pixel => !bare.has(pixel)));
-  const p = added(pseudo), o = added(origin), c = added(changed);
-  assert(o.size > 100, 'ordinary styling paints both decoration lines');
-  console.log('static selection decoration', JSON.stringify({
-    changed: c.size, changedStyle, pseudo: p.size, freshStyle, origin: o.size,
-    pseudoOnly: [...p].filter(pixel => !o.has(pixel)).length,
-    originOnly: [...o].filter(pixel => !p.has(pixel)).length,
-  }));
+  // Replay from a fresh page for each raster mode, so a normal screenshot
+  // cannot consume the invalidation before the full-raster observation.
+  const session = real ? null : await browser.newBrowserCDPSession();
+  try {
+    for (const partial of real ? [null] : [true, false]) {
+      if (session) {
+        const {enabled} = await session.send('Kitesurf.setPartialRaster', {enabled: partial});
+        assert.equal(enabled, partial);
+      }
+      await setup('');
+      const bare = await capture();
+      await page.evaluate(() => { document.querySelector('#target').className = 'pseudo'; });
+      const changed = await capture(), changedStyle = await style();
+      await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const settled = await capture(), repeated = await capture();
+      await setup('pseudo');
+      const pseudo = await capture(), freshStyle = await style();
+      await setup('origin');
+      const origin = await capture();
+      const added = set => new Set([...set].filter(pixel => !bare.has(pixel)));
+      const p = added(pseudo), o = added(origin), c = added(changed);
+      const delta = (a,b) => [...a].filter(pixel => !b.has(pixel)).length;
+      assert(o.size > 100, 'ordinary styling paints both decoration lines');
+      console.log('static selection decoration', JSON.stringify({
+        partial, changed: c.size, changedStyle, afterFrames: added(settled).size,
+        repeatPixelDelta: delta(settled,repeated) + delta(repeated,settled),
+        pseudo: p.size, freshStyle, origin: o.size,
+        pseudoOnly: delta(p,o), originOnly: delta(o,p),
+      }));
+    }
+  } finally {
+    if (session) {
+      await session.send('Kitesurf.setPartialRaster', {enabled: true});
+      await session.detach();
+    }
+  }
 };
 
 // ---------------------------------------------------------------- runner
