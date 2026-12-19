@@ -12566,6 +12566,27 @@ T.fontSynthesisRendering = async ({page}) => {
   assert(regular.equals(boldOff) && regular.equals(italicOff), 'suppression keeps the regular face ink');
   assert(!regular.equals(boldOn) && !regular.equals(italicOn), 'enabled synthesis paints distinct ink');
   assert(measures.every(m => m[2] === measures[0][2]), 'synthetic ink never widens the run advance');
+
+  const firstLine = async css => {
+    await page.setContent(`<!doctype html><style>
+      @font-face { font-family: ReviewFace; src: url(/canvas-face) format('truetype'); }
+      body { margin: 20px; font: 28px/1.5 ReviewFace, monospace; }
+      ${css}
+    </style><div id="probe">Wavy text<br>Wavy text</div>`);
+    await page.evaluate(() => document.fonts.load('28px ReviewFace').then(() => undefined));
+    const cs = await page.evaluate(() => {
+      const first = getComputedStyle(document.getElementById('probe'), '::first-line');
+      return [first.fontStyle, first.fontSynthesisStyle];
+    });
+    return {cs, pix:colors(await page.screenshot(), size, size)};
+  };
+  const unstyled = await firstLine('');
+  const stopped = await firstLine('#probe::first-line { font-style: italic; font-synthesis-style: none; }');
+  const enabled = await firstLine('#probe::first-line { font-style: italic; font-synthesis-style: auto; }');
+  console.log('first line synthesis pixels', JSON.stringify({
+    stoppedMatches:stopped.pix.equals(unstyled.pix), enabledMatches:enabled.pix.equals(unstyled.pix),
+    stoppedStyle:stopped.cs, enabledStyle:enabled.cs,
+  }));
 };
 
 T.firstLineAfterReflow = async ({page}) => {

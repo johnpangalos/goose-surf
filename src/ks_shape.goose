@@ -418,7 +418,9 @@ fn face_styled(es: Es&, face: i64, lo: f64, hi: f64, weight: f64, italic: bool, 
     let w = max(lo, min(hi, weight));
     var z = 0.0;
     if f.fvar > 0 { z = var_place(es, face, w); }
-    let bold = synthesis & 1 != 0 && weight >= 600.0 && hi < 600.0;
+    // CSS descriptors order matching, but a static face can already be
+    // physically bold even when its @font-face omits a weight descriptor.
+    let bold = synthesis & 1 != 0 && weight >= 600.0 && hi < 600.0 && !(f.fvar <= 0 && f.intrinsic_bold);
     let slant = synthesis & 2 != 0 && italic && !leans;
     if z == 0.0 && !bold && !slant { return face; }
     let key = ((face << 24) | (((z + 2.0) * 16384.0) as! i64) << 2) | (bold as i64 * 2) | (slant as i64);

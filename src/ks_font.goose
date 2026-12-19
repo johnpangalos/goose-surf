@@ -86,7 +86,14 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         let e = dir + 12 + k * 16;
         let tag = fu32(es, e);
         let off = at + fu32(es, e + 8);
-        if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
+        if tag == 0x68656164 { // head
+            f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64;
+            f.upem = fu16(es, off + 18) as f64;
+            f.long_loca = fu16(es, off + 50) != 0;
+            if fu32(es, e + 12) >= 46 && off + 46 <= es.fdata.len && (fu16(es, off + 44) & 1) != 0 {
+                f.intrinsic_bold = true;
+            }
+        }
         else if tag == 0x68686561 { f.asc = fi16(es, off + 4) as f64; f.desc = -(fi16(es, off + 6) as f64); f.gap = fi16(es, off + 8) as f64; f.nhm = fu16(es, off + 34); } // hhea
         else if tag == 0x6e616d65 { f.names = off; f.names_len = fu32(es, e + 12); }
         else if tag == 0x706f7374 {  // post
@@ -133,6 +140,14 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
             }
         }
         else if tag == 0x4f532f32 {  // OS/2
+            let tlen = fu32(es, e + 12);
+            if tlen >= 6 && off + 6 <= es.fdata.len {
+                let weight_class = fu16(es, off + 4);
+                if weight_class >= 700 && weight_class <= 1000 { f.intrinsic_bold = true; }
+            }
+            if tlen >= 64 && off + 64 <= es.fdata.len && (fu16(es, off + 62) & 32) != 0 {
+                f.intrinsic_bold = true;
+            }
             f.avg = fi16(es, off + 2) as f64;
             let up = fi16(es, off + 68) as f64;
             let down = -(fi16(es, off + 70) as f64);
