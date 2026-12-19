@@ -614,7 +614,19 @@ K.click = (target, ev, trusted) => {
     case 'input': case 'button':
       if ($.disabled(a)) return true;
       if ($.name(a) === 'button' && $.attr(a, 'commandfor') !== null && !(formOf(a) && lc($.attr(a, 'type') || '') !== 'button')) { K.buttonWorks(a, target); return true; }
-      if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a, trusted); return true; }
+      if (t === 'submit' || t === 'image') {
+        const f = formOf(a);
+        if (f) {
+          if ($.connected(f)) {
+            // Only a direct pointing-device activation chooses a coordinate.
+            if (t === 'image' && trusted && a === target && ev.pointerId >= 0 && ev.detail > 0) {
+              hide(a, CLICKED, [Math.max(0, Math.trunc(ev.offsetX)), Math.max(0, Math.trunc(ev.offsetY))]);
+            }
+            K.requestSubmit(f, a, trusted);
+          }
+          return true;
+        }
+      }
       if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
       if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
       if ($.attr(a, 'popovertarget') !== null) K.buttonWorks(a, target);

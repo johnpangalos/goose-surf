@@ -13606,6 +13606,30 @@ T.implicitSubmitRealButton = async ({page}) => {
   assert.deepEqual(await pressEnter(), ['submit:none']);
 };
 
+T.imageSubmitCoordinates = async ({page}) => {
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form action="/two" target="sink">
+      <input type="image" id="image" name="where" alt="submit" width="80" height="60"
+        style="display:block;border:0;padding:0;width:80px;height:60px">
+      </form><iframe name="sink"></iframe>`;
+    const form = document.querySelector('form'), image = document.querySelector('#image');
+    image.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="green"/></svg>';
+    window.initialImageEntries = [...new FormData(form, image)];
+    window.imageSubmissions = [];
+    form.addEventListener('formdata', e => window.imageSubmissions.push([...e.formData]));
+  });
+  assert.deepEqual(await page.evaluate(() => window.initialImageEntries), [['where.x','0'],['where.y','0']]);
+  await page.locator('#image').click({position:{x:13,y:17}});
+  await page.waitForFunction(() => window.imageSubmissions.length === 1);
+  await page.evaluate(() => { document.querySelector('#image').removeAttribute('name'); });
+  await page.locator('#image').click({position:{x:29,y:31}});
+  await page.waitForFunction(() => window.imageSubmissions.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.imageSubmissions), [
+    [['where.x','13'],['where.y','17']], [['x','29'],['y','31']],
+  ]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
