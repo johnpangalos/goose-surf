@@ -12603,6 +12603,12 @@ T.firstLineAfterReflow = async ({page}) => {
       '<span>beta</span><br>gamma delta','<span>beta</span><br>gamma delta'],
     ['capitalize','div::first-line { text-transform: capitalize; }',
       'alpha beta<br>gamma delta','Alpha Beta<br>gamma delta'],
+    ['firstLineJoined','div::first-line { text-transform: capitalize; }',
+      'al<span>pha</span> beta<br>gamma','Al<span>pha</span> Beta<br>gamma'],
+    ['firstLineSpace','div::first-line { text-transform: capitalize; }',
+      'al <span>pha</span> beta<br>gamma','Al <span>Pha</span> Beta<br>gamma'],
+    ['ordinaryJoined','div { text-transform: capitalize; }',
+      'al<span>pha</span> beta<br>gamma','Al<span>pha</span> Beta<br>Gamma'],
   ];
   const compared = {};
   for (const [name,css,source,literal] of modes) {

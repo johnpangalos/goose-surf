@@ -309,6 +309,7 @@ jobs:
                         for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                         if row.startswith('#45\t')]
           assert len(text_lines) == len(set(text_lines)) == 24
+          text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(selected)
           selected.extend(case for case in text_lines if case not in enrolled)
           assert set(text_lines) <= set(selected)
@@ -543,6 +544,7 @@ jobs:
                         for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                         if row.startswith('#45\t')]
           assert len(text_lines) == len(set(text_lines)) == 24
+          text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(cases)
           cases.extend(case for case in text_lines if case not in enrolled)
           # #78: deterministic structured clone and message delivery.
