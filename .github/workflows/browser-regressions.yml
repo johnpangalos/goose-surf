@@ -740,7 +740,7 @@ jobs:
           RUNS: '3'
         run: |
           set -o pipefail
-          for variant in full no-animation no-flush; do
+          for variant in full no-animation no-flush translate-only opacity-only; do
             CAST_CLOCK_VARIANT="$variant" timeout 90s node tools/bench-browser.mjs stock stream |
               tee "out/pr-wpt/live-clock-$variant.jsonl"
           done

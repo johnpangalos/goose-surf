@@ -280,7 +280,7 @@ async function measureStream(cdp) {
   const clockOnly = env.CAST_CLOCK_ONLY === '1';
   assert(!(clockOnly && profileStages));
   const variant = env.CAST_CLOCK_VARIANT ?? 'full';
-  assert(['full','no-animation','no-flush'].includes(variant));
+  assert(['full','no-animation','no-flush','translate-only','opacity-only'].includes(variant));
   assert(clockOnly || variant === 'full');
   let ackError;
   await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
@@ -311,8 +311,11 @@ async function measureStream(cdp) {
         card.style.left = (8 + i % 8 * 80) + 'px';
         card.style.top = (44 + Math.floor(i / 8) * 52) + 'px';
         document.body.append(card);
-        const anim = variant === 'no-animation' ? null : card.animate({transform:['translateX(0px)', 'translateX(20px)'],
-          opacity:[0.3,1]}, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
+        const keyframes = {};
+        if (variant !== 'opacity-only') keyframes.transform = ['translateX(0px)', 'translateX(20px)'];
+        if (variant !== 'translate-only') keyframes.opacity = [0.3,1];
+        const anim = variant === 'no-animation' ? null :
+          card.animate(keyframes, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
         return {card, anim};
       });
       const times = [];
@@ -363,7 +366,8 @@ function verifyStreamTimeline(timeline, count, variant = 'full') {
   assert.equal(timeline.length, count);
   assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
   if (variant === 'no-flush') assert(timeline.every(row => row[3] === null), 'Unexpected geometry read');
-  else if (variant === 'no-animation') assert(timeline.every(row => row[3] === 8), 'The non-animated control moved');
+  else if (variant === 'no-animation' || variant === 'opacity-only')
+    assert(timeline.every(row => row[3] === 8), 'A control without translation moved');
   else assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
   assert(timeline.at(-1)[0] > timeline[0][0]);
 }

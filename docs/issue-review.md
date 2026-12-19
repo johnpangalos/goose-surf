@@ -7618,3 +7618,11 @@ replace either first attempt.
 ### Preserved spaces in decorations (#124)
 
 [The edge-space replay](https://github.com/mewhhaha/goose-surf/actions/runs/50545340107) went from 360 to 365/387 on both hosts with no losses. [The next replay](https://github.com/mewhhaha/goose-surf/actions/runs/50547365250) reached 367/387: the independent raster probe shows `all` skips interior spaces, and pinned cases 005/006 now match for trailing letter-spacing and preserved whitespace. The plain horizontal edge path covers uninterrupted text; the interior path handles forward horizontal runs with nonnegative letter spacing. It does not claim reverse, vertical or mixed-run edge parity. The pinned Chromium build does not expose this property.
+
+### Emphasis mark shape versus ruby reference (#123)
+
+[The exact pinned replay](https://github.com/mewhhaha/goose-surf/actions/runs/50548410415) of style-002 and style-008 shows equal base-row geometry for the dot fixture and a 0.01px first-glyph width difference in double-circle on Goose. The remaining paint differences fall only in the mark rows on both Goose hosts. Chromium also differs from the references and places both mark samples one raster row higher. These are comparison results, not a basis for moving the marks to force equality. Both hosts retained 367/387.
+
+### Live frame CPU isolation (#90)
+
+[The same workflow](https://github.com/mewhhaha/goose-surf/actions/runs/50548410415) measured 5.002 vs 3.786 CPU ms per distinct delivered image (Goose vs Chromium). Without capture, Goose's animation-and-update loop used 3.468 CPU ms/callback, unchanged when skipping forced geometry reads; the no-animation control used 2.089. Chromium measured 1.504, 1.496 and 0.865 respectively. The next comparison splits transform interpolation and opacity while preserving frame callbacks, geometry reads and the same scene. These are diagnostics, not a claimed runtime improvement.
