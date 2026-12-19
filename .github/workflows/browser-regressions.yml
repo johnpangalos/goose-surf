@@ -278,7 +278,11 @@ jobs:
                        'memory/type.tentative', 'tag/type.tentative'):
               selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
                               for suffix in ('', '.worker'))
-          assert len(set(selected)) == len(selected) == 236
+          for case in ('jspi/js-promise-integration', 'jspi/notraps', 'jspi/rejects',
+                       'exception/getArg.tentative', 'global/type.tentative'):
+              selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          assert len(set(selected)) == len(selected) == 246
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -337,6 +341,12 @@ jobs:
           for name, count in (('instantiate', 57), ('multi-value', 3)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/jsapi/constructor/' + name + '.any' + suffix + '.html']
+                  assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
+          for name, count in (('table/constructor', 32), ('table/constructor-types.tentative', 3),
+                              ('memory/constructor-types.tentative', 3), ('table/type.tentative', 4),
+                              ('memory/type.tentative', 6), ('tag/type.tentative', 3)):
+              for suffix in ('', '.worker'):
+                  row = results['/wasm/jsapi/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           association = results['/custom-elements/form-associated/form-associated-callback.html']
           assert association['actual'] == 'PASS' and association['pass'] == 5, association
@@ -468,7 +478,7 @@ jobs:
           assert len(highlight) == 2
           cases.extend(highlight)
           wasm = [p for p in selected if p.startswith('/wasm/')]
-          assert len(wasm) == 18
+          assert len(wasm) == 28
           cases.extend(wasm)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
