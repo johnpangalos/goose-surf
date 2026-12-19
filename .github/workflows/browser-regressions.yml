@@ -241,7 +241,10 @@ jobs:
           # #124: all nine space-skipping render references are diagnostic.
           selected.extend(decor + f'text-decoration-skip-spaces-{number:03}.html'
                           for number in range(1, 10))
-          assert len(set(selected)) == len(selected) == 198
+          selected.extend('/custom-elements/form-associated/ElementInternals-' + name + '.html'
+                          for name in ('setValidity-normalize-newlines', 'validation',
+                                       'NotSupportedError', 'setFormValue'))
+          assert len(set(selected)) == len(selected) == 202
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -317,7 +320,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/', '/custom-elements/form-associated/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -397,6 +400,9 @@ jobs:
           grid = [p for p in selected if p.startswith('/css/css-grid/')]
           assert len(grid) == 9
           cases.extend(grid)
+          form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
+          assert len(form_custom) == 4
+          cases.extend(form_custom)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
