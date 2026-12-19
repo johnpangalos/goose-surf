@@ -48,13 +48,13 @@ jobs:
       - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache
       - name: Run regressions on the native host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache
 
       - name: Check out pinned Web Platform Tests
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -177,7 +177,16 @@ jobs:
               'setting-the-playback-rate-of-an-animation',
               'setting-the-current-time-of-an-animation', 'setting-the-start-time-of-an-animation',
           ))
-          assert len(set(selected)) == len(selected) == 150
+          # #62: distinguish existing canvas text metrics and font loading
+          # from the proposed text-cluster APIs.
+          selected.extend('/html/canvas/element/text/' + name + '.html' for name in (
+              '2d.text.draw.baseline.ideographic', '2d.text.draw.fontface.notinpage',
+              '2d.text.drawing.style.font-relative.spacing', '2d.text.drawing.style.fontKerning',
+              '2d.text.font.parse.basic', '2d.text.font.parse.family',
+              '2d.text.measure.baselines', '2d.text.measure.lang', '2d.text.measure.lang.inherit',
+              'parent-style-relative-units',
+          ))
+          assert len(set(selected)) == len(selected) == 160
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -239,7 +248,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -303,6 +312,9 @@ jobs:
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
           cases.extend(timing)
+          canvas = [p for p in selected if p.startswith('/html/canvas/element/text/')]
+          assert len(canvas) == 10
+          cases.extend(canvas)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
