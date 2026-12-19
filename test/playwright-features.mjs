@@ -12639,6 +12639,19 @@ T.pinnedSelectionDecoration = async ({page}) => {
   }));
   assert.equal(differing[0],0,'the moved selection leaves no stale decoration pixels in the first paragraph');
   assert.deepEqual(actual.state.selected,reference.state.selected,'the final selection has the same bounds');
+  assert(explicit.rgb.equals(actual.rgb), 'explicit highlight color recolors the full originating wave, including the end');
+  await page.evaluate(() => {
+    const bottom = document.getElementById('bottom-decorated-div');
+    const text = bottom.firstChild;
+    const r = document.createRange(), selection = getSelection();
+    r.setStart(text, 0); r.setEnd(text, Math.floor(text.length / 2));
+    selection.removeAllRanges(); selection.addRange(r);
+  });
+  const partly = colors(await page.screenshot(),width,height);
+  let green = 0;
+  for (let i=0; i<partly.length; i+=3)
+    if (partly[i]<35 && partly[i+1]>80 && partly[i+1]<165 && partly[i+2]<35) green++;
+  assert(green > 100 && green < 3500, 'a partial selection retains the original wave color only outside its range');
 };
 
 T.decorationSkipSpacesModes = async ({page}) => {

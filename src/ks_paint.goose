@@ -2323,9 +2323,11 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
             let selection = highlight_style(es, q.st, atom(es, "selection"));
             if selection.st >= 0 && selection.recolor {
                 let color = s_color_own(es, selection.st);
+                var fully_selected = true;
                 for i in fi..last + 1 {
                     let part = visible_fragment(es, i);
                     let a, b = chosen_part(es, part, q.node);
+                    if a != 0 || b != part.n { fully_selected = false; }
                     if b <= a { continue; }
                     let l, r = part_bounds(es, part, a, b);
                     let px = x + part.x - f.x;
@@ -2334,6 +2336,13 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
                     if hi <= lo { continue; }
                     if tints.len > 0 && tints[tints.len - 1].hi == lo { tints[tints.len - 1].hi = hi; }
                     else { tints.push(DecorationTint { lo: lo, hi: hi, color: color }); }
+                }
+                // A fully selected run also owns its decoration end pixels:
+                // rounding the glyph range can leave part of the last wave
+                // in the original color. Partial selections still clip.
+                if fully_selected && tints.len > 0 {
+                    tints.resize(1);
+                    tints[0] = DecorationTint { lo: es.cx0, hi: es.cx1, color: color };
                 }
             }
         }
