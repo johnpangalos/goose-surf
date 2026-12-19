@@ -4714,22 +4714,6 @@ fn first_line_edge(es: Es&, it: LItem, cw: f64) -> f64 {
     if (it.k == IT_OPEN) != is_rtl(es, b) { return edge.ml + edge.bl + edge.pl; }
     return edge.mr + edge.br + edge.pr;
 }
-// Fallback lists can have different IDs even when all glyphs in this item
-// resolve to the same face and shaping. Keep the existing run advances
-// in that case, including pixel-aligned advances from downloaded fonts.
-fn first_line_same_glyphs(es: Es&, a: i64, b: i64, start: i64, n: i64, join: bool) -> bool {
-    if a == b { return true; }
-    if es.faces[a].chain < 0 || es.faces[b].chain < 0 { return false; }
-    var i = start;
-    let end = start + n;
-    while i < end {
-        let fa, ga, na, ca = next_glyph(es, a, i, end, join);
-        let fb, gb, nb, cb = next_glyph(es, b, i, end, join);
-        if fa != fb || ga != gb || na != nb || ca != cb { return false; }
-        i += na;
-    }
-    return true;
-}
 // Use the first-line font while choosing a break, but leave the
 // uncommitted suffix measured in its ordinary font for the next line.
 fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
@@ -4740,10 +4724,17 @@ fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
     let fs = s_fs(es, line);
     let ls = s_len(es, line, X_LETTER_SPACING, 0.0);
     if it.k == IT_SPACE {
-        return metric_advance(es, face, 32, font_size(fs)) + ls + s_len(es, line, X_WORD_SPACING, 0.0);
+        let ws = s_len(es, line, X_WORD_SPACING, 0.0);
+        if es.axis_box < 0 && fs == s_fs(es, own) && ls == s_len(es, own, X_LETTER_SPACING, 0.0) &&
+            ws == s_len(es, own, X_WORD_SPACING, 0.0) {
+            // Different fallback lists can select the same space. Retain the
+            // original inline advance, not a second rounding of that width.
+            let before, bg, bn, bc = next_glyph(es, style_face(es, own), it.s, it.s + 1, false);
+            let after, ag, an, ac = next_glyph(es, face, it.s, it.s + 1, false);
+            if before == after && bg == ag && bn == an && bc == ac { return it.w; }
+        }
+        return metric_advance(es, face, 32, font_size(fs)) + ls + ws;
     }
-    if es.axis_box < 0 && fs == s_fs(es, own) && ls == s_len(es, own, X_LETTER_SPACING, 0.0) &&
-        first_line_same_glyphs(es, style_face(es, own), face, it.s, it.n, ls == 0.0) { return it.w; }
     return text_width(es, face, fs, ls, it.s, it.n);
 }
 // Use the original code units so the first line can override an ordinary

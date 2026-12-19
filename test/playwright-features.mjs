@@ -12580,6 +12580,8 @@ T.pinnedLatoFirstLine = async ({page}) => {
   console.log('pinned Lato first line', JSON.stringify({
     test:pageA.data, ref:pageB.data, diff, rows:diff ? [top,bottom] : [],
   }));
+  assert.deepEqual(pageA.data.chars,pageB.data.chars,'the first line keeps each reference character advance');
+  assert.equal(diff,0,'suppressed italic synthesis matches the pinned Lato reference');
 };
 
 T.fontSynthesisRendering = async ({page}) => {
