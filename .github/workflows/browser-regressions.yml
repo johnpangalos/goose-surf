@@ -511,7 +511,7 @@ jobs:
           assert len(shadow) == 7
           cases.extend(shadow)
           display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
-          assert len(display_ui) == 10  # Includes #45 display-first-line-001.
+          assert len(display_ui) == 12  # #45 adds display-first-line and two quirks cases.
           cases.extend(display_ui)
           grid = [p for p in selected if p.startswith('/css/css-grid/')]
           assert len(grid) == 9

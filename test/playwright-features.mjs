@@ -12555,6 +12555,22 @@ T.firstLineAfterReflow = async ({page}) => {
   const matched = [narrow.equals(narrowRef),wide.equals(wideRef),replaced.equals(replacedRef)];
   console.log('first line after reflow', JSON.stringify(matched));
   if (!real) assert.deepEqual(matched, [true,true,true]);
+
+  // Compare rendered glyphs, not the DOM text or resolved color.
+  const transformHTML = (first, transform) => `<!doctype html><style>
+    body { margin: 8px; background: white; font: 24px/1.5 monospace; }
+    ${transform ? 'div::first-line { text-transform: uppercase; }' : ''}
+  </style><div>${first}<br>gamma delta</div>`;
+  await page.setContent(transformHTML('alpha beta', true));
+  const upper = await image();
+  await page.setContent(transformHTML('ALPHA BETA', false));
+  const upperRef = await image();
+  await page.setContent(transformHTML('alpha beta', false));
+  const lowerRef = await image();
+  assert(!upperRef.equals(lowerRef), 'static uppercase and lowercase references differ');
+  console.log('first line glyph transform', JSON.stringify({
+    uppercase: upper.equals(upperRef), unchanged: upper.equals(lowerRef),
+  }));
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
