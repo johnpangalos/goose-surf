@@ -12587,6 +12587,18 @@ T.fontSynthesisRendering = async ({page}) => {
     stoppedMatches:stopped.pix.equals(unstyled.pix), enabledMatches:enabled.pix.equals(unstyled.pix),
     stoppedStyle:stopped.cs, enabledStyle:enabled.cs,
   }));
+  assert(stopped.pix.equals(unstyled.pix), 'first-line suppression preserves the upright face');
+  assert(!enabled.pix.equals(unstyled.pix), 'enabled first-line synthesis changes the ink');
+
+  await page.setContent(`<!doctype html><style>
+    #probe { color: black; }
+    @supports not (font-synthesis-style: none) { #probe { color: red; } }
+  </style><div id="probe">Font synthesis support</div>`);
+  const support = await page.evaluate(() => ({
+    js:CSS.supports('font-synthesis-style', 'none'),
+    css:getComputedStyle(document.getElementById('probe')).color,
+  }));
+  console.log('font synthesis supports condition', JSON.stringify(support));
 };
 
 T.firstLineAfterReflow = async ({page}) => {

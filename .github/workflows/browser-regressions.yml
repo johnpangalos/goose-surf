@@ -319,7 +319,7 @@ jobs:
           assert len(font_ruby) == len(set(font_ruby)) == 18
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
-              'font-synthesis-style-first-line',
+              'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
           ))
           enrolled = set(selected)
           selected.extend(case for case in font_ruby if case not in enrolled)
@@ -352,6 +352,9 @@ jobs:
               assert row['actual'] == 'PASS', (name, row)
           capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
           assert capital['actual'] == 'PASS', capital
+          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances'):
+              row = results['/css/css-fonts/' + name + '.html']
+              assert row['actual'] == 'PASS', (name, row)
           print(host, dict(collections.Counter(row['actual'] for row in results.values())))
           scroll_variants = {p: row for p, row in results.items() if '/scrollend-event-fired-for-' in p and '?include=' in p}
           assert len(scroll_variants) == 21, sorted(scroll_variants)
@@ -566,7 +569,7 @@ jobs:
           assert len(font_ruby) == len(set(font_ruby)) == 18
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
-              'font-synthesis-style-first-line',
+              'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
           ))
           enrolled = set(cases)
           cases.extend(case for case in font_ruby if case not in enrolled)
