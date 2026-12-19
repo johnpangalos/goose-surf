@@ -171,7 +171,11 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
-  else if (batch) ceFlush(batch);
+  else if (batch) {
+    if (faceReactions) for (const c of list) for (const el of customTree(c)) ceFormState(batch, el);
+    if (faceReactions && list.some(isFormLegend)) ceFieldset(batch, parent);
+    ceFlush(batch);
+  }
   return node;
 };
 const removeNode = (node, quiet, batch, moving = false) => {
@@ -209,7 +213,13 @@ const removeNode = (node, quiet, batch, moving = false) => {
   }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
-  if (wasConnected && watchCustom()) disconnectCustom(node, batch, moving);
+  if ((wasConnected && watchCustom()) || (faceReactions && nk === 1)) {
+    const reactions = batch || [];
+    if (wasConnected) disconnectCustom(node, reactions, moving);
+    else if (!moving) for (const el of customTree(node)) ceFormState(reactions, el);
+    if (!moving && faceReactions && isFormLegend(node)) ceFieldset(reactions, parent);
+    if (!batch) ceFlush(reactions);
+  }
 };
 const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', true)] : []);
 const guarded = f => { try { f(); } catch (e) { report(e); } };
@@ -227,11 +237,15 @@ const inserted = (list,batch,moving) => {
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
-        if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
-        else if (el[UP] === undefined && (n.includes('-') || $.attr(el,'is'))) ceQueue(batch, el, null);
+        if (el[UP]) {
+          ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
+          if (faceReactions) ceFormState(batch, el);
+        } else if (el[UP] === undefined && (n.includes('-') || $.attr(el,'is'))) ceQueue(batch, el, null);
       }
     }
   }
+  if (batch && faceReactions) for (const node of list)
+    if (isFormLegend(node)) ceFieldset(batch, $.parent(node));
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
   if (batch) ceFlush(batch);
 };
@@ -1217,7 +1231,15 @@ const attrChanged = (el, n, old, v, ns) => {
     }
   }
   const def = el[UP];
-  if (def && def.observed.includes(n)) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
+  const observed = def && def.observed.includes(n);
+  const recalc = faceReactions && !ns && old !== v && (n === 'form' || n === 'disabled');
+  if (recalc) {
+    const batch = [];
+    if (observed) ceQueue(batch, el, 'attributeChangedCallback', [n, old, v, null]);
+    ceFormState(batch, el);
+    if (n === 'disabled') ceFieldset(batch, el);
+    ceFlush(batch);
+  } else if (observed) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
 };
 
 // --------------------------------------------------------------- shadows
@@ -1355,10 +1377,42 @@ const ceCallback = (el,method,...args) => {
   ceQueue(batch,el,method,args);
   ceFlush(batch);
 };
+// Cache only states with a registered reaction. A detached component
+// starts with no owner and enabled; its disabled state can still change
+// under a detached fieldset. Compare before flushing so reentry sees the
+// new state, and append to the same per-element queue as connection events.
+const CE_FORM = $.symbol('last custom element form owner');
+const CE_DISABLED = $.symbol('last custom element disabled state');
+let faceReactions = false;
+const ceFormState = (batch, el) => {
+  const d = el[UP];
+  if (!d?.formAssociated) return;
+  if (d.formAssociatedCallback) {
+    const owner = formOf(el) ?? null;
+    if (owner !== (el[CE_FORM] ?? null)) {
+      hide(el, CE_FORM, owner);
+      ceQueue(batch, el, 'formAssociatedCallback', [owner]);
+    }
+  }
+  if (d.formDisabledCallback) {
+    const disabled = !!$.disabled(el);
+    if (disabled !== !!el[CE_DISABLED]) {
+      hide(el, CE_DISABLED, disabled);
+      ceQueue(batch, el, 'formDisabledCallback', [disabled]);
+    }
+  }
+};
+const isFormLegend = el => $.kind(el) === 1 && $.ns(el) === 0 && $.name(el) === 'legend';
+const ceFieldset = (batch, el) => {
+  if (!el || $.kind(el) !== 1 || $.ns(el) !== 0 || $.name(el) !== 'fieldset') return;
+  // Disabled fieldsets do not cross shadow roots.
+  for (const child of $.query(el, '*', true)) ceFormState(batch, child);
+};
 const disconnectCustom = (node, batch, moving) => {
   const reactions = batch || [];
   for (const el of customTree(node)) {
     if (!moving || !el[UP]?.connectedMoveCallback) ceQueue(reactions, el, 'disconnectedCallback');
+    if (!moving && faceReactions) ceFormState(reactions, el);
   }
   if (!batch) ceFlush(reactions);
 };
@@ -1388,6 +1442,7 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
     const batch = [];
     for (const args of attrs) ceQueue(batch, el, 'attributeChangedCallback', args);
     if (connected) ceQueue(batch, el, 'connectedCallback');
+    if (faceReactions) ceFormState(batch, el);
     ceFlush(batch);
   } else if (connected) ceCallback(el, 'connectedCallback');
 };
@@ -1430,6 +1485,7 @@ class CustomElementRegistry {
       if (def.formAssociated) for (const key of ['formAssociatedCallback','formResetCallback','formDisabledCallback','formStateRestoreCallback']) callback(key);
     } finally { data.running = false; }
     data.defs.set(name, def);
+    if (def.formAssociatedCallback || def.formDisabledCallback) faceReactions = true;
     ctorNames.set(ctor, def);
     if (this === defaultRegistry) {
       // Only a successful constructor installs the custom prototype.
