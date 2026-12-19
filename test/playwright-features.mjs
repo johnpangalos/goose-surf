@@ -12558,6 +12558,41 @@ T.inspectorLiveCascadeComparison = async ({ page, context }) => {
     await page.evaluate(() => document.getElementById('probe').removeAttribute('class'));
     await read();
     console.log('inspector live cascade', JSON.stringify({values, seen}));
+    assert.deepEqual(values, ['0.8','0.4','1']);
+    assert.deepEqual(seen, [['set','box hot'],['remove']]);
+  } finally { await client.detach(); }
+};
+
+T.inspectorSourceRanges = async ({page, context}) => {
+  await page.setContent(`<!doctype html><style>
+#probe {
+  --payload: { a: 1; b: 2 };
+  margin: 3px 4px;
+  &:hover { opacity: .5; }
+}
+</style><div id="probe">probe</div>`);
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('DOM.enable');
+    await client.send('CSS.enable');
+    const {root} = await client.send('DOM.getDocument', {depth:-1});
+    const {nodeId} = await client.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#probe'});
+    const {matchedCSSRules} = await client.send('CSS.getMatchedStylesForNode', {nodeId});
+    const rule = matchedCSSRules.map(m => m.rule).find(r => r.selectorList.text === '#probe');
+    const {text} = await client.send('CSS.getStyleSheetText', {styleSheetId:rule.styleSheetId ?? rule.style.styleSheetId});
+    const lineStarts = [0];
+    for (let i=0; i<text.length; i++) if (text[i] === '\n') lineStarts.push(i+1);
+    const authored = rule.style.cssProperties.filter(p => p.range).map(({name,range:r}) =>
+      [name, text.slice(lineStarts[r.startLine]+r.startColumn,lineStarts[r.endLine]+r.endColumn).trim()]);
+    const computed = await page.evaluate(() => {
+      const s = getComputedStyle(document.getElementById('probe'));
+      return [s.getPropertyValue('--payload').trim(), s.marginTop, s.marginRight];
+    });
+    const nested = await client.send('CSS.forcePseudoState', {nodeId, forcedPseudoClasses:['hover']})
+      .then(() => client.send('CSS.getMatchedStylesForNode', {nodeId}))
+      .then(r => r.matchedCSSRules.flatMap(m => m.rule.style.cssProperties
+        .filter(p => p.name === 'opacity').map(p => [m.rule.selectorList.text,p.value])));
+    console.log('inspector source ranges', JSON.stringify({authored,computed,nested}));
   } finally { await client.detach(); }
 };
 
