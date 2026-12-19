@@ -125,6 +125,10 @@ const server = createServer(async (q, r) => {
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
+    '/css/css-text-decor/text-emphasis-style-002.html',
+    '/css/css-text-decor/text-emphasis-style-008.html',
+    '/css/css-text-decor/reference/text-emphasis-style-002-ref.html',
+    '/css/css-text-decor/reference/text-emphasis-style-008-ref.html',
     '/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html',
     '/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html',
     '/common/reftest-wait.js', '/common/rendering-utils.js',
@@ -12691,6 +12695,48 @@ T.decorationSkipSpacesModes = async ({page}) => {
     for (const [mode, expected] of [['none',[1,1,1]],['start',[0,1,1]],['end',[1,1,0]],['start end',[0,1,0]],['all',[0,0,0]]]) {
       assert.deepEqual([0,2,4].map(i => Number(result[mode].ink[i] > 0)), expected, mode);
     }
+  }
+};
+
+T.pinnedEmphasisRuby = async ({page}) => {
+  const width = 800, height = 220;
+  await page.setViewportSize({width,height});
+  const capture = async path => {
+    await page.goto(base + '/css/css-text-decor/' + path);
+    const geometry = await page.evaluate(() => {
+      const row = document.querySelector('div');
+      const base = row.querySelector('span,ruby');
+      const range = document.createRange();
+      range.setStart(base.firstChild,0); range.setEnd(base.firstChild,1);
+      const rect = r => [r.x,r.y,r.width,r.height];
+      return {row:rect(row.getBoundingClientRect()),first:rect(range.getBoundingClientRect())};
+    });
+    const rgb = colors(await page.screenshot(),width,height);
+    const bands = {};
+    const [x0,y0,,h] = geometry.first;
+    for (let y=Math.max(0,Math.floor(y0-16));y<Math.min(height,Math.ceil(y0+h+2));y++) {
+      let count=0,xmin=width,xmax=-1;
+      for (let x=Math.max(0,Math.floor(x0));x<Math.min(width,x0+220);x++) {
+        const i=(y*width+x)*3;
+        if (rgb[i]>245 || rgb[i+1]>245 || rgb[i+2]>245) continue;
+        count++; xmin=Math.min(xmin,x); xmax=Math.max(xmax,x);
+      }
+      if (count) bands[y]=[count,xmin,xmax];
+    }
+    return {geometry,bands,rgb};
+  };
+  for (const id of ['002','008']) {
+    const actual = await capture('text-emphasis-style-'+id+'.html');
+    const reference = await capture('reference/text-emphasis-style-'+id+'-ref.html');
+    const diff = {};
+    for (let i=0;i<actual.rgb.length;i+=3) {
+      if (actual.rgb[i] === reference.rgb[i] && actual.rgb[i+1] === reference.rgb[i+1] &&
+          actual.rgb[i+2] === reference.rgb[i+2]) continue;
+      const y=Math.floor(i/(3*width)); diff[y]=(diff[y] || 0)+1;
+    }
+    console.log('pinned emphasis ruby',JSON.stringify({id,actual:actual.geometry,reference:reference.geometry,
+      actualBands:actual.bands,referenceBands:reference.bands,diff}));
+    assert(Object.keys(actual.bands).length && Object.keys(reference.bands).length, 'both fixtures paint ink');
   }
 };
 
