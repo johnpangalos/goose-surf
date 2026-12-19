@@ -12552,10 +12552,18 @@ T.pinnedLatoFirstLine = async ({page}) => {
         const b = r.getBoundingClientRect();
         return [b.x,b.y,b.width,b.height];
       };
+      const chars = [];
+      const node = paragraph.firstChild, range = document.createRange();
+      for (let i=0; i<node.length; i++) {
+        range.setStart(node,i);
+        range.setEnd(node,i+1);
+        const b = range.getBoundingClientRect();
+        chars.push([b.x,b.width]);
+      }
       return {color:getComputedStyle(section).color,
         first:[first.fontStyle,first.fontSynthesisStyle],
         faces:[...document.fonts].map(f => f.status),
-        lines:[rect(paragraph.firstChild),rect(paragraph.lastChild)]};
+        lines:[rect(paragraph.firstChild),rect(paragraph.lastChild)], chars};
     });
     assert.deepEqual(data.faces,['loaded']);
     return {data, pix:colors(await page.screenshot(),width,height)};
