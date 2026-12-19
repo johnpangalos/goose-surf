@@ -2509,6 +2509,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if nv >= 0 { el_push(es, l, v_str(nv)); } else { el_push(es, l, v_str(A_EMPTY)); }
         return v_obj(l), true;
     }
+    if id == 1652 {
+        let n = node_of(es, a0);
+        if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
+        return v_node(es, parsed_form_get(es, n)), true;
+    }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {
         var key: i64 = 0;
@@ -2763,7 +2768,6 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             return v_obj(out), true;
         },
         1442 => { return v_bool(node_disabled(es, n)), true; },
-        1652 => { return v_node(es, parsed_form_get(es, n)), true; },
         _ => { return v_undef(), true; },
     }
 }
