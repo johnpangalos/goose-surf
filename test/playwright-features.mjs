@@ -12593,6 +12593,9 @@ T.inspectorSourceRanges = async ({page, context}) => {
       .then(r => r.matchedCSSRules.flatMap(m => m.rule.style.cssProperties
         .filter(p => p.name === 'opacity').map(p => [m.rule.selectorList.text,p.value])));
     console.log('inspector source ranges', JSON.stringify({authored,computed,nested}));
+    assert.deepEqual(computed, ['{ a: 1; b: 2 }','3px','4px']);
+    assert.deepEqual(authored, [['--payload','--payload: { a: 1; b: 2 };'],['margin','margin: 3px 4px;']]);
+    assert.ok(nested.some(([selector,value]) => selector === '&:hover' && Number(value) === .5));
   } finally { await client.detach(); }
 };
 
