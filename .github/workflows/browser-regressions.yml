@@ -203,7 +203,17 @@ jobs:
               '/html/rendering/non-replaced-elements/form-controls/resets.html',
               '/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html',
           ))
-          assert len(set(selected)) == len(selected) == 163
+          # #69: recheck slot distribution, fallback, hit testing, and wheel events.
+          selected.extend((
+              '/shadow-dom/slotchange.html',
+              '/shadow-dom/imperative-slot-api-disconnected.html',
+              '/shadow-dom/imperative-slot-api-cross-shadow-root.html',
+              '/shadow-dom/imperative-slot-layout-invalidation-001.html',
+              '/shadow-dom/slot-fallback-content-006.html',
+              '/shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html',
+              '/shadow-dom/wheel-event-related-target.html',
+          ))
+          assert len(set(selected)) == len(selected) == 170
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -279,7 +289,7 @@ jobs:
               if row['actual'] != 'PASS':
                   # Log stable case IDs, not arbitrary text emitted by fixtures.
                   print(host, row['actual'], case)
-                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/')):
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/')):
                       for name, status, message in row['failed'][:2]:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
@@ -350,6 +360,9 @@ jobs:
           canvas = [p for p in selected if p.startswith('/html/canvas/element/text/')]
           assert len(canvas) == 10
           cases.extend(canvas)
+          shadow = [p for p in selected if p.startswith('/shadow-dom/')]
+          assert len(shadow) == 7
+          cases.extend(shadow)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
