@@ -4038,6 +4038,27 @@ fn collapsed_opportunity(es: Es&, mark: i64) {
         break;
     }
 }
+// Preserve the same word across transparent inline boundaries. Whitespace,
+// a real break, or an in-flow atomic box can still separate words.
+fn text_word_head(es: const Es&, b: i64, pos: i64, start: i64, mark: i64) -> bool {
+    if pos != bx_t0(es, b) { return true; }
+    if pos > 0 { return is_text_space(es.units[start + pos - 1] as i64); }
+    if es.il_ws { return true; }
+    var j = es.items.len;
+    while j > mark {
+        j -= 1;
+        let prior = es.items[j];
+        if trim_boundary(prior) || prior.k == IT_WBR || prior.hyphen { continue; }
+        if prior.k != IT_WORD || prior.n <= 0 { return true; }
+        let last = es.ltext[prior.s + prior.n - 1] as i64;
+        if is_text_space(last) || other_separator(last) { return true; }
+        if prior.n > 1 && (last == '-' || last == 0x2010 || last == 0x2013 || last == 0x2014) {
+            return !is_digit_unit(es.units[start] as i64);
+        }
+        return false;
+    }
+    return true;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     let st = es.boxes[b].st;
@@ -4145,7 +4166,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             }
             let n = i - st0;
             es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: true,
-                word_head: !(st0 > 0 && st0 == bx_t0(es, b) && !is_text_space(es.units[s.start + st0 - 1] as i64)) });
+                word_head: text_word_head(es, b, st0, s.start, mark) });
             es.il_ws = false;
         }
         if !fell { return; }
@@ -4202,7 +4223,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // a word: up to a space, after a hyphen, or one CJK character
         let st0 = i;
         let at = es.ltext.len;
-        let word_head = !(i > 0 && i == bx_t0(es, b) && !is_text_space(es.units[s.start + i - 1] as i64));
+        let word_head = text_word_head(es, b, i, s.start, mark);
         var cap = tt == W_CAPITALIZE && word_head;
         var brk = false;
         var any_arab = false;

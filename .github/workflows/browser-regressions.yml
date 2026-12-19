@@ -339,6 +339,8 @@ jobs:
           for name in ('selection-originating-decoration-color', 'selection-originating-underline-order'):
               row = results['/css/css-pseudo/' + name + '.html']
               assert row['actual'] == 'PASS', (name, row)
+          capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
+          assert capital['actual'] == 'PASS', capital
           print(host, dict(collections.Counter(row['actual'] for row in results.values())))
           scroll_variants = {p: row for p, row in results.items() if '/scrollend-event-fired-for-' in p and '?include=' in p}
           assert len(scroll_variants) == 21, sorted(scroll_variants)

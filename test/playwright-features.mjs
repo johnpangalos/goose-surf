@@ -12628,6 +12628,9 @@ T.firstLineAfterReflow = async ({page}) => {
   console.log('first line transform modes', JSON.stringify(compared));
   assert(compared.lowerOverride, 'a first-line lowercase rule overrides ordinary uppercase');
   assert(compared.capitalize, 'titlecase applies only to first-line word starts');
+  assert(compared.firstLineJoined, 'a transparent inline edge does not split a first-line word');
+  assert(compared.firstLineSpace, 'an actual space still begins a new first-line word');
+  assert(compared.ordinaryJoined, 'ordinary titlecase also treats joined inline text as one word');
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
