@@ -272,7 +272,13 @@ jobs:
               '/wasm/jsapi/constructor/multi-value.any.html',
               '/wasm/jsapi/constructor/multi-value.any.worker.html',
           ))
-          assert len(set(selected)) == len(selected) == 224
+          # Separate baseline constructor behavior from tentative type reflection.
+          for case in ('table/constructor', 'memory/constructor-types.tentative',
+                       'table/constructor-types.tentative', 'table/type.tentative',
+                       'memory/type.tentative', 'tag/type.tentative'):
+              selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          assert len(set(selected)) == len(selected) == 236
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -328,6 +334,10 @@ jobs:
                               ('form-upgrade-reactions', 6), ('form-reset-callback', 3)):
               row = results['/custom-elements/form-associated/' + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          for name, count in (('instantiate', 57), ('multi-value', 3)):
+              for suffix in ('', '.worker'):
+                  row = results['/wasm/jsapi/constructor/' + name + '.any' + suffix + '.html']
+                  assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           association = results['/custom-elements/form-associated/form-associated-callback.html']
           assert association['actual'] == 'PASS' and association['pass'] == 5, association
           for case, count in (('/css/css-values/signs-abs-computed.html', 239),
@@ -458,7 +468,7 @@ jobs:
           assert len(highlight) == 2
           cases.extend(highlight)
           wasm = [p for p in selected if p.startswith('/wasm/')]
-          assert len(wasm) == 6
+          assert len(wasm) == 18
           cases.extend(wasm)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
