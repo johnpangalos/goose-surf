@@ -7654,6 +7654,39 @@ T.anchorFallback = async ({page}) => {
   assert.deepEqual(states, [[90,120,60,160],[90,15,60,160],[90,140,60,160],[90,15,60,160],[60,15,120,160]]);
 };
 
+T.anchorMutationGeometry = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { position: relative; width: 300px; height: 150px; }
+    #source { position: absolute; anchor-name: --source; left: 40px; top: 20px; width: 30px; height: 20px; }
+    #probe { position: absolute; left: anchor(--source right, 13px); top: 0; width: 12px; height: 12px; }
+  </style><section><div id="source"></div><div id="probe"></div></section>`);
+  const states = await page.evaluate(() => {
+    const source = document.querySelector('#source'), probe = document.querySelector('#probe');
+    const read = () => [probe.offsetLeft, getComputedStyle(probe).left];
+    const seen = [read()];
+    source.style.left = '60px';
+    seen.push(read());
+    source.style.display = 'none';
+    seen.push(read());
+    source.style.left = '80px';
+    seen.push(read());
+    source.style.display = '';
+    seen.push(read());
+    source.style.anchorName = '--other';
+    seen.push(read());
+    source.style.anchorName = '';
+    seen.push(read());
+    source.remove();
+    seen.push(read());
+    probe.before(source);
+    seen.push(read());
+    return seen;
+  });
+  const expected = [70,90,13,13,110,13,110,13,110].map(x => [x, x+'px']);
+  console.log('anchor mutation geometry', JSON.stringify(states));
+  if (!real) assert.deepEqual(states, expected);
+};
+
 T.anchorInvalidation = async ({page}) => {
   // A shadow stylesheet positions both its host and the light DOM child.
   // Compare CSSOM edits to the same rules in a newly parsed document.
