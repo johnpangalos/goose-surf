@@ -217,7 +217,10 @@ const removeNode = (node, quiet, batch, moving = false) => {
     const reactions = batch || [];
     if (wasConnected) disconnectCustom(node, reactions, moving);
     else if (!moving) for (const el of customTree(node)) ceFormState(reactions, el);
-    if (!moving && faceReactions && isFormLegend(node)) ceFieldset(reactions, parent);
+    if (faceReactions) {
+      if (!moving && isFormLegend(node)) ceFieldset(reactions, parent);
+      ceRetargetSubtree(reactions, $.root(parent), node);
+    }
     if (!batch) ceFlush(reactions);
   }
 };
@@ -244,8 +247,12 @@ const inserted = (list,batch,moving) => {
       }
     }
   }
-  if (batch && faceReactions) for (const node of list)
-    if (isFormLegend(node)) ceFieldset(batch, $.parent(node));
+  if (batch && faceReactions) for (const node of list) {
+    const parent = $.parent(node);
+    if (!parent) continue;
+    if (isFormLegend(node)) ceFieldset(batch, parent);
+    ceRetargetSubtree(batch, $.root(parent), node);
+  }
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
   if (batch) ceFlush(batch);
 };
@@ -1232,12 +1239,17 @@ const attrChanged = (el, n, old, v, ns) => {
   }
   const def = el[UP];
   const observed = def && def.observed.includes(n);
-  const recalc = faceReactions && !ns && old !== v && (n === 'form' || n === 'disabled');
+  const recalc = faceReactions && !ns && old !== v && (n === 'form' || n === 'disabled' || n === 'id');
   if (recalc) {
     const batch = [];
     if (observed) ceQueue(batch, el, 'attributeChangedCallback', [n, old, v, null]);
     ceFormState(batch, el);
     if (n === 'disabled') ceFieldset(batch, el);
+    if (n === 'id') {
+      const root = $.root(el);
+      ceRetarget(batch, root, old);
+      ceRetarget(batch, root, v);
+    }
     ceFlush(batch);
   } else if (observed) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
 };
@@ -1383,11 +1395,46 @@ const ceCallback = (el,method,...args) => {
 // new state, and append to the same per-element queue as connection events.
 const CE_FORM = $.symbol('last custom element form owner');
 const CE_DISABLED = $.symbol('last custom element disabled state');
+// Index only connected custom elements that observe an explicit form ID.
+// Mutating an ID can then recheck its subscribers, not the whole document.
+const CE_FORM_REG = $.symbol('custom element explicit form subscription');
+const CE_FORM_IDS = $.symbol('custom element explicit form IDs in tree');
 let faceReactions = false;
+const ceTrackFormId = el => {
+  const id = $.connected(el) ? $.attr(el, 'form') : null;
+  const root = id ? $.root(el) : null, old = el[CE_FORM_REG];
+  if (old && old.root === root && old.id === id) return;
+  if (old) {
+    const ids = old.root[CE_FORM_IDS], set = ids.get(old.id);
+    set.delete(el);
+    if (!set.size) ids.delete(old.id);
+    delete el[CE_FORM_REG];
+  }
+  if (root) {
+    const ids = root[CE_FORM_IDS] || hide(root, CE_FORM_IDS, new Map());
+    let set = ids.get(id);
+    if (!set) ids.set(id, set = new Set());
+    set.add(el);
+    hide(el, CE_FORM_REG, {root,id});
+  }
+};
+const ceRetarget = (batch, root, id) => {
+  if (!id) return;
+  const set = root[CE_FORM_IDS]?.get(id);
+  if (set) for (const el of [...set]) ceFormState(batch, el);
+};
+const ceRetargetSubtree = (batch, root, node) => {
+  if (!root[CE_FORM_IDS]?.size || $.kind(node) !== 1) return;
+  const ids = new Set(), own = $.attr(node, 'id');
+  if (own) ids.add(own);
+  if ($.first(node)) for (const child of $.query(node, '[id]', true)) ids.add($.attr(child, 'id'));
+  for (const id of ids) ceRetarget(batch, root, id);
+};
 const ceFormState = (batch, el) => {
   const d = el[UP];
   if (!d?.formAssociated) return;
   if (d.formAssociatedCallback) {
+    ceTrackFormId(el);
     const owner = formOf(el) ?? null;
     if (owner !== (el[CE_FORM] ?? null)) {
       hide(el, CE_FORM, owner);

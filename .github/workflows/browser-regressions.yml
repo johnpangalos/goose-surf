@@ -313,6 +313,11 @@ jobs:
           attached = results['/custom-elements/HTMLElement-attachInternals.html']
           assert attached['actual'] == 'PASS' and attached['pass'] == 4, attached
           print(host, 'ElementInternals assertions', 76, '/ 76')
+          for name, count in (('form-associated-callback-order', 6),
+                              ('form-disabled-callback', 10), ('form-disabled-legend', 6),
+                              ('form-upgrade-reactions', 6)):
+              row = results['/custom-elements/form-associated/' + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           for case, count in (('/css/css-values/signs-abs-computed.html', 239),
                               ('/css/css-values/typed_arithmetic.html', 41)):
               row = results[case]
