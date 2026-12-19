@@ -1057,6 +1057,7 @@ async function measureFrames({kind, context, pid}) {
     }
     response.end('<!doctype html><meta charset="utf-8"><style>iframe{display:none}</style><body></body>');
   });
+  const beforeOpenPss = treeKiB(pid);
   const page = await context.newPage(), data = [];
   try {
     server.listen(0, '127.0.0.1');
@@ -1089,10 +1090,15 @@ async function measureFrames({kind, context, pid}) {
       data.push(sample);
     }
     if (heap) await heap.close();
-    console.log(JSON.stringify({kind,workload:varied?'variedFrames':'frames',unit:'KiB',data}));
+    await page.close();
+    // Give tab/process teardown time to settle without forcing collection.
+    await new Promise(resolve => setTimeout(resolve,250));
+    const afterClosePss = treeKiB(pid);
+    assert(beforeOpenPss > 0 && afterClosePss > 0);
+    console.log(JSON.stringify({kind,workload:varied?'variedFrames':'frames',unit:'KiB',beforeOpenPss,afterClosePss,data}));
   } finally {
     server.close();
-    await page.close();
+    if (!page.isClosed()) await page.close();
   }
 }
 

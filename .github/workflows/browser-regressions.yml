@@ -11,6 +11,7 @@ on:
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
       - 'tools/bench-browser.mjs'
+      - 'test-engine-gc.py'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
@@ -45,6 +46,8 @@ jobs:
       - name: Build from source
         id: build
         run: bash build.sh --browser
+      - name: Exercise engine collection and weak references
+        run: timeout 120s python3 test-engine-gc.py
       - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
@@ -237,6 +240,9 @@ jobs:
                               ('seamlessly-updating-the-playback-rate-of-an-animation', 10)):
               row = results[timing_base + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          canvas = {p: row for p, row in results.items() if p.startswith('/html/canvas/element/text/')}
+          assert len(canvas) == 10 and all(row['actual'] == 'PASS' for row in canvas.values())
+          assert sum(row['pass'] for row in canvas.values()) == 11
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
           assert len(decor) == 15
           for case, row in sorted(decor.items()):
@@ -445,6 +451,37 @@ jobs:
         run: |
           set -o pipefail
           timeout 90s node tools/bench-browser.mjs goose stream | tee out/pr-wpt/live-capture-stages.jsonl
+      - name: Measure normal collection over 42,000 distinct frame removals
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          CHROMIUM_SANDBOX: '1'
+          VARIED_FRAMES: '1'
+          BATCHES: '7000'
+        run: |
+          for browser in goose chromium; do
+            timeout 480s node tools/bench-browser.mjs "$browser" frames > "out/pr-wpt/removed-frames-$browser.json"
+          done
+          python3 - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          for kind in ('goose', 'chromium'):
+              row = json.loads(Path(f'out/pr-wpt/removed-frames-{kind}.json').read_text())
+              points = row['data']
+              assert row['kind'] == kind and row['workload'] == 'variedFrames'
+              assert len(points) == 7000 and points[-1]['removed'] == 42000
+              pss = lambda a, b, field: statistics.median(p[field] for p in points[a:b])
+              for field in ('pss', 'host'):
+                  warm = pss(1000, 1500, field)
+                  middle = pss(3500, 4000, field)
+                  late = pss(6500, 7000, field)
+                  peak = max(p[field] for p in points)
+                  print(kind, field, 'KiB warm/mid/late/peak', warm, middle, late, peak,
+                        'late KiB/1k removals', round((late-middle)/18, 2))
+              print(kind, 'PSS KiB before opening and after closing test tab:',
+                    row['beforeOpenPss'], row['afterClosePss'])
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
