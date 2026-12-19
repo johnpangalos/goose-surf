@@ -43,11 +43,17 @@ fn cnt_name(es: Es&, t: VTok) -> i64 {
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     return atom_units(es, es.units[lo..hi]);
 }
-fn cnt_int(es: Es&, i: i64, other: i64) -> i64 {
-    if i >= es.vt.len { return other; }
+fn cnt_has_int(es: Es&, i: i64) -> bool {
+    if i >= es.vt.len { return false; }
     let t = es.vt[i];
-    if t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) { return floor(css_calc_tok(es, t, 16.0, 0.0) + 0.5) as! i64; }
-    return other;
+    return t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s));
+}
+fn cnt_int(es: Es&, i: i64, other: i64) -> i64 {
+    if !cnt_has_int(es, i) { return other; }
+    return cnt_seed(es, es.vt[i]);
+}
+fn cnt_seed(es: Es&, t: VTok) -> i64 {
+    return floor(css_calc_tok(es, t, 16.0, 0.0) + 0.5) as! i64;
 }
 fn cnt_is_item(es: const Es&, st: i64) -> bool { return list_display(s_kw(es, st, X_DISPLAY)); }
 // An element, or what comes before or after one, is come to.
@@ -71,8 +77,14 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
             if t.t == VT_FUNC && css_is_math(es, t.s) { continue; }
             let name = cnt_name(es, t);
             let rev = t.t == VT_FUNC;
-            var k = cnt_int(es, i + 1, 0);
-            if rev && !(i + 1 < es.vt.len && es.vt[i + 1].t == VT_NUM) { if !pseudo { k = cnt_total(es, n, name); } }
+            // An explicit calculation seeds the counter just like a literal.
+            // Only an omitted seed triggers the reverse tally.
+            var k: i64 = 0;
+            if cnt_has_int(es, i + 1) {
+                k = cnt_seed(es, es.vt[i + 1]);
+            } else if rev && !pseudo {
+                k = cnt_total(es, n, name);
+            }
             if name == li && !pseudo && cnt_nested_list(es, n) { es.cnt_mark = es.cnts.len; }
             cnt_new(es, name, k, rev);
             es.cnt_mark = mark;

@@ -14000,10 +14000,15 @@ T.reversedCounterMath = async ({page}) => {
   const literal = await capture('reversed(step) 7');
   const math = await capture('reversed(step) calc(4 + 3)');
   const implicit = await capture('reversed(step)');
+  const zeroExpected = await capture('none', ['-1','-2']);
+  const zero = await capture('reversed(step) calc(1 - 1)');
   assert(!expected.pix.equals(implicitExpected.pix), 'the two static references differ');
   if (!real) {
     assert(literal.pix.equals(expected.pix), 'explicit literal paints 6 and 5');
+    assert.equal(math.value, literal.value, 'calculated reset computes to the same explicit seed');
+    assert(math.pix.equals(expected.pix), 'explicit calculation paints 6 and 5');
     assert(implicit.pix.equals(implicitExpected.pix), 'omitted reset paints 2 and 1');
+    assert(zero.pix.equals(zeroExpected.pix), 'explicit calculated zero is not omitted');
   }
   console.log('reversed counter math', JSON.stringify({
     literal:literal.value, math:math.value, implicit:implicit.value,
@@ -14011,6 +14016,7 @@ T.reversedCounterMath = async ({page}) => {
     mathMatches:math.pix.equals(expected.pix),
     mathLooksImplicit:math.pix.equals(implicitExpected.pix),
     implicitMatches:implicit.pix.equals(implicitExpected.pix),
+    zeroMatches:zero.pix.equals(zeroExpected.pix),
   }));
 };
 
