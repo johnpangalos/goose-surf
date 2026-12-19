@@ -282,7 +282,11 @@ jobs:
                        'exception/getArg.tentative', 'global/type.tentative'):
               selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
                               for suffix in ('', '.worker'))
-          assert len(set(selected)) == len(selected) == 246
+          for case in ('serialization/module/nested-worker-success',
+                       'serialization/module/serialization-via-idb', 'webapi/historical'):
+              selected.extend('/wasm/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          assert len(set(selected)) == len(selected) == 252
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -344,7 +348,9 @@ jobs:
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           for name, count in (('table/constructor', 32), ('table/constructor-types.tentative', 3),
                               ('memory/constructor-types.tentative', 3), ('table/type.tentative', 4),
-                              ('memory/type.tentative', 6), ('tag/type.tentative', 3)):
+                              ('memory/type.tentative', 6), ('tag/type.tentative', 3),
+                              ('jspi/js-promise-integration', 13), ('jspi/notraps', 3), ('jspi/rejects', 5),
+                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/jsapi/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
@@ -478,7 +484,7 @@ jobs:
           assert len(highlight) == 2
           cases.extend(highlight)
           wasm = [p for p in selected if p.startswith('/wasm/')]
-          assert len(wasm) == 28
+          assert len(wasm) == 34
           cases.extend(wasm)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
