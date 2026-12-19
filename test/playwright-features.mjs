@@ -12531,6 +12531,30 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.firstLineAfterReflow = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width:size,height:size});
+  const html = (width, content, reference = false) => `<!doctype html><style>
+    body { margin: 8px; background: white; }
+    #line { width: ${width}ch; font: 24px/1.5 monospace; color: black; }
+    ${reference ? 'span' : '#line::first-line'} { color: red; }
+  </style><div id="line">${content}</div>`;
+  const image = async () => colors(await page.screenshot(), size, size);
+  await page.setContent(html(6, 'alpha beta gamma'));
+  const narrow = await image();
+  await page.evaluate(() => { document.getElementById('line').style.width = '11ch'; });
+  const wide = await image();
+  await page.evaluate(() => { document.getElementById('line').textContent = 'one two three'; });
+  const replaced = await image();
+  await page.setContent(html(6, '<span>alpha</span> beta gamma', true));
+  const narrowRef = await image();
+  await page.setContent(html(11, '<span>alpha beta</span> gamma', true));
+  const wideRef = await image();
+  await page.setContent(html(11, '<span>one two</span> three', true));
+  const replacedRef = await image();
+  console.log('first line after reflow', JSON.stringify([narrow.equals(narrowRef),wide.equals(wideRef),replaced.equals(replacedRef)]));
+};
+
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
   await page.setContent(`<!doctype html><style>.box { opacity: .8; } .box.hot { opacity: .4; }</style>
     <div id="probe" class="box">probe</div>`);
