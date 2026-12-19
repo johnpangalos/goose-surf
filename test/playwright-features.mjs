@@ -12595,6 +12595,31 @@ T.firstLineAfterReflow = async ({page}) => {
     broke: reflowed.equals(brokenRef), unbroken: reflowed.equals(unbrokenRef),
   }));
   assert(reflowed.equals(brokenRef), 'uppercase advances determine the break without transforming the second line');
+
+  const modes = [
+    ['lowerOverride','div { text-transform: uppercase; } div::first-line { text-transform: lowercase; }',
+      'ALPHA BETA<br>gamma delta','alpha beta<br>GAMMA DELTA'],
+    ['nestedOverride','div::first-line { text-transform: uppercase; } span { text-transform: none; }',
+      'alpha <span>beta</span><br>gamma delta','ALPHA <span>beta</span><br>gamma delta'],
+    ['capitalize','div::first-line { text-transform: capitalize; }',
+      'alpha beta<br>gamma delta','Alpha Beta<br>gamma delta'],
+  ];
+  const compared = {};
+  for (const [name,css,source,literal] of modes) {
+    await page.setContent(widthScene('<div>' + source + '</div>', css));
+    const actual = await image();
+    const text = await page.evaluate(() => {
+      const div = document.querySelector('div'), range = document.createRange();
+      range.selectNodeContents(div);
+      return [div.textContent, range.toString()];
+    });
+    const sourceText = source.replace(/<[^>]+>/g, '');
+    assert.deepEqual(text, [sourceText,sourceText], 'painting leaves DOM and range text unchanged');
+    await page.setContent(widthScene('<div>' + literal + '</div>'));
+    const expected = await image();
+    compared[name] = actual.equals(expected);
+  }
+  console.log('first line transform modes', JSON.stringify(compared));
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
