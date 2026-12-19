@@ -380,6 +380,7 @@ struct RememberedSize {
     offscreen: bool = false, placed: bool = false,
     selected: bool = false, next_selected: bool = false,
 }
+struct ParserForm { control: i64, owner: i64 }
 struct DNodeExt {
     remembered: i32 = -1,
     creation_trace: i32 = -1,
@@ -1179,6 +1180,7 @@ root struct Es {
     hp_seen: i64[>..] = [],
     // Only the exceptional non-ancestor associations from full HTML parses.
     parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
+    parser_form_pairs: ParserForm[>..] = [],
     hp_observe: bool = false,
     hp_slots: bool = false,
     hp_custom: bool = false, // registered elements may run constructors during this feed
@@ -4090,4 +4092,33 @@ fn bytes_grow_zero(es: Es&, n: i64) {
         rem -= chunk;
     }
     if rem > 0 { es.bytes.append(es.zero_chunk[0..rem]); }
+}
+
+fn parsed_form_get(es: const Es&, control: i64) -> i64 {
+    if es.parser_form_pairs.len == 0 { return -1; }
+    let at = dict_or(es.parser_form, control, -1);
+    if at < 0 { return -1; }
+    return es.parser_form_pairs[at].owner;
+}
+fn parsed_form_remove_at(es: Es&, at: i64) {
+    let end = es.parser_form_pairs.len - 1;
+    es.parser_form.remove(es.parser_form_pairs[at].control);
+    if at < end {
+        let moved = es.parser_form_pairs[end];
+        es.parser_form_pairs[at] = moved;
+        es.parser_form.insert(moved.control, at);
+    }
+    es.parser_form_pairs.resize(end);
+}
+fn parsed_form_remove(es: Es&, control: i64) {
+    let at = dict_or(es.parser_form, control, -1);
+    if at >= 0 { parsed_form_remove_at(es, at); }
+}
+fn parsed_form_insert(es: Es&, control: i64, owner: i64) {
+    let at = dict_or(es.parser_form, control, -1);
+    if at >= 0 { es.parser_form_pairs[at].owner = owner; }
+    else {
+        es.parser_form.insert(control, es.parser_form_pairs.len);
+        es.parser_form_pairs.push(ParserForm { control: control, owner: owner });
+    }
 }

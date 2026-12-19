@@ -311,7 +311,7 @@ fn h_put(es: Es&, n: i64) {
             str_eq_ascii(es, name, "fieldset") || str_eq_ascii(es, name, "output") ||
             str_eq_ascii(es, name, "object")) && !node_contains(es, f, p) &&
            !h_in_template(es) && node_root(es, f) == node_root(es, p) {
-            es.parser_form.insert(n, f);
+            parsed_form_insert(es, n, f);
         }
     }
     node_insert(es, p, n, b);

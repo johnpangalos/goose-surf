@@ -2763,10 +2763,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             return v_obj(out), true;
         },
         1442 => { return v_bool(node_disabled(es, n)), true; },
-        1652 => {
-            if es.parser_form.count > 0 { return v_node(es, dict_or(es.parser_form, n, -1)), true; }
-            return v_null(), true;
-        },
+        1652 => { return v_node(es, parsed_form_get(es, n)), true; },
         _ => { return v_undef(), true; },
     }
 }
