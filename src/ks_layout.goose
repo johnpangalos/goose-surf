@@ -4144,7 +4144,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                 break;
             }
             let n = i - st0;
-            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: true });
+            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: true,
+                word_head: !(st0 > 0 && st0 == bx_t0(es, b) && !is_text_space(es.units[s.start + st0 - 1] as i64)) });
             es.il_ws = false;
         }
         if !fell { return; }
@@ -4201,7 +4202,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // a word: up to a space, after a hyphen, or one CJK character
         let st0 = i;
         let at = es.ltext.len;
-        var cap = tt == W_CAPITALIZE && !(i > 0 && i == bx_t0(es, b) && !is_text_space(es.units[s.start + i - 1] as i64));
+        let word_head = !(i > 0 && i == bx_t0(es, b) && !is_text_space(es.units[s.start + i - 1] as i64));
+        var cap = tt == W_CAPITALIZE && word_head;
         var brk = false;
         var any_arab = false;
         var shy = false;
@@ -4268,7 +4270,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                 if es.ltext[at + j] != 0xAD { continue; }
                 if j > start {
                     let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
-                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0 };
+                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0,
+                        word_head: word_head && start == 0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
@@ -4280,7 +4283,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             let len = n - start;
             let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
-                brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0 };
+                brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
         }
@@ -4316,7 +4319,7 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         if break_all && k + m < it.n {
             brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
         }
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break) });
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
         k += m;
     }
 }
@@ -4726,7 +4729,7 @@ fn first_line_item(es: Es&, it: LItem, st: i64, line: i64, transform: bool, comm
                 }
                 let tt = s_kw(es, sty, X_TEXT_TRANSFORM);
                 let old = s_kw(es, q.st, X_TEXT_TRANSFORM);
-                if tt != old && (tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_NONE || tt < 0) {
+                if tt != old && (tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE || tt == W_NONE || tt < 0) {
                     let at = es.ltext.len;
                     var changed = false;
                     for k in it.n {
@@ -4737,7 +4740,8 @@ fn first_line_item(es: Es&, it: LItem, st: i64, line: i64, transform: bool, comm
                         // Preserve prepared non-cased glyphs, such as Arabic joining.
                         var next = prev;
                         if upper != lower {
-                            next = if tt == W_UPPERCASE { upper } else if tt == W_LOWERCASE { lower } else { raw };
+                            next = if tt == W_UPPERCASE || (tt == W_CAPITALIZE && it.word_head && k == 0) { upper }
+                                else if tt == W_LOWERCASE { lower } else { raw };
                         }
                         if next != prev { changed = true; }
                         es.ltext.push(next as u16);

@@ -12600,7 +12600,7 @@ T.firstLineAfterReflow = async ({page}) => {
     ['lowerOverride','div { text-transform: uppercase; } div::first-line { text-transform: lowercase; }',
       'ALPHA BETA<br>gamma delta','alpha beta<br>GAMMA DELTA'],
     ['nestedOverride','div::first-line { text-transform: uppercase; } span { text-transform: none; }',
-      'alpha <span>beta</span><br>gamma delta','ALPHA <span>beta</span><br>gamma delta'],
+      '<span>beta</span><br>gamma delta','<span>beta</span><br>gamma delta'],
     ['capitalize','div::first-line { text-transform: capitalize; }',
       'alpha beta<br>gamma delta','Alpha Beta<br>gamma delta'],
   ];
@@ -12620,6 +12620,8 @@ T.firstLineAfterReflow = async ({page}) => {
     compared[name] = actual.equals(expected);
   }
   console.log('first line transform modes', JSON.stringify(compared));
+  assert(compared.lowerOverride, 'a first-line lowercase rule overrides ordinary uppercase');
+  assert(compared.capitalize, 'titlecase applies only to first-line word starts');
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {

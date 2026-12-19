@@ -753,7 +753,7 @@ struct RubyLine {
     f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
     atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,
 }
-struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false, rline: i32 = -1 }
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, word_head: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false, rline: i32 = -1 }
 struct LineClamp {
     left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
     f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0,
