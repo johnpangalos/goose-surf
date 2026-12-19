@@ -124,6 +124,21 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (pathname === '/local-worker/nested-child.js') return send('text/javascript',
+    'onmessage = () => {' + (searchParams.has('close') ? 'self.close();' : '') +
+    'self.postMessage("ack"); }; self.postMessage("ready");');
+  if (pathname === '/local-worker/nested-parent.js') {
+    const suffix = searchParams.has('close') ? '?close' : '';
+    const inner = 'onmessage = () => {' + (suffix ? 'self.close();' : '') +
+      'self.postMessage("ack"); }; self.postMessage("ready");';
+    const target = searchParams.has('blob')
+      ? 'URL.createObjectURL(new Blob([' + JSON.stringify(inner) + '], {type:"text/javascript"}))'
+      : JSON.stringify('/local-worker/nested-child.js' + suffix);
+    return send('text/javascript',
+      'self.postMessage("outer-ready"); const child = new Worker(' + target + ');' +
+      'child.onmessage = ({data}) => { self.postMessage(data); if (data === "ready") child.postMessage("ping"); };' +
+      'child.onerror = event => self.postMessage("child-error:" + (event.message || ""));');
+  }
   if (pathname === '/local-worker/shared.js') return send('text/javascript',`
     let clients = 0;
     onconnect = e => {
@@ -14064,27 +14079,23 @@ T.structuredCloneErrorGraph = async ({page}) => {
 };
 
 T.nestedWorkerReply = async ({page}) => {
-  await page.setContent('<!doctype html><title>Nested worker reply</title>');
+  await page.goto(base + '/local-worker/nested');
   const states = await page.evaluate(async () => {
-    const run = closeFirst => new Promise(resolve => {
-      const inner = 'onmessage = () => {' + (closeFirst ? 'self.close();' : '') +
-        'self.postMessage("ack"); }; self.postMessage("ready");';
-      const outer = 'const url = URL.createObjectURL(new Blob([' + JSON.stringify(inner) +
-        '], {type:"text/javascript"}));' +
-        'const child = new Worker(url); child.onmessage = ({data}) => {' +
-        ' self.postMessage(data); if (data === "ready") child.postMessage("ping"); };' +
-        'child.onerror = () => self.postMessage("child-error"); self.postMessage("outer-ready");';
-      const url = URL.createObjectURL(new Blob([outer], {type:'text/javascript'}));
-      const worker = new Worker(url), seen = [];
-      const finish = () => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); resolve(seen); };
+    const run = (closeFirst, blob) => new Promise(resolve => {
+      const query = [closeFirst && 'close', blob && 'blob'].filter(Boolean).join('&');
+      const worker = new Worker('/local-worker/nested-parent.js?' + query), seen = [];
+      const finish = () => { clearTimeout(timer); worker.terminate(); resolve(seen); };
       const timer = setTimeout(finish, 2500);
       worker.onmessage = ({data}) => {
         seen.push(data);
-        if (data === 'ack' || data === 'child-error') finish();
+        if (data === 'ack' || data.startsWith('child-error:')) finish();
       };
-      worker.onerror = () => { seen.push('outer-error'); finish(); };
+      worker.onerror = event => { seen.push('outer-error:' + (event.message || '')); finish(); };
     });
-    return {normal:await run(false), closeFirst:await run(true)};
+    const [http, httpClose, blob, blobClose] = await Promise.all([
+      run(false,false), run(true,false), run(false,true), run(true,true),
+    ]);
+    return {http, httpClose, blob, blobClose};
   });
   console.log('nested worker reply', JSON.stringify(states));
 };
