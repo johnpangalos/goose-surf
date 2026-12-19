@@ -12542,12 +12542,15 @@ T.fontSynthesisRendering = async ({page}) => {
   </style><div id="probe">Wavy bold text</div>`);
   const faces = await page.evaluate(async () => (await document.fonts.load('28px ReviewFace')).map(f => f.status));
   assert.deepEqual(faces,['loaded']);
+  const measures = [];
   const draw = async (weight, style, synthesis) => {
-    await page.evaluate(({weight, style, synthesis}) => {
-      Object.assign(document.getElementById('probe').style, {
-        fontWeight:weight, fontStyle:style, fontSynthesis:synthesis,
-      });
-    }, {weight, style, synthesis});
+    measures.push(await page.evaluate(({weight, style, synthesis}) => {
+      const probe = document.getElementById('probe');
+      Object.assign(probe.style, {fontWeight:weight, fontStyle:style, fontSynthesis:synthesis});
+      const cs = getComputedStyle(probe), range = document.createRange();
+      range.selectNodeContents(probe);
+      return [cs.fontSynthesisWeight, cs.fontSynthesisStyle, range.getBoundingClientRect().width];
+    }, {weight, style, synthesis}));
     return colors(await page.screenshot(), size, size);
   };
   const regular = await draw('400','normal','none');
@@ -12558,6 +12561,7 @@ T.fontSynthesisRendering = async ({page}) => {
   console.log('font synthesis pixels', JSON.stringify({
     boldOffMatches:boldOff.equals(regular), boldOnMatches:boldOn.equals(regular),
     italicOffMatches:italicOff.equals(regular), italicOnMatches:italicOn.equals(regular),
+    boldToggleIdentical:boldOn.equals(boldOff), italicToggleIdentical:italicOn.equals(italicOff), measures,
   }));
 };
 

@@ -317,6 +317,10 @@ jobs:
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
+              'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
+              'font-synthesis-style-first-line',
+          ))
           enrolled = set(selected)
           selected.extend(case for case in font_ruby if case not in enrolled)
           assert set(font_ruby) <= set(selected)
@@ -560,6 +564,10 @@ jobs:
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
+              'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
+              'font-synthesis-style-first-line',
+          ))
           enrolled = set(cases)
           cases.extend(case for case in font_ruby if case not in enrolled)
           # #78: deterministic structured clone and message delivery.
@@ -593,12 +601,17 @@ jobs:
           chromium = read('chromium')
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
+          goose_results = {host: read(host) for host in ('node', 'native')}
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
               reference_failed = {(name, status) for name, status, message in reference['failed']}
               for host in ('node', 'native'):
-                  row = read(host)[case]
+                  if host == 'native' and '.https.' in case:
+                      assert case not in goose_results[host]
+                      print(' ', host, 'UNRUN (HTTPS excluded by native fixture setup)')
+                      continue
+                  row = goose_results[host][case]
                   failed = {(name, status) for name, status, message in row['failed']}
                   print(' ', host, row['actual'], 'passing assertions:', row['pass'],
                         'shared:', json.dumps(sorted(failed & reference_failed)),
