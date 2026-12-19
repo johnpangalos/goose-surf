@@ -60,13 +60,13 @@ jobs:
       - name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
       - name: Run regressions on the native host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
-        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
 
       - name: Compare debugger target startup on both Goose hosts
         run: |
@@ -313,6 +313,13 @@ jobs:
           enrolled = set(selected)
           selected.extend(case for case in text_lines if case not in enrolled)
           assert set(text_lines) <= set(selected)
+          font_ruby = [row.split('\t')[1]
+                       for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                       if row.startswith('#46\t')]
+          assert len(font_ruby) == len(set(font_ruby)) == 18
+          enrolled = set(selected)
+          selected.extend(case for case in font_ruby if case not in enrolled)
+          assert set(font_ruby) <= set(selected)
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -468,7 +475,7 @@ jobs:
           PROFILE
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow inspectorSourceRanges inspectorLiveCascadeComparison
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
           startup_rc=0
@@ -549,6 +556,12 @@ jobs:
           text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(cases)
           cases.extend(case for case in text_lines if case not in enrolled)
+          font_ruby = [row.split('\t')[1]
+                       for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                       if row.startswith('#46\t')]
+          assert len(font_ruby) == len(set(font_ruby)) == 18
+          enrolled = set(cases)
+          cases.extend(case for case in font_ruby if case not in enrolled)
           # #78: deterministic structured clone and message delivery.
           clone = [
               '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html',

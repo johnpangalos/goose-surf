@@ -12531,6 +12531,36 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.fontSynthesisRendering = async ({page}) => {
+  const size = 320;
+  await page.setViewportSize({width:size,height:size});
+  await page.goto(base + '/local-worker/font-synthesis');
+  await page.setContent(`<!doctype html><style>
+    @font-face { font-family: ReviewFace; src: url(/canvas-face) format('truetype'); font-weight: 400; font-style: normal; }
+    body { margin: 20px; background: white; }
+    #probe { font: 28px/1.5 ReviewFace, monospace; }
+  </style><div id="probe">Wavy bold text</div>`);
+  const faces = await page.evaluate(async () => (await document.fonts.load('28px ReviewFace')).map(f => f.status));
+  assert.deepEqual(faces,['loaded']);
+  const draw = async (weight, style, synthesis) => {
+    await page.evaluate(({weight, style, synthesis}) => {
+      Object.assign(document.getElementById('probe').style, {
+        fontWeight:weight, fontStyle:style, fontSynthesis:synthesis,
+      });
+    }, {weight, style, synthesis});
+    return colors(await page.screenshot(), size, size);
+  };
+  const regular = await draw('400','normal','none');
+  const boldOff = await draw('700','normal','none');
+  const boldOn = await draw('700','normal','weight');
+  const italicOff = await draw('400','italic','none');
+  const italicOn = await draw('400','italic','style');
+  console.log('font synthesis pixels', JSON.stringify({
+    boldOffMatches:boldOff.equals(regular), boldOnMatches:boldOn.equals(regular),
+    italicOffMatches:italicOff.equals(regular), italicOnMatches:italicOn.equals(regular),
+  }));
+};
+
 T.firstLineAfterReflow = async ({page}) => {
   const size = 240;
   await page.setViewportSize({width:size,height:size});
