@@ -450,6 +450,8 @@ jobs:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
           }
+          KITESURF_TEST_DEPS="$PWD/examples" KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine
+          KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
       - name: Compare selected WPT failures with Chromium (diagnostic)
@@ -483,6 +485,7 @@ jobs:
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
           startup_rc=0

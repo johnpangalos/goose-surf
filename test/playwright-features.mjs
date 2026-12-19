@@ -124,6 +124,12 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
+      pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
+      pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
+    return send(pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
+      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+  }
   if (pathname === '/local-worker/nested-child.js') return send('text/javascript',
     'onmessage = () => {' + (searchParams.has('close') ? 'self.close();' : '') +
     'self.postMessage("ack"); }; self.postMessage("ready");');
@@ -12529,6 +12535,43 @@ T.optionalPlatformApis = async ({ page }) => {
     assert.equal(res.worker.hasPayment, false);
     assert.equal(res.worker.hasWebAuthn, false);
   }
+};
+
+T.pinnedLatoFirstLine = async ({page}) => {
+  const width = 800, height = 600;
+  await page.setViewportSize({width,height});
+  const capture = async suffix => {
+    await page.goto(base + '/css/css-fonts/font-synthesis-style-first-line' + suffix + '.html');
+    const data = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const section = document.querySelector('.test'), paragraph = section.querySelector('p');
+      const first = getComputedStyle(paragraph, '::first-line');
+      const rect = n => {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        const b = r.getBoundingClientRect();
+        return [b.x,b.y,b.width,b.height];
+      };
+      return {color:getComputedStyle(section).color,
+        first:[first.fontStyle,first.fontSynthesisStyle],
+        faces:[...document.fonts].map(f => f.status),
+        lines:[rect(paragraph.firstChild),rect(paragraph.lastChild)]};
+    });
+    assert.deepEqual(data.faces,['loaded']);
+    return {data, pix:colors(await page.screenshot(),width,height)};
+  };
+  const pageA = await capture(''), pageB = await capture('-ref');
+  let diff = 0, top = height, bottom = -1;
+  for (let i=0; i<pageA.pix.length; i+=3) {
+    if (pageA.pix[i] === pageB.pix[i] && pageA.pix[i+1] === pageB.pix[i+1] && pageA.pix[i+2] === pageB.pix[i+2]) continue;
+    diff++;
+    const y = Math.floor(i / (3*width));
+    top = Math.min(top,y);
+    bottom = y;
+  }
+  console.log('pinned Lato first line', JSON.stringify({
+    test:pageA.data, ref:pageB.data, diff, rows:diff ? [top,bottom] : [],
+  }));
 };
 
 T.fontSynthesisRendering = async ({page}) => {
