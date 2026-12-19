@@ -4704,6 +4704,61 @@ fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
     }
     return text_width(es, face, fs, ls, it.s, it.n);
 }
+// Use the original code units so the first line can override an ordinary
+// case transform. Items retain their source offsets for caret placement.
+// Only accepted items retain the alternative glyphs in the layout buffer.
+fn first_line_item(es: Es&, it: LItem, st: i64, line: i64, transform: bool, commit: bool) -> LItem {
+    var out = it;
+    if transform && it.k == IT_WORD && it.tab == 0.0 && !it.hyphen && it.n > 0 && it.n == it.dn {
+        let q = es.boxes[it.box];
+        if q.txt >= 0 {
+            let text = es.strs[q.txt];
+            if it.d0 >= 0 && it.d0 + it.dn <= text.len {
+                var sty = line;
+                var parent = q.parent;
+                while parent >= 0 && es.boxes[parent].kind == BX_INLINE {
+                    let ix = es.boxes[parent].ext;
+                    if ix >= 0 && es.b_ext[ix].fl_st >= 0 {
+                        sty = es.b_ext[ix].fl_st;
+                        break;
+                    }
+                    parent = es.boxes[parent].parent;
+                }
+                let tt = s_kw(es, sty, X_TEXT_TRANSFORM);
+                let old = s_kw(es, q.st, X_TEXT_TRANSFORM);
+                if tt != old && (tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_NONE || tt < 0) {
+                    let at = es.ltext.len;
+                    var changed = false;
+                    for k in it.n {
+                        let raw = es.units[text.start + it.d0 + k] as i64;
+                        let upper = upper_unit(raw);
+                        let lower = lower_unit(raw);
+                        let prev = es.ltext[it.s + k] as i64;
+                        // Preserve prepared non-cased glyphs, such as Arabic joining.
+                        var next = prev;
+                        if upper != lower {
+                            next = if tt == W_UPPERCASE { upper } else if tt == W_LOWERCASE { lower } else { raw };
+                        }
+                        if next != prev { changed = true; }
+                        es.ltext.push(next as u16);
+                    }
+                    if changed {
+                        let f = style_face(es, sty);
+                        let fs = s_fs(es, sty);
+                        let ls = s_len(es, sty, X_LETTER_SPACING, 0.0);
+                        let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, sty) } else { -1 };
+                        out.w = line_width(es, orient, f, fs, ls, at, it.n);
+                        if commit { out.s = at; }
+                    }
+                    if !changed || !commit { es.ltext.resize(at); }
+                    if changed { return out; }
+                }
+            }
+        }
+    }
+    out.w = first_line_width(es, it, st, line);
+    return out;
+}
 // A block splitting an inline creates continuations on either side.
 // An empty continuation with no edges contributes no formatted line.
 // An ordinary empty block still stops propagation.
@@ -5082,7 +5137,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var prior_under = -1.0e9;
     let fl_st = first_line_style(es, b);
     var fl_done = fl_st < 0;
-    let fl_measure = fl_st >= 0 && (style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
+    let fl_transform = fl_st >= 0 && s_kw(es, fl_st, X_TEXT_TRANSFORM) != s_kw(es, st, X_TEXT_TRANSFORM);
+    let fl_measure = fl_st >= 0 && (fl_transform || style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
         s_len(es, fl_st, X_LETTER_SPACING, 0.0) != s_len(es, st, X_LETTER_SPACING, 0.0));
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
     let balance = s_kw(es, st, X_WRAP_STYLE) == W_BALANCE;
@@ -5146,7 +5202,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 it.w += spacing;
             }
             if measure && (it.k == IT_OPEN || it.k == IT_CLOSE) { it.w = first_line_edge(es, it, cw); }
-            if measure && (it.k == IT_WORD || it.k == IT_SPACE) { it.w = first_line_width(es, it, st, fl_st); }
+            if measure && (it.k == IT_WORD || it.k == IT_SPACE) { it = first_line_item(es, it, st, fl_st, fl_transform, false); }
             if it.k == IT_FLOAT {
                 has_float = true;
                 let fw = es.boxes[it.box].w + bx_ml(es, it.box) + bx_mr(es, it.box);
@@ -5307,7 +5363,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e {
                 let t = es.items[j];
                 if t.k == IT_OPEN || t.k == IT_CLOSE { let width = first_line_edge(es, t, cw); es.items[j].w = width; }
-                if t.k == IT_WORD || t.k == IT_SPACE && t.w != 0.0 { let width = first_line_width(es, t, st, fl_st); es.items[j].w = width; }
+                if t.k == IT_WORD || t.k == IT_SPACE && t.w != 0.0 {
+                    let updated = first_line_item(es, t, st, fl_st, fl_transform, true);
+                    es.items[j] = updated;
+                }
             }
         } else if spacing != 0.0 && has_space {
             var seen = false;

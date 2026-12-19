@@ -12571,6 +12571,7 @@ T.firstLineAfterReflow = async ({page}) => {
   console.log('first line glyph transform', JSON.stringify({
     uppercase: upper.equals(upperRef), unchanged: upper.equals(lowerRef),
   }));
+  assert(upper.equals(upperRef), 'only the first forced line paints uppercase');
 
   const widthScene = (content, extra = '') => `<!doctype html><style>
     body { margin: 8px; background: white; font: 28px/1.5 "Liberation Serif", serif; }
@@ -12593,6 +12594,7 @@ T.firstLineAfterReflow = async ({page}) => {
     width, normalWidth, uppercaseWidth, firstWordWidth,
     broke: reflowed.equals(brokenRef), unbroken: reflowed.equals(unbrokenRef),
   }));
+  assert(reflowed.equals(brokenRef), 'uppercase advances determine the break without transforming the second line');
 };
 
 T.inspectorLiveCascadeComparison = async ({ page, context }) => {
