@@ -9952,8 +9952,11 @@ if (!real) T.castLifecycle = async ({page, context, browser}) => {
     const afterNav = await next(2);
     assert.equal(pixel(afterNav), 0x0000ff);
     assert(afterNav.sessionId > beforeNav.sessionId);
+    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).active, true);
     await page.close();
-    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).error, 'target not found');
+    const {targetInfos} = await root.send('Target.getTargets');
+    assert(!targetInfos.some(info => info.targetId === targetId), 'closed page must leave the target list');
+    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).active, undefined);
   } finally { await root.detach(); }
 };
 T.castViewport = async ({page, context}) => {
