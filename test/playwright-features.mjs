@@ -13696,6 +13696,27 @@ T.customControlValidity = async ({page}) => {
     clean, 2]);
 };
 
+T.transformCacheTargetGeometry = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <div id="small" style="position:absolute;left:10px;width:80px;height:20px"></div>
+    <div id="large" style="position:absolute;left:10px;width:160px;height:20px"></div>`);
+  const result = await page.evaluate(() => {
+    const targets = [document.querySelector('#small'), document.querySelector('#large')];
+    const starts = targets.map(target => target.getBoundingClientRect().x);
+    const animations = targets.map(target => {
+      const a = target.animate({transform:['translateX(100%)','rotate(0deg)']}, {duration:1000,fill:'both'});
+      a.pause();
+      a.currentTime = 500;
+      return a;
+    });
+    const halfway = targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
+    animations.forEach(a => { a.currentTime = 750; });
+    const later = targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
+    return [halfway, later];
+  });
+  assert.deepEqual(result, [[40,80],[20,40]]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

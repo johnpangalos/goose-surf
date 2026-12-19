@@ -2214,7 +2214,7 @@ const tracksOf = s => {
   const list = [...tracks];
   if (tree) list.tree = $.version(true);
   if (s.owner) watchContext(s.owner,local && live.has(s.owner) ? s.target : null);
-  list.samples = sharedSamples(list);
+  list.samples = local || tree ? null : sharedSamples(list);
   list.stable = !tree && !list.some(track => track[0].startsWith('--'));
   return s.tracks = list;
 };
