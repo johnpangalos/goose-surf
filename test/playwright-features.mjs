@@ -13471,6 +13471,36 @@ T.scrollNonFiniteOffsets = async ({page}) => {
   }), [[[18,24],[18,0],[0,24],[0,0]], [[18,24],[18,0],[0,24],[0,0]]]);
 };
 
+T.autoButtonValiditySelectors = async ({page}) => {
+  await page.setContent('<!doctype html><form><button id="a">Auto</button><button id="b">Other</button><select></select></form>');
+  const results = await page.evaluate(() => {
+    const form = document.querySelector('form'), a = document.querySelector('#a'), b = document.querySelector('#b');
+    const select = form.querySelector('select');
+    a.setCustomValidity('invalid when a submit button');
+    const state = () => [a.type, a.willValidate, a.matches(':invalid'), a.matches(':default'),
+                         b.matches(':default'), form.matches(':invalid')];
+    const out = [state()];
+    a.setAttribute('command','--custom');
+    out.push(state());
+    a.removeAttribute('command');
+    a.setAttribute('commandfor','');
+    out.push(state());
+    a.type = 'SUBMIT';
+    out.push(state());
+    a.type = 'unknown';
+    out.push(state());
+    a.removeAttribute('commandfor');
+    select.append(a);
+    out.push(state());
+    form.prepend(a);
+    out.push(state());
+    return out;
+  });
+  const submit = ['submit',true,true,true,false,true];
+  const notSubmit = ['button',false,false,false,true,false];
+  assert.deepEqual(results,[submit,notSubmit,notSubmit,submit,notSubmit,notSubmit,submit]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

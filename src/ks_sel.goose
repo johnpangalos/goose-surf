@@ -1454,8 +1454,18 @@ fn sel_default(es: Es&, n: i64) -> bool {
     while c >= 0 { if is_submit(es, c) { return c == n; } c = node_next(es, c, f); }
     return false;
 }
-fn is_submit(es: const Es&, n: i64) -> bool {
-    if is_el(es, n, A_BUTTON) { return !input_type_is(es, n, "button") && !input_type_is(es, n, "reset"); }
+fn is_submit(es: Es&, n: i64) -> bool {
+    if is_el(es, n, A_BUTTON) {
+        if input_type_is(es, n, "submit") { return true; }
+        if input_type_is(es, n, "button") || input_type_is(es, n, "reset") { return false; }
+        // Missing and invalid type values are Auto. Match the reflected
+        // HTMLButtonElement.type and form activation for this state.
+        let parent = es.nodes[n].parent;
+        if parent >= 0 && is_el(es, parent, A_SELECT) { return false; }
+        let command = atom(es, "command");
+        let command_for = atom(es, "commandfor");
+        return !attr_has(es, n, command) && !attr_has(es, n, command_for);
+    }
     return is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "submit") || input_type_is(es, n, "image"));
 }
 fn str_number(es: Es&, id: i64) -> f64, bool {
