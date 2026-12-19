@@ -13981,6 +13981,39 @@ T.selectionWaveOriginComparison = async ({page}) => {
   }));
 };
 
+T.reversedCounterMath = async ({page}) => {
+  const size = 160;
+  await page.setViewportSize({width: size, height: size});
+  const capture = async (reset, labels) => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 12px; background: white; font: 28px/1.3 monospace; }
+      #list { counter-reset: ${reset}; }
+      #list > div { counter-increment: step -1; }
+      #list > div::before { content: counter(step); }
+      ${labels ? '#list > div::before { content: attr(data-label); }' : ''}
+    </style><section id="list"><div data-label="${labels?.[0] ?? ''}"></div><div data-label="${labels?.[1] ?? ''}"></div></section>`);
+    const value = await page.evaluate(() => getComputedStyle(document.querySelector('#list')).counterReset);
+    return {value, pix:colors(await page.screenshot(), size, size)};
+  };
+  const expected = await capture('none', ['6','5']);
+  const implicitExpected = await capture('none', ['2','1']);
+  const literal = await capture('reversed(step) 7');
+  const math = await capture('reversed(step) calc(4 + 3)');
+  const implicit = await capture('reversed(step)');
+  assert(!expected.pix.equals(implicitExpected.pix), 'the two static references differ');
+  if (!real) {
+    assert(literal.pix.equals(expected.pix), 'explicit literal paints 6 and 5');
+    assert(implicit.pix.equals(implicitExpected.pix), 'omitted reset paints 2 and 1');
+  }
+  console.log('reversed counter math', JSON.stringify({
+    literal:literal.value, math:math.value, implicit:implicit.value,
+    literalMatches:literal.pix.equals(expected.pix),
+    mathMatches:math.pix.equals(expected.pix),
+    mathLooksImplicit:math.pix.equals(implicitExpected.pix),
+    implicitMatches:implicit.pix.equals(implicitExpected.pix),
+  }));
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,
