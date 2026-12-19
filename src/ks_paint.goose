@@ -2250,6 +2250,36 @@ fn deco_device(es: const Es&, x: f64, turn: i64) -> f64 {
     return if turn > 0 { dev_y(es, x) } else { dev_x(es, x) };
 }
 struct DecorationLayer { style: i64 = -1, owner: i64 = -1, metrics: i64 = -1 }
+struct DecorationTint { lo: i64, hi: i64, color: i64 }
+fn draw_origin_line(es: Es&, layer: DecorationLayer, fi: i64, last: i64, x: f64, wide: f64,
+                    through: bool, turn: i64, shadow: i64, bit: i64, tints: const DecorationTint[:]) {
+    if tints.len == 0 {
+        draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
+        return;
+    }
+    // Clip each color to its own interval, keeping the same baseline,
+    // wave phase, and ink gaps. Do not double-paint translucent lines.
+    let left = es.cx0; let right = es.cx1;
+    var at = left;
+    for tint in tints {
+        let lo = max(at, min(right, tint.lo));
+        let hi = max(lo, min(right, tint.hi));
+        if lo > at {
+            es.cx0 = at; es.cx1 = lo;
+            draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
+        }
+        if hi > lo {
+            es.cx0 = lo; es.cx1 = hi;
+            draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, tint.color, bit);
+        }
+        at = hi;
+    }
+    if at < right {
+        es.cx0 = at; es.cx1 = right;
+        draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
+    }
+    es.cx0 = left; es.cx1 = right;
+}
 // Lines under, over (or, when `through`, through) a text fragment, from the
 // ancestors that decorate it.
 fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i64 = -1) {
@@ -2286,8 +2316,30 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
         p = q.parent;
     }
     if local.style < 0 { return; }
+    var tints: DecorationTint[>..] = [];
+    if turn == 0 && shadow < 0 && es.sel_lo.len > 0 {
+        let q = es.boxes[f.box];
+        if s_kw(es, q.st, X_USER_SELECT) != W_NONE && dict_or(es.sel_at, q.node, -1) >= 0 {
+            let selection = highlight_style(es, q.st, atom(es, "selection"));
+            if selection.st >= 0 && selection.recolor {
+                let color = s_color_own(es, selection.st);
+                for i in fi..last + 1 {
+                    let part = visible_fragment(es, i);
+                    let a, b = chosen_part(es, part, q.node);
+                    if b <= a { continue; }
+                    let l, r = part_bounds(es, part, a, b);
+                    let px = x + part.x - f.x;
+                    let lo = r0(dev_x(es, px + l)) as! i64;
+                    let hi = r0(dev_x(es, px + r)) as! i64;
+                    if hi <= lo { continue; }
+                    if tints.len > 0 && tints[tints.len - 1].hi == lo { tints[tints.len - 1].hi = hi; }
+                    else { tints.push(DecorationTint { lo: lo, hi: hi, color: color }); }
+                }
+            }
+        }
+    }
     if layers.len == 0 {
-        draw_line_part(es, local.style, fi, last, x, 0.0, wide, through, local.owner, local.metrics, turn, shadow);
+        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, 7, tints[..]);
         return;
     }
     // Outer decoration is below inner decoration at the same line level.
@@ -2296,9 +2348,9 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
         if (mask & bit) == 0 { continue; }
         for i in layers.len {
             let layer = layers[layers.len - i - 1];
-            draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
+            draw_origin_line(es, layer, fi, last, x, wide, through, turn, shadow, bit, tints[..]);
         }
-        draw_line_part(es, local.style, fi, last, x, 0.0, wide, through, local.owner, local.metrics, turn, shadow, bit);
+        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, bit, tints[..]);
     }
 }
 // An underline belongs to its decorating ancestor. Adjacent runs can
