@@ -13501,6 +13501,35 @@ T.autoButtonValiditySelectors = async ({page}) => {
   assert.deepEqual(results,[submit,notSubmit,notSubmit,submit,notSubmit,notSubmit,submit]);
 };
 
+T.defaultButtonFormOwner = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <button id="outside" form="one">Outside</button>
+    <form id="one"><button id="inside">Inside</button></form>
+    <form id="two"><button id="foreign" form="one">Foreign</button><button id="second">Second</button></form>
+    <form><button id="anonymous">Anonymous</button></form>`);
+  const result = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const defaults = () => [...document.querySelectorAll('button:default')].map(button => button.id);
+    const observed = [defaults()];
+    byId('outside').disabled = true;
+    observed.push(defaults());
+    byId('outside').removeAttribute('form');
+    observed.push(defaults());
+    byId('inside').setAttribute('form','two');
+    observed.push(defaults());
+    byId('foreign').remove();
+    observed.push(defaults());
+    byId('inside').removeAttribute('form');
+    observed.push(defaults());
+    return observed;
+  });
+  assert.deepEqual(result, [
+    ['outside','second','anonymous'], ['outside','second','anonymous'],
+    ['inside','second','anonymous'], ['inside','foreign','anonymous'],
+    ['inside','anonymous'], ['inside','second','anonymous'],
+  ]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

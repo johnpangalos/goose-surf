@@ -1447,11 +1447,17 @@ fn sel_default(es: Es&, n: i64) -> bool {
     if is_el(es, n, A_OPTION) { return attr_has(es, n, A_SELECTED); }
     if is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "checkbox") || input_type_is(es, n, "radio")) { return attr_has(es, n, A_CHECKED); }
     if !is_submit(es, n) { return false; }
-    var f = es.nodes[n].parent;
-    while f >= 0 && !is_el(es, f, A_FORM) { f = es.nodes[f].parent; }
+    let f = sel_form_owner(es, n);
     if f < 0 { return false; }
-    var c = node_next(es, f, f);
-    while c >= 0 { if is_submit(es, c) { return c == n; } c = node_next(es, c, f); }
+    // A named form can own submitters elsewhere in its tree, including
+    // controls inside a different form whose form attribute overrides it.
+    let id = attr_get(es, f, A_ID);
+    let root = if id >= 0 && es.strs[id].len > 0 && node_connected(es, f) { node_root(es, f) } else { f };
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if is_submit(es, c) && sel_form_owner(es, c) == f { return c == n; }
+        c = node_next(es, c, root);
+    }
     return false;
 }
 fn is_submit(es: Es&, n: i64) -> bool {
