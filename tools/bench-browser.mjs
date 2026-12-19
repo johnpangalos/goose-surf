@@ -279,6 +279,9 @@ async function measureStream(cdp) {
   const profileStages = env.CAST_STAGE_PROFILE === '1';
   const clockOnly = env.CAST_CLOCK_ONLY === '1';
   assert(!(clockOnly && profileStages));
+  const variant = env.CAST_CLOCK_VARIANT ?? 'full';
+  assert(['full','no-animation','no-flush'].includes(variant));
+  assert(clockOnly || variant === 'full');
   let ackError;
   await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
     body{margin:0;overflow:hidden;background:#fff}
@@ -301,14 +304,14 @@ async function measureStream(cdp) {
   let timeline;
   try {
     if (!clockOnly) await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16, ...(profileStages ? {profileStages} : {})});
-    timeline = await cdp.evaluate(async count => {
+    timeline = await cdp.evaluate(async ([count, variant]) => {
       const bits = [...document.querySelectorAll('i')], bar = document.querySelector('section');
       const cards = Array.from({length:48}, (_, i) => {
         const card = document.createElement('b');
         card.style.left = (8 + i % 8 * 80) + 'px';
         card.style.top = (44 + Math.floor(i / 8) * 52) + 'px';
         document.body.append(card);
-        const anim = card.animate({transform:['translateX(0px)', 'translateX(20px)'],
+        const anim = variant === 'no-animation' ? null : card.animate({transform:['translateX(0px)', 'translateX(20px)'],
           opacity:[0.3,1]}, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
         return {card, anim};
       });
@@ -318,13 +321,15 @@ async function measureStream(cdp) {
           for (let bit = 0; bit < bits.length; bit++)
             bits[bit].style.background = frame & (1 << bit) ? '#000' : '#fff';
           bar.style.width = (40 + frame % 500) + 'px';
-          times.push([time, document.timeline.currentTime, bar.offsetWidth, cards[0].card.getBoundingClientRect().x]);
+          const width = variant === 'no-flush' ? Number.parseInt(bar.style.width, 10) : bar.offsetWidth;
+          const x = variant === 'no-flush' ? null : cards[0].card.getBoundingClientRect().x;
+          times.push([time, document.timeline.currentTime, width, x]);
           resolve();
         }));
       }
-      for (const {anim} of cards) anim.pause();
+      for (const {anim} of cards) anim?.pause();
       return times;
-    }, count);
+    }, [count, variant]);
   } finally {
     if (!clockOnly) {
       cdp.events.off('Page.screencastFrame', onFrame);
@@ -335,7 +340,7 @@ async function measureStream(cdp) {
   }
   return () => {
     if (clockOnly) {
-      verifyStreamTimeline(timeline, count);
+      verifyStreamTimeline(timeline, count, variant);
       return {callbacks:count, callbackFps:(count-1)*1000/(timeline.at(-1)[0]-timeline[0][0])};
     }
     const result = verifyStream(samples, timeline, count);
@@ -354,10 +359,12 @@ async function measureStream(cdp) {
   };
 }
 
-function verifyStreamTimeline(timeline, count) {
+function verifyStreamTimeline(timeline, count, variant = 'full') {
   assert.equal(timeline.length, count);
   assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
-  assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
+  if (variant === 'no-flush') assert(timeline.every(row => row[3] === null), 'Unexpected geometry read');
+  else if (variant === 'no-animation') assert(timeline.every(row => row[3] === 8), 'The non-animated control moved');
+  else assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
   assert(timeline.at(-1)[0] > timeline[0][0]);
 }
 

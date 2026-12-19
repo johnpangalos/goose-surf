@@ -546,6 +546,33 @@ jobs:
         run: |
           set -o pipefail
           timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
+      - name: Split animation and forced geometry costs (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          CHROMIUM_SANDBOX: '1'
+          CAST_CLOCK_ONLY: '1'
+          CPU_TIME: '1'
+          CAST_FRAMES: '90'
+          RUNS: '3'
+        run: |
+          set -o pipefail
+          for variant in full no-animation no-flush; do
+            CAST_CLOCK_VARIANT="$variant" timeout 90s node tools/bench-browser.mjs stock stream |
+              tee "out/pr-wpt/live-clock-$variant.jsonl"
+          done
+          python3 - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          for variant in ('full', 'no-animation', 'no-flush'):
+              rows = [json.loads(line) for line in Path(f'out/pr-wpt/live-clock-{variant}.jsonl').read_text().splitlines()]
+              assert {r['kind'] for r in rows} == {'goose', 'chromium'} and len(rows) == 2
+              for row in rows:
+                  trials = row['data']
+                  assert len(trials) == 3 and all(t['callbacks'] == 90 and t['cpuMs'] > 0 and t['pss'] > 0 for t in trials)
+                  print(variant, row['kind'], 'CPU ms per callback', round(statistics.median(t['cpuMs'] / 90 for t in trials), 3))
+          PY
       - name: Attribute native screencast time (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
