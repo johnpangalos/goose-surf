@@ -13797,6 +13797,14 @@ T.staticSelectionDecoration = async ({page, browser}) => {
       const p = added(pseudo), o = added(origin), c = added(changed);
       const delta = (a,b) => [...a].filter(pixel => !b.has(pixel)).length;
       assert(o.size > 100, 'ordinary styling paints both decoration lines');
+      assert.equal(rangeText, 'AAAA BBBB');
+      if (!real) {
+        assert(p.size > 100, 'the selected pseudo paints both lines on a fresh page');
+        assert.deepEqual(changed, pseudo, 'a class change repaints without changing the selection');
+        assert.deepEqual(settled, pseudo, 'the changed decoration is stable across frames');
+        assert.deepEqual(repeated, pseudo, 'a second screenshot preserves the updated decoration');
+        assert.deepEqual(renewed, pseudo, 'reselecting the same text does not change the result');
+      }
       console.log('static selection decoration', JSON.stringify({
         partial, changed: c.size, changedStyle, afterFrames: added(settled).size,
         repeatPixelDelta: delta(settled,repeated) + delta(repeated,settled), rangeText,
@@ -13811,6 +13819,60 @@ T.staticSelectionDecoration = async ({page, browser}) => {
       await session.detach();
     }
   }
+};
+
+// Compare the moved selection with both a fresh selection using the same
+// CSS and a fresh selection whose wave is from the originating element.
+// Keep color and per-row coverage separate from the pinned WPT result.
+T.selectionWaveOriginComparison = async ({page}) => {
+  const width = 480, height = 190;
+  await page.setViewportSize({width, height});
+  const setup = async origin => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 0; background: white; }
+      div { margin: 24px 12px; font: 20px/2 monospace; will-change: transform; }
+      ::selection { background: yellow; color: currentColor; }
+      ${origin ? '#bottom' : '::selection'} {
+        text-decoration-line: underline overline;
+        text-decoration-style: wavy;
+        text-decoration-color: green;
+        text-decoration-thickness: 5px;
+      }
+      #bottom { text-decoration-skip-spaces: none; }
+    </style><div id="top">Another line here</div><div id="bottom">Select this text</div>`);
+  };
+  const select = id => page.evaluate(id => {
+    const target = document.getElementById(id);
+    const selection = getSelection(), range = document.createRange();
+    range.selectNodeContents(target);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, id);
+  const shot = async () => colors(await page.screenshot(), width, height);
+  const bands = pixels => {
+    const green = Array(height).fill(0);
+    for (let i=0; i<pixels.length; i+=3)
+      if (pixels[i] < 55 && pixels[i+1] > 65 && pixels[i+1] < 180 && pixels[i+2] < 55)
+        green[Math.floor(i/3/width)]++;
+    return green.flatMap((n,y) => n ? [[y,n]] : []);
+  };
+  await setup(false);
+  await select('top');
+  const top = await shot();
+  await select('bottom');
+  const moved = await shot();
+  await setup(false);
+  await select('bottom');
+  const fresh = await shot();
+  await setup(true);
+  await select('bottom');
+  const ordinary = await shot();
+  assert(moved.equals(fresh), 'moving selection does not retain previous wave pixels');
+  assert(bands(ordinary).length > 2, 'the originating element paints both waves');
+  console.log('selection wave origin bands', JSON.stringify({
+    top: bands(top), moved: bands(moved), ordinary: bands(ordinary),
+    originMatches: moved.equals(ordinary),
+  }));
 };
 
 // ---------------------------------------------------------------- runner
