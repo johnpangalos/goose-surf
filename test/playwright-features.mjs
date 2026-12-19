@@ -27,6 +27,15 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/malformed-table-form': `<!doctype html><script>
+    customElements.define('test-table-control', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+    });
+  </script>
+  <table><form id="parser-owner"><tr><td id="cell">
+    <input id="a"><select id="b"></select><test-table-control id="custom"></test-table-control>
+  </td></tr></table><form id="other"></form>`,
   '/custom-form-parser': `<!doctype html><script>
     customElements.define('test-form-parser', class extends HTMLElement {
       static formAssociated = true;
@@ -13689,6 +13698,27 @@ T.customControlParserAndId = async ({page}) => {
     ['connected', 'later'],
     ['connected', 'renamed', null, 'renamed', null],
   ]);
+};
+
+T.malformedTableFormOwner = async ({page}) => {
+  await page.goto(base + '/malformed-table-form');
+  const actual = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const owner = byId('parser-owner'), a = byId('a'), b = byId('b'), custom = byId('custom');
+    const before = [owner.contains(a), a.form?.id ?? null, b.form?.id ?? null,
+      custom.internals.form?.id ?? null, [...owner.elements].map(el => el.id)];
+    const other = byId('other');
+    other.append(a);
+    const moved = [a.form?.id ?? null, [...owner.elements].map(el => el.id)];
+    owner.remove();
+    return {before,moved,afterRemoval:b.form?.id ?? null};
+  });
+  assert.equal(actual.before[0], false, 'the parser form is not an ancestor');
+  if (real) assert.deepEqual(actual, {
+    before:[false,'parser-owner','parser-owner',null,['a','b']],
+    moved:['other',['b']], afterRemoval:null,
+  });
+  console.log('malformed table form owners', JSON.stringify(actual));
 };
 
 T.customControlValidity = async ({page}) => {
