@@ -190,8 +190,8 @@ const EMAIL = /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,6
 const FLAWS = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch', 'badInput', 'customError'];
 // Is a control's validity looked at?
 const validates = n => {
+  if (n[INTERNALS]) return !$.disabled(n) && $.attr(n, 'readonly') === null && !$.closest(n, 'datalist');
   const k = $.name(n), t = n.type;
-  if (customs.size && n[INTERNALS]) return !$.disabled(n) && !n.hasAttribute('readonly') && !$.closest(n, 'datalist');
   if (k === 'input') { if (t === 'hidden' || t === 'button' || t === 'reset') return false; } else if (k === 'button') { if (t !== 'submit') return false; } else if (k !== 'select' && k !== 'textarea') return false;
   if ((k === 'input' || k === 'textarea') && $.attr(n, 'readonly') !== null) return false;
   return !$.disabled(n) && !$.closest(n, 'datalist');
@@ -251,8 +251,8 @@ const syncControl = (n, interacted = false) => {
 K.constraintChanged = syncControl;
 const messageOf = n => {
   if (!validates(n)) return '';
+  if (n[INTERNALS]) return n[INTERNALS].message;
   const s = flawsOf(n), k = $.name(n), t = n.type, v = n.value;
-  if (n[INTERNALS]) return n[INTERNALS].message || '';
   if (s.customError) return n[VALID];
   if (s.valueMissing) return t === 'checkbox' ? 'Please check this box if you want to proceed.' : t === 'radio' ? 'Please select one of these options.' : k === 'select' ? 'Please select an item in the list.' : t === 'file' ? 'Please select a file.' : 'Please fill out this field.';
   if (s.typeMismatch) return t === 'url' ? 'Please enter a URL.' : !v.includes('@') ? `Please include an '@' in the email address. '${v}' is missing an '@'.` : 'Please enter an email address.';
@@ -270,6 +270,11 @@ class ValidityState {
 }
 for (const f of FLAWS) Object.defineProperty(ValidityState.prototype, f, { configurable: true, enumerable: true, get() { return flawsOf(this[CONTROL])[f]; } });
 tag(ValidityState, 'ValidityState');
+const validityOf = n => cached(n, 'validity', () => {
+  const v = Object.create(ValidityState.prototype);
+  hide(v, CONTROL, n);
+  return v;
+});
 const checkValid = n => { if (!validates(n) || isValid(n)) return true; fireSimple(n, 'invalid', false, true); return false; };
 const Control = {
   get form() { return formOf(this); },
@@ -277,7 +282,7 @@ const Control = {
   get name() { return $.attr(this, 'name') || ''; }, set name(v) { this.setAttribute('name', v); },
   get disabled() { return $.attr(this, 'disabled') !== null; }, set disabled(v) { this.toggleAttribute('disabled', !!v); },
   get willValidate() { return validates(this); },
-  get validity() { return cached(this, 'validity', () => { const v = Object.create(ValidityState.prototype); hide(v, CONTROL, this); return v; }); },
+  get validity() { return validityOf(this); },
   get validationMessage() { return messageOf(this); },
   setCustomValidity(m) { need(1, arguments, `'setCustomValidity' on '${this.constructor.name}'`); hide(this, VALID, str(m).replace(/\r\n?/g, '\n')); syncControl(this); },
   checkValidity() { return checkValid(this); },

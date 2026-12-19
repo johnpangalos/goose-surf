@@ -1311,8 +1311,9 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
 // 0 barred from validation, 1 valid, 2 invalid.
 fn sel_control_validity(es: Es&, n: i64) -> i64 {
     let nm = es.nodes[n].name;
-    if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON { return 0; }
-    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG) && attr_has(es, n, A_READONLY) { return 0; }
+    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
+    if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON && !custom { return 0; }
+    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return 0; }
     if nm == A_BUTTON && !is_submit(es, n) { return 0; }
     if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return 0; }
     var p = es.nodes[n].parent;
@@ -1329,7 +1330,7 @@ fn sel_control_validity(es: Es&, n: i64) -> i64 {
         if (bits & NS_INVALID) != 0 { return 2; }
         return 1;
     }
-    if is_submit(es, n) { return 1; }
+    if custom || is_submit(es, n) { return 1; }
     if attr_has(es, n, A_REQUIRED) {
         if nm == A_INPUT_TAG && input_type_is(es, n, "checkbox") {
             if (bits & NS_CHECKED) == 0 { return 2; }

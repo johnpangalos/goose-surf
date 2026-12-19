@@ -13662,6 +13662,40 @@ T.customControlFormEntries = async ({page}) => {
   assert.deepEqual(result, [expected('first'), expected('updated')]);
 };
 
+T.customControlValidity = async ({page}) => {
+  await page.setContent('<!doctype html><form><test-required-value></test-required-value></form>');
+  const states = await page.evaluate(() => {
+    customElements.define('test-required-value', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+      get type() { throw new Error('not a built-in input'); }
+    });
+    const form = document.querySelector('form'), control = form.firstElementChild, i = control.internals;
+    const validity = i.validity;
+    let invalidEvents = 0;
+    control.addEventListener('invalid', () => { invalidEvents++; });
+    const state = () => [
+      i.willValidate, validity.valid, validity.valueMissing, i.validationMessage,
+      i.checkValidity(), form.checkValidity(), control.matches(':invalid'), form.matches(':invalid')
+    ];
+    const initial = state();
+    let missingMessage;
+    try { i.setValidity({valueMissing:true}); } catch (e) { missingMessage = e.name; }
+    i.setValidity({valueMissing:true}, 'A value is needed.');
+    const invalid = state();
+    control.setAttribute('disabled','');
+    const disabled = state();
+    control.removeAttribute('disabled');
+    i.setValidity({});
+    return [initial, missingMessage, invalid, disabled, state(), invalidEvents];
+  });
+  const clean = [true,true,false,'',true,true,false,false];
+  assert.deepEqual(states, [clean, 'TypeError',
+    [true,false,true,'A value is needed.',false,false,true,true],
+    [false,false,true,'',true,true,false,false],
+    clean, 2]);
+};
+
 // ---------------------------------------------------------------- runner
 let browser, host;
 if (real) browser = await chromium.launch({ executablePath: process.env.CHROMIUM,

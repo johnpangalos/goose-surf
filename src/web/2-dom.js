@@ -1635,10 +1635,14 @@ class HTMLElement extends Element {
   blur() { blurNode(this); }
   attachInternals() {
     const element = this;
+    const requireFormControl = () => {
+      if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
+    };
+    if (formAssociated(element) && !element[INTERNALS]) hide(element, INTERNALS, { flags: {}, message: '', anchor: element });
     return {
       setFormValue(value) {
         need(1, arguments, "'setFormValue' on 'ElementInternals'");
-        if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
+        requireFormControl();
         if (value instanceof FormData) {
           const snapshot = new FormData();
           snapshot._l = value._l.map(([name, entry]) => [name, entry]);
@@ -1647,11 +1651,41 @@ class HTMLElement extends Element {
           hide(element, FORMVALUE, value === null || isWebFile(value) ? value : str(value).toWellFormed());
         }
       },
-      setValidity() {},
+      setValidity(flags, message = '', anchor) {
+        requireFormControl();
+        const values = dictionary(flags), next = {};
+        for (const flag of FLAWS) next[flag] = Boolean(values[flag]);
+        message = str(message).replace(/\r\n?/g, '\n');
+        const invalid = Object.values(next).some(Boolean);
+        if (invalid && !message) throw new TypeError('An invalid control needs a validation message');
+        if (anchor !== undefined && !(anchor instanceof Element)) throw new TypeError('The validation anchor must be an element');
+        const state = element[INTERNALS];
+        state.flags = next;
+        state.message = invalid ? message : '';
+        syncControl(element);
+        if (anchor !== undefined) {
+          let current = anchor;
+          while (current && current !== element && !$.contains(element, current)) {
+            const root = $.root(current);
+            current = $.kind(root) === 11 ? $.hostOf(root) : null;
+          }
+          if (!current) fail('NotFoundError', 'The validation anchor must be within the control');
+        }
+        state.anchor = anchor ?? element;
+      },
       states: new Set(),
       shadowRoot: $.shadow(element, false),
       get form() { return formAssociated(element) ? formOf(element) : null; },
-      checkValidity() { return true; },
+      get willValidate() { requireFormControl(); return validates(element); },
+      get validity() { requireFormControl(); return validityOf(element); },
+      get validationMessage() { requireFormControl(); return messageOf(element); },
+      checkValidity() { requireFormControl(); return checkValid(element); },
+      reportValidity() {
+        requireFormControl();
+        if (!validates(element) || isValid(element)) return true;
+        if (fireSimple(element, 'invalid', false, true) && $.connected(element)) K.focus(element[INTERNALS].anchor);
+        return false;
+      },
     };
   }
 }
