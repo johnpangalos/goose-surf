@@ -189,11 +189,17 @@ recursive fn cnt_scan(es: Es&, n: i64, name: i64) -> bool {
     cnt_scan_in(es, n, name);
     return false;
 }
+fn cnt_pseudo_has_box(es: const Es&, st: i64) -> bool {
+    if st < 0 { return false; }
+    let d = s_kw(es, st, X_DISPLAY);
+    // These are also the cases where build_pseudo skips cnt_enter.
+    return d != W_NONE && d != W_CONTENTS;
+}
 recursive fn cnt_scan_in(es: Es&, n: i64, name: i64) {
     let st = es.nodes[n].style;
     if st < 0 { return; }
     let bef = st_before(es, st);
-    if bef >= 0 { if cnt_tally(es, bef, name, false, false) { return; } }
+    if cnt_pseudo_has_box(es, bef) { if cnt_tally(es, bef, name, false, false) { return; } }
     var root = n;
     let sh = nd_shadow(es, n);
     if sh >= 0 { root = sh; }
@@ -203,7 +209,7 @@ recursive fn cnt_scan_in(es: Es&, n: i64, name: i64) {
         c = es.nodes[c].next;
     }
     let aft = st_after(es, st);
-    if aft >= 0 { cnt_tally(es, aft, name, false, false); }
+    if cnt_pseudo_has_box(es, aft) { cnt_tally(es, aft, name, false, false); }
 }
 
 // ---------------------------------------------------------------- numbers

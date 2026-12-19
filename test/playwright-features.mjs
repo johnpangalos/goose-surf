@@ -14003,11 +14003,15 @@ T.reversedCounterMath = async ({page}) => {
   const implicit = await capture('reversed(step)');
   const zeroExpected = await capture('none', ['-1','-2']);
   const zero = await capture('reversed(step) calc(1 - 1)');
-  const pseudo = (side, display) => `#list::${side} { content: ''; display: ${display}; counter-increment: step -9; }`;
+  const pseudo = (side, display, increment = -9) => `#list::${side} {
+    content: ''; position: absolute; display: ${display}; counter-increment: step ${increment};
+  }`;
   const hiddenBefore = await capture('reversed(step)', null, pseudo('before', 'none'));
   const hiddenAfter = await capture('reversed(step)', null, pseudo('after', 'none'));
-  const visibleAfter = await capture('reversed(step)', null, pseudo('after', 'inline'));
-  const visibleAfterExpected = await capture('none', ['11','10']);
+  const contentsAfter = await capture('reversed(step)', null,
+    "#list::after { content: ''; display: contents; counter-increment: step -9; }");
+  const visibleAfter = await capture('reversed(step)', null, pseudo('after', 'inline', -1));
+  const visibleAfterExpected = await capture('none', ['3','2']);
   assert(!expected.pix.equals(implicitExpected.pix), 'the two static references differ');
   if (!real) {
     assert(literal.pix.equals(expected.pix), 'explicit literal paints 6 and 5');
@@ -14015,6 +14019,10 @@ T.reversedCounterMath = async ({page}) => {
     assert(math.pix.equals(expected.pix), 'explicit calculation paints 6 and 5');
     assert(implicit.pix.equals(implicitExpected.pix), 'omitted reset paints 2 and 1');
     assert(zero.pix.equals(zeroExpected.pix), 'explicit calculated zero is not omitted');
+    assert(hiddenBefore.pix.equals(implicitExpected.pix), 'display:none ::before does not affect the tally');
+    assert(hiddenAfter.pix.equals(implicitExpected.pix), 'display:none ::after does not affect the tally');
+    assert(contentsAfter.pix.equals(implicitExpected.pix), 'boxless display:contents ::after does not affect the tally');
+    assert(visibleAfter.pix.equals(visibleAfterExpected.pix), 'a generated ::after box still contributes');
   }
   console.log('reversed counter math', JSON.stringify({
     literal:literal.value, math:math.value, implicit:implicit.value,
@@ -14025,6 +14033,7 @@ T.reversedCounterMath = async ({page}) => {
     zeroMatches:zero.pix.equals(zeroExpected.pix),
     hiddenBeforeMatches:hiddenBefore.pix.equals(implicitExpected.pix),
     hiddenAfterMatches:hiddenAfter.pix.equals(implicitExpected.pix),
+    contentsAfterMatches:contentsAfter.pix.equals(implicitExpected.pix),
     visibleAfterMatches:visibleAfter.pix.equals(visibleAfterExpected.pix),
   }));
 };
