@@ -1633,7 +1633,27 @@ class HTMLElement extends Element {
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
   focus(opts) { focusNode(this, opts); }
   blur() { blurNode(this); }
-  attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }
+  attachInternals() {
+    const element = this;
+    return {
+      setFormValue(value) {
+        need(1, arguments, "'setFormValue' on 'ElementInternals'");
+        if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
+        if (value instanceof FormData) {
+          const snapshot = new FormData();
+          snapshot._l = value._l.map(([name, entry]) => [name, entry]);
+          hide(element, FORMVALUE, snapshot);
+        } else {
+          hide(element, FORMVALUE, value === null || isWebFile(value) ? value : str(value).toWellFormed());
+        }
+      },
+      setValidity() {},
+      states: new Set(),
+      shadowRoot: $.shadow(element, false),
+      get form() { return formAssociated(element) ? formOf(element) : null; },
+      checkValidity() { return true; },
+    };
+  }
 }
 tag(HTMLElement, 'HTMLElement');
 class DOMStringMap {}

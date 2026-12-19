@@ -13651,6 +13651,7 @@ T.customControlFormEntries = async ({page}) => {
     pair.append('multi','one');
     pair.append('multi','two');
     entries.internals.setFormValue(pair);
+    pair.append('multi','not in the snapshot');
     empty.internals.setFormValue(null);
     disabled.internals.setFormValue('not submitted');
     const before = [...new FormData(form)];
