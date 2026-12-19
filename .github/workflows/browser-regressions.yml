@@ -653,6 +653,25 @@ jobs:
               print(mode, 'PSS KiB before opening and after closing test tab:',
                     row['beforeOpenPss'], row['afterClosePss'])
           PY
+      - name: Check out animation cache baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: 3b144a94395c8963779f2243c2de7015cc51c300
+          path: .transform-baseline-ci
+          persist-credentials: false
+      - name: Build animation cache baseline
+        working-directory: .transform-baseline-ci
+        run: bash build.sh --browser
+      - name: Compare original transform-cache behavior (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: ${{ github.workspace }}/.transform-baseline-ci/out/ks-serve
+        run: |
+          rc=0
+          node test/playwright-features.mjs transformCacheTargetGeometry > out/pr-wpt/transform-cache-baseline.txt 2>&1 || rc=$?
+          cat out/pr-wpt/transform-cache-baseline.txt
+          test "$rc" -le 1
+          grep -Eq '^(ok +|FAIL )transformCacheTargetGeometry' out/pr-wpt/transform-cache-baseline.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -517,6 +517,17 @@ covers browser work through stopping the stream. Divide each run’s
 `cpuMs` by `distinct` before taking the median. See the [current results](../ROADMAP.md#live-capture-during-animation)
 for delivery, CPU time and memory, or compare the [earlier run](live-capture.json).
 
+### No-capture CPU controls
+
+With the same browser paths, set `CAST_CLOCK_ONLY=1` and use the `stock`
+target to test Goose and Chromium without reading back images. Use
+`CAST_CLOCK_VARIANT=full` for the whole callback, `no-animation` to retain
+the cards but skip starting their animations, and `no-flush` to keep
+animations and style writes without synchronous geometry reads. Each
+variant still checks the clock, callback count, and bar width (the
+declared width, not the used width, in `no-flush`). Compare CPU time per
+callback. These controls are not measurements of delivered frame cost.
+
 ## Searching a changing list
 
 Run `RUNS=12 CPU_TIME=1 node tools/bench-browser.mjs compare collections`
