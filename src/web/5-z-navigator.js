@@ -247,10 +247,46 @@ tag(UserActivation, 'UserActivation');
 
 class WakeLock { constructor() { illegal(); } request() { navOwn(this, WakeLock); return Promise.reject(new DOMException('Wake Lock permission request denied', 'NotAllowedError')); } }
 tag(WakeLock, 'WakeLock');
+// File playback uses the same optional decoders as HTMLMediaElement.
+// A WebCodecs encoder alone does not provide MediaRecorder or WebRTC.
+const mediaCapability = (config, encode) => {
+  const {audio, video} = config || {};
+  const type = str(config?.type);
+  const kinds = encode ? ['record','webrtc'] : ['file','media-source','webrtc'];
+  if (!kinds.includes(type) || (audio === undefined && video === undefined))
+    throw new TypeError('Invalid media configuration');
+  const content = (track, kind) => {
+    const text = str(track?.contentType);
+    const mime = parseMime(text);
+    if (!mime || !(mime.essence.startsWith(kind + '/') || mime.essence.startsWith('application/')) ||
+        (type !== 'webrtc' && (mime.params.size > 1 || (mime.params.size && !mime.params.has('codecs')))))
+      throw new TypeError('Invalid ' + kind + ' content type');
+    return text;
+  };
+  let supported = false;
+  if (audio !== undefined) content(audio, 'audio');
+  if (video !== undefined) {
+    const required = key => {
+      const value = video?.[key];
+      if (value === undefined) throw new TypeError('Missing video ' + key);
+      return +value;
+    };
+    required('bitrate');
+    const mime = content(video, 'video');
+    const rate = required('framerate');
+    const h = toULong(required('height')), w = toULong(required('width'));
+    if (!Number.isFinite(rate) || rate <= 0) throw new TypeError('Invalid video framerate');
+    supported = type === 'file' && audio === undefined && config.keySystemConfiguration === undefined &&
+      w > 0 && w <= 2048 && h > 0 && h <= 2048 && videoCanPlay(mime) === 'probably';
+  }
+  const result = {supported, smooth:supported, powerEfficient:false};
+  if (!encode) result.keySystemAccess = null;
+  return result;
+};
 class MediaCapabilities {
   constructor() { illegal(); }
-  decodingInfo(c) { navOwn(this, MediaCapabilities); return Promise.resolve({ supported: !!c, smooth: !!c, powerEfficient: false, keySystemAccess: null }); }
-  encodingInfo(c) { navOwn(this, MediaCapabilities); return Promise.resolve({ supported: !!c, smooth: !!c, powerEfficient: false }); }
+  async decodingInfo(c) { navOwn(this, MediaCapabilities); return mediaCapability(c, false); }
+  async encodingInfo(c) { navOwn(this, MediaCapabilities); return mediaCapability(c, true); }
 }
 tag(MediaCapabilities, 'MediaCapabilities');
 class MediaSession {

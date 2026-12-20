@@ -111,9 +111,13 @@ async function capabilities() {
   const table = new WebAssembly.Table({element:'externref', initial:1, maximum:2});
   const growth = [memory.grow(1), thrown(() => memory.grow(1)), memory.buffer.byteLength, memory.grow(0),
     table.grow(1), thrown(() => table.grow(1)), table.length, table.grow(0)];
+  const memory64 = new WebAssembly.Memory({address:'i64',initial:1n,maximum:2n});
+  const table64 = new WebAssembly.Table({address:'i64',element:'externref',initial:1n,maximum:2n});
+  const growth64 = [thrown(() => memory64.grow(2n)), memory64.grow(1n) === 1n, memory64.buffer.byteLength,
+    thrown(() => table64.grow(2n)), table64.grow(1n,'retained') === 1n, table64.get(1n)];
   const marks = await observed;
   performance.clearMarks('sample');
-  return {interfaces, secure:isSecureContext, random, growth, marks,
+  return {interfaces, secure:isSecureContext, random, growth, growth64, marks,
     clock:[Number.isFinite(origin), origin === performance.timeOrigin, before <= performance.now()],
     navigation:performance.getEntriesByType('navigation').length};
 }
@@ -125,14 +129,18 @@ export const contractModules = {
       error => postMessage({error: String(error)}));`,
 };
 
+function runWorker(url) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(url);
+    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+    worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
+  });
+}
+
 export async function browserCapabilities({page}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
-  const workerResult = await page.evaluate(() => new Promise((resolve, reject) => {
-    const worker = new Worker('/contract-worker.js');
-    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
-    worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
-  }));
+  const workerResult = await page.evaluate(runWorker, '/contract-worker.js');
   for (const [scope, result] of [['window',windowResult], ['worker',workerResult]]) {
     console.log(scope, JSON.stringify(result));
     assert.equal(result.error, undefined);
@@ -141,6 +149,7 @@ export async function browserCapabilities({page}, base) {
     assert.deepEqual(result.marks, [1,0,0]);
     assert.deepEqual(result.random, [true,'QuotaExceededError','TypeError']);
     assert.deepEqual(result.growth, [1,'RangeError',131072,2,1,'RangeError',2,2]);
+    assert.deepEqual(result.growth64, ['RangeError',true,131072,'RangeError',true,'retained']);
     assert.equal(result.navigation, scope === 'window' ? 1 : 0);
     assert.equal(result.interfaces['Crypto.getRandomValues'][0], 'function');
     if (scope === 'worker') {
@@ -209,13 +218,86 @@ contractModules['/contract-module-worker.js'] = `
 export async function moduleAttributeOrder({page}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(moduleTrace);
-  const workerResult = await page.evaluate(() => new Promise((resolve, reject) => {
-    const worker = new Worker('/contract-module-worker.js');
-    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
-    worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
-  }));
+  const workerResult = await page.evaluate(runWorker, '/contract-module-worker.js');
   const expected = [['specifier','with','type','returned','microtask','resolved'],
     'json',true,true,1,true,1,'TypeError',[]];
   assert.deepEqual(windowResult, expected);
   assert.deepEqual(workerResult, expected);
+}
+
+export async function mediaCapabilityReporting({page}, base) {
+  await page.goto(base + '/two');
+  const result = await page.evaluate(async () => {
+    const video = document.createElement('video');
+    const caps = navigator.mediaCapabilities;
+    const bogus = 'video/unknown; codecs="imaginary"';
+    const data = {width:320, height:240, bitrate:800000, framerate:30, contentType:bogus};
+    const probe = async config => {
+      try {
+        const info = await caps.decodingInfo(config);
+        return [info.supported, info.smooth, info.powerEfficient, info.keySystemAccess === null];
+      } catch (error) { return error.name; }
+    };
+    const mp4 = 'video/mp4; codecs="avc1.42C01E"';
+    const file = await caps.decodingInfo({type:'file', video:{...data, contentType:mp4}});
+    return [video.canPlayType(bogus), await probe({type:'file', video:data}),
+      await probe({type:'file', audio:{contentType:'audio/unknown'}}),
+      await probe({type:'file'}), await probe({type:'file', video:{...data,framerate:0}}),
+      await probe({type:'file', video:{...data,contentType:'text/plain'}}),
+      await probe({type:'file', video:{...data,bitrate:1n}}),
+      await probe({type:'file', video:{...data,contentType:'video/mp4; metadata=foo'}}),
+      (await caps.encodingInfo({type:'webrtc', video:{...data, contentType:'video/unknown'}})).supported,
+      file.supported === (video.canPlayType(mp4) === 'probably')];
+  });
+  assert.deepEqual(result, ['', [false,false,false,true], [false,false,false,true],
+    'TypeError','TypeError','TypeError','TypeError','TypeError',false,true]);
+}
+
+export async function webglBufferTransfer({page}) {
+  const result = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    const gl = canvas.getContext('webgl', {antialias:false, preserveDrawingBuffer:true});
+    const t = gl.ARRAY_BUFFER, b = gl.createBuffer();
+    const values = [gl.isBuffer(b)];
+    gl.bindBuffer(t,b);
+    values.push(gl.isBuffer(b), gl.getParameter(gl.ARRAY_BUFFER_BINDING) === b,
+      gl.getBufferParameter(t, gl.BUFFER_SIZE), gl.getBufferParameter(t, gl.BUFFER_USAGE) === gl.STATIC_DRAW);
+    gl.bufferData(t,16,gl.DYNAMIC_DRAW);
+    const source = new Uint16Array([100,10,20,30,200]);
+    gl.bufferSubData(t,10,source.subarray(1,4));
+    values.push(gl.getError(), gl.getBufferParameter(t,gl.BUFFER_SIZE),
+      gl.getBufferParameter(t,gl.BUFFER_USAGE) === gl.DYNAMIC_DRAW);
+    gl.bufferSubData(t,12,source.subarray(1,4));
+    values.push(gl.getError() === gl.INVALID_VALUE);
+    // Only the final two vertices come from the subrange. Mutating the
+    // source afterwards must not affect the uploaded bytes.
+    const program = gl.createProgram();
+    for (const [type, text] of [
+      [gl.VERTEX_SHADER, 'attribute vec2 v; void main(){gl_Position=vec4(v,0.0,1.0);}'],
+      [gl.FRAGMENT_SHADER, 'precision mediump float; void main(){gl_FragColor=vec4(1.0,0.0,0.0,1.0);}'],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader,text);
+      gl.compileShader(shader);
+      gl.attachShader(program,shader);
+    }
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    gl.bufferData(t,new Float32Array([-1,-1,-1,-1,-1,-1]),gl.STATIC_DRAW);
+    const vertices = new Float32Array([42,1,-1,-1,1,42]);
+    gl.bufferSubData(t,8,vertices.subarray(1,5));
+    vertices.fill(0);
+    const index = gl.getAttribLocation(program,'v');
+    gl.enableVertexAttribArray(index);
+    gl.vertexAttribPointer(index,2,gl.FLOAT,false,0,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    values.push(...pixel,canvas.toDataURL().startsWith('data:image/png;base64,'));
+    gl.deleteBuffer(b); gl.deleteBuffer(b);
+    values.push(gl.isBuffer(b), gl.getParameter(gl.ARRAY_BUFFER_BINDING) === null, gl.getError());
+    return values;
+  });
+  assert.deepEqual(result, [false,true,true,0,true,0,16,true,true,255,0,0,255,true,false,true,0]);
 }

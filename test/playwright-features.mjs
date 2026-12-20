@@ -8,7 +8,10 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
-import { moduleAttributeOrder, contractModules, browserCapabilities, inspectorDetachedSubtree, navigationPage, liveNavigationTiming, debuggerSessionBreakpoints } from './browser-contracts.mjs';
+import {
+  browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
+  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
+} from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -265,6 +268,8 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
+T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
 T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;

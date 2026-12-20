@@ -142,6 +142,10 @@
     error(s,C.INVALID_OPERATION);
     return null;
   };
+  const boundBuffer = (s,target) => {
+    if (target !== C.ARRAY_BUFFER && target !== C.ELEMENT_ARRAY_BUFFER) return error(s,C.INVALID_ENUM);
+    return state(s,s.bound.get(target),WebGLBuffer);
+  };
   const upload = (s,loc,values) => {
     if (!loc) return;
     const l = state(s,loc,WebGLUniformLocation);
@@ -195,6 +199,8 @@
     getParameter(k){
       const s = this[STATE];
       if (k === C.VIEWPORT) return new G.Int32Array(s.viewport);
+      if (k === K.GL_C.ARRAY_BUFFER_BINDING) return s.bound.get(C.ARRAY_BUFFER) || null;
+      if (k === K.GL_C.ELEMENT_ARRAY_BUFFER_BINDING) return s.bound.get(C.ELEMENT_ARRAY_BUFFER) || null;
       if (k === C.CURRENT_PROGRAM) return s.program;
       if (k === C.COLOR_CLEAR_VALUE) return new G.Float32Array(s.clear);
       if (k === C.MAX_VERTEX_ATTRIBS) return 16;
@@ -276,22 +282,61 @@
       const n=p?.values?.get(name)?.length;
       return n ? object(s,WebGLUniformLocation,{name,n,program:o}) : null;
     }
-    createBuffer(){ return object(this[STATE],WebGLBuffer,{data:null}); }
-    deleteBuffer(o){ if (o && state(this[STATE],o,WebGLBuffer)) o[STATE].deleted=true; }
+    createBuffer(){ return object(this[STATE], WebGLBuffer, {data:null, usage:C.STATIC_DRAW, target:0}); }
+    isBuffer(o){
+      const b = o?.[STATE];
+      return !!(o instanceof WebGLBuffer && b && b.owner === this[STATE] && !b.deleted && b.target);
+    }
+    deleteBuffer(o){
+      if (o == null) return;
+      const s = this[STATE];
+      if (o[STATE]?.owner === s && o[STATE].deleted) return;
+      const b = state(s,o,WebGLBuffer);
+      if (!b) return;
+      if (s.bound.get(b.target) === o) s.bound.delete(b.target);
+      for (const [i,p] of s.pointers) if (p.buffer === b) s.pointers.delete(i);
+      b.deleted = true;
+      b.data = null;
+    }
     bindBuffer(target,o){
-      const s=this[STATE];
-      if (target!==C.ARRAY_BUFFER && target!==C.ELEMENT_ARRAY_BUFFER) return error(s,C.INVALID_ENUM);
-      if (o && !state(s,o,WebGLBuffer)) return;
+      const s = this[STATE];
+      if (target !== C.ARRAY_BUFFER && target !== C.ELEMENT_ARRAY_BUFFER) return error(s,C.INVALID_ENUM);
+      if (o != null) {
+        const b = state(s,o,WebGLBuffer);
+        if (!b) return;
+        if (b.target && b.target !== target) return error(s,C.INVALID_OPERATION);
+        b.target = target;
+      }
       s.bound.set(target,o);
     }
     bufferData(target,data,usage){
-      const s=this[STATE], b=state(s,s.bound.get(target),WebGLBuffer);
+      const s = this[STATE], b = boundBuffer(s,target);
       if (!b) return;
       if (![C.STREAM_DRAW,C.STATIC_DRAW,C.DYNAMIC_DRAW].includes(usage)) return error(s,C.INVALID_ENUM);
-      if (typeof data === 'number' && data < 0) return error(s,C.INVALID_VALUE);
-      const bytes=typeof data === 'number' ? new G.ArrayBuffer(data) : G.ArrayBuffer.isView(data) ?
-        data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength) : data.slice(0);
-      b.data=new G.DataView(bytes);
+      if (data == null) return error(s,C.INVALID_VALUE);
+      const size = typeof data === 'number' ? data : data.byteLength;
+      if (!Number.isFinite(size) || size < 0 || size > 64*1024*1024) return error(s,C.INVALID_VALUE);
+      const bytes = typeof data === 'number' ? new G.ArrayBuffer(size) : G.ArrayBuffer.isView(data) ?
+        data.buffer.slice(data.byteOffset,data.byteOffset+size) : data.slice(0);
+      b.data = new G.DataView(bytes);
+      b.usage = usage;
+    }
+    bufferSubData(target,offset,data){
+      const s = this[STATE], b = boundBuffer(s,target);
+      if (!b) return;
+      if (data instanceof G.ArrayBuffer) data = new G.Uint8Array(data);
+      if (!G.ArrayBuffer.isView(data)) throw new TypeError('Expected an ArrayBuffer or view');
+      const at = Math.trunc(+offset), size = b.data?.byteLength || 0;
+      if (!Number.isFinite(at) || at < 0 || at > size - data.byteLength) return error(s,C.INVALID_VALUE);
+      if (data.byteLength) new G.Uint8Array(b.data.buffer).set(
+        new G.Uint8Array(data.buffer,data.byteOffset,data.byteLength), at);
+    }
+    getBufferParameter(target,name){
+      const s = this[STATE], b = boundBuffer(s,target);
+      if (name === K.GL_C.BUFFER_SIZE) return b?.data?.byteLength || 0;
+      if (name === K.GL_C.BUFFER_USAGE) return b?.usage || 0;
+      error(s,C.INVALID_ENUM);
+      return null;
     }
     enableVertexAttribArray(i){ if (i>=16 || i<0) return error(this[STATE],C.INVALID_VALUE); this[STATE].enabled.add(i); }
     disableVertexAttribArray(i){ this[STATE].enabled.delete(i); }
