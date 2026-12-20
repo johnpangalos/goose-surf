@@ -14336,6 +14336,35 @@ T.requiredRadioValidity = async ({page}) => {
        [[false,false,false,false],true], [[false,false,true,true],false]]);
 };
 
+// Give each scroll axis an independent size. An auto height grows to
+// fit the content, even when the inline size allows horizontal scrolling.
+T.fractionalScrollExtents = async ({page}) => {
+  await page.setContent(`<!doctype html><div style="overflow:hidden">
+    <div style="width:50px;height:50px"></div></div>`);
+  const rows = await page.evaluate(() => {
+    const box = document.querySelector('div');
+    const results = [];
+    for (const px of [5.1, 5.5, 5.9]) {
+      box.style.width = px + 'px';
+      for (const height of ['auto', px + 'px']) {
+        box.style.height = height;
+        box.scrollTo(box.scrollWidth, box.scrollHeight);
+        const r = box.getBoundingClientRect();
+        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop]);
+      }
+    }
+    return results;
+  });
+  for (const [px, height, w, h, left, top] of rows) {
+    assert(Math.abs(w-px) <= 1/64);
+    assert.equal(h, height === 'auto' ? 50 : w);
+    // Chromium snaps the compositor offset to an integer CSS pixel.
+    const extent = size => real ? Math.round(50-size) : 50-size;
+    assert.equal(left, extent(w));
+    assert.equal(top, extent(h));
+  }
+};
+
 T.scrollNonFiniteOffsets = async ({page}) => {
   await page.goto(base + '/two');
   assert.deepEqual(await page.evaluate(() => {
