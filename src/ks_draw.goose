@@ -2438,21 +2438,17 @@ fn shadow_of(es: Es&, st: i64, t: VTok) -> f64, f64, f64, i64 {
 }
 // Applies a filter property to the w x h pixels being painted.
 fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
-    filter_layer_input(es, st, prop, w, h, false);
-}
-fn filter_layer_input(es: Es&, st: i64, prop: i64, w: i64, h: i64, solid_input: bool) {
     let v = sv(es, st, prop);
     if v.k != CV_STR { return; }
     let mark = es.vt.len;
     let q = es.strs[v.s];
     css_tokens(es, q.start, q.start + q.len);
     let end = es.vt.len;
-    var solid = solid_input;
     for i in mark..end {
         let t = es.vt[i];
         if t.t != VT_FUNC { continue; }
         if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = filter_ref(es, t, v.source); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
-        else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d, solid); } }
+        else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); if s_says_current(es, sv(es, st, prop).s) { es.flt.hot = true; } drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
         else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[es.la_at + k] as f64; es.la[es.la_at + k] = (o * a + 0.5) as! u8; } }
         else if str_eq_ascii(es, t.s, "brightness") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 0.0); }
@@ -2473,8 +2469,6 @@ fn filter_layer_input(es: Es&, st: i64, prop: i64, w: i64, h: i64, solid_input: 
             let c = m_cos(a); let s = m_sin(a);
             matrix_layer(es, w * h, [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]);
         }
-        // Later filters must use the actual resulting alpha.
-        solid = false;
     }
     es.vt.resize(mark);
 }
@@ -2556,28 +2550,24 @@ fn box_blur_line4(src: const f64[:], dst: f64[:], len: i64, lo: i64, hi: i64) {
         }
     }
 }
-fn blur_layer(es: Es&, w: i64, h: i64, sigma: f64, solid: bool) {
+fn blur_layer(es: Es&, w: i64, h: i64, sigma: f64) {
     // Use the same premultiplied samples and kernel as feGaussianBlur,
     // skipping transparent margins and precomputing the kernel once.
     if w <= 0 || h <= 0 { return; }
     let n = w * h;
     let la_all = es.la[es.la_at..es.la_at + n];
     var ix0 = w; var iy0 = h; var ix1: i64 = 0; var iy1: i64 = 0;
-    if solid {
-        ix0 = 0; iy0 = 0; ix1 = w; iy1 = h;
-    } else {
-        for y in h {
-            let row = y * w;
-            var l: i64 = 0;
-            while l < w && la_all[row + l] == 0 { l += 1; }
-            if l < w {
-                var r = w;
-                while r > l && la_all[row + r - 1] == 0 { r -= 1; }
-                if l < ix0 { ix0 = l; }
-                if r > ix1 { ix1 = r; }
-                if y < iy0 { iy0 = y; }
-                iy1 = y + 1;
-            }
+    for y in h {
+        let row = y * w;
+        var l: i64 = 0;
+        while l < w && la_all[row + l] == 0 { l += 1; }
+        if l < w {
+            var r = w;
+            while r > l && la_all[row + r - 1] == 0 { r -= 1; }
+            if l < ix0 { ix0 = l; }
+            if r > ix1 { ix1 = r; }
+            if y < iy0 { iy0 = y; }
+            iy1 = y + 1;
         }
     }
     if ix1 <= ix0 || iy1 <= iy0 { return; }
@@ -2585,32 +2575,19 @@ fn blur_layer(es: Es&, w: i64, h: i64, sigma: f64, solid: bool) {
     let at = fx_new(es, n);
     let fb_all = es.fb[es.fb_at..es.fb_at + n * 3];
     let fpx = es.fpx[at..at + n * 4];
-    if solid {
-        // The root backdrop was copied from an opaque framebuffer,
-        // and its layer alpha was just initialized to 255 throughout.
-        for i in n {
+    for y in iy0..iy1 {
+        let row = y * w;
+        for x in ix0..ix1 {
+            let i = row + x;
+            let a8 = la_all[i] as i64;
+            if a8 == 0 { continue; }
+            let a = alpha_unit[a8];
             let p3 = i * 3;
             let p4 = i * 4;
-            fpx[p4] = alpha_unit[fb_all[p3] as i64] as f32;
-            fpx[p4 + 1] = alpha_unit[fb_all[p3 + 1] as i64] as f32;
-            fpx[p4 + 2] = alpha_unit[fb_all[p3 + 2] as i64] as f32;
-            fpx[p4 + 3] = 1.0;
-        }
-    } else {
-        for y in iy0..iy1 {
-            let row = y * w;
-            for x in ix0..ix1 {
-                let i = row + x;
-                let a8 = la_all[i] as i64;
-                if a8 == 0 { continue; }
-                let a = alpha_unit[a8];
-                let p3 = i * 3;
-                let p4 = i * 4;
-                fpx[p4] = (alpha_unit[fb_all[p3] as i64] * a) as f32;
-                fpx[p4 + 1] = (alpha_unit[fb_all[p3 + 1] as i64] * a) as f32;
-                fpx[p4 + 2] = (alpha_unit[fb_all[p3 + 2] as i64] * a) as f32;
-                fpx[p4 + 3] = a as f32;
-            }
+            fpx[p4] = (alpha_unit[fb_all[p3] as i64] * a) as f32;
+            fpx[p4 + 1] = (alpha_unit[fb_all[p3 + 1] as i64] * a) as f32;
+            fpx[p4 + 2] = (alpha_unit[fb_all[p3 + 2] as i64] * a) as f32;
+            fpx[p4 + 3] = a as f32;
         }
     }
     var hx0 = ix0; var hx1 = ix1; var vy0 = iy0; var vy1 = iy1;
@@ -3038,7 +3015,7 @@ fn backdrop(es: Es&, b: i64) {
     // SVG filter regions use coordinates relative to the copied layer.
     let saved = es.flt;
     es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: area.x - q.ax, by: area.y - q.ay, bw: area.w, bh: area.h, vw: es.vw, vh: es.vh };
-    filter_layer_input(es, q.st, X_BACKDROP_FILTER, w, h, solid);
+    filter_layer(es, q.st, X_BACKDROP_FILTER, w, h);
     es.flt = saved;
     let cbase = es.cv_cov.len;
     if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, cbase, w * h); }

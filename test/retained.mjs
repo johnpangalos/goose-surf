@@ -514,7 +514,8 @@ console.log('96 frames match full redraws under gradient masks and isolated back
 // A transformed canvas can have an opaque interior and translucent edges.
 // The backdrop must still show through those edges. Separately, moving
 // pixels behind a stationary blurred backdrop can change adjacent tiles.
-function compositedFrames(engine, scale, fresh, profile = false, effect = 'combined') {
+function compositedFrames(engine, scale, fresh, profile = false, effect = 'combined', canvas = 'transform') {
+  assert(['transform','axis','unchanged','tiny'].includes(canvas));
   const styles = {
     combined:'backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;',
     backdrop:'backdrop-filter:blur(3px) contrast(160%);',
@@ -528,7 +529,7 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
       body{margin:0;background:#f6eeef}
       div,aside,b,canvas{position:absolute}
       div{left:10px;top:15px;width:255px;height:230px;background:linear-gradient(32deg,#639,#eb5)}
-      canvas{left:18px;top:16px;transform:translate(.25px,0) scale(.99)}
+      canvas{left:18px;top:16px;${canvas === 'axis' ? '' : 'transform:translate(.25px,0) scale(.99)'}}
       b{top:43px;left:2px;width:62px;height:53px;border-radius:33%;background:#c72799}
       aside{left:104px;top:45px;width:110px;height:84px;border-radius:26px;
             ${styles[effect]}background:#0876}
@@ -547,7 +548,7 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
     </script>`}];
   const positions = [0,70,130,177,240,240,390,410,820,830,830,850,14,66,1000,0];
   const edits = {
-    5:'ctx.clearRect(130,20,36,49);',
+    5:canvas === 'unchanged' ? '' : canvas === 'tiny' ? 'ctx.clearRect(145,25,1,1);' : 'ctx.clearRect(130,20,36,49);',
   };
   if (effect === 'combined') {
     edits[10] = 'document.querySelector("aside").style.backdropFilter="blur(1.5px)";';
@@ -586,7 +587,7 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
     if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
     else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
     const lane = engine === process.env.BASE_ENGINE ? 'baseline' : 'goose';
-    console.log(JSON.stringify({profile:'composited-repaint',lane,effect,scale,fresh,data}));
+    console.log(JSON.stringify({profile:'composited-repaint',lane,effect,canvas,scale,fresh,data}));
   }
   return images;
 }
@@ -622,5 +623,15 @@ if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
     const fresh = compositedFrames(engine,scale,true,true,effect);
     assert.deepEqual(before,fresh,effect + ': partial pixels differ from full redraw');
     console.log(fresh.length,'profiled',effect,'captures match full redraws');
+  }
+  // With the effect off, frame 5 keeps the same animation time as
+  // frame 4. Change only the canvas mutation or projection to isolate
+  // the spike from the animated sibling's movement.
+  for (const canvas of ['axis','unchanged','tiny']) {
+    const retained = compositedFrames(engine,scale,false,true,'flat',canvas);
+    const fresh = compositedFrames(engine,scale,true,true,'flat',canvas);
+    assert.deepEqual(retained,fresh,canvas + ': partial pixels differ from full redraw');
+    if (canvas === 'unchanged') assert.equal(fresh[5],fresh[4]);
+    else assert.notEqual(fresh[5],fresh[4],canvas + ': canvas edit must change pixels');
   }
 }

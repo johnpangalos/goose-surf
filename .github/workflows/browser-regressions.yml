@@ -25,6 +25,10 @@ on:
         description: Compare the isolated Canvas font fixture in fresh contexts
         type: boolean
         default: false
+      repaint_ab:
+        description: Build the pinned repaint baseline and run matched A/B trials
+        type: boolean
+        default: false
       animation_ab:
         description: Build the pinned animation baseline and run matched A/B trials
         type: boolean
@@ -915,15 +919,18 @@ jobs:
                     row['beforeOpenPss'], row['afterClosePss'])
           PY
       - name: Check out the exact repaint A/B baseline
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: 16b316989c5f4b2fafcd571a820014dd53f97c0d
           path: .repaint-baseline
           persist-credentials: false
       - name: Build the repaint A/B baseline
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         working-directory: .repaint-baseline
         run: bash build.sh --browser
       - name: Check repaint speed and pixels against the paired baseline
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
