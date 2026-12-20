@@ -1436,14 +1436,39 @@ fn column_float_space(es: Es&, f: i64, py: f64, height: f64) {
         !column_monolith(es, candidate) && !column_avoid(es, a.st, "break-inside", "-webkit-column-break-inside") { return; }
     let c = box.next;
     let q = es.boxes[c];
-    if q.out != 0 || q.anon || q.kind != BX_BLOCK || q.first >= 0 && !q.ifc || !is_bfc(es, c) ||
+    if q.out != 0 || q.anon || q.kind != BX_BLOCK || !is_bfc(es, c) ||
         q.x + q.w <= a.x || q.x >= a.x + a.w ||
         clears(es, c) || !may_cut(es, c) || lb_mt(es, q) != 0.0 || abs_f(q.y - start - a.h) > 0.01 ||
         es.styles[q.st].broken && says_column(es, q.st, "break-before", "-webkit-column-break-before", "break-before") { return; }
     let y = start - py;
     let room = height - (y - floor(y / height) * height);
     if y <= 0.0 || room >= height - 0.01 || room >= a.h - 0.01 || room >= q.h - 0.01 { return; }
-    if q.first >= 0 {
+    if q.first >= 0 && !q.ifc {
+        // When the break falls between stacked blocks, reserve the
+        // float's band in the continuation. Static positions following
+        // that break must advance with their in-flow siblings.
+        if vedge(es, c) > 0.0 || a.h > height || !visible_axis(es, c, X_OVERFLOW_X) { return; }
+        var end = 0.0;
+        var edge = false;
+        var inner = q.first;
+        while inner >= 0 {
+            let item = es.boxes[inner];
+            if item.out == 0 {
+                if item.kind != BX_BLOCK || item.anon || item.y != end || es.styles[item.st].broken { return; }
+                end += item.h;
+                if abs_f(end - room) < 0.01 { edge = true; }
+            } else if item.out < 3 { return; }
+            inner = item.next;
+        }
+        if !edge { return; }
+        inner = q.first;
+        while inner >= 0 {
+            let item = es.boxes[inner];
+            if item.out == 0 && item.y >= room - 0.01 { es.boxes[inner].y += a.h; }
+            if item.out >= 3 && lb_suy(es, item) >= room - 0.01 { bx_set_suy(es, inner, lb_suy(es, item) + a.h); }
+            inner = item.next;
+        }
+    } else if q.first >= 0 {
         if !column_monolith(es, candidate) || lb_ln_n(es, q) == 0 || !s_auto(es, q.st, X_HEIGHT) { return; }
         var edge = false;
         for i in lb_ln(es, q)..lb_ln(es, q) + lb_ln_n(es, q) {
@@ -2317,6 +2342,10 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         // position that still has room in the previous column.
         if k > 0 && abs_f(anchor - es.cuts[es.cut_m + k].at) < 0.01 &&
             (after_row || anchor < es.cuts[es.cut_m + k - 1].start + es.cut_h - 0.01) { k -= 1; }
+        if x.parent >= 0 && lb_sl_n(es, es.boxes[x.parent]) > 1 &&
+            visible_axis(es, x.parent, X_OVERFLOW_X) && s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
+            es.b_ext[bx_ext_at(es, c)].col_first = k as i32;
+        }
         bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
         bx_set_suy(es, c, oy + xsuy - cut_origin(es, k, oy + xsuy) + column_y(es, k) - ny);
         return;
@@ -2569,8 +2598,13 @@ fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
 // the resolved position, and later columns get the full available height.
 recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64) {
     let x = es.boxes[c];
-    if x.kind != BX_BLOCK || x.ifc && x.first >= 0 || column_monolith(es, c) || lb_cr_n(es, x) > 0 ||
-        column_monolith(es, cb) { return; }
+    if x.kind != BX_BLOCK || x.ifc && x.first >= 0 || column_monolith(es, c) || column_monolith(es, cb) { return; }
+    let nested = lb_cr_n(es, x) > 0;
+    if nested {
+        // Only a continuous inner flow can be redistributed by nested_block.
+        let _width, flow = column_stream(es, c);
+        if flow <= 0.0 { return; }
+    }
     let b = positioned_column_root(es, cb);
     if b < 0 { return; }
     let p = es.boxes[b];
@@ -2594,13 +2628,19 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     // A block-axis clip ends fragmentation at the last column of
     // the holder. Overflow stays in that final piece, behind the clip.
     let clipped = visible_axis(es, cb, X_OVERFLOW_X);
-    let covered = previous + max(1, lb_sl_n(es, holder));
+    var covered = previous + max(1, lb_sl_n(es, holder));
+    if clipped && x.parent == cb && x.ext >= 0 && holder.ext >= 0 &&
+        s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
+        let start = es.b_ext[x.ext].col_first - es.b_ext[holder.ext].col_first;
+        covered -= max(0, start);
+    }
     if previous == 0 && clips_content(es, cb) && !visible_axis(es, cb, X_OVERFLOW_Y) && lb_sl_n(es, holder) == 0 &&
         y + x.h > holder.ay + holder.h && holder.ay + holder.h <= p.ay + run.y + run.h { return; }
     let um = es.cut_units.len;
     let cm = es.cuts.len;
     es.cut_next = false;
-    cut_box(es, c, 0.0, true, true);
+    if nested { cut_unit(es, 0.0, x.h, true); }
+    else { cut_box(es, c, 0.0, true, true); }
     var end = x.h;
     for i in um..es.cut_units.len { end = max(end, es.cut_units[i].y1); }
     if end > run.h - inset && (!clipped || covered > 1) {
