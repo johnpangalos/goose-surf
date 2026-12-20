@@ -2676,16 +2676,19 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         // Propagated decorations restart at the nearest block. Keep
         // the ancestor's color and style, but use the local font metrics.
         let metrics = if line_style >= 0 { line_style } else { st };
-        let size = s_fs(es, metrics) * es.p_s;
+        let font_size = s_fs(es, metrics);
+        let size = font_size * es.p_s;
         let face = style_face(es, metrics);
         let fnt = es.faces[face];
         let thickness = s_kw(es, st, X_TEXT_DECORATION_THICKNESS);
         let use_thickness = thickness >= 0 && str_eq_ascii(es, thickness, "from-font") &&
             fnt.has_underline_pos && fnt.underline_th > 0 && fnt.upem > 0.0;
         var font_position = false;
-        if turn == 0 && (want & 1) != 0 && fnt.has_underline_pos && fnt.upem > 0.0 {
+        var under = false;
+        if turn == 0 && (want & 1) != 0 {
             let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
-            font_position = pos >= 0 && has_word(es, pos, "from-font");
+            under = pos >= 0 && has_word(es, pos, "under");
+            font_position = pos >= 0 && fnt.has_underline_pos && fnt.upem > 0.0 && has_word(es, pos, "from-font");
         }
         var pos_delta = 0.0;
         var th_delta = 0.0;
@@ -2696,7 +2699,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         }
         let default_th = if use_thickness { max(1.0, r0(((fnt.underline_th as f64) + th_delta) * size / fnt.upem)) }
             else { max(1.0, size / 10.0) };
-        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, default_th, true);
+        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, font_size, default_th, true);
         // A propagated underline stays on the decorating baseline even
         // when an inline descendant raises or lowers its own text.
         var shift = 0.0;
@@ -2732,7 +2735,9 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             while es.boxes[decorating].parent >= 0 && es.boxes[es.boxes[decorating].parent].st == st {
                 decorating = es.boxes[decorating].parent;
             }
-            if root >= 0 && es.boxes[root].st == st { decorating = root; }
+            // Adjacent inline fragments use a common coordinate system
+            // even when a descendant splits the decorating inline.
+            if root >= 0 && (es.boxes[root].st == st || es.boxes[decorating].kind == BX_INLINE) { decorating = root; }
             let decor_box = es.boxes[decorating];
             if decor_box.kind != BX_INLINE && decor_box.kind != BX_TEXT {
                 wave_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
@@ -2799,12 +2804,17 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         if (want & 1) != 0 {
             var auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
             var font_offset = 0.0;
-            if font_position {
+            if under {
+                // Start below the decorating font's descent, then apply
+                // the specified offset relative to that edge.
+                font_offset = face_desc(es, face, font_size) * es.p_s + 1.0;
+                auto = 0.0;
+            } else if font_position {
                 // post measures the top of the line above the baseline.
                 font_offset = -((fnt.underline_pos as f64) + pos_delta) * size / fnt.upem;
                 auto = 0.0;
             }
-            let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, auto, false);
+            let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, font_size, auto, false);
             let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + font_offset + offset };
             es.gaps.clear();
             if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE {
@@ -2834,9 +2844,10 @@ fn frag_goes_on(es: const Es&, fi: i64, turn: i64) -> bool {
 fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
     let v = sv(es, st, p);
     if v.k != CV_LEN && v.k != CV_CALC { return other; }
-    let d = r0(s_len(es, st, p, s_fs(es, st)) * es.p_s);
+    // Percentages use the decorating box's font. A nested block
+    // establishes its own metrics while an inline keeps the parent's.
+    let d = r0(s_len(es, st, p, size) * es.p_s);
     if least { return max(1.0, d); }
-    let _s = size;
     return d;
 }
 // Where the letters of a fragment cross the band from y0 to y1 under their
@@ -2869,7 +2880,9 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
             var ax = es.segs[j]; var ay = es.segs[j + 1]; var bx = es.segs[j + 2]; var by = es.segs[j + 3];
             j += 4;
             if ay > by { let tx = ax; ax = bx; bx = tx; let ty = ay; ay = by; by = ty; }
-            if by < y0 || ay > y1 { continue; }
+            // A contour touching the line but not crossing its interior
+            // leaves no ink to skip.
+            if by <= y0 || ay >= y1 { continue; }
             if ay < y0 { ax += (bx - ax) * (y0 - ay) / (by - ay); ay = y0; }
             if by > y1 { bx = ax + (bx - ax) * (y1 - ay) / (by - ay); }
             lo = min(lo, min(ax, bx));
