@@ -189,6 +189,44 @@ export function domAcceptance(base) {
       }
     },
 
+    async textRangeArguments({page}) {
+      const result = await page.evaluate(() => {
+        const cases = [];
+        for (const tag of ['input','textarea']) {
+          const field = document.createElement(tag);
+          const other = document.createElement(tag === 'input' ? 'textarea' : 'input');
+          const check = run => {
+            const row = [];
+            const arg = (key, value, action) => ({toString() { row.push(key); action?.(); return value; }});
+            field.value = 'abcdef';
+            field.setSelectionRange(1,3);
+            try { run(arg); row.push('ok'); } catch (error) { row.push(error.name); }
+            cases.push([...row,field.value,field.selectionStart,field.selectionEnd]);
+          };
+          cases.push([field.setRangeText.length,field.setSelectionRange.length]);
+          check(arg => field.setRangeText.call(other,arg('text','z')));
+          check(arg => field.setRangeText(arg('text','z'),arg('start',0,() => field.setSelectionRange(4,5)),
+                                           arg('end',1),arg('mode','preserve')));
+          check(arg => field.setRangeText(arg('text','z'),arg('start',2),arg('end',1),arg('mode','oops')));
+          if (tag === 'input') {
+            check(arg => field.setRangeText(arg('text','123',() => field.type = 'number'),
+                                             arg('start',0),arg('end',1),arg('mode','select')));
+            field.type = 'text';
+            check(arg => field.setSelectionRange(arg('start',0,() => field.type = 'number'),
+                                                  arg('end',1),arg('dir','forward')));
+          }
+        }
+        return cases;
+      });
+      console.log('range argument order', JSON.stringify(result));
+      const common = [[1,2],['TypeError','abcdef',1,3],
+        ['text','start','end','mode','ok','zbcdef',4,5],
+        ['text','start','end','mode','TypeError','abcdef',1,3]];
+      assert.deepEqual(result,[...common,
+        ['text','start','end','mode','InvalidStateError','',null,null],
+        ['start','end','dir','InvalidStateError','',null,null], ...common]);
+    },
+
     async singleLineReplacement({page}) {
       await page.setContent('<!doctype html><form><input name=q></form>');
       const rows = await page.evaluate(() => {

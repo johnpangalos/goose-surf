@@ -310,9 +310,14 @@ const setSelRange = (n, s, e, dir) => {
 };
 const selectLater = n => { if (n[SELECTING]) return; hide(n, SELECTING, true); queueTask(() => { hide(n, SELECTING, false); fireSimple(n, 'select', true); fire(n, new Event('selectionchange', { bubbles: true, composed: true })); }); };
 const mustSelect = (n, what) => { if (!selects(n)) fail('InvalidStateError', `Failed to ${what} on '${n.constructor.name}': The input element's type ('${n.type}') does not support selection.`); };
-const TextEditing = {
+const checkTextReceiver = (el, tag) => {
+  checkElementReceiver(el);
+  if ($.ns(el) !== 0 || $.name(el) !== tag) throw new TypeError('Illegal invocation');
+};
+const textEditing = (tag, iface) => ({
   createValueRange(start, end) {
-    need(2, arguments, "'createValueRange' on '" + this.constructor.name + "'");
+    checkTextReceiver(this, tag);
+    need(2, arguments, "'createValueRange' on '" + iface + "'");
     start = toULong(start);
     end = toULong(end);
     if (!selects(this)) fail('NotSupportedError', 'This control does not support value ranges.');
@@ -324,25 +329,37 @@ const TextEditing = {
     ranges.push(record);
     return range;
   },
-  get selectionStart() { return selects(this) ? selRange(this).start : null; },
-  set selectionStart(v) { mustSelect(this, "set the 'selectionStart' property"); const r = selRange(this); v = toULong(v); setSelRange(this, v, Math.max(v, r.end), r.dir); },
-  get selectionEnd() { return selects(this) ? selRange(this).end : null; },
-  set selectionEnd(v) { mustSelect(this, "set the 'selectionEnd' property"); const r = selRange(this); v = toULong(v); setSelRange(this, r.start, v, r.dir); },
-  get selectionDirection() { return selects(this) ? selRange(this).dir : null; },
-  set selectionDirection(v) { mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, str(v)); },
-  setSelectionRange(s, e, dir) { need(2, arguments, `'setSelectionRange' on '${this.constructor.name}'`); mustSelect(this, "execute 'setSelectionRange'"); selRange(this); setSelRange(this, toULong(s), toULong(e), dir === undefined ? 'none' : str(dir)); },
-  select() { if (!isEditable(this)) return; if ($.connected(this)) K.focus(this, { preventScroll: true }); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
-  setRangeText(text, s, e, mode = 'preserve') {
-    need(1, arguments, `'setRangeText' on '${this.constructor.name}'`);
-    if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);
+  get selectionStart() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).start : null; },
+  set selectionStart(v) { checkTextReceiver(this, tag); v = toULong(v); mustSelect(this, "set the 'selectionStart' property"); const r = selRange(this); setSelRange(this, v, Math.max(v, r.end), r.dir); },
+  get selectionEnd() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).end : null; },
+  set selectionEnd(v) { checkTextReceiver(this, tag); v = toULong(v); mustSelect(this, "set the 'selectionEnd' property"); const r = selRange(this); setSelRange(this, r.start, v, r.dir); },
+  get selectionDirection() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).dir : null; },
+  set selectionDirection(v) { checkTextReceiver(this, tag); v = str(v); mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, v); },
+  setSelectionRange(s, e, dir = 'none') {
+    checkTextReceiver(this, tag);
+    need(2, arguments, "'setSelectionRange' on '" + iface + "'");
+    s = toULong(s); e = toULong(e); dir = str(dir);
+    mustSelect(this, "execute 'setSelectionRange'");
+    selRange(this);
+    setSelRange(this, s, e, dir);
+  },
+  select() { checkTextReceiver(this, tag); if (!isEditable(this)) return; if ($.connected(this)) K.focus(this, { preventScroll: true }); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
+  setRangeText(text, s = undefined, e, mode = 'preserve') {
+    checkTextReceiver(this, tag);
+    need(1, arguments, "'setRangeText' on '" + iface + "'");
+    if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${iface}': 2 arguments required, but only 1 present.`);
+    // Web IDL conversion can change the type, selection or value. Inspect
+    // the control only after converting every supplied argument in order.
+    text = str(text);
+    if (arguments.length >= 3) { s = toULong(s); e = toULong(e); }
+    mode = str(mode);
+    if (!['select', 'start', 'end', 'preserve'].includes(mode)) throw new TypeError(`Failed to execute 'setRangeText' on '${iface}': The provided value '${mode}' is not a valid enum value of type SelectionMode.`);
     mustSelect(this, "execute 'setRangeText'");
-    text = str(text); mode = str(mode);
     // Textarea offsets and exposed values use newline-normalized API text.
-    if ($.name(this) === 'textarea') text = text.replace(/\r\n?/g, '\n');
-    if (!['select', 'start', 'end', 'preserve'].includes(mode)) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': The provided value '${mode}' is not a valid enum value of type SelectionMode.`);
+    if (tag === 'textarea') text = text.replace(/\r\n?/g, '\n');
     const r = { ...selRange(this) };
-    if (arguments.length < 2) { s = r.start; e = r.end; } else { s = toULong(s); e = toULong(e); }
-    if (s > e) fail('IndexSizeError', `Failed to execute 'setRangeText' on '${this.constructor.name}': The provided start value (${s}) is larger than the provided end value (${e}).`);
+    if (arguments.length === 1) { s = r.start; e = r.end; }
+    if (s > e) fail('IndexSizeError', `Failed to execute 'setRangeText' on '${iface}': The provided start value (${s}) is larger than the provided end value (${e}).`);
     const v = this.value, len = v.length;
     s = Math.min(s, len); e = Math.min(e, len);
     let a = r.start, b = r.end;
@@ -350,7 +367,7 @@ const TextEditing = {
     // included). Selection modes use the requested replacement length,
     // then clamp to the resulting value. Live ranges track actual edits.
     const next = v.slice(0, s) + text + v.slice(e);
-    const value = $.name(this) === 'input' ? sanitize(this, next) : next;
+    const value = tag === 'input' ? sanitize(this, next, inputType($.attr(this, 'type'))) : next;
     $.setValue(this, value); hide(this, DIRTY, true);
     // Removing a URL prefix or suffix can expose whitespace that was
     // previously internal. Include the trimmed edge in the deletion.
@@ -367,7 +384,7 @@ const TextEditing = {
     }
     setSelRange(this, a, b, mode === 'preserve' ? r.dir : 'none');
   },
-};
+});
 // A new value, set by script or the form's data: the caret goes to its end.
 const setValue = (n, v) => { editValueRanges(n, 0, Infinity, 0); $.setValue(n, v); const r = n[SELR]; hide(n, SELR, { start: v.length, end: v.length, dir: 'none' }); if (r && (r.start !== v.length || r.end !== v.length)) selectLater(n); };
 // An input's type has become another.
@@ -398,10 +415,7 @@ K.textareaChildrenChanged = n => {
 };
 
 // ------------------------------------------------------------- elements
-const checkInputReceiver = el => {
-  checkElementReceiver(el);
-  if ($.ns(el) !== 0 || $.name(el) !== 'input') throw new TypeError('Illegal invocation');
-};
+const checkInputReceiver = el => checkTextReceiver(el, 'input');
 el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget formNoValidate:b max min step pattern placeholder readOnly:b required:b multiple:b src:u dirName defaultChecked:b:checked capture align useMap:s:usemap alpha:b webkitdirectory:b', {
   get type() { return inputType($.attr(this, 'type')); }, set type(v) { this.setAttribute('type', v); },
   get value() {
@@ -576,7 +590,8 @@ for (const c of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement',
     if (!Object.hasOwn(G[c].prototype, k)) mixMember(G[c], k, d);
   }
 }
-for (const c of ['HTMLInputElement', 'HTMLTextAreaElement']) mixin(G[c], TextEditing);
+mixin(G.HTMLInputElement, textEditing('input', 'HTMLInputElement'));
+mixin(G.HTMLTextAreaElement, textEditing('textarea', 'HTMLTextAreaElement'));
 
 // A form's controls, in tree order.
 const formControls = f => listedIn($.root(f)).concat().filter(c => formOf(c) === f);
