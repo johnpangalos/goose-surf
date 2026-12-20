@@ -2093,7 +2093,7 @@ export class Page {
         const {model} = await this.#offset(frame,await this.#call(frame,'DOM.getBoxModel',p));
         const active = this.#highlights.get(sessionId);
         const cfg = active && active.nodeId === p.nodeId ? active.config : {};
-        return {highlight:{paths:highlightPaths(model, cfg)}};
+        return {highlight:{paths:highlightPaths(model, cfg, this.#visual)}};
       }
       case 'DOM.performSearch': return this.#dom(sessionId).search(this.main.tree(),p.query);
       case 'DOM.getSearchResults': {

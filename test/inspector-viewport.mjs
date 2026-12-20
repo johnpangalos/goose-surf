@@ -20,8 +20,15 @@ export async function inspectorViewport({page, context, reference}) {
     c.on('CSS.computedStyleUpdated', e => changes.push(e.nodeId));
     await c.send('CSS.trackComputedStyleUpdatesForNode',{nodeId});
     await c.send('Overlay.highlightNode',{nodeId, highlightConfig:{contentColor:{r:255,g:0,b:0,a:1}}});
+    // A 90-degree rotation about the center produces exact integer corners.
+    const initial = [92,80,92,128,68,128,68,80];
+    const scrolled = [92,32,92,80,68,80,68,32];
+    const wide = [100,24,100,88,76,88,76,24];
     const log = [];
-    for (const stage of ['initial','scroll','layout','zoom']) {
+    for (const [stage, width, box, zoom] of [
+      ['initial','48px',initial,1], ['scroll','48px',scrolled,1],
+      ['layout','64px',wide,1], ['zoom','64px',wide,2],
+    ]) {
       if (stage === 'scroll') await page.evaluate(() => scrollTo(0,48));
       if (stage === 'layout') await page.evaluate(() => document.querySelector('#box').classList.add('wide'));
       if (stage === 'zoom') await c.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
@@ -29,12 +36,18 @@ export async function inspectorViewport({page, context, reference}) {
       const {quads} = await c.send('DOM.getContentQuads',{nodeId});
       const {highlight} = await c.send('Overlay.getHighlightObjectForTest',{nodeId});
       const {computedStyle} = await c.send('CSS.getComputedStyleForNode',{nodeId});
-      const width = computedStyle.find(p => p.name === 'width').value;
+      assert.equal(computedStyle.find(p => p.name === 'width').value, width);
       const path = highlight.paths.find(p => p.name === 'content').path.filter(x => typeof x === 'number');
-      const round = a => a.map(Math.round);
-      log.push([stage, width, round(model.content), round(quads[0]), round(path)]);
+      const rounded = path.map(Math.round);
+      assert.deepEqual(model.content.map(Math.round), box);
+      assert.deepEqual(quads[0].map(Math.round), box);
+      assert.deepEqual(rounded, box.map(v => v * zoom));
+      log.push([stage, width, rounded]);
     }
     console.log('Inspector viewport', JSON.stringify(log));
+    for (let i = 0; i < 60 && !changes.includes(nodeId); i++) await new Promise(r => setTimeout(r, 15));
+    assert.ok(changes.includes(nodeId));
+    // (88,56) in the scrolled layout is (176,112) at 2x page scale.
     const clean = await capture();
     const pixel = image => image.readUIntBE(3 * (112*320 + 176), 3);
     const marked = reference ? null : pixel(await capture({includeOverlay:true}));
@@ -47,7 +60,11 @@ export async function inspectorViewport({page, context, reference}) {
     const cast = rgb(frame.data);
     await c.send('Overlay.hideHighlight');
     const hidden = await capture();
-    console.log('Inspector captures', JSON.stringify({marked, normal:pixel(ordinary), cast:pixel(cast),
-      clean:clean.equals(hidden), ordinary:ordinary.equals(hidden), updated:changes.includes(nodeId)}));
+    console.log('Inspector captures', JSON.stringify({marked, normal:pixel(ordinary), cast:pixel(cast)}));
+    if (!reference) assert.equal(marked, 0xff0000);
+    assert.equal(pixel(hidden), 0x124680);
+    assert.ok(clean.equals(hidden));
+    assert.ok(ordinary.equals(hidden));
+    assert.ok(cast.equals(hidden));
   } finally { await c.detach(); }
 }

@@ -13720,11 +13720,12 @@ T.inspectorDomMutations = async ({ page, context }) => {
     assert.equal(tplNode.templateContent?.nodeName, '#document-fragment');
     assert.ok(ifrNode.contentDocument);
     const frameChild = find(ifrNode.contentDocument, 'inside');
+    assert.ok(frameChild);
     const bound = [p1Node, frameChild, find(hostNode, 'secret-node')];
     const pushed = await c.send('DOM.pushNodesByBackendIdsToFrontend', {
       backendNodeIds:bound.map(n => n.backendNodeId),
     });
-    console.log('Inspector node identity', JSON.stringify(bound.map((n,i) => n.nodeId === pushed.nodeIds[i])));
+    assert.deepEqual(pushed.nodeIds, bound.map(n => n.nodeId));
     assert.ok(p1Node.pseudoElements?.some(x => x.pseudoType === 'before'));
 
     // describeNode with depth: 0 must not expand shadow root children.
@@ -13877,6 +13878,12 @@ T.inspectorCssFull = async ({ page, context }) => {
     const shorthand = authored.find(m => m.rule.scopes?.length).rule.style;
     const sides = shorthand.cssProperties.filter(p => p.name.startsWith('padding-')).map(p => [p.name,p.value]);
     console.log('Inspector sheet order', JSON.stringify({sources,sides}));
+    assert.deepEqual(sources, [
+      ['/imp.css',0,7,'letter-spacing: 2px;'],
+      ['/linked.css',1,7,'opacity: 0.9;'],
+      ['constructed',0,7,'border-width: 2px;'],
+    ]);
+    assert.deepEqual(sides, ['top','right','bottom','left'].map(side => ['padding-' + side,'4px']));
 
     // Constructed sheet replaceSync updates getStyleSheetText.
     const constructedHeader = added.find(h => h.isConstructed);
@@ -13890,7 +13897,8 @@ T.inspectorCssFull = async ({ page, context }) => {
       range:imported.style.range, text:' letter-spacing: 6px; '}] });
     const spacing = await page.evaluate(() => getComputedStyle(target).letterSpacing);
     const {text:edited} = await c.send('CSS.getStyleSheetText',{styleSheetId:imported.styleSheetId});
-    console.log('Inspector imported edit', JSON.stringify({spacing,edited}));
+    assert.equal(spacing, '6px');
+    assert.equal(edited, '.box { letter-spacing: 6px; }');
 
     // Live edits: setStyleTexts, addRule, createStyleSheet, forcePseudoState.
     const opacityRule = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')).rule;
@@ -13923,7 +13931,9 @@ T.inspectorCssFull = async ({ page, context }) => {
     const before = await order();
     await page.evaluate(() => { document.adoptedStyleSheets = [...document.adoptedStyleSheets].reverse(); });
     const after = await order();
-    console.log('Inspector adopted order',JSON.stringify({before,after}));
+    console.log('Inspector adopted order', JSON.stringify({before,after}));
+    assert.deepEqual(before, [['4px','5px'],'5px']);
+    assert.deepEqual(after, [['5px','4px'],'4px']);
   } finally {
     await c.detach();
     srv.close();
