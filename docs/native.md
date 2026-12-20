@@ -314,10 +314,40 @@ These settings do not cap total page memory. Both hosts restart the
 answered. Queuing another command leaves the current deadline intact.
 
 The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
-and SHA-512 digests. With libcrypto it supports raw and symmetric JWK import and
-export, generation, AES-GCM, AES-CTR and AES-CBC encryption and decryption, and HMAC signing
-and verification. Non-extractable raw HKDF keys support deriveBits and
-deriveKey with the SHA hashes above and AES or HMAC targets. With Fontconfig it can match fallback typefaces
+and SHA-512 digests. With libcrypto it supports raw and symmetric JWK
+import and export, key generation, AES-GCM, AES-CTR and AES-CBC encryption
+and decryption, and HMAC signing and verification. Non-extractable raw
+HKDF keys support deriveBits and deriveKey with the SHA hashes above and
+AES or HMAC targets.
+
+The [Web Crypto checks](../test/webcrypto-contracts.mjs) compare the page
+and a dedicated worker on trusted loopback. They cover the 65,536-byte
+view limit for all nine integer array types, receiver checks, an ordinary
+same-origin frame, removal during a digest and a worker that closes after
+replying. A separate run omits only `crypto.so` and checks predictable
+`NotSupportedError` results for unavailable key operations. CI records
+the installed sizes of that adapter and the system libcrypto shared
+object. The latter may already be installed for other software.
+
+The Node host queries its installed provider for parameter-dependent
+optional algorithms. Availability can vary by Node and OpenSSL version.
+The public examples include NIST KMAC sample 1, RFC 9106 section 5.3
+and RFC 5869 appendix A.1. The native adapter does not advertise KMAC,
+Argon2 or the optional extendable-output digests.
+
+```sh
+node test/playwright-features.mjs webCryptoGlobals webCryptoProviders \
+  digests hkdf symmetricCrypto aesModes cryptoCapabilities
+```
+
+Use `KS_HOST=out/ks-serve` for the native host or add `--chromium`
+for the pinned reference. Browser regressions also selects the 17
+[#83 files](issue-wpt-6b154a0.tsv), reporting the 11 modern algorithm
+files separately. Native WPT omits HTTPS. Its localhost worker is a
+secure context, so the insecure-global assumptions in
+`historical.any.worker.html` do not hold there.
+
+With Fontconfig it can match fallback typefaces
 under the system font roots. With ICU it handles common decimal, currency,
 percent, unit and date formats, collation, segmentation and plural selection.
 Date ranges use the same calendar rules as individual dates, including

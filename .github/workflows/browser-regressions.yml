@@ -992,10 +992,30 @@ jobs:
           assert len(display) == 43
           for host, rows in goose_results.items():
               assert sum(rows[p]['pass'] for p in display) >= 3587, host
+          crypto = {p for p in chromium if p.startswith('/WebCryptoAPI/')}
+          optional = {p for p in crypto if '/modern-algos/' in p}
+          assert (len(crypto), len(optional)) == (17, 11)
           for host, rows in {**goose_results, 'chromium':chromium}.items():
-              for case in sorted(p for p in rows if p.startswith('/WebCryptoAPI/')):
+              present = crypto & rows.keys()
+              assert present == {p for p in crypto if host != 'native' or '.https.' not in p}
+              for case in sorted(present):
                   row = rows[case]
                   print('#83', host, case, row['actual'], row['pass'], len(row['failed']), str(row['failed'][:1])[:160])
+                  if case in optional:
+                      continue
+                  if host == 'native' and case.endswith('/historical.any.worker.html'):
+                      # localhost is trustworthy. The fixture assumes an insecure origin.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 3, row
+                      assert all(name.startswith('Non-secure context') and result == 'FAIL'
+                                 for name, result, _ in row['failed']), row
+                      continue
+                  assert row['actual'] == 'PASS' and row['pass'] > 0 and not row['failed'], (host, case, row)
+                  if 'getRandomValues' in case:
+                      assert row['pass'] == 39
+                  if 'algorithm-discards-context' in case:
+                      assert row['pass'] == 13
+              print('#83', host, 'optional only', dict(Counter(rows[p]['actual'] for p in present & optional)),
+                    'HTTPS omitted', len(crypto - present))
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -1053,6 +1073,19 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/browser-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/browser-contracts-$host.log"; done
           done
+          # The packaged native adapter is optional. Omit just crypto.so
+          # from a sibling copy and leave the verified build unchanged.
+          isolated="$(mktemp -d "$RUNNER_TEMP/crypto.XXXXXX")"
+          cp -R out/ks-serve out/ks-engine out/assets "$isolated/"
+          mkdir "$isolated/ks-modules"
+          for module in out/ks-modules/*.so; do
+            if [ "$module" != out/ks-modules/crypto.so ]; then cp "$module" "$isolated/ks-modules/"; fi
+          done
+          libcrypto="$(ldconfig -p | awk '$1=="libcrypto.so.3" && !found++ {print $NF}')"
+          stat -Lc '#83 module %n %s bytes' out/ks-modules/crypto.so "$libcrypto"
+          KS_HOST="$isolated/ks-serve" TEST_WITHOUT_CRYPTO_MODULE=1 timeout 45s \
+            node test/playwright-features.mjs digests webCryptoGlobals webCryptoProviders | tee out/pr-wpt/no-crypto-module.log
+          for check in digests webCryptoGlobals webCryptoProviders; do grep -Eq "^ok +$check " out/pr-wpt/no-crypto-module.log; done
       - &timing
         name: Check performance timeline and clock assertions on all three hosts
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}

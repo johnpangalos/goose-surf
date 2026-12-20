@@ -20,12 +20,14 @@ async function cryptoTrace() {
   const invalid = [
     () => Crypto.prototype.getRandomValues.call({}, new Uint8Array(1)),
     () => Crypto.prototype.randomUUID.call({}),
+    () => Crypto.prototype.getRandomValues.call(crypto.subtle, new Uint8Array(1)),
     () => Object.getOwnPropertyDescriptor(Crypto.prototype, 'subtle').get.call({}),
     () => Object.getOwnPropertyDescriptor(CryptoKey.prototype, 'type').get.call({}),
     () => new Crypto(), () => new SubtleCrypto(), () => new CryptoKey(),
   ].map(thrown);
   const digest = SubtleCrypto.prototype.digest;
-  const rejected = await digest.call({}, 'SHA-256', new Uint8Array()).then(() => null, e => e.name);
+  const rejected = await Promise.all([{},crypto].map(receiver =>
+    digest.call(receiver, 'SHA-256', new Uint8Array()).then(() => null, e => e.name)));
   const result = await digest.call(crypto.subtle, 'SHA-256', new Uint8Array());
   return {boundary, invalid, rejected, digest:result.byteLength,
     globals:[isSecureContext, self.crypto === crypto, crypto instanceof Crypto,
@@ -48,7 +50,7 @@ export async function webCryptoGlobals({page}, base) {
   }));
   const expected = {
     boundary:Array(9).fill([true,42,17,'QuotaExceededError']),
-    invalid:Array(7).fill('TypeError'), rejected:'TypeError', digest:32, globals:Array(5).fill(true),
+    invalid:Array(8).fill('TypeError'), rejected:['TypeError','TypeError'], digest:32, globals:Array(5).fill(true),
   };
   assert.deepEqual(local, expected);
   assert.deepEqual(worker, expected);
@@ -97,6 +99,9 @@ async function providerTrace() {
     const alg = {name,length:128};
     await probe('generateKey',alg,() => c.generateKey(alg,false,[name === 'AES-KW' ? 'wrapKey' : 'encrypt']));
   }
+  const hmac = {name:'HMAC', hash:'SHA-256'};
+  await probe('importKey',hmac,() => c.importKey('raw',new Uint8Array(20).fill(11),hmac,false,['sign']));
+  await probe('importKey','HKDF',() => c.importKey('raw',new Uint8Array(22).fill(11),'HKDF',false,['deriveBits']));
   // NIST KMAC sample 1.
   const data = Uint8Array.of(0,1,2,3);
   const kmac = {name:'KMAC128',outputLength:256};
@@ -118,19 +123,29 @@ async function providerTrace() {
     const bits = await probe('deriveBits',argon,() => c.deriveBits(argon,key,256),256);
     if (bits) vectors.argon = hex(bits);
   }
-  return {rows,vectors};
+  // A previous positive parameterized query must not make outputLength optional.
+  return {rows,vectors,missingLength:SubtleCrypto.supports?.('digest','cSHAKE128') ?? null};
 }
 
 export async function webCryptoProviders({page,reference},base) {
   await page.goto(base + '/two');
-  const {rows,vectors} = await page.evaluate(providerTrace);
-  console.log('#83 provider', JSON.stringify(rows));
+  const {rows,vectors,missingLength} = await page.evaluate(providerTrace);
+  const native = !reference && !!process.env.KS_HOST;
+  const keys = !native || process.env.TEST_WITHOUT_CRYPTO_MODULE !== '1';
+  console.log('#83 provider', native && !keys ? 'without crypto.so' : 'default', JSON.stringify(rows));
+  if (!reference || missingLength !== null) assert.equal(missingLength,false);
   for (const [op,name,reported,result] of rows) {
-    if (reference && reported === null) continue;
-    assert.equal(reported, result === 'ok', op + ' ' + name);
-    assert.ok(['ok','NotSupportedError'].includes(result), op + ' ' + name + ' ' + result);
+    const label = op + ' ' + name;
+    if (!reference || reported !== null) assert.equal(reported, result === 'ok', label);
+    assert.ok(['ok','NotSupportedError'].includes(result), label + ' ' + result);
+    if (['AES-GCM','HMAC','HKDF'].includes(name)) assert.equal(result === 'ok', keys, label);
+    if (name === 'AES-KW') assert.equal(result === 'ok', !native, label);
+    if (name === 'unlisted-digest' || (native && ['SHA3-256','cSHAKE128','KMAC128','Argon2id'].includes(name)))
+      assert.equal(result,'NotSupportedError',label);
   }
   assert.equal(vectors['SHA-256'],'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  if (vectors['SHA3-256']) assert.equal(vectors['SHA3-256'],'a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a');
+  if (vectors.cSHAKE128) assert.equal(vectors.cSHAKE128,'7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26');
   if (vectors.kmac) {
     assert.equal(vectors.kmac,'e5780b0d3ea6f7d3a429c5706aa43a00fadbd7d49628839e3187243f456ee14e');
     assert.equal(vectors.verified,true);
