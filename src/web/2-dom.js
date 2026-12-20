@@ -1828,12 +1828,7 @@ class ElementInternals {
   // Candidacy does not hide a disabled custom control's stored message.
   get validationMessage() { return internalsControl(this)[INTERNALS].message; }
   checkValidity() { return checkValid(internalsControl(this)); }
-  reportValidity() {
-    const element = internalsControl(this);
-    if (!validates(element) || isValid(element)) return true;
-    if (fireSimple(element, 'invalid', false, true) && $.connected(element)) K.focus(element[INTERNALS].anchor);
-    return false;
-  }
+  reportValidity() { return validateControls([internalsControl(this)], true); }
 }
 tag(ElementInternals, 'ElementInternals');
 class DOMStringMap {}

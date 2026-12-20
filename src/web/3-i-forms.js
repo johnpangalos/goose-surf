@@ -272,7 +272,27 @@ const validityOf = n => cached(n, 'validity', () => {
   hide(v, CONTROL, n);
   return v;
 });
-const checkValid = n => { if (!validates(n) || isValid(n)) return true; fireSimple(n, 'invalid', false, true); return false; };
+// Canceling an invalid event suppresses reporting for that control. It
+// still fails validation, and all other controls must get their events.
+const checkValid = (n, unhandled) => {
+  if (!validates(n) || isValid(n)) return true;
+  if (fireSimple(n, 'invalid', false, true) && unhandled) unhandled.push(n);
+  return false;
+};
+const validateControls = (controls, report = false) => {
+  const unhandled = report ? [] : null;
+  let valid = true;
+  for (const c of controls) if (!checkValid(c, unhandled)) valid = false;
+  // Listeners may have removed or disabled the first candidate.
+  if (unhandled) for (const c of unhandled) {
+    const target = c[INTERNALS]?.anchor || c;
+    if (delegates(target) ? focusDelegate(target, false) : focusable(target, true)) {
+      K.focus(target);
+      break;
+    }
+  }
+  return valid;
+};
 const Control = {
   get form() { return formOf(this); },
   get labels() { return labelsOf(this); },
@@ -283,7 +303,7 @@ const Control = {
   get validationMessage() { return messageOf(this); },
   setCustomValidity(m) { need(1, arguments, `'setCustomValidity' on '${this.constructor.name}'`); hide(this, VALID, str(m).replace(/\r\n?/g, '\n')); syncControl(this); },
   checkValidity() { return checkValid(this); },
-  reportValidity() { const ok = checkValid(this); if (!ok && $.connected(this)) K.focus(this); return ok; },
+  reportValidity() { return validateControls([this], true); },
 };
 
 // ------------------------------------------------------- selected text
@@ -605,14 +625,24 @@ class HTMLFormControlsCollection extends HTMLCollection { namedItem(n) { need(1,
 tag(HTMLFormControlsCollection, 'HTMLFormControlsCollection');
 const resetControl = c => {
   const n = $.name(c);
-  if (n === 'input') {
-    editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false); hide(c, FILES, []);
-    if (c[SELR]) { const l = rawValue(c).length, r = c[SELR]; hide(c, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); }
-    $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0);
-  }
-  else if (n === 'textarea') {
-    editValueRanges(c, 0, Infinity, 0); $.setValue(c, null); hide(c, DIRTY, false); hide(c, EDITED, false);
-    if (c[SELR]) { const l = c.value.length, r = c[SELR]; hide(c, SELR, { start: Math.min(r.start, l), end: Math.min(r.end, l), dir: r.dir }); }
+  if (n === 'input' || n === 'textarea') {
+    const old = $.value(c);
+    editValueRanges(c, 0, Infinity, 0);
+    $.setValue(c, null);
+    hide(c, DIRTY, false);
+    hide(c, EDITED, false);
+    // Resetting to the same value preserves the range and its direction.
+    if (old !== null && c[SELR]) {
+      const restored = rawValue(c);
+      if (restored !== old) {
+        hide(c, SELR, { start: restored.length, end: restored.length, dir: 'none' });
+        if (K.lastSelControl === c) K.lastSelControl = null;
+      }
+    }
+    if (n === 'input') {
+      hide(c, FILES, []);
+      $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0);
+    }
   }
   else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
@@ -663,8 +693,8 @@ el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noVali
     K.requestSubmit(this, b || null);
   },
   reset() { resetForm(this, false); },
-  checkValidity() { return formControls(this).filter(c => c.checkValidity || c[INTERNALS]).map(checkValid).every(Boolean); },
-  reportValidity() { const bad = formControls(this).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) K.focus(bad[0]); return !bad.length; },
+  checkValidity() { return validateControls(formControls(this)); },
+  reportValidity() { return validateControls(formControls(this), true); },
   [Symbol.iterator]() { return this.elements[Symbol.iterator](); },
 });
 enumAttr(G.HTMLFormElement, 'method', 'method', ['get', 'post', 'dialog'], 'get');
