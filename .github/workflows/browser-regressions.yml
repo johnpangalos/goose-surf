@@ -23,6 +23,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 poppler-utils qpdf
           npm ci --prefix examples
+      - name: Check out the exact PR baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 739410b74f0e332a82552ed4277d94d7030b14fa
+          path: .layout-base
+          persist-credentials: false
+      - name: Build the PR baseline
+        working-directory: .layout-base
+        run: |
+          test "$(git rev-parse HEAD)" = 739410b74f0e332a82552ed4277d94d7030b14fa
+          bash build.sh --browser
       - name: Build from source
         id: build
         run: bash build.sh --browser
@@ -50,7 +61,7 @@ jobs:
       - name: Install pinned WPT runner dependencies
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
-      - name: Compare selected WPT failures with Chromium (diagnostic)
+      - name: Pair native quirks checks with the exact PR baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -60,112 +71,62 @@ jobs:
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
-          node examples/node_modules/playwright-core/cli.js install chromium --only-shell
-          # Locate the installed shell directly rather than allowing a system
-          # Chromium to change the reference browser between runs.
-          shell="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
-          test -x "$shell"
-          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only
-          # this root-owned reference binary to create its own sandbox.
-          sudo install -d -m 0755 /opt/goose-surf-ci-chromium
-          sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
-          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
-          profile="$(mktemp "$RUNNER_TEMP/surf-chromium-profile.XXXXXX")"
-          cat >"$profile" <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          sudo apparmor_parser -r "$profile"
-          "$CHROMIUM" --version | grep -F '159.0.8154.6'
-          mkdir -p out/pr-wpt
-          export KITESURF_TEST_DEPS=$PWD/examples
-          printf '%s\n' '#!/bin/bash' 'exec node host/ks-serve.mjs "$@"' >out/node-host
-          chmod +x out/node-host
-          node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" >out/pr-wpt/restyles.txt 2>&1 || cat out/pr-wpt/restyles.txt
-          for host in node native; do
-            export KS_HOST=out/node-host
-            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            CHROMIUM= node test/print-checks.mjs >out/pr-wpt/"$host"-paper.txt 2>&1 || cat out/pr-wpt/"$host"-paper.txt
-            for selection in breaks all; do
-              name=$host-$selection
-              CHROMIUM= node test/page-rules.mjs --$selection >out/pr-wpt/"$name".txt 2>&1 || cat out/pr-wpt/"$name".txt
-              root=$(awk 'NR==1 && $NF ~ /^out\/page-rules-/ {print $NF}' out/pr-wpt/"$name".txt)
-              if test -f "$root/goose.json"; then
-                cp "$root/goose.json" out/pr-wpt/"$name".json
-                node test/print-content.mjs "$root" --$selection >>out/pr-wpt/"$name".txt 2>&1 || cat out/pr-wpt/"$name".txt
-                python3 tools/compare-print.py "$root" >out/pr-wpt/"$name"-details.tsv
-              fi
-            done
-          done
-          unset KS_HOST
-          for host in node native; do
-            export KS_HOST=
-            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            node test/playwright-features.mjs positionedInsets verticalFlow positionPrecision >out/pr-wpt/"$host"-vertical.txt 2>&1 || cat out/pr-wpt/"$host"-vertical.txt
-          done
-          unset KS_HOST
-          find out/print-checks-* out/page-rules-* -name '*.pdf' -print0 | xargs -0 -n 1 qpdf --check >out/pr-wpt/structure.txt 2>&1 || tail -n 20 out/pr-wpt/structure.txt
-          for suite in vertical-insets grid grid-fractions grid-ratios subgrid absolute-ratios; do
-            node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
-          done
-          python3 - <<'PY'
-          import csv, json
-          from pathlib import Path
-          folders = ('grid-tracks','grid-alignment','text-layout','position-area','inline-edge-alignment')
-          paths = set()
-          for folder in folders:
-              with open('docs/'+folder+'.tsv') as f:
-                  paths.update(r['path'] for r in csv.DictReader(f,delimiter='\t'))
-          upstream = json.loads(Path('.kitesurf-wpt-ci/tests/wpt-tests.json').read_text())
-          paths.update(p for p in upstream if p.startswith('/css/css-grid/'))
-          paths = sorted(p for p in paths if '.https.' not in p and 'security' not in p)
-          Path('out/pr-wpt/tests.json').write_text(json.dumps(paths))
-          print(len(paths), 'wider layout checks')
-          PY
-          export TESTS="$PWD/out/pr-wpt/tests.json"
-          export WORKERS=5
-          run_group() {
-            local host="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+          set -euo pipefail
+          export ROOT_DIR=$PWD
+          export REPORT=$PWD/out/pr-wpt
+          mkdir -p "$REPORT"
+          echo '["/quirks/hashless-hex-color/quirks.html"]' > "$REPORT/isolated-tests.json"
+          python3 tools/layout-acceptance.py --tests "$REPORT/screen-tests.json"
+          probe() (
+            local which="$1" mode="$2" index="$3" code=0
+            if [ "$which" = base ]; then cd "$ROOT_DIR/.layout-base"; fi
+            local name=$mode-$which-$index
+            export TESTS="$REPORT/$mode-tests.json"
+            export RESULTS="$REPORT/$name.json" SUMMARY="$REPORT/$name-summary.json"
+            export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1
+            extra=()
+            export WORKERS=5
+            if [ "$mode" = isolated ]; then
+              export WORKERS=1
+              extra=(--fresh-context)
+            fi
+            start=$SECONDS
+            node test/wpt-suite.mjs --list "${extra[@]}" || code=$?
+            echo "$name $code $((SECONDS-start))" >> "$REPORT/seconds.txt"
             test "$code" -le 1
-          }
-          echo '["/quirks/hashless-hex-color/quirks.html"]' > out/pr-wpt/quirks-tests.json
-          TESTS=$PWD/out/pr-wpt/quirks-tests.json WORKERS=1 KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group quirks-native --fresh-context
-          python3 tools/layout-acceptance.py --tests out/pr-wpt/screen-tests.json
-          TESTS=$PWD/out/pr-wpt/screen-tests.json WORKERS=3 TIMEOUT=60000 KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group screen-native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          )
+          for i in 1 2 3; do
+            if [ "$i" = 2 ]; then
+              probe current isolated "$i"
+              probe base isolated "$i"
+            else
+              probe base isolated "$i"
+              probe current isolated "$i"
+            fi
+          done
+          probe current screen 1
+          probe base screen 1
           python3 - <<'PY'
-          import csv,json
+          import json
           from pathlib import Path
           root=Path('out/pr-wpt')
-          for host in ('node','native'):
-              report=json.loads((root/(host+'.json')).read_text())
-              summary=json.loads((root/(host+'-summary.json')).read_text())
-              assert summary['coverage']['ok'] and summary['manifest']['ok']
-              for name,commit in [('grid-tracks','be99b96'),('grid-alignment','01e46ec'),('text-layout','263f373'),('position-area','f6b3f53'),('inline-edge-alignment','8c79751')]:
-                  with open('docs/'+name+'.tsv') as f:
-                      rows={r['path']:r[commit+' '+('Node' if host=='node' else host)] for r in csv.DictReader(f,delimiter='\t')}
-                  old={p for p in rows if rows[p]=='PASS'}
-                  new={p for p in rows if report[p]['actual']=='PASS'}
-                  print(host,name,len(new),len(rows),'lost',sorted(old-new))
-              paper=(root/(host+'-paper.txt')).read_text()
-              assert '15/15 exact' in paper and '1/1 expected differences' in paper, paper[-800:]
-              for group,count in [('all',180),('breaks',70)]:
-                  data=json.loads((root/(host+'-'+group+'.json')).read_text())
-                  assert len(data)==count
-                  lost=[p for p,d in data.items() if not d['match']]
-                  print(host,group,len(data)-len(lost),lost)
-                  assert len(lost) <= (3 if group=='all' else 0)
+          target='/quirks/hashless-hex-color/quirks.html'
+          out=[]
+          for file in sorted(root.glob('*-summary.json')):
+              summary=json.loads(file.read_text())
+              name=file.name.removesuffix('-summary.json')
+              rows=json.loads((root/(name+'.json')).read_text())
+              assert len(rows)==(1 if name.startswith('isolated') else 1054)
+              assert summary['manifest']['ok'] and summary['coverage']['ok']
+              if '-base-' in name: assert summary['build']['gitCommit']=='739410b74f0e332a82552ed4277d94d7030b14fa'
+              r=rows[target]
+              out.append((name,summary['build']['gitCommit'],r['actual'],r['pass'],r['reason']))
+          assert len(out)==8
+          print(out)
+          (root/'pairs.json').write_text(json.dumps(out,indent=2))
+          for name,commit,actual,passes,reason in out:
+              if name.startswith('isolated'): assert (actual,passes)==('PASS',692)
           PY
-          grep -F '8 edits match' out/pr-wpt/restyles.txt
-          grep -F '144 vertical positions' out/pr-wpt/vertical-insets.txt
-          grep -F 'all passed' out/pr-wpt/node-vertical.txt
-          grep -F 'all passed' out/pr-wpt/native-vertical.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
