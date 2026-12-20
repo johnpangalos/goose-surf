@@ -163,27 +163,33 @@ el('HTMLSlotElement', 'slot', 'name', {
   assignedNodes(o) { return o && o.flatten ? flattened(this) : slotted(this); },
   assignedElements(o) { return this.assignedNodes(o).filter(n => $.kind(n) === 1); },
   assign(...nodes) {
-    const dirty = new Set();
-    const prev = this[MANUAL] || [];
+    // Convert the entire variadic argument list before touching either
+    // slot. A later invalid node must leave the old distribution intact.
     for (const n of nodes) {
       if (!$.isNode(n) || ($.kind(n) !== 1 && $.kind(n) !== 3)) throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': parameter is not of type 'Node'.");
+    }
+    const prev = this[MANUAL] || [], members = new Set(nodes), next = [...members];
+    if (next.length === prev.length && next.every((n, i) => n === prev[i])) return;
+
+    const moved = new Set(), dirty = new Set();
+    for (const n of prev) if (!members.has(n)) hide(n, INSLOT, null);
+    for (const n of next) {
       const was = n[INSLOT];
-      if (was && was !== this && was[MANUAL]) {
-        was[MANUAL] = was[MANUAL].filter(x => x !== n);
-        const wr = $.root(was);
-        if (isRoot(wr)) dirty.add(wr);
-      }
+      if (was && was !== this) moved.add(was);
       hide(n, INSLOT, this);
     }
-    const next = [...new Set(nodes)];
+    for (const slot of moved) {
+      slot[MANUAL] = slot[MANUAL].filter(n => !members.has(n));
+      const root = $.root(slot);
+      if (isRoot(root)) dirty.add(root);
+    }
     hide(this, MANUAL, next);
     $.setSlotNodes(this, next);
     const r = $.root(this);
     if (isRoot(r)) dirty.add(r);
     // Queue the target in tree order with slots that lost nodes. Its
     // manual list can change even if none of its nodes are rendered.
-    const changed = next.length !== prev.length || next.some((n, i) => n !== prev[i]);
-    for (const root of dirty) assignSlots(root, changed && root === r ? this : null);
+    for (const root of dirty) assignSlots(root, root === r ? this : null);
   },
 });
 const INSLOT = $.symbol('manual slot');

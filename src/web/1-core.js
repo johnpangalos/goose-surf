@@ -648,7 +648,11 @@ const dispatch = (target, ev, shown) => {
   let clear = false, touches = null, completed = false;
   e.dispatching = true;
   try {
-    const origin = e.related;
+    // For trusted wheels, relatedTarget describes the current hit. Unlike
+    // a mouse transition, it must not trim the transaction's event path
+    // when both nodes retarget to the same shadow host.
+    const wheelHit = e.trusted && e.type === 'wheel' ? e.related : null;
+    const origin = wheelHit ? null : e.related;
     const related = retarget(origin, target);
     if (ev instanceof TouchEvent && ev[DATA]) {
       const seen = new Set();
@@ -673,6 +677,7 @@ const dispatch = (target, ev, shown) => {
         else { from = p; path[path.length] = { at: p, target: p, related: rel, shadow: isRootShadow(p), closed: isClosed(p), slotClosed }; }
         t = p;
       }
+      if (wheelHit) for (const step of path) step.related = retarget(wheelHit, step.at);
       // what is disabled hears no presses, nor does what's around it
       const deaf = e.trusted && PRESSES.has(e.type) ? path.findIndex(s => $.isNode(s.at) && $.kind(s.at) === 1 && $.disabled(s.at) && $.name(s.at) !== 'fieldset') : -1;
       if (deaf >= 0) path.length = deaf;
