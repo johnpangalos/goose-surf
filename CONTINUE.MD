@@ -1,12 +1,16 @@
 # Continuing Goose Surf parity work
 
-Start with [#44](https://github.com/mewhhaha/goose-surf/issues/44).
-Both hosts pass **684 of 721** tracked fragmentation files. The next
-reproduction is `out-of-flow-in-multicolumn-115.html`. It also fails in
-the [focused overflow selection](docs/column-clips.tsv). The goal is
-full parity on the tracked workloads. Keep the remaining failures visible.
+The [layout follow-up](docs/layout-acceptance.md) on
+[#44](https://github.com/mewhhaha/goose-surf/issues/44) reached
+**688 of 721** fragmentation files and **36 of 36** one-axis overflow
+files on both hosts. The first two reproductions below now pass.
+Keep those probes as controls. A remaining case is
+`css/css-break/out-of-flow-in-multicolumn-111.html`, with a fixed
+descendant inside nested clipping blocks. Compare fragment coordinates
+before paint, and check that the outer clips still apply. Keep the
+longer-term parity work and the separate print checks below.
 
-## Where the last run ended
+## Earlier checkpoint at d1107fb
 
 | Selection | Goose Surf | Chromium 159 | Evidence |
 | --- | ---: | ---: | --- |
@@ -35,7 +39,7 @@ was lower for Goose. The rotating 500-row comparison measured 14.75 ms
 for Goose, 43.33 ms for Chromium and 185.56 ms for Kitesurf. Use that
 run for a same-session comparison.
 
-## Next reproductions
+## Reproductions and regression checks
 
 1. Compare `out-of-flow-in-multicolumn-114` and `-115` in
    `css/css-break/`. They differ by size containment. In `115`, a
@@ -102,6 +106,8 @@ For direct geometry and pixel comparisons, run this before editing.
 ```sh
 pw="$KITESURF_TEST_DEPS/node_modules/playwright-core"
 node test-engine-column-clips.mjs "$pw" "$CHROMIUM"
+node test-engine-column-insets.mjs "$pw" "$CHROMIUM"
+node test-engine-layout-restyles.mjs "$pw" "$CHROMIUM"
 node test-engine-svg-clips.mjs "$pw" "$CHROMIUM"
 node tools/compare-reftests.mjs "$pw" "$CHROMIUM" out/parity/wide.json \
   --fragments --text-ranges --wpt-client --reuse-references > out/parity/before.json
