@@ -42,6 +42,22 @@ the historical #12 list. The [existing frame notes](../ROADMAP.md#nested-frames-
 describe the prior gains. These counts are read-only triage of existing
 reports. They do not establish policy or isolation correctness.
 
+### Refused frame lifecycle (#12)
+
+With the same built Playwright checkout and environment as the frame
+evaluation checks, run `node test/playwright-refusal.mjs`. The observer
+uses only Playwright's existing local denied-frame case. The test checks
+one parent console refusal, removal of the node and child frame before
+navigation, and one successful load of the local title page. The workflow
+archives `out/pr-wpt/refusal-{node,native,chromium}.json` and the matching
+summaries with the other Playwright results. A skip or retry fails this check.
+
+The original 27-path ledger contains file statuses only. Its runner JSON
+was unavailable for subtest comparison. The native runner used loopback
+routing and omitted HTTPS. User activation and PDF viewer prerequisites
+remain unverified. The lifecycle check does not establish policy coverage
+or independent isolation review.
+
 ## Hosted results
 
 [Actions 50613677925](https://github.com/mewhhaha/goose-surf/actions/runs/50613677925)
