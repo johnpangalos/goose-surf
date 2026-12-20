@@ -8,9 +8,10 @@ const width = 180, height = 132;
 
 // Read the emphasis and the base independently. A reftest can pass with
 // missing glyphs on both sides, particularly for the sesame shapes.
-function ink(rgb, channel) {
+function ink(rgb, channel, blocks) {
   const points = [];
   for (let i = 0; i < rgb.length; i += 3) {
+    if (blocks && rgb[i+1] >= 128) continue;
     if (rgb[i + channel] > rgb[i + 1] + 8 && rgb[i + channel] > rgb[i + 2 - channel] + 8)
       points.push(i / 3);
   }
@@ -47,8 +48,8 @@ export async function emphasisMarks({page, reference}, base) {
       return el.scrollHeight;
     }, [css,text,tag]);
     const rgb = colors(await page.screenshot(), width, height);
-    console.log('mark-capture',css,ink(rgb,0).length,ink(rgb,2).length,scroll);
-    return {red:ink(rgb,0), blue:ink(rgb,2), rgb, scroll};
+    const blocks = !css.startsWith('font:') && !css.startsWith('writing-mode:');
+    return {red:ink(rgb,0,blocks), blue:ink(rgb,2,blocks), rgb, scroll};
   }
 
   for (const [shape,full,open] of [
