@@ -1102,7 +1102,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     let nm = es.strs[name];
     if (nm.len >= 22 && str_starts_ascii(es, name, "contain-intrinsic-")) ||
         (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.realms[es.shown].has_intrinsic_sizes = true; }
-    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") { es.realms[es.shown].has_position_tries = true; }
+    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.realms[es.shown].has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
@@ -1144,6 +1144,20 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     css_tokens(es, lo, hi);
     let n = es.vt.len - mark;
     if n > 0 && nm.len == 8 && str_eq_ascii(es, name, "text-box") { css_text_box(es, mark, n, imp); }
+    else if n > 0 && nm.len == 12 && str_eq_ascii(es, name, "position-try") {
+        // Keep both longhands in the normal cascade, including when the
+        // shorthand resets a previously specified ordering to normal.
+        let first = es.vt[mark];
+        let wide = n == 1 && css_wide(es, first);
+        let order = first.t == VT_IDENT && (first.s == W_NORMAL || position_order_axis(es, first.s, false) != 0);
+        if !order || n > 1 {
+            let sort = if order || wide { first.s } else { W_NORMAL };
+            let start = if order { es.vt[mark + 1].lo } else { lo };
+            let list = css_text(es, start, hi);
+            es.decls.push(CssDecl { prop: -4, name: atom(es, "position-try-order") as i32, v: CVal { k: CV_STR, s: sort as i32 }, imp: imp });
+            es.decls.push(CssDecl { prop: -4, name: atom(es, "position-try-fallbacks") as i32, v: CVal { k: CV_STR, s: list as i32 }, imp: imp });
+        }
+    }
     else if n > 0 {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
