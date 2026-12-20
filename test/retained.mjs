@@ -548,7 +548,8 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
     </script>`}];
   const positions = [0,70,130,177,240,240,390,410,820,830,830,850,14,66,1000,0];
   const edits = {
-    5:canvas === 'unchanged' ? '' : (canvas === 'tiny' || canvas === 'letterboxed') ? 'ctx.clearRect(145,25,1,1);'
+    5:canvas === 'unchanged' ? '' : canvas === 'tiny' ? 'ctx.clearRect(145,25,1,1);'
+      : canvas === 'letterboxed' ? 'ctx.fillStyle="#ff2060";ctx.fillRect(28,85,18,14);'
       : canvas === 'twice' ? 'ctx.clearRect(145,25,1,1);ctx.clearRect(154,133,1,1);'
       : canvas === 'moved' ? 'ctx.clearRect(145,25,1,1);canvas.style.transform="translate(22px,6px) scale(.99)";'
       : canvas === 'resized' ? 'canvas.width=239;ctx.fillStyle="#336688";ctx.fillRect(0,0,180,156);'
