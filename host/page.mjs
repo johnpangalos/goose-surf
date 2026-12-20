@@ -921,11 +921,15 @@ export class Page {
     throw new Error('No frame for given id found');
   }
   // The frame a call is about, told by the ids among its parameters.
-  #frameOf(p) {
+  #frameOf(p, requireObjectContext = false) {
     const object = p.objectId ?? p.promiseObjectId ?? p.arguments?.find(a => a.objectId)?.objectId;
     const context = p.contextId ?? p.executionContextId ?? (p.uniqueContextId !== undefined ? parseInt(p.uniqueContextId, 10) : object !== undefined ? Math.floor(Number(object) / HANDLE_STEP) : undefined);
     if (context !== undefined) {
       for (const f of this.#frames.values()) if (context >= f.base && context < f.base + 1000) return f;
+      // A handle from a replaced document has no live context in
+      // which to describe its node. Do not route it to the main frame.
+      if (requireObjectContext && p.objectId !== undefined && Number.isSafeInteger(context))
+        throw new Error('Cannot find context with specified id');
       return this.main;
     }
     const node = p.backendNodeId ?? p.nodeId;
@@ -2256,7 +2260,7 @@ export class Page {
         return this.#call(frame, method, {...p, [key]:p[key] % NODE_STEP});
       }
       case 'DOM.describeNode': {
-        const frame = this.#frameOf(p), r = await this.#call(frame, method, p);
+        const frame = this.#frameOf(p, true), r = await this.#call(frame, method, p);
         const node = await this.#attachContentDocs(frame, r.node, p.depth ?? 0, !!p.pierce);
         if (!node.frameId && (node.nodeType === 9 || node.nodeName === 'HTML')) node.frameId = frame.id;
         return { node };

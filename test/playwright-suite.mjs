@@ -1,11 +1,12 @@
 // Runs Playwright's own page tests against the engine and compares the result
 // with what upstream Kitesurf records for itself.
-//   node test/playwright-suite.mjs [--list] [--headless-shell] [spec or id substring...]
+//   node test/playwright-suite.mjs [--list] [--headless-shell] [--chromium] [spec or id substring...]
 // PLAYWRIGHT_SRC is a built Playwright checkout with upstream Kitesurf's patch
 // applied; KITESURF_SRC an upstream Kitesurf checkout (for its expectations).
 // Set KS_HOST to a native host executable to test a packaged browser.
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -23,19 +24,31 @@ const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
 
 const native = process.env.KS_HOST;
+const reference = flags.includes('--chromium');
+if (reference && (native || !process.env.CHROMIUM || !process.env.RESULTS))
+  throw new Error('--chromium requires CHROMIUM and a separate RESULTS path, without KS_HOST');
 const files = specs.filter(s => !words.length || words.some(w => s.file.includes(w) || w.startsWith(s.file))).map(s => s.file);
 if (!files.length) throw new Error('No matching Playwright specs');
-const args = native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))];
-const host = spawn(native || process.execPath, [...args, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
-const lines = createInterface({ input: host.stdout });
-const endpoint = await Promise.race([
-  once(lines, 'line').then(([line]) => /ws:\S+/.exec(line)?.[0]),
-  once(host, 'exit').then(() => null),
-]);
-lines.close();
-if (!endpoint) {
-  host.kill();
-  throw new Error('Browser exited or returned no CDP endpoint at startup');
+// Feed the same pinned CDP adapter a fresh Chromium endpoint. It runs in
+// another process, so keep the launching browser alive until the suite exits.
+let host, browser, endpoint;
+if (reference) {
+  const puppeteer = createRequire(join(upstream, 'package.json'))('puppeteer-core');
+  browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM, headless: 'shell' });
+  endpoint = browser.wsEndpoint();
+} else {
+  const args = native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))];
+  host = spawn(native || process.execPath, [...args, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: host.stdout });
+  endpoint = await Promise.race([
+    once(lines, 'line').then(([line]) => /ws:\S+/.exec(line)?.[0]),
+    once(host, 'exit').then(() => null),
+  ]);
+  lines.close();
+  if (!endpoint) {
+    host.kill();
+    throw new Error('Browser exited or returned no CDP endpoint at startup');
+  }
 }
 const out = mkdtempSync(join(tmpdir(), 'ks-pw-'));
 const report = join(out, 'report.json');
@@ -54,7 +67,7 @@ for (const name of readdirSync(join(playwright, 'tests'))) {
   if (name === 'page' || name === 'kitesurf') cpSync(src, dest, { recursive: true });
   else symlinkSync(src, dest);
 }
-process.on('exit', () => { host.kill(); rmSync(out, { recursive: true, force: true }); });
+process.on('exit', () => { host?.kill(); rmSync(out, { recursive: true, force: true }); });
 const fixture = join(tests, 'kitesurf', 'kitesurfTest.ts');
 const original = readFileSync(fixture, 'utf8');
 const isolated = original.replace("storageTypes: 'local_storage'", "storageTypes: 'local_storage,service_workers'");
@@ -101,7 +114,9 @@ const run = spawn(process.execPath, [
   ...(titles.length ? ['--grep', titles.map(escape).join('|')] : []), ...files.map(f => '/' + escape(f) + '$'),
 ], { cwd: out, stdio: ['ignore', flags.includes('--verbose') ? 'inherit' : 'ignore', 'inherit'], env: { ...process.env, PWPAGE_IMPL: 'kitesurf', KITESURF_WS: endpoint, PWTEST_JSON_OUTPUT: report, CI: '' } });
 await new Promise(f => run.once('exit', f));
-host.kill();
+const build = reference ? { hostMode:'chromium', chromium:await browser.version() } : buildIds({ hostPath: native || null });
+if (reference) await browser.close();
+else host.kill();
 
 const results = {};
 const seenIds = [];
@@ -146,7 +161,7 @@ if (process.env.SUMMARY) {
   writeFileSync(process.env.SUMMARY, JSON.stringify({
     suite: 'playwright',
     headlessShell: shell,
-    build: buildIds({ hostPath: native || null }),
+    build,
     manifest: manifestCheck,
     workers: Number(process.env.WORKERS ?? 10),
     timeoutMs: Number(process.env.TIMEOUT ?? 10000),
