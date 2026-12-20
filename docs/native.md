@@ -567,8 +567,11 @@ accepts straight-line float and vector assignments, arithmetic,
 swizzles and uniforms. Fragment expressions must be affine in the
 varyings. Both full and partial vertex and index buffer uploads copy
 the requested byte range. The fallback tracks buffer size, usage and
-bindings with a 64 MiB limit per buffer. It lacks textures, depth
-testing and blending.
+bindings with a 64 MiB limit per buffer. RGBA byte readback honors
+`PACK_ALIGNMENT` (1, 2, 4 or 8). The default is 4. Rows have padding
+between them when needed, with no extra bytes required at the end.
+Unpack settings can be queried, but this renderer lacks textures,
+depth testing and blending.
 
 The graphics module runs in a separate process using Mesa's
 llvmpipe CPU renderer. Install `libegl-dev libgles-dev libegl-mesa0
@@ -605,11 +608,30 @@ to publish read-only executable shader code. Writable executable mappings
 are forbidden. Page JavaScript remains in the Goose VM and its process
 cannot create executable mappings. Use only [trusted local fixtures](loading-policy.md).
 
-To exercise both WebGL paths and context collection after building, run
+### WebGL checks for #74
+
+The shared browser workflow runs the following checks on both Goose
+hosts with and without the graphics module. The [pinned runner](../test/scorecard-manifest.json)
+uses Chromium 159.0.8154.6 and WPT `ed5a113c628a2fe255aad1861b2b6e6c230b1817`.
+Use a fresh directory for each configuration.
 
 ```sh
-KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webgl2 webglLifetime webglPressure
+python3 tools/browser-issues.py webgl out/webgl-results --run
+KS_WEBGL2=0 KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webglBufferTransfer webglPixelTransfer
+KS_WEBGL2=1 KS_HOST=out/ks-serve node test/playwright-features.mjs webgl webglBufferTransfer webglPixelTransfer webgl2 webglLifetime webglPressure
 ```
+
+Use the scene command that matches the installed module. At test time
+`KS_WEBGL2` specifies the expected configuration. Omit `KS_HOST` for Node.
+
+| Check | What it measures |
+| --- | --- |
+| Window and worker IDL | 2,099 assertions per global. Three shared member-name failures concern the WebGL 1 overloads, WebGL 2 base and WebGL 2 overloads. Only Chromium misses `WebGLObject.label`. Both interfaces remain exposed in the fallback, where a WebGL 2 context returns null. |
+| Validation and transfers | Test partial buffer copies, object types, invalid alignment, state after resize and two aligned rows after flush and finish. Mesa and Chromium also upload separate RGB and RGBA textures. |
+| Rendering and cleanup | Compare readback samples and every exported RGB pixel with the screenshot for the triangle and textured scenes. Request no antialiasing to isolate single-sample output. On Mesa, collect discarded contexts while keeping a live one and verify retirement at the 16-context limit. |
+
+The comparison covers synchronous readback. It excludes fence objects,
+automatic context restoration and parity with multisampled edges.
 
 ## Screenshots and animation
 
