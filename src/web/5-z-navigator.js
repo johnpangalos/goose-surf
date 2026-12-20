@@ -810,7 +810,6 @@ K.setupWorkerNavigator = secure => {
     get onLine() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return !K.offline; }
     get hardwareConcurrency() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 4; }
     get deviceMemory() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 8; }
-    get webdriver() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return true; }
   }
   const extra = {
     connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype)), WorkerNavigator),

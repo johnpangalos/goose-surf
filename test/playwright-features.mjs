@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
-import { navigationPage, liveNavigationTiming, debuggerSessionBreakpoints } from './browser-contracts.mjs';
+import { contractModules, browserCapabilities, inspectorDetachedSubtree, navigationPage, liveNavigationTiming, debuggerSessionBreakpoints } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -110,6 +110,7 @@ log.push('end'); window.done = true</script>
   </script><iframe src="/slow?ms=1200" onload="events.push('child')"></iframe>`,
 };
 const MODULES = {
+  ...contractModules,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
   '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
@@ -264,6 +265,8 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.browserCapabilities = fixture => browserCapabilities(fixture, base);
+T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
