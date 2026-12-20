@@ -15245,11 +15245,9 @@ T.structuredCloneErrorGraph = async ({page}) => {
     return { inputCause: error.cause?.reason ?? null, local, port, echo };
   });
   console.log('structured clone error graph', JSON.stringify(states));
-  if (!real) {
-    const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
-      errorAlias:true, cycle:true, enumerable:false};
-    assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
-  }
+  const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
+    errorAlias:true, cycle:true, enumerable:false};
+  assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
 };
 
 T.nestedWorkerReply = async ({page}) => {

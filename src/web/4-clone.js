@@ -36,6 +36,12 @@ const clonesAs = v => (
 );
 // Whether an interface of the platform made an object.
 const isPlatform = v => { if (v === G) return true; for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) if (PLATFORM.has(p)) return true; return false; };
+const cloneBuffer = source => {
+  const n = $.bufferLength(source), max = $.bufferInfo(source, 2), copy = $.buffer(n, ArrayBuffer.prototype);
+  $.bytesCopy(source, 0, copy, 0, n);
+  if (max >= 0) $.bufferMark(copy, max, 0);
+  return copy;
+};
 
 // A record of a value that deserialize() makes copies of: every object is an
 // entry of one list, so that cycles and shared references survive. `transfer`
@@ -107,16 +113,14 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
         name = name === undefined ? 'Error' : str(name);
         const d = Object.getOwnPropertyDescriptor(v, 'message'), message = d && 'value' in d ? str(d.value) : undefined;
         const e = put(['E', /^(Eval|Range|Reference|Syntax|Type|URI)Error$/.test(name) ? name : 'Error', message === undefined ? null : message, str(v.stack), false, null]);
-        if (hasOwn(v, 'cause')) { e[4] = true; e[5] = ref(v.cause); }
+        const cause = Object.getOwnPropertyDescriptor(v, 'cause');
+        if (cause && 'value' in cause) { e[4] = true; e[5] = ref(cause.value); }
         return;
       }
       case CLS.buffer: {
         if ($.bufferInfo(v, 1)) { if (!G.crossOriginIsolated) notCloned('A SharedArrayBuffer could not be cloned.'); put(['H', v]); return; }
         if ($.bufferInfo(v, 0)) notCloned('An ArrayBuffer is detached and could not be cloned.');
-        const n = $.bufferLength(v), max = $.bufferInfo(v, 2), c = $.buffer(n, ArrayBuffer.prototype);
-        $.bytesCopy(v, 0, c, 0, n);
-        if (max >= 0) $.bufferMark(c, max, 0);
-        put(['Y', c]);
+        put(['Y', cloneBuffer(v)]);
         return;
       }
       case CLS.view: {
@@ -170,7 +174,7 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
 };
 const mapEntries = Map.prototype.entries, setValues = Set.prototype.values;
 // A record's value, with the ports that came with it.
-const deserialize = ({ root, list, ports }) => {
+const deserialize = ({ root, list, ports }, copyBuffers = false) => {
   const made = [];
   const val = r => {
     if (!Array.isArray(r)) return r;
@@ -202,7 +206,8 @@ const deserialize = ({ root, list, ports }) => {
       case 'X':
         if (!CLONES[e[1]]) notCloned('Interface unavailable in this realm.');
         return made[at] = CLONES[e[1]][1](e[2]);
-      case 'Y': case 'H': return made[at] = e[1];
+      case 'Y': return made[at] = copyBuffers ? cloneBuffer(e[1]) : e[1];
+      case 'H': return made[at] = e[1];
       case 'T': { const b = val(e[2]), C = e[1] === 'DataView' ? DataView : G[e[1]]; return made[at] = e[4] === null ? new C(b, e[3]) : new C(b, e[3], e[4]); }
       case 'P': return made[at] = dock(e[1]);
       case 'Z': return made[at] = landStream(e);
@@ -285,10 +290,10 @@ const unwire = text => {
   }) };
 };
 // A message's event, at `target`; `messageerror` when its data cannot be read.
-const deliver = (target, record, init = {}) => {
+const deliver = (target, record, init = {}, copyBuffers = false) => {
   if (record.activation) init = { ...init, userActivation: navMade(UserActivation, record.activation) };
   let m;
-  try { m = deserialize(record); } catch { fire(target, new MessageEvent('messageerror', init)); return; }
+  try { m = deserialize(record, copyBuffers); } catch { fire(target, new MessageEvent('messageerror', init)); return; }
   const ev = new MessageEvent('message', { ...init, ports: m.ports });
   ev[DATA].data = m.value;
   fire(target, ev);
@@ -364,6 +369,8 @@ const closePort = state => {
   ports.delete(id);
   state.id = state.other = null;
   state.closed = true;
+  // Discard pending deliveries to this endpoint only.
+  state.queue.length = 0;
   if (!other) return;
   const target = ports.get(other);
   if (target) (target.notifyClosed || otherClosed)(target); else $.post('port', JSON.stringify({ closed: other }));
@@ -413,7 +420,7 @@ class BroadcastChannel extends EventTarget {
     super();
     hide(this, '_name', usv(str(name)));
     hide(this, '_owner', K);
-    hide(this, '_deliver', (record, origin) => { if (!K.left) deliver(this, record, { origin }); });
+    hide(this, '_deliver', (record, origin, copyBuffers) => { if (!K.left) deliver(this, record, { origin }, copyBuffers); });
     if (!K.left) sharedCasts().push(this);
   }
   get name() { return this._name; }
@@ -433,7 +440,10 @@ class BroadcastChannel extends EventTarget {
 const hearCast = (name, record, from) => {
   const list = sharedCasts(), origin = K.originHere();
   const targets = list.filter(c => c !== from && c._name === name);
-  for (const c of targets) queueTask(() => { if (list.includes(c)) c._deliver(record, origin); });
+  // Each recipient gets its own ArrayBuffers. Within a single graph,
+  // deserialize still reuses the buffer for every view and alias.
+  const copyBuffers = targets.length > 1;
+  for (const c of targets) queueTask(() => { if (list.includes(c)) c._deliver(record, origin, copyBuffers); });
 };
 K.dropCasts = () => {
   if (!treeState.casts) return;

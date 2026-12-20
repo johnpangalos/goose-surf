@@ -243,6 +243,43 @@ The separate template sample has no new measurement in this follow-up.
   SharedArrayBuffer. Copying the bytes would break shared storage semantics.
   A timeout that settles locally does not establish cross-worker delivery.
 
+## Structured clone and messaging checks for #78
+
+The [shared workflow](../.github/workflows/browser-regressions.yml) keeps
+all 30 archived Goose URLs. For the three-host comparison,
+[the selector](../tools/dom-wpt.py) runs the two `without-ports` parent
+pages in place of their helper documents and the declared shared worker in
+place of the undeclared window variant of `requires-success`. The dedicated
+worker was already selected. Adding the dedicated worker variant of
+`atomics-wait-async` gives 31 comparisons, including four HTTPS cases that
+the native fixture server cannot run.
+
+| Acceptance check | Reusable evidence |
+| --- | --- |
+| Data and ownership | [`messageOwnership`](../test/messaging-contracts.mjs) transfers a buffer locally, through a port and to a dedicated worker and back. It checks sender detachment, view offsets, a shared map key and error cause, cycles, skipped accessor properties and message event defaults. `structuredCloneErrorGraph` checks aliases and the non-enumerable cause. |
+| Order, close and navigation | `channelDelivery` checks ordered broadcasts, independent buffer contents for each recipient, a closed receiver and a sender closing after posting. `messageNavigation` checks target origin, source, FIFO delivery, a message queued during pagehide, listener retirement and a separate loopback origin with its own positive control. `postedMessages`, `transferredPortRealms` and `detachedMessages` cover task checkpoints, port moves and frame removal. |
+| Worker waits | `workerAtomics` checks that a window cannot block, a worker can block and both local notification and timeout settle. A notification after timeout must find zero waiters. Dedicated and shared workers also run the pinned blocking WPT. |
+
+The [comparison ledger](dom-acceptance.tsv) records the passing assertions
+for each host. Cross-worker notification needs a shared backing store.
+Goose rejects that transfer with `DataCloneError`. The timeout check
+settles independently. The cross-origin document sharing and native
+subdomain prerequisites described above still apply. The pinned Chromium
+shell keeps an unpaired surrogate in a synthetic event origin where Goose
+uses the replacement character. The existing Goose `messageEventPorts` check
+continues to require replacement. Neither origin nor isolation policy changes.
+
+With the pinned setup below, run the focused checks and generate the WPT list.
+
+```bash
+checks=(messageOwnership channelDelivery messageNavigation structuredCloneErrorGraph
+        transferredPortRealms postedMessages detachedMessages workerAtomics)
+KS_HOST= node test/playwright-features.mjs "${checks[@]}"
+KS_HOST=out/ks-serve node test/playwright-features.mjs "${checks[@]}"
+KS_HOST= node test/playwright-features.mjs --chromium "${checks[@]}"
+python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
+```
+
 ## Reproduction
 
 Use the [pinned runners](../ROADMAP.md#animation-checks), build with

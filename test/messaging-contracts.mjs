@@ -37,7 +37,9 @@ export async function messageOwnership({page}, base) {
           copy.error.cause === copy.bytes, copy.bytes.byteOffset, ...copy.bytes,
           reads, Object.hasOwn(copy.extra, 'cause')]);
       }
-      return {traces, workerLength:await receive(worker)};
+      const event = new MessageEvent('message');
+      return {traces, workerLength:await receive(worker), defaults:[event.data, event.origin,
+        event.source, event.lastEventId, event.ports.length, event.bubbles, event.cancelable]};
     } finally {
       worker.terminate();
       URL.revokeObjectURL(url);
@@ -46,6 +48,11 @@ export async function messageOwnership({page}, base) {
     }
   });
   console.log('Clone ownership', JSON.stringify(result));
+  assert.deepEqual(result, {
+    traces:['page', 'port', 'worker'].map(route =>
+      [route, 0, true, true, true, true, 'outer', true, 1, 7, 8, 0, false]),
+    workerLength:0, defaults:[null, '', null, '', 0, false, false],
+  });
 }
 
 export async function channelDelivery({page}, base) {
@@ -53,9 +60,14 @@ export async function channelDelivery({page}, base) {
   const result = await page.evaluate(async () => {
     const {port1, port2} = new MessageChannel();
     const ports = [], broadcasts = [];
+    const delivered = new Promise(resolve => {
+      port1.onmessage = e => { ports.push(e.data); resolve(); };
+    });
     port2.onmessage = e => ports.push(e.data);
     port1.postMessage('queued');
+    port2.postMessage('sent');
     port2.close();
+    port2.postMessage('closed');
     port1.postMessage('late');
 
     const channels = ['match','match','match','match','other'].map(n => new BroadcastChannel(n));
@@ -77,6 +89,7 @@ export async function channelDelivery({page}, base) {
         }
         closed.close();
       });
+      await delivered;
       return {ports, broadcasts, sender:original[0]};
     } finally {
       port1.close();
@@ -84,6 +97,11 @@ export async function channelDelivery({page}, base) {
     }
   });
   console.log('Channel delivery', JSON.stringify(result));
+  assert.deepEqual(result, {
+    ports:['sent'], sender:9,
+    broadcasts:[[1,1,7,true,true,true], [2,1,7,true,true,true],
+                [1,2,8,true,true,true], [2,2,8,true,true,true]],
+  });
 }
 
 export async function messageNavigation({page, context}, base) {
@@ -111,9 +129,14 @@ export async function messageNavigation({page, context}, base) {
         child.postMessage(1, location.origin);
         child.postMessage(2, location.origin);
       });
-      const old = new frame.contentWindow.BroadcastChannel('navigation');
+      const outgoing = frame.contentWindow;
+      const old = new outgoing.BroadcastChannel('navigation');
       old.onmessage = () => log.push('stale');
       await send('before');
+      outgoing.onpagehide = () => {
+        log.push('pagehide');
+        outgoing.postMessage('outgoing', location.origin);
+      };
       await new Promise(resolve => { frame.onload = resolve; frame.src = '/two'; });
       await send('after');
       const sender = new BroadcastChannel('navigation');
@@ -139,5 +162,10 @@ export async function messageNavigation({page, context}, base) {
       return inbox;
     });
     console.log('Message navigation', JSON.stringify({seen, unrelated}));
+    assert.deepEqual(seen, [
+      ['before',1,true,true,0], ['before',2,true,true,0], 'pagehide',
+      ['after',1,true,true,0], ['after',2,true,true,0], 'current',
+    ]);
+    assert.deepEqual(unrelated, ['local']);
   } finally { await other.close(); }
 }
