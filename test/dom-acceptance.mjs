@@ -70,6 +70,7 @@ export function domAcceptance(base) {
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
     },
 
+    // Keep literal, empty and wildcard namespaces distinct through adoption.
     async namespaceCollections({page}) {
       await page.goto(base + '/frames');
       const result = await page.evaluate(() => {
