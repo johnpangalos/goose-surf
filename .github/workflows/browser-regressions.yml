@@ -85,9 +85,11 @@ jobs:
           for host in node native; do
             export KS_HOST=
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            node test/playwright-features.mjs anchorMutationGeometry anchorInvalidation anchorConstraints anchorFallback anchorInvoker > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
+            node test/playwright-features.mjs anchorMutationGeometry anchorInvalidation anchorConstraints anchorFallback anchorInvoker anchorWptInvalidation anchorSlottedScope > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
           done
           unset KS_HOST
+          sed 's/chromium.launch({ executablePath: process.env.CHROMIUM,/chromium.launch({ chromiumSandbox:true, executablePath: process.env.CHROMIUM,/' test/playwright-features.mjs > test/anchor-ci.mjs
+          node test/anchor-ci.mjs --chromium anchorMutationGeometry anchorInvalidation anchorConstraints anchorFallback anchorInvoker anchorWptInvalidation anchorSlottedScope > out/pr-wpt/chromium-features.txt 2>&1 || cat out/pr-wpt/chromium-features.txt
           cat > out/measure.mjs <<'JS'
           import {readFileSync} from 'node:fs';
           import {capturePairs,pixelDiff} from '../tools/compare-layout.mjs';
