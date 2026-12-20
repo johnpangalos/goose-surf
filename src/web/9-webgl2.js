@@ -333,7 +333,16 @@
         const s = this[STATE], view = bytes(s,data,offset,count);
         if (view) receive(s,'getBufferSubData',[+target,+src],view);
       }
-      getBufferParameter(target, name) { return surface(this[STATE],'getBufferParameter',[+target,+name]); }
+      getBufferParameter(target, name) {
+        const s = this[STATE], t = +target, key = +name;
+        if (![C.ARRAY_BUFFER,C.ELEMENT_ARRAY_BUFFER,C.COPY_READ_BUFFER,C.COPY_WRITE_BUFFER,
+            C.PIXEL_PACK_BUFFER,C.PIXEL_UNPACK_BUFFER,C.TRANSFORM_FEEDBACK_BUFFER,C.UNIFORM_BUFFER].includes(t) ||
+            (key !== C.BUFFER_SIZE && key !== C.BUFFER_USAGE)) {
+          error(s,C.INVALID_ENUM);
+          return null;
+        }
+        return surface(s,'getBufferParameter',[t,key]);
+      }
       vertexAttribIPointer(index, size, type, stride, offset) {
         send(this[STATE],'vertexAttribIPointer',[+index,+size,+type,0,+stride,+offset]);
       }
@@ -383,8 +392,10 @@
         send(s,'delete'+type,[id]);
       };
       proto['is'+type] = function(obj) {
-        const s = this[STATE], t = obj?.[STATE];
-        return !!(t && obj instanceof types[type] && !t.deleted && t.ctx === s && surface(s,'is'+type,[t.id]));
+        if (obj == null) return false;
+        if (!(obj instanceof types[type])) throw new TypeError('Expected WebGL'+type);
+        const s = this[STATE], t = obj[STATE];
+        return !!(t && !t.deleted && t.ctx === s && surface(s,'is'+type,[t.id]));
       };
     }
     for (const type of ['Shader','Program']) {

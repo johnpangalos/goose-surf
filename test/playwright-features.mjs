@@ -15,6 +15,7 @@ import {
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
+import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -116,6 +117,7 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
   '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
@@ -1553,6 +1555,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0,32,96,32);
       gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);
+      gl.flush();
+      gl.finish();
+      const vertices = new Float32Array(6).fill(99);
+      gl.getBufferSubData(gl.ARRAY_BUFFER,8,vertices,1,4);
       const pixels = new Uint8Array(10).fill(7);
       gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels,1);
       gl.readPixels(20,8,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(5,9));
@@ -1562,9 +1568,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       const bad = other.getError();
       return [gl instanceof WebGL2RenderingContext,gl===canvas.getContext('webgl2'),canvas.getContext('webgl')===null,
         gl.getParameter(gl.ARRAY_BUFFER_BINDING)===buffer,gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS),
-        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels)];
+        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels),Array.from(vertices)];
     });
-    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,[7,19,110,230,255,255,0,0,255,7]]);
+    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,
+      [7,19,110,230,255,255,0,0,255,7],[99,1,-1,1,1,99]]);
     const pixels = colors(await page.screenshot(),96,64);
     assert.equal(pixels.readUIntBE(3*(20+96*10),3),0x136ee6);
     assert.equal(pixels.readUIntBE(3*(20+96*40),3),0xff0000);
@@ -7849,6 +7856,189 @@ T.anchorInvalidation = async ({page}) => {
   }
 };
 
+// Use the three expected-pass #43 WPT documents as data. The full WPT
+// runner separately runs the original harness assertions and scripts.
+if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({page,context}) => {
+  assert(process.env.WPT_SRC, 'Set WPT_SRC to the manifest checkout');
+  const fixture = async name => {
+    const text = await readFile(join(process.env.WPT_SRC, 'css/css-anchor-position', name+'.html'), 'utf8');
+    const html = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert(!/<script\b/i.test(html));
+    return html;
+  };
+  const check = async (name, html, read, expected) => {
+    const incremental = await page.evaluate(read);
+    const fresh = await context.newPage();
+    try {
+      await fresh.setContent(html);
+      const parsed = await fresh.evaluate(read);
+      console.log(name, JSON.stringify({incremental,parsed}));
+      assert.deepEqual(incremental, parsed, name+' differs from a fresh page');
+      assert.deepEqual(parsed, expected, name+' wrong geometry');
+    } finally { await fresh.close(); }
+  };
+
+  const lower = await fixture('anchor-name-shadow-lower-tree');
+  const left = () => {
+    const e = document.querySelector('#anchored');
+    return [e.offsetLeft, getComputedStyle(e).left];
+  };
+  await page.setContent(lower);
+  await check('lower tree', lower, left, [37,'37px']);
+  const outer = '<div id="outer" style="anchor-name:--lower-anchor;width:70px"></div>';
+  await page.evaluate(text => document.querySelector('#host').insertAdjacentHTML('beforebegin', text), outer);
+  const both = lower.replace('<div id="host">', outer+'<div id="host">');
+  await check('outer wins', both, left, [78,'78px']);
+  await page.evaluate(() => document.querySelector('#outer').remove());
+  await check('outer removed', lower, left, [37,'37px']);
+
+  const rule = await fixture('at-position-try-invalidation-shadow-dom');
+  // Start a new document for each WPT. Reopening an existing document
+  // with document.write can disable declarative shadow root parsing.
+  await page.goto('about:blank');
+  await page.setContent(rule);
+  const offsets = () => ['host','slotted'].map(id => document.getElementById(id).offsetLeft);
+  await check('before insert', rule, offsets, [999999,999999]);
+  const css = '@position-try --pf { left: 100px; }';
+  await page.evaluate(text => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(text,0), css);
+  await check('rule inserted', rule.replace('::slotted', css+' ::slotted'), offsets, [100,100]);
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(0));
+  await check('rule deleted', rule, offsets, [999999,999999]);
+
+  const anim = await fixture('anchor-animation-iacvt');
+  const source = '<div id="source" style="position:absolute;top:60px;height:20px;anchor-name:--unknown"></div>';
+  const sampled = () => {
+    const e = document.querySelector('#anchored');
+    const motion = e.getAnimations()[0];
+    motion.pause();
+    return [0,4999500,9998999].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetTop, getComputedStyle(e).top];
+    });
+  };
+  await page.goto('about:blank');
+  await page.setContent(anim);
+  const auto = [[0,'0px'],[0,'0px'],[0,'0px']];
+  await check('invalid keyframes', anim, sampled, auto);
+  await page.evaluate(text => document.querySelector('#cb').insertAdjacentHTML('afterbegin', text), source);
+  await check('valid keyframes', anim.replace('<div id=cb>', '$&'+source), sampled, [[60,'60px'],[70,'70px'],[80,'80px']]);
+  await page.evaluate(() => document.querySelector('#source').remove());
+  await check('invalidated keyframes', anim, sampled, auto);
+};
+
+T.anchorSlottedScope = async ({page}) => {
+  // One rule positions a shadow child and a slotted light DOM child.
+  // Only the former can see the shadow tree's named candidates.
+  const rule = '@position-try --fit { left: anchor(--a right, 37px); width: anchor-size(--a width, 11px) }';
+  const markup = (css, widths) => `<!doctype html><style>body {margin:0}</style>
+    <div id="host"><template shadowrootmode="open"><style>
+      i { display:block; height:8px; anchor-name:--a }
+      #embedded, ::slotted(div) { position:absolute; left:99999px; width:9px; position-try-fallbacks:--fit }
+      ${css}
+    </style>${widths.map(w => `<i style="width:${w}px"></i>`).join('')}<slot></slot><div id="embedded"></div></template>
+    <div id="probe"></div></div>`;
+  const read = () => page.evaluate(() => {
+    const e = document.querySelector('#probe');
+    const inner = document.querySelector('#host').shadowRoot.querySelector('#embedded');
+    return [e.offsetLeft,e.offsetWidth,inner.offsetLeft,inner.offsetWidth];
+  });
+  await page.setContent(markup('', [60,85]));
+  const warm = [await read()];
+  await page.evaluate(css => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(css,2), rule);
+  warm.push(await read());
+  for (let i=0; i<2; ++i) {
+    await page.evaluate(() => {
+      const candidates = document.querySelector('#host').shadowRoot.querySelectorAll('i');
+      candidates[candidates.length-1].remove();
+    });
+    warm.push(await read());
+  }
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(2));
+  warm.push(await read());
+  const fresh=[];
+  for (const [css,widths] of [['',[60,85]],[rule,[60,85]],[rule,[60]],[rule,[]],['',[]]]) {
+    await page.goto('about:blank');
+    await page.setContent(markup(css,widths));
+    fresh.push(await read());
+  }
+  console.log('slotted scope', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm,fresh);
+  assert.deepEqual(fresh,[[99999,9,99999,9],[37,11,85,85],[37,11,60,60],[37,11,37,11],[99999,9,99999,9]]);
+};
+
+T.anchorRuleOrder = async ({page}) => {
+  // All of these placements fit. Inserting the larger option should
+  // move the box even though the base position still fits.
+  const css = '@position-try --fit { left: 30px; top: 60px }';
+  const markup = (rule,order) => `<!doctype html><style>
+    section { position:relative; width:200px; height:150px }
+    div { position:absolute; width:20px; height:10px; left:90px; top:20px; position-try:${order} --fit }
+    ${rule}
+  </style><section><div></div></section>`;
+  const read = () => {
+    const e = document.querySelector('div');
+    return [e.offsetLeft,e.offsetTop];
+  };
+  await page.setContent(markup('','most-width'));
+  // Keep edits in one task. Crossing a rendering opportunity between
+  // reads can record a last successful option in the reference browser.
+  const warm = await page.evaluate(text => {
+    const e = document.querySelector('div');
+    const snapshot = () => [e.offsetLeft,e.offsetTop];
+    const seen = [snapshot()];
+    document.styleSheets[0].insertRule(text,2);
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-height';
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-width';
+    seen.push(snapshot());
+    document.styleSheets[0].deleteRule(2);
+    seen.push(snapshot());
+    return seen;
+  },css);
+  const fresh=[];
+  for (const [rule,order] of [['','most-width'],[css,'most-width'],[css,'most-height'],[css,'most-width'],['','most-width']]) {
+    await page.setContent(markup(rule,order));
+    fresh.push(await page.evaluate(read));
+  }
+  console.log('position-try order', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [[90,20],[30,60],[90,20],[30,60],[90,20]]);
+};
+
+T.anchorRulePriority = async ({page}) => {
+  const css = '@position-try --fit { left:50px; top:50px; width:40px }';
+  const markup = rule => `<!doctype html><style>
+    section { position: relative; width:100px; height:100px }
+    div { position:absolute; left:10px !important; top:0; width:150px; height:10px;
+          position-try-fallbacks:--fit; animation:move 1s linear paused both }
+    @keyframes move { from { top:20px } to { top:40px } }
+    ${rule}
+  </style><section><div></div></section>`;
+  const sample = () => page.evaluate(() => {
+    const e = document.querySelector('div');
+    const motion = e.getAnimations()[0];
+    return [0,500,1000].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetLeft,e.offsetTop,e.offsetWidth];
+    });
+  });
+  await page.setContent(markup(''));
+  const warm = [await sample()];
+  await page.evaluate(text => document.styleSheets[0].insertRule(text,3), css);
+  warm.push(await sample());
+  await page.evaluate(() => document.styleSheets[0].deleteRule(3));
+  warm.push(await sample());
+  const fresh = [];
+  for (const rule of ['',css,'']) {
+    await page.setContent(markup(rule));
+    fresh.push(await sample());
+  }
+  console.log('position-try priority', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [150,40,150].map(w => [20,30,40].map(top => [10,top,w])));
+};
+
 T.cssConditions = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { --size: 2em; font-size: 15px }
@@ -8406,6 +8596,7 @@ T.frameClock = async ({page}) => {
   assert.deepEqual(values, [true,true,true,true,true,true]);
 };
 
+T.timingAcrossGlobals = fixture => timingAcrossGlobals(fixture, base, real);
 T.resourceTiming = async ({page}) => {
   await page.goto(base+'/two');
   const actual = await page.evaluate(async () => {
@@ -9068,22 +9259,24 @@ T.frameHistoryEvents = async ({page}) => {
       const w = frame.contentWindow;
       frame.onload = () => { events.push('load'); resolve(); };
       w.navigation.updateCurrentEntry({state:{reading:7}});
-      w.onbeforeunload = () => { events.push('before'); };
+      const origin = w.performance.timeOrigin, before = w.performance.now();
+      const stable = () => origin === w.performance.timeOrigin && before <= w.performance.now();
+      w.onbeforeunload = () => { events.push(['before',stable()]); };
       w.onpageswap = e => {
         const a = e.activation;
         events.push([e.constructor.name, a.navigationType,
           a.from === w.navigation.currentEntry, a.from.getState().reading,
           a.entry.index, a.entry.sameDocument, new URL(a.entry.url).search]);
       };
-      w.onpagehide = e => events.push([e.constructor.name,e.persisted]);
+      w.onpagehide = e => events.push([e.constructor.name,e.persisted,stable()]);
       w.location.href = '/two?next';
     });
     await go();
     return events;
   });
   assert.deepEqual(log,[
-    'before',['PageSwapEvent','push',true,7,-1,false,'?next'],
-    ['PageTransitionEvent',false],'load'
+    ['before',true],['PageSwapEvent','push',true,7,-1,false,'?next'],
+    ['PageTransitionEvent',false,true],'load'
   ]);
 };
 T.navigationTargets = async ({page}) => {
