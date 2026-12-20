@@ -711,6 +711,11 @@ fn offset_origin(es: const Es&, b: i64) -> f64, f64 {
                 if f.box == b { return q.ax + f.x, q.ay + f.y; }
             }
         }
+    } else if lb_sl_n(es, q) > 0 {
+        // Column pieces are stored relative to their union. The first
+        // border box can begin below it or in a column to its right.
+        let first = es.slices[lb_sl(es, q)];
+        return q.ax + first.x, q.ay + first.y;
     }
     return q.ax, q.ay;
 }
