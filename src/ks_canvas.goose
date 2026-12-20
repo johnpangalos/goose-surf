@@ -799,21 +799,21 @@ fn cv_contains(es: const Es&, evenodd: bool, x: f64, y: f64) -> bool {
 }
 // ------------------------------------------------------------------ text
 // text(string, families, font, matrix or none): font is [size, weight,
-// italic, letter spacing, word spacing]. Returns [advance, ascent, descent,
+// slant, letter spacing, word spacing]. Returns [advance, ascent, descent,
 // left, top, right, bottom, x height], or with a matrix the outline as a path.
 fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Val) -> i64 {
     es.cv_num.clear();
     let ff, fn_ = cv_read(es, font);
     let mf, mn = cv_read(es, matrix);
-    let size = es.cv_num[ff]; let weight = es.cv_num[ff + 1]; let italic = es.cv_num[ff + 2] != 0.0;
+    let size = es.cv_num[ff]; let weight = es.cv_num[ff + 1]; let slant = es.cv_num[ff + 2] as! i64;
     let sp = es.cv_num[ff + 3]; let wsp = es.cv_num[ff + 4];
     let nokern = fn_ > 5 && es.cv_num[ff + 5] != 0.0;
     let caps = if fn_ > 6 { es.cv_num[ff + 6] as! i64 } else { 0 };
     let no_lig = fn_ > 7 && es.cv_num[ff + 7] != 0.0;
     var kind: i64 = 0;
     if weight >= 600.0 { kind = 1; }
-    if italic { kind += 2; }
-    let face = face_of_list(es, families, weight, italic, kind);
+    if slant != 0 { kind += 2; }
+    let face = face_of_list(es, families, weight, slant, kind);
     let l = array_new(es);
     let s = es.strs[text];
     var pen = 0.0;

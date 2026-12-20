@@ -19,7 +19,7 @@ import {
 } from './browser-contracts.mjs';
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
-import { rubyMetrics } from './ruby-metrics.mjs';
+import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
@@ -147,6 +147,9 @@ const server = createServer(async (q, r) => {
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
+    '/css/css-font-loading/idlharness.https.html',
+    '/resources/testharness.js', '/resources/testharnessreport.js', '/resources/WebIDLParser.js', '/resources/idlharness.js',
+    '/interfaces/css-font-loading.idl', '/interfaces/dom.idl', '/interfaces/html.idl', '/interfaces/cssom.idl',
     '/css/css-text-decor/text-emphasis-style-002.html',
     '/css/css-text-decor/text-emphasis-style-008.html',
     '/css/css-text-decor/reference/text-emphasis-style-002-ref.html',
@@ -12967,6 +12970,7 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.fontLoadingIdl = options => fontLoadingIdl(options,base);
 T.rubyMetrics = options => rubyMetrics(options,base);
 T.rubyAnnotationGeometry = async ({page}) => {
   await page.setContent(`<!doctype html><style>
