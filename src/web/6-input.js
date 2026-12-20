@@ -753,7 +753,8 @@ K.requestSubmit = (form, btn, user = false) => {
       const tag = $.name(c);
       if (tag === 'input' || tag === 'textarea' || tag === 'select') syncControl(c, true);
     }
-    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null)) { const bad = controls.filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) { K.focus(bad[0]); return; } }
+    if ($.attr(form, 'novalidate') === null && !(btn && $.attr(btn, 'formnovalidate') !== null) &&
+        !validateControls(controls, true)) return;
     const run = K.formRuns(form);
     if (fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: btn, agentInvoked: !!run })) && $.connected(form)) K.submitForm(form, btn, user);
     if (run && K.formRuns(form) === run) run.settle();

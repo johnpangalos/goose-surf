@@ -1283,6 +1283,31 @@ fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, 
         bx_set_br(es, b, start);
     }
 }
+// A uniform opaque border hides the fill under its outer arc. Painting
+// two antialiased copies of that arc lets the fill show through. For
+// concentric circles at least one device pixel apart, paint the outer
+// silhouette once in the border color, then fill the padding box.
+fn solid_round_box(es: Es&, b: i64, s: const Shape&) -> bool {
+    let q = es.boxes[b]; let st = q.st;
+    let w = lb_bt(es, q);
+    if w <= 0.0 || lb_br(es, q) != w || lb_bb(es, q) != w || lb_bl(es, q) != w { return false; }
+    if s.tlk != 1.0 || s.trk != 1.0 || s.brk != 1.0 || s.blk != 1.0 ||
+        s.tl != s.tlv || s.tr != s.trv || s.br != s.brv || s.bl != s.blv { return false; }
+    if q.kind != BX_BLOCK || q.bare || b == es.canvas_box || es.cm_on ||
+        sv(es, st, X_BOX_SHADOW).k == CV_STR || sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR ||
+        sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR || named_box(es, st, X_BACKGROUND_CLIP, 0) != 0 { return false; }
+    let fill = s_color(es, st, X_BACKGROUND_COLOR);
+    let edge = s_color(es, st, X_BORDER_TOP_COLOR);
+    if (fill & 255) != 255 || (edge & 255) != 255 { return false; }
+    for j in 4 {
+        if s_kw(es, st, X_BORDER_TOP_STYLE + j) != W_SOLID || s_color(es, st, X_BORDER_TOP_COLOR + j) != edge { return false; }
+    }
+    let d = max(1.0, floor(w * es.p_s));
+    fill_shape(es, s, edge, 1.0);
+    let inner = shape_inset(s, 0.0, d, d, d, d);
+    if inner.x1 > inner.x0 && inner.y1 > inner.y0 { fill_shape(es, inner, fill, 1.0); }
+    return true;
+}
 // The same, with a legend on the border.
 fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool, legend: i64) {
     let q = es.boxes[b];
@@ -1322,6 +1347,10 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     if es.record_spans { span_decor(es, b, s); return; }
     draw_shadow(es, st, s, false);
     if native_look(es, b) { draw_native(es, b, s); draw_outline(es, st, s); return; }
+    if legend < 0 && !left_open && !right_open && is_round(s) && solid_round_box(es, b, s) {
+        if !late_outline(es, b) { draw_outline(es, st, s); }
+        return;
+    }
     if b != es.canvas_box { draw_backgrounds(es, b, s, Rect { x: x, y: y, w: w, h: h }); }
     if sv(es, st, X_BOX_SHADOW).k == CV_STR { let n = shape_inset(s, 0.0, r0(lb_bt(es, q) * es.p_s), r0(lb_br(es, q) * es.p_s), r0(lb_bb(es, q) * es.p_s), r0(lb_bl(es, q) * es.p_s)); draw_shadow(es, st, n, true); }
     // borders
