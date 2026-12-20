@@ -879,6 +879,13 @@ const recordEdit = (host, inputType, act) => {
     return unchangedDeletion;
   }
   const end = editSelection(host), prev = h.undo[h.undo.length - 1];
+  // If formatting stopped at a protected inline, undo must restore the
+  // effective selection ending there, without selecting protected text.
+  if (start && end && !end.eo && end.ec !== start.ec && $.kind(end.ec) === 1 &&
+      lc($.attr(end.ec, 'contenteditable') || '') === 'false' && $.contains(end.ec, start.ec)) {
+    start.ec = end.ec;
+    start.eo = 0;
+  }
   const typing = inputType === 'insertText';
   if (typing && h.group === inputType && prev?.end && start &&
       start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so) {

@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { domAcceptance } from './dom-acceptance.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -261,7 +262,7 @@ await new Promise(f => server.once('listening', f));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
-const T = {};
+const T = domAcceptance(base);
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);
   const html = '<!doctype html><body><noscript><b>hello</b></noscript>' +
