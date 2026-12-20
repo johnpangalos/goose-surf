@@ -74,7 +74,7 @@ async function answer(network, frame, o) {
     case 'font': return bridge(23, o.cp * 8 + (o.bold ? 1 : 0) + (o.emoji ? 2 : 0) + (o.mono ? 4 : 0)) || null;
     case 'intl': return nativeIntl(o, intlRequest);
     case 'hash': return {hash:bridge(24, Number(o.bits), btoa($.utf8(o.text)))};
-    case 'cryptoCapabilities': return { native: true, keys: !!bridge(26) };
+    case 'cryptoCapabilities': return o.query ? { supported: false } : { native: true, keys: !!bridge(26) };
     case 'crypto': {
       if (o.method !== 'digest') return nativeKeyOperation(frame.page.context, o);
       const [alg, bytes] = o.args;

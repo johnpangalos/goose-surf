@@ -186,7 +186,7 @@ export const answer = async (network, frame, o) => {
     case 'load': return network.loadForPage(frame, o, { control() {} });
     case 'compress': return { bytes: pack(o.format, Buffer.from(o.bytes, 'latin1')) };
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
-    case 'cryptoCapabilities': return cryptoCapabilities(o.name);
+    case 'cryptoCapabilities': return cryptoCapabilities(o.name, o.query);
     case 'crypto': return subtle(frame.page.context, o);
     case 'hash': return { hash: createHash('sha' + o.bits).update(o.text).digest('base64') };
     case 'intl': return intl(o);
