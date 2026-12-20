@@ -585,7 +585,8 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
       && r.viewportPixels > 0 && r.damageBoundsPixels <= r.viewportPixels));
     if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
     else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
-    console.log(JSON.stringify({profile:'composited-repaint',effect,scale,fresh,data}));
+    const lane = engine === process.env.BASE_ENGINE ? 'baseline' : 'goose';
+    console.log(JSON.stringify({profile:'composited-repaint',lane,effect,scale,fresh,data}));
   }
   return images;
 }
@@ -604,6 +605,15 @@ if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
   assert.deepEqual(full.slice(0,original.length),original,'profiling must preserve reference pixels');
   assert.deepEqual(partial,full,'effect removal, reversal and restoration must match full redraw');
   console.log('19 profiled captures match full redraws including effect removal and reversal');
+  if (process.env.BASE_ENGINE) {
+    for (let trial = 0; trial < 5; trial++) {
+      const first = trial % 2 ? engine : process.env.BASE_ENGINE;
+      const second = trial % 2 ? process.env.BASE_ENGINE : engine;
+      assert.deepEqual(compositedFrames(first,scale,false,true),full);
+      assert.deepEqual(compositedFrames(second,scale,false,true),full);
+    }
+    console.log('Five paired retained runs match the same 19 full-redraw frames');
+  }
   // Keep the sequence and geometry fixed while isolating the two
   // backdrop-dependent effects. Compare each lane to its own pixels,
   // not to a visually different fixture from another lane.
