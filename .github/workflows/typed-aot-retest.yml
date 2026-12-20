@@ -1,0 +1,89 @@
+name: Isolated Surf x64 parity with wtime v0.18.14
+on:
+  push:
+    branches: [ci/surf-aot-01814-parity]
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      SURF: 88779665117738fe8d9dda504fc64e15f88e436c
+      WTIME: ${{ github.workspace }}/.wtime-ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: mewhhaha/wtime
+          ref: 4ba0b1c5f1f1db6c42d457e484d71b1e089d7d2a
+          path: .wtime-ci
+          persist-credentials: false
+      - name: Check exact inputs and archive the unmodified Surf source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SURF" HEAD
+          git diff --exit-code "$SURF" HEAD -- . ':!tools/typed-control.c' ':!tools/typed-compare.py' ':!tools/typed-inspect.py' ':!.github/workflows/typed-aot-retest.yml'
+          test "$(git rev-parse "$SURF^{tree}")" = ed0964188ea4b72da50e88314e45ce3eb571f32b
+          test "$(git rev-parse "$SURF:src/native")" = 6ec191e244791e04da89d2173dd62133237dbb46
+          git archive --format=tar "$SURF" > "$RUNNER_TEMP/surf.tar"
+          test "$(git -C "$WTIME" rev-parse HEAD)" = 4ba0b1c5f1f1db6c42d457e484d71b1e089d7d2a
+          test "$(git -C "$WTIME" rev-parse 'HEAD^{tree}')" = 4488e65a039e6fc71c89cfdbfd3461b2eee6a459
+          git -C "$WTIME" diff --exit-code HEAD
+          cd "$WTIME"
+          echo '05e6fdfb5155cd8dc6ca728fa4de41b1823725d62989d9ce38792e69e754c81d  tests/fixtures/aot/typed-callbacks.wat' | sha256sum -c -
+          echo '2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc  tests/fixtures/aot/surf-host.c' | sha256sum -c -
+          uname -m
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+      - name: Source build wtime compiler and control encoder with upstream bootstrap pins
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir bootstrap previous
+          curl -fsSL --retry 3 -o bootstrap.tar.gz https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-7/goose-to-wasm-v2026.6-7-linux-x64.tar.gz
+          echo '42ac0899442e0c2ce5f45a7e8e16fe8de497879ae0df7d9281136a34ab9f3851  bootstrap.tar.gz' | sha256sum -c -
+          tar -xzf bootstrap.tar.gz --strip-components=1 -C bootstrap
+          curl -fsSL --retry 3 -o previous.tar.gz https://github.com/mewhhaha/wtime/releases/download/v0.17.1/wtime-aot-v0.17.1-x86_64-unknown-linux-gnu.tar.gz
+          echo '519a30f17d9cb67b3e5a09ca599949aaf8daab8eb390638099bc9f990c8a9285  previous.tar.gz' | sha256sum -c -
+          tar -xzf previous.tar.gz -C previous wtime-aot
+          cd "$WTIME"
+          time timeout 240s python3 -B scripts/build.py --target wtime-aot --target wtime-conformance --backend x64 \
+            --goosew "$RUNNER_TEMP/bootstrap/bin/goosew" --wtime-aot "$RUNNER_TEMP/previous/wtime-aot"
+          sha256sum build/wtime-aot build/wtime-aot.host.elf build/wtime-conformance.elf
+      - name: Verify only the trusted memory64 typed fixture
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          timeout 30s "$WTIME/build/wtime-conformance" encode "$WTIME/tests/fixtures/aot/typed-callbacks.wat" -o control.wasm
+          timeout 30s "$WTIME/build/wtime-aot" control.wasm --backend x64 --cdylib --typed-callbacks -o control.so
+          cc -O2 -Wall -Werror -fPIE -pie -fstack-protector-strong -Wl,-z,now,-z,relro -Wl,-rpath,'$ORIGIN' \
+            "$GITHUB_WORKSPACE/tools/typed-control.c" -L. -l:control.so -o check-control
+          timeout 10s ./check-control
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Standard Surf dependencies and verified common compiler download
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          npm ci --prefix examples
+          clang --version
+          node --version
+          cd "$RUNNER_TEMP"
+          time curl -fsSL --retry 3 -o surf-goose.tar.gz https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-1/goose-to-wasm-v2026.6-1-linux-x64.tar.gz
+          echo '1f2dcceaa84f865474ee9132c1b1c127cf4fa4c28247e99399d32848ccf148d6  surf-goose.tar.gz' | sha256sum -c -
+      - name: Unchanged split Clang PR build
+        run: python3 -Bu tools/typed-compare.py clang
+      - name: Exact imports and sandbox linkage before startup on the typed path
+        run: python3 -Bu tools/typed-compare.py typed
+      - name: Unmodified startup probes and both 56-case host matrices
+        run: python3 -Bu tools/typed-compare.py compare
+      - name: First result, warm DOM, capture and repeated GC only after full parity
+        run: python3 -Bu tools/typed-compare.py benchmark
