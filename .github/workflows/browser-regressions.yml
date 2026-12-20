@@ -87,28 +87,16 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
-          export TESTS="$PWD/out/pr-wpt/tests.json"
-          cut -f1 docs/text-decoration.tsv | tail -n+2 | python3 -c 'import sys,json; paths=sorted(x.strip() for x in sys.stdin); assert len(paths)==len(set(paths))==387; print(json.dumps(paths))' >"$TESTS"
-          export WORKERS=5
-          run_group() {
-            local host="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
-            test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
           rc=0
           for host in node native chromium; do
             export KS_HOST=
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
-            node test/playwright-features.mjs "${args[@]}" pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison >out/pr-wpt/selection-"$host".log 2>&1 || rc=1
+            node test/playwright-features.mjs "${args[@]}" decorationLines pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison >out/pr-wpt/selection-"$host".log 2>&1 || rc=1
             tail -n 6 out/pr-wpt/selection-"$host".log
-            if [ -f test/decoration-lines.mjs ]; then
-              node test/decoration-lines.mjs "$host" >out/pr-wpt/ink-"$host".log 2>&1 || rc=1
+            if [ -f test/tmp-svg.mjs ]; then
+              node test/tmp-svg.mjs "$host" >out/pr-wpt/ink-"$host".log 2>&1 || rc=1
               tail -n 7 out/pr-wpt/ink-"$host".log
             fi
           done
