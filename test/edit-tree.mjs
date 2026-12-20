@@ -38,6 +38,11 @@ export async function editingTreeSteps({page}) {
     edit('forwardDelete'); edit('insertText','X');
     start('<table><tbody><tr><td><ul><li>ab</li></ul></td></tr></tbody></table>','li',1);
     edit('insertParagraph'); edit('delete');
+    for (const previous of ['','<li>a</li>']) {
+      start('<table><tbody><tr><td><ol>'+previous+'<li></li></ol></td><td>b</td></tr></tbody></table>','',0);
+      sel.collapse(host.querySelector('ol').lastChild,0);
+      edit('delete'); edit('insertText','X');
+    }
     start('<p>x</p>','p',1);
     edit('delete'); edit('insertText','Y');
     host.contentEditable = 'plaintext-only';
@@ -49,6 +54,7 @@ export async function editingTreeSteps({page}) {
   });
   console.log('edit tree steps',JSON.stringify(rows));
   const cell = html => '<table><tbody><tr><td><ul>'+html+'</ul></td></tr></tbody></table>';
+  const pair = html => '<table><tbody><tr><td>'+html+'</td><td>b</td></tr></tbody></table>';
   assert.deepEqual(rows,[
     ['insertText','abc','0:3'],
     ['insertLineBreak','abc<br><br>',':2'],
@@ -61,6 +67,10 @@ export async function editingTreeSteps({page}) {
     ['insertText','<p data-k="a">abXcd</p>','0.0:3'],
     ['insertParagraph',cell('<li>a</li><li>b</li>'),'0.0.0.0.0.1.0:0'],
     ['delete',cell('<li>ab</li>'),'0.0.0.0.0.0.0:1'],
+    ['delete',pair('<div><br></div>'),'0.0.0.0.0:0'],
+    ['insertText',pair('<div>X</div>'),'0.0.0.0.0.0:1'],
+    ['delete',pair('<ol><li>a</li></ol>'),'0.0.0.0.0.0.0:1'],
+    ['insertText',pair('<ol><li>aX</li></ol>'),'0.0.0.0.0.0.0:2'],
     ['delete','<p><br></p>','0:0'],
     ['insertText','<p>Y</p>','0.0:1'],
     ['insertLineBreak','a\nb','2:0'],
@@ -73,21 +83,29 @@ export async function editingListJoin({page}) {
   const rows = await page.evaluate(() => {
     const host = document.getElementById('editor'), sel = getSelection(), rows = [];
     for (const [tag,cmd] of [['ol','insertOrderedList'],['ul','insertUnorderedList']]) {
-      for (const attr of ['', ' data-keep="1"']) {
-        host.innerHTML = '<div'+attr+'><'+tag+' style="color:blue"><li>bar</li></'+tag+'><span style="color:green">baz</span></div>';
-        host.focus();
-        const text = host.querySelector('span').firstChild;
-        sel.setBaseAndExtent(text,0,text,3);
-        rows.push([document.execCommand(cmd),...snapshot(),sel.anchorNode === host.querySelector('span').firstChild]);
+      const list = '<'+tag+' style="color:blue"><li>bar</li></'+tag+'>';
+      const span = '<span style="color:green">baz</span>';
+      for (const content of [list+span,span+list]) {
+        for (const attr of ['', ' data-keep="1"']) {
+          host.innerHTML = '<div'+attr+'>'+content+'</div>';
+          host.focus();
+          const text = host.querySelector('span').firstChild;
+          sel.setBaseAndExtent(text,0,text,3);
+          rows.push([document.execCommand(cmd),...snapshot(),sel.anchorNode === host.querySelector('span').firstChild]);
+        }
       }
     }
     return rows;
   });
   console.log('edit list joins',JSON.stringify(rows));
   assert.deepEqual(rows,['ol','ul'].flatMap(tag => {
-    const list = '<'+tag+' style="color:blue"><li>bar</li><li><span style="color:green">baz</span></li></'+tag+'>';
-    return [[true,list,'0.1.0.0:0','0.1.0.0:3',true],
-      [true,'<div data-keep="1">'+list+'</div>','0.0.1.0.0:0','0.0.1.0.0:3',true]];
+    const bar = '<li>bar</li>', baz = '<li><span style="color:green">baz</span></li>';
+    return [bar+baz,baz+bar].flatMap((items,i) => {
+      const list = '<'+tag+' style="color:blue">'+items+'</'+tag+'>';
+      const text = '0.'+(1-i)+'.0.0';
+      return [[true,list,text+':0',text+':3',true],
+        [true,'<div data-keep="1">'+list+'</div>','0.'+text+':0','0.'+text+':3',true]];
+    });
   }));
 }
 
@@ -127,4 +145,37 @@ export async function editingSelectionChange({page}) {
     [true,true,'<p title="later">ab</p><p>cd</p>','1.0:1','1.0:1'],
     [true,true,changed,'1.0:2','1.0:2'],
   ]);
+
+  // event.html expects a different final target but installs no handler
+  // that changes the selection. Actually move it during a keyboard edit.
+  for (const [key,type,html,point] of [
+    ['X','insertText','baXr','0:3'],
+    ['Backspace','deleteContentBackward','br','0:1'],
+    ['Enter','insertParagraph','ba<div>r</div>','1.0:0'],
+  ]) {
+    await editor(page);
+    await page.evaluate(() => {
+      const from = document.createElement('div'), to = document.getElementById('editor');
+      from.id = 'source';
+      from.contentEditable = 'true';
+      from.textContent = 'foo';
+      to.textContent = 'bar';
+      document.body.appendChild(from);
+      from.focus();
+      getSelection().collapse(from.firstChild,1);
+      window.changes = [];
+      document.onbeforeinput = e => {
+        const [range] = e.getTargetRanges();
+        changes.push([e.type,e.target.id,e.inputType,range.startContainer === from.firstChild,range.endOffset]);
+        to.focus();
+        getSelection().collapse(to.firstChild,2);
+      };
+      document.oninput = e => changes.push([e.type,e.target.id,e.inputType]);
+    });
+    await page.keyboard.press(key);
+    const observed = await page.evaluate(() => [changes,document.getElementById('source').innerHTML,...snapshot()]);
+    console.log('edit target',key,JSON.stringify(observed));
+    assert.deepEqual(observed,[[['beforeinput','source',type,true,1],['input','editor',type]],
+      'foo',html,point,point]);
+  }
 }
