@@ -96,6 +96,18 @@ misses also fail Chromium. The selection comparison differs by 4,449
 pixels on both hosts. The [selection control](issue-review.md#selection-decoration-invalidation-124)
 distinguishes a highlight color disagreement from stale pixels.
 
+## Hosted runs and tested revisions
+
+All runs used manual dispatch on the isolated layout branch. The
+workflow used for diagnosis can be viewed at each tested commit.
+
+| Run | Tested revision | Scope |
+| --- | --- | --- |
+| [50613058220](https://github.com/mewhhaha/goose-surf/actions/runs/50613058220) | `2b2b82c9f2423192109aef84f4ead103333ec890` | Unchanged engine baseline |
+| [50613664267](https://github.com/mewhhaha/goose-surf/actions/runs/50613664267) | `a1768ba3d3d62af652e96c2356817a7447b808f8` | First column corrections |
+| [50614320562](https://github.com/mewhhaha/goose-surf/actions/runs/50614320562) | `92dc9270a15d8338568e5657551f144525eed77e` | Floats, nested columns and Arabic shaping |
+| [50615174090](https://github.com/mewhhaha/goose-surf/actions/runs/50615174090) | `3aad7e3191c3bf005d36f01fa981f4a1dc139d09` | Prior pass checks, terminal column overflow, live edits and canvas |
+
 ## Reproduce the comparison
 
 Follow the pinned build and WPT environment in
