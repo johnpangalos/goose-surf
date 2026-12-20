@@ -204,12 +204,15 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
 
   // Load the second script after the first result. This separates worker
   // startup from importScripts and keeps the script IDs comparable.
-  const helper = 'function bonusOf() { return 7; }\n//# sourceURL=worker-bonus.js';
+  const helper = 'self.bonusOf = () => 7;\n//# sourceURL=worker-bonus.js';
   const helperURL = 'data:application/javascript,' + encodeURIComponent(helper);
-  const extra = await send('Runtime.evaluate', {
-    expression:'importScripts(' + JSON.stringify(helperURL) + '); bonusOf()', returnByValue:true,
-  },wSid);
-  assert.equal(extra.result.value,7,extra.exceptionDetails?.text);
+  const runWorker = async expression => {
+    const {result,exceptionDetails} = await send('Runtime.evaluate',{expression,returnByValue:true},wSid);
+    assert.ok(!exceptionDetails,exceptionDetails?.exception?.description ?? exceptionDetails?.text);
+    return result.value;
+  };
+  await runWorker('importScripts(' + JSON.stringify(helperURL) + ')');
+  assert.equal(await runWorker('self.bonusOf()'),7);
   const entries = events.slice(mark2).filter(e => e.sessionId === wSid && e.method === 'Debugger.scriptParsed').map(e => e.params);
   const workerScripts = entries.filter(e => ['worker-calc.js','worker-bonus.js'].includes(e.url));
   const positions = workerScripts.map(e => [e.url, e.scriptId===loc.scriptId, e.hasSourceURL,
