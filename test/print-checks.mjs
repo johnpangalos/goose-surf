@@ -37,7 +37,7 @@ for (const path of paper) assert(expectedPages.get(path) > 0, path);
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
-async function print(browser, file, name, source) {
+async function print(browser, engine, file, name, source) {
   const page = await browser.newPage();
   const prefix = join(out, name);
   try {
@@ -59,6 +59,12 @@ async function print(browser, file, name, source) {
     }
     await page.setContent(html);
     await page.evaluate(() => document.fonts.ready.then(() => true));
+    // Font readiness can precede Chromium's first paint. Let the initial
+    // frame finish so both transfers see the same transformed layers.
+    if (engine === 'chromium') {
+      await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    }
     await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
       margin: { left: margin, right: margin, top: margin, bottom: margin } });
     const sheets = await raster(name);
@@ -203,8 +209,9 @@ async function artwork(browser, engine) {
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
+    if (engine === 'chromium') assert.equal(browser.version(), '159.0.8154.6');
     for (const [key,source] of Object.entries(fragments)) {
-      const sheets = await print(browser, key, engine+'-'+key, source);
+      const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);
     }
     await artwork(browser, engine);
@@ -214,10 +221,10 @@ async function check(browser, engine) {
       const links = [...html.matchAll(/<link rel="(match|mismatch)" href="([^"]+)"/g)];
       if (links.length !== 1) throw Error('Expected one reference for ' + file);
       const name = engine + '-' + basename(file, '.html');
-      const test = await print(browser, file, name + '-test');
+      const test = await print(browser, engine, file, name + '-test');
       const [, relation, href] = links[0];
       const reference = join(href.startsWith('/') ? root : dirname(file), href);
-      const ref = await print(browser, reference, name + '-ref');
+      const ref = await print(browser, engine, reference, name + '-ref');
       const changes = [];
       for (let i = 0; i < Math.max(test.length, ref.length); i++)
         if (!test[i] || !ref[i] || !test[i].equals(ref[i])) changes.push(i + 1);
@@ -256,6 +263,5 @@ try {
 } finally { host.kill(); }
 if (process.env.CHROMIUM) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox:true });
-  assert.equal(browser.version(),'159.0.8154.6');
   await check(browser,'chromium');
 }

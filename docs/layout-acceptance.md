@@ -152,6 +152,9 @@ The [new vertical test](../test-engine-vertical-insets.mjs) matched all
 144 positions and hit targets after changing direction and inline size.
 These are fresh controls, separate from the historical 144 positions.
 
+See the [#44 follow-up](fragmentation-acceptance.md) for the new forced-break
+controls and measurements at page edges.
+
 Both hosts passed all 15 positive print pairs from #44 in sheet counts
 and 96 dpi page images. The extra mismatch reference differed as expected.
 The [print runner](../test/print-checks.mjs) requests streamed and inline

@@ -63,24 +63,32 @@ fn columns_intrinsic(es: Es&, b: i64, lo: f64, hi: f64) -> f64, f64 {
     if w >= 0.0 { return min(w, lo), max(w, hi) * k + gap * (k - 1.0); }
     return lo * k + gap * (k - 1.0), hi * k + gap * (k - 1.0);
 }
+fn forces_column(es: Es&, v: i64) -> bool {
+    return v >= 0 && (str_eq_ascii(es, v, "column") || str_eq_ascii(es, v, "always") || str_eq_ascii(es, v, "all"));
+}
+fn avoids_column(es: Es&, v: i64) -> bool {
+    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
+}
 fn says_column(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:]) -> bool {
     let s, _w = kept_of(es, st, a, b, c, false);
-    return s >= 0 && (str_eq_ascii(es, s, "column") || str_eq_ascii(es, s, "always") || str_eq_ascii(es, s, "all"));
+    return forces_column(es, s);
 }
 fn column_avoid(es: Es&, st: i64, prop: const u8[:], alias: const u8[:]) -> bool {
     if !es.styles[st].broken { return false; }
     let v, _owner = kept_of(es, st, prop, alias, "", false);
-    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
+    return avoids_column(es, v);
 }
 // A forced break on the first or last child belongs to the outer
 // sibling boundary. Keep independent fragmentation contexts local.
 fn propagates_breaks(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
-    if x.kind != BX_BLOCK || x.ifc || x.inl || x.out != 0 || in_columns(es, b) || column_monolith(es, b) { return false; }
+    if x.kind != BX_BLOCK || x.ifc || x.inl || x.out != 0 { return false; }
     if x.anon { return true; }
+    if x.st < 0 || in_columns(es, b) || column_monolith(es, b) { return false; }
     let contain = sv(es, x.st, X_CONTAIN);
-    return !(contain.k == CV_STR || contain.k == CV_KW && contain.s != W_NONE) ||
-        !(s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "content"));
+    if contain.k != CV_STR && (contain.k != CV_KW || contain.s == W_NONE) { return true; }
+    return !(s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") ||
+        s_says(es, x.st, X_CONTAIN, "content"));
 }
 // A kept block contributes one cut unit. Walk down its in-flow edge
 // once, since a forced break deeper in the chain outranks an avoid.
@@ -93,13 +101,10 @@ fn column_edge_break(es: Es&, b: i64, before: bool, descendants: bool) -> bool, 
         if !q.anon && q.st >= 0 && es.styles[q.st].broken {
             let v, _owner = if before { kept_of(es, q.st, "break-before", "-webkit-column-break-before", "", false) }
                 else { kept_of(es, q.st, "break-after", "-webkit-column-break-after", "", false) };
-            if v >= 0 {
-                if str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column") { avoid = true; }
-                // cut_box handles the box's own request, including
-                // suppression at internal boundaries of flex rows.
-                if c != b && force && (str_eq_ascii(es, v, "column") || str_eq_ascii(es, v, "always") ||
-                    str_eq_ascii(es, v, "all")) { return avoid, true; }
-            }
+            if avoids_column(es, v) { avoid = true; }
+            // cut_box handles the box's own request, including
+            // suppression at internal boundaries of flex rows.
+            if c != b && force && forces_column(es, v) { return avoid, true; }
         }
         if q.ifc || q.kind == BX_FLEX || q.kind == BX_GRID || q.kind == BX_REPL { break; }
         force = force && propagates_breaks(es, c);
