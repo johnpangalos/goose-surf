@@ -7960,24 +7960,31 @@ T.anchorRuleOrder = async ({page}) => {
     div { position:absolute; width:20px; height:10px; left:90px; top:20px; position-try:${order} --fit }
     ${rule}
   </style><section><div></div></section>`;
-  const read = () => page.evaluate(() => {
+  const read = () => {
     const e = document.querySelector('div');
     return [e.offsetLeft,e.offsetTop];
-  });
+  };
   await page.setContent(markup('','most-width'));
-  const warm = [await read()];
-  await page.evaluate(text => document.styleSheets[0].insertRule(text,2),css);
-  warm.push(await read());
-  await page.evaluate(() => { document.querySelector('div').style.positionTryOrder='most-height'; });
-  warm.push(await read());
-  await page.evaluate(() => { document.querySelector('div').style.positionTryOrder='most-width'; });
-  warm.push(await read());
-  await page.evaluate(() => document.styleSheets[0].deleteRule(2));
-  warm.push(await read());
+  // Keep edits in one task. Crossing a rendering opportunity between
+  // reads can record a last successful option in the reference browser.
+  const warm = await page.evaluate(text => {
+    const e = document.querySelector('div');
+    const snapshot = () => [e.offsetLeft,e.offsetTop];
+    const seen = [snapshot()];
+    document.styleSheets[0].insertRule(text,2);
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-height';
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-width';
+    seen.push(snapshot());
+    document.styleSheets[0].deleteRule(2);
+    seen.push(snapshot());
+    return seen;
+  },css);
   const fresh=[];
   for (const [rule,order] of [['','most-width'],[css,'most-width'],[css,'most-height'],[css,'most-width'],['','most-width']]) {
     await page.setContent(markup(rule,order));
-    fresh.push(await read());
+    fresh.push(await page.evaluate(read));
   }
   console.log('position-try order', JSON.stringify({warm,fresh}));
   assert.deepEqual(warm, fresh);
