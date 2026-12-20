@@ -7878,6 +7878,9 @@ if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({pa
   await check('outer removed', lower, left, [37,'37px']);
 
   const rule = await fixture('at-position-try-invalidation-shadow-dom');
+  // Start a new document for each WPT. Reopening an existing document
+  // with document.write can disable declarative shadow root parsing.
+  await page.goto('about:blank');
   await page.setContent(rule);
   const offsets = () => ['host','slotted'].map(id => document.getElementById(id).offsetLeft);
   await check('before insert', rule, offsets, [999999,999999]);
@@ -7898,6 +7901,7 @@ if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({pa
       return [e.offsetTop, getComputedStyle(e).top];
     });
   };
+  await page.goto('about:blank');
   await page.setContent(anim);
   const auto = [[0,'0px'],[0,'0px'],[0,'0px']];
   await check('invalid keyframes', anim, sampled, auto);
@@ -7908,19 +7912,20 @@ if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({pa
 };
 
 T.anchorSlottedScope = async ({page}) => {
-  // The declaration is in the shadow stylesheet. The queried element
-  // belongs to the document, even while it is assigned to the slot.
+  // One rule positions a shadow child and a slotted light DOM child.
+  // Only the former can see the shadow tree's named candidates.
   const rule = '@position-try --fit { left: anchor(--a right, 37px); width: anchor-size(--a width, 11px) }';
   const markup = (css, widths) => `<!doctype html><style>body {margin:0}</style>
     <div id="host"><template shadowrootmode="open"><style>
       i { display:block; height:8px; anchor-name:--a }
-      ::slotted(div) { position:absolute; left:99999px; width:9px; position-try-fallbacks:--fit }
+      #embedded, ::slotted(div) { position:absolute; left:99999px; width:9px; position-try-fallbacks:--fit }
       ${css}
-    </style>${widths.map(w => `<i style="width:${w}px"></i>`).join('')}<slot></slot></template>
+    </style>${widths.map(w => `<i style="width:${w}px"></i>`).join('')}<slot></slot><div id="embedded"></div></template>
     <div id="probe"></div></div>`;
   const read = () => page.evaluate(() => {
     const e = document.querySelector('#probe');
-    return [e.offsetLeft,e.offsetWidth];
+    const inner = document.querySelector('#host').shadowRoot.querySelector('#embedded');
+    return [e.offsetLeft,e.offsetWidth,inner.offsetLeft,inner.offsetWidth];
   });
   await page.setContent(markup('', [60,85]));
   const warm = [await read()];
@@ -7937,12 +7942,46 @@ T.anchorSlottedScope = async ({page}) => {
   warm.push(await read());
   const fresh=[];
   for (const [css,widths] of [['',[60,85]],[rule,[60,85]],[rule,[60]],[rule,[]],['',[]]]) {
+    await page.goto('about:blank');
     await page.setContent(markup(css,widths));
     fresh.push(await read());
   }
   console.log('slotted scope', JSON.stringify({warm,fresh}));
   assert.deepEqual(warm,fresh);
-  assert.deepEqual(fresh,[[99999,9],[85,85],[60,60],[37,11],[99999,9]]);
+  assert.deepEqual(fresh,[[99999,9,99999,9],[37,11,85,85],[37,11,60,60],[37,11,37,11],[99999,9,99999,9]]);
+};
+
+T.anchorRuleOrder = async ({page}) => {
+  // All of these placements fit. Inserting the larger option should
+  // move the box even though the base position still fits.
+  const css = '@position-try --fit { left: 30px; top: 60px }';
+  const markup = (rule,order) => `<!doctype html><style>
+    section { position:relative; width:200px; height:150px }
+    div { position:absolute; width:20px; height:10px; left:90px; top:20px; position-try:${order} --fit }
+    ${rule}
+  </style><section><div></div></section>`;
+  const read = () => page.evaluate(() => {
+    const e = document.querySelector('div');
+    return [e.offsetLeft,e.offsetTop];
+  });
+  await page.setContent(markup('','most-width'));
+  const warm = [await read()];
+  await page.evaluate(text => document.styleSheets[0].insertRule(text,2),css);
+  warm.push(await read());
+  await page.evaluate(() => { document.querySelector('div').style.positionTryOrder='most-height'; });
+  warm.push(await read());
+  await page.evaluate(() => { document.querySelector('div').style.positionTryOrder='most-width'; });
+  warm.push(await read());
+  await page.evaluate(() => document.styleSheets[0].deleteRule(2));
+  warm.push(await read());
+  const fresh=[];
+  for (const [rule,order] of [['','most-width'],[css,'most-width'],[css,'most-height'],[css,'most-width'],['','most-width']]) {
+    await page.setContent(markup(rule,order));
+    fresh.push(await read());
+  }
+  console.log('position-try order', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [[90,20],[30,60],[90,20],[30,60],[90,20]]);
 };
 
 T.cssConditions = async ({page}) => {
