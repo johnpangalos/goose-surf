@@ -569,7 +569,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -821,9 +821,10 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, track_h: f64 = 0.0, lane_breaks: bool = false, fill_x: bool = false, fill_y: bool = false, reverse_x: bool = false, reverse_y: bool = false, at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // A fallback is committed only at the rendering boundary, never by
 // reading geometry from an intermediate style in the same frame.
-struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64 }
+struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
+struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
     // Grid area offsets for absolute boxes. Relative items use r and d
     // for the area width and height in physical coordinates.
@@ -831,7 +832,7 @@ struct GAbs {
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
     left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
-    tried: bool = false, trial: i32 = -1
+    tried: bool = false, explicit_insets: u8 = 0, trial: i32 = -1
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
@@ -1232,6 +1233,7 @@ root struct Es {
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
     remembered_sizes: RememberedSize[>..] = [],
     try_pending: TryResult[>..] = [],
+    position_before: PositionBefore[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations

@@ -1102,7 +1102,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     let nm = es.strs[name];
     if (nm.len >= 22 && str_starts_ascii(es, name, "contain-intrinsic-")) ||
         (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.realms[es.shown].has_intrinsic_sizes = true; }
-    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") { es.realms[es.shown].has_position_tries = true; }
+    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.realms[es.shown].has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
@@ -1144,6 +1144,20 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     css_tokens(es, lo, hi);
     let n = es.vt.len - mark;
     if n > 0 && nm.len == 8 && str_eq_ascii(es, name, "text-box") { css_text_box(es, mark, n, imp); }
+    else if n > 0 && nm.len == 12 && str_eq_ascii(es, name, "position-try") {
+        // Keep both longhands in the normal cascade, including when the
+        // shorthand resets a previously specified ordering to normal.
+        let first = es.vt[mark];
+        let wide = n == 1 && css_wide(es, first);
+        let order = first.t == VT_IDENT && (first.s == W_NORMAL || position_order_axis(es, first.s, false) != 0);
+        if !order || n > 1 {
+            let sort = if order || wide { first.s } else { W_NORMAL };
+            let start = if order { es.vt[mark + 1].lo } else { lo };
+            let list = css_text(es, start, hi);
+            es.decls.push(CssDecl { prop: -4, name: atom(es, "position-try-order") as i32, v: CVal { k: CV_STR, s: sort as i32 }, imp: imp });
+            es.decls.push(CssDecl { prop: -4, name: atom(es, "position-try-fallbacks") as i32, v: CVal { k: CV_STR, s: list as i32 }, imp: imp });
+        }
+    }
     else if n > 0 {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
@@ -6419,12 +6433,17 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             if !es.raster_motion.contains(n) { es.raster_motion.insert(n, 0); }
         }
         else { es.raster_motion.remove(n); es.raster_ver = -1; }
-        if es.imp_props.len > 0 {
-            for j in dn {
-                let decl = es.decls[m + j];
-                let p = if decl.prop == -2 { -1 - decl.name } else { decl_prop(es, st, decl) };
-                for q in es.imp_props { if p == q { es.decls[m + j].imp = true; } }
+        for j in dn {
+            let decl = es.decls[m + j];
+            let p = if decl.prop == -2 { -1 - decl.name } else { decl_prop(es, st, decl) };
+            // The motion overlay is applied in a normal-declaration pass
+            // after author importance. Its transition insets outrank both
+            // !important and the position fallback origin.
+            if decl.imp && p >= X_TOP && p <= X_LEFT {
+                es.decls[m + j].imp = false;
+                continue;
             }
+            for q in es.imp_props { if p == q { es.decls[m + j].imp = true; } }
         }
         // once more from the start: much hangs on fonts and custom properties
         style_reset(es, st);
@@ -6936,6 +6955,7 @@ fn style_hint_len(es: Es&, n: i64, at: i64, prop: i64) {
 }
 // Apply es.mlist (sorted) and the inline declarations, normal then important.
 fn style_apply(es: Es&, st: i64, inl: i64) {
+    if es.styles[st].extra >= 0 { es.style_ext[es.styles[st].extra].try_priority = 0; }
     var inherited: i64 = -1;
     if es.motion_values.len > 0 && es.over_dn == 0 && !es.cq_self {
         inherited = motion_destination(es, es.styles[st].parent);
@@ -7310,6 +7330,14 @@ fn css_resolve_urls(es: Es&, text: i64, base: i64) -> i64 {
     for k in last..hi { es.units.push(es.units[k]); }
     return str_from_tail(es, out_lo);
 }
+// Position options override ordinary author values but not !important
+// declarations or sampled effects. Preserve their physical longhands
+// until placement, where the winning option is determined.
+fn position_priority(es: Es&, st: i64, p: i64) {
+    if !es.realms[es.shown].has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
+    let x = st_ext_at(es, st);
+    es.style_ext[x].try_priority = es.style_ext[x].try_priority | (1 << (p - X_MARGIN_TOP)) as i32;
+}
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     for k in dn {
         let d = es.decls[d0 + k];
@@ -7357,15 +7385,21 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             for j in m..es.decls.len {
                 let e = es.decls[j];
-                if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
+                if e.prop >= 0 && style_pass(e.prop) == pass {
+                    let p = decl_prop(es, st, e);
+                    if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+                    style_set(es, st, p, e.v);
+                }
                 if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
         }
         if style_pass(d.prop) == pass {
-            if imp && es.css_motion { es.imp_props.push(decl_prop(es, st, d)); }
-            style_set(es, st, decl_prop(es, st, d), d.v);
+            let p = decl_prop(es, st, d);
+            if imp && es.css_motion { es.imp_props.push(p); }
+            if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+            style_set(es, st, p, d.v);
         }
     }
 }
