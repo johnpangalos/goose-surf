@@ -780,6 +780,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
+          checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           for host in node native chromium; do
             export KS_HOST=
