@@ -62,6 +62,7 @@ export async function cssomValues({page,reference}) {
     return {checks,props,valid,conversions};
   });
   console.log('cssom',JSON.stringify(result));
+  await identifierMaps(page,reference);
   const errors = n => Array(n).fill('TypeError');
   assert.deepEqual(result.props,[...errors(5),'auto',7]);
   assert.deepEqual(result.valid,['none',8,'px']);
@@ -97,5 +98,34 @@ export async function cssomValues({page,reference}) {
     const text = reference ? 'margin: 3px 4px 5px 1px; margin-inline-start: 2px;' :
       'margin-left: 1px; margin-inline-start: 2px; margin-top: 3px; margin-right: 4px; margin-bottom: 5px;';
     assert.deepEqual(logical,[text,'2px','1px','4px']);
+  }
+}
+
+// Sample the endpoints and midpoint of each CSS Syntax identifier range,
+// plus both ends of each gap. U+D800 becomes U+FFFD during preprocessing.
+async function identifierMaps(page,reference) {
+  const ranges = [[0xb7,0xb7],[0xc0,0xd6],[0xd8,0xf6],[0xf8,0x37d],[0x37f,0x1fff],
+    [0x200c,0x200d],[0x203f,0x2040],[0x2070,0x218f],[0x2c00,0x2fef],[0x3001,0xd7ff],
+    [0xf900,0xfdcf],[0xfdf0,0xfffd],[0x10000,0x1ffff]];
+  const points = new Set([0x80]);
+  for (const [a,b] of ranges) {
+    points.add(a-1).add(a).add((a+b)>>1).add(b);
+    if (b < 0x1ffff) points.add(b+1);
+  }
+  const rows = await page.evaluate(values => {
+    const el = document.body.appendChild(document.createElement('div'));
+    return values.map(cp => {
+      el.style.animationName = 'old';
+      el.style.animationName = 'f'+String.fromCodePoint(cp)+'oo';
+      return [cp,el.style.animationName,String(el.attributeStyleMap.get('animation-name')),
+        String(el.computedStyleMap().get('animation-name'))];
+    });
+  },[...points]);
+  assert.equal(rows.length,58);
+  for (const [cp,...actual] of rows) {
+    // Chromium 159 still accepts every non-ASCII code point in these gaps.
+    const valid = reference || cp === 0xd800 || ranges.some(([a,b]) => a <= cp && cp <= b);
+    const name = valid ? 'f'+String.fromCodePoint(cp === 0xd800 ? 0xfffd : cp)+'oo' : 'old';
+    assert.deepEqual(actual,[name,name,name],'U+'+cp.toString(16));
   }
 }
