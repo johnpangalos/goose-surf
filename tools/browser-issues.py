@@ -19,6 +19,13 @@ def rows(file):
 
 
 def selection(group):
+    if group == 'tracks':
+        # Run the decoder-independent cases in the ordinary build. The
+        # separate movie fixture exercises active cues and format support.
+        return {r['path'] for r in rows('issue-wpt-6b154a0.tsv')
+                if r['issue'] == '#73' and not r['path'].endswith((
+                    '/TextTrack/activeCues.html', '/mime-types/canPlayType.html',
+                    '/webaudio/idlharness.https.window.html'))}
     # The 12 window URLs that timed out on #77 have no window variant.
     # Reuse the declared script URLs and separate the service worker host.
     workers = list(rows('worker-script-checks.tsv'))
@@ -151,7 +158,7 @@ def compare(paths, directory):
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules', 'scripts'])
+    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules', 'scripts', 'tracks'])
     cli.add_argument('directory', type=Path)
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument('--compare', action='store_true', help='Compare existing JSON reports')
@@ -172,3 +179,17 @@ if __name__ == '__main__':
         reports = compare(paths, args.directory)
         if args.group in ('scripts', 'loopback'):
             check_scripts(args.group, reports)
+        if args.group == 'tracks':
+            for host, size, expected in [('node', 16, 719), ('native', 14, 89)]:
+                data = reports[host]
+                passed = sum(r['pass'] for r in data.values())
+                print(host, 'track assertions', passed, 'of', expected)
+                if len(data) != size or passed != expected or any(r['actual'] != 'PASS' for r in data.values()):
+                    raise ValueError(f'{host} incomplete or failing track fixture')
+            for path, row in reports['chromium'].items():
+                if path.endswith('/TextTrack/cues.html') and row['actual'] == 'ERROR' and row['pass'] == 4:
+                    continue
+                if path == '/webvtt/api/idlharness.window.html' and row['actual'] == 'FAIL' and row['pass'] >= 26:
+                    continue
+                if row['actual'] != 'PASS' or row['pass'] != reports['node'][path]['pass']:
+                    raise ValueError(f'Unexpected Chromium track result for {path}: {row}')

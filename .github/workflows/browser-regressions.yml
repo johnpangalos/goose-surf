@@ -845,6 +845,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
+          checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
           for host in node native chromium; do
@@ -1262,6 +1263,31 @@ jobs:
                   values = [round(t['cpuMs'] / t[count], 4) for t in data]
                   print(mode, kind, 'CPU ms per ' + count, values, 'median', statistics.median(values))
           PY
+      - &media
+        name: Verify offline playback and timed text with and without video codecs
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          python3 tools/browser-issues.py tracks out/pr-wpt/tracks --run
+          # Keep the normal build intact. The engine loads modules beside its executable.
+          mkdir -p out/media/ks-modules
+          cp -R out/ks-serve out/ks-engine out/assets out/media/
+          export KS_HOST="$PWD/out/media/ks-serve"
+          CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm --node
+          CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm
+          timeout 30s node test/video-codecs.mjs --no-video
+          timeout 30s node test/audio-codecs.mjs --no-audio
+          sudo apt-get install -y --no-install-recommends clang pkg-config libopenh264-dev libvpx-dev libaom-dev
+          clang -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+            -DKS_VPX -DKS_AOM src/native/video.c src/native/video-codec.c \
+            -o out/media/ks-modules/video.so $(pkg-config --cflags --libs openh264 vpx aom)
+          CHROMIUM= timeout 80s node test/video-playback.mjs --webm --node
+          timeout 100s node test/video-playback.mjs --webm
+          timeout 100s node test/video-codecs.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1456,6 +1482,7 @@ jobs:
       - *layout
       - *dom
       - *modules
+      - *media
       - *report_attempt
       - *send_report
 
