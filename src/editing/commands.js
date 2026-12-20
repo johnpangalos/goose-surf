@@ -6480,7 +6480,9 @@ function toggleLists(tagName) {
             // parent instructions being the following:"
             // . . .
             // "Fix disallowed ancestors of the previous step's result."
-            fixDisallowedAncestors(wrap(sublist,
+            var before = sublist[0].previousSibling;
+            var after = sublist[sublist.length - 1].nextSibling;
+            var wrapped = wrap(sublist,
                 function(node) { return isHtmlElement(node, tagName) },
                 function() {
                     // "If sublist's first member's parent is not an editable
@@ -6514,7 +6516,19 @@ function toggleLists(tagName) {
                     // "Return the last child of list."
                     return list.lastChild;
                 }
-            ));
+            );
+            fixDisallowedAncestors(wrapped);
+
+            // Joining an adjacent list can leave a redundant line container.
+            // Keep the editing host, attributed blocks and unrelated siblings.
+            if (wrapped && (wrapped == before || wrapped == after)) {
+                var block = wrapped.parentNode;
+                if (isHtmlElement(block, "div") && isEditable(block)
+                && !block.attributes.length && block.childNodes.length == 1
+                && isAllowedChild(wrapped, block.parentNode)) {
+                    removePreservingDescendants(block);
+                }
+            }
         }
     }
 }
@@ -6705,9 +6719,13 @@ function blockDeleteRange(range, back, joinItems) {
             // The downstream point is at the start of its paragraph,
             // outside the text's formatting elements.
             var left = back ? node : block, right = back ? block : node;
-            // A key at a list boundary deletes the paragraph separator.
-            // Legacy execCommand also handles structural list operations.
-            if (joinItems) {
+            // In a table cell, join adjacent items in place just as a key
+            // would. The legacy outdent path inserts a spurious line break
+            // between the two halves of a split item.
+            var cellJoin = isHtmlElement(left, "li") && isHtmlElement(right, "li")
+                && left.nextSibling == right && isHtmlElement(left.parentNode, ["ol", "ul"])
+                && isHtmlElement(left.parentNode.parentNode, ["td", "th"]);
+            if (joinItems || cellJoin) {
                 if (skipped || separateLists(left, right)) return null;
                 if (!isHtmlElement(left, ["li", "dt", "dd"]) && !isHtmlElement(right, ["li", "dt", "dd"])) return null;
                 // Empty items use the command's outdent and placeholder handling.
@@ -8915,7 +8933,12 @@ commands.insertparagraph = {
             w2.appendChild(newContainer);
         }
 
-        // "Call collapse(caretNode, 0) on the context object's Selection."
+        // A split in text starts the next line inside the text run. Keep
+        // empty lines and padding breaks at the element boundary.
+        if (caretNode.firstChild && caretNode.firstChild.nodeType == Node.TEXT_NODE
+        && isVisible(caretNode.firstChild) && isEditable(caretNode.firstChild)) {
+            caretNode = caretNode.firstChild;
+        }
         placeParagraphCaret(caretNode);
 
         // "Return true."
