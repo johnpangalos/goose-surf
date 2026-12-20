@@ -591,7 +591,6 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
     if (!fresh && effect === 'flat' && engine === 'out/ks-engine') {
       const edit = data[5];
       if (canvas === 'tiny') {
-        console.log('single-write repaint bounds',JSON.stringify({edit,eligible:rasters[5].canvasEligibility}));
         assert(edit.paintPartial && edit.damageBoundsPixels < edit.viewportPixels / 8,
           'a single pixel edit should not invalidate the entire transformed canvas');
       }
@@ -626,6 +625,16 @@ if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
       assert.deepEqual(compositedFrames(second,scale,false,true),full);
     }
     console.log('Five paired retained runs match the same 19 full-redraw frames');
+    for (const canvas of ['tiny','transform','twice']) {
+      const expected = compositedFrames(engine,scale,true,true,'flat',canvas);
+      for (let trial = 0; trial < 5; trial++) {
+        const first = trial % 2 ? engine : process.env.BASE_ENGINE;
+        const second = trial % 2 ? process.env.BASE_ENGINE : engine;
+        assert.deepEqual(compositedFrames(first,scale,false,true,'flat',canvas),expected);
+        assert.deepEqual(compositedFrames(second,scale,false,true,'flat',canvas),expected);
+      }
+      console.log('Five paired canvas trials match full redraw:',canvas);
+    }
   }
   // Keep the sequence and geometry fixed while isolating the two
   // backdrop-dependent effects. Compare each lane to its own pixels,
@@ -645,5 +654,9 @@ if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
     assert.deepEqual(retained,fresh,canvas + ': partial pixels differ from full redraw');
     if (canvas === 'unchanged') assert.equal(fresh[5],fresh[4]);
     else assert.notEqual(fresh[5],fresh[4],canvas + ': canvas edit must change pixels');
+  }
+  for (const dpr of [1,1.5]) for (const canvas of ['tiny','twice']) {
+    assert.deepEqual(compositedFrames(engine,dpr,false,true,'flat',canvas),
+      compositedFrames(engine,dpr,true,true,'flat',canvas),canvas + ' at scale ' + dpr);
   }
 }
