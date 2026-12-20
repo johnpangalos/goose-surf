@@ -688,6 +688,49 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
+      - name: Browser lane contract fixtures
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          rc=0
+          for KS_HOST in '' out/ks-serve; do
+            export KS_HOST
+            echo "Goose host ${KS_HOST:-node}"
+            timeout 100s node test/playwright-features.mjs liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities || rc=1
+            timeout 160s node test/playwright-features.mjs permissionControls mediaTrackLifecycle mediaData videoFrame modules wasmModules wasmValidation wasmCalls wasmExceptions wasmEsmAndJspi cryptoCapabilities symmetricCrypto digests hkdf webgl || rc=1
+          done
+          KS_HOST= timeout 100s node test/playwright-features.mjs --chromium liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities || rc=1
+          exit "$rc"
+      - name: Browser lane WPT comparison
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          for group in named loopback; do
+            out="$PWD/out/pr-wpt/browser-$group"
+            python3 tools/browser-issues.py "$group" "$out"
+            export TESTS="$out/tests.json"
+            if [ "$group" = loopback ]; then export WPT_HOST=127.0.0.1 WORKERS=1; fi
+            for host in node native chromium; do
+              export RESULTS="$out/$host.json" SUMMARY="$out/$host-summary.json" KS_HOST=
+              args=()
+              if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+              if [ "$host" = chromium ]; then args+=(--chromium); fi
+              rc=0
+              node test/wpt-suite.mjs "${args[@]}" || rc=$?
+              test "$rc" -le 1
+              test -s "$RESULTS"
+            done
+            python3 tools/browser-issues.py "$group" "$out" --compare
+          done
       - name: Compare the full decoration selection with the recorded baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
