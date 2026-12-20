@@ -84,11 +84,12 @@ jobs:
           node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/insets.txt 2>&1 || cat out/pr-wpt/insets.txt
           node test-engine-column-clips.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/clips.txt 2>&1 || cat out/pr-wpt/clips.txt
           node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/restyles.txt 2>&1 || cat out/pr-wpt/restyles.txt
+          node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/directions.tsv 2> out/pr-wpt/directions.txt || cat out/pr-wpt/directions.txt
           export KITESURF_TEST_DEPS=$PWD/examples
           for host in node native; do
             export KS_HOST=
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            node test/playwright-features.mjs canvasTextDirection canvasFontCache canvasFontDrawAfterLoad anchorMutationGeometry anchorInvalidation firstLineAfterReflow reversedCounterMath typedPositions identifierBoundaries fontSynthesisRendering rubyAnnotationGeometry > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
+            node test/playwright-features.mjs canvasTextDirection canvasFontCache canvasFontDrawAfterLoad anchorMutationGeometry anchorInvalidation firstLineAfterReflow reversedCounterMath typedPositions identifierBoundaries fontSynthesisRendering rubyAnnotationGeometry fractionalScrollExtents variablePresentationStroke pinnedSelectionDecoration pinnedEmphasisRuby pinnedLatoFirstLine decorationSkipSpacesModes combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges staticSelectionDecoration selectionWaveOriginComparison inlineFragmentBounds listMarkerLayout columnFragments quirkLengths typedStyleValues anchorConstraints anchorFallback gridTrackFontUnits inlineEdgeBaselines > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
           done
           unset KS_HOST
           cat > out/measure.mjs <<'JS'
@@ -96,26 +97,14 @@ jobs:
           import {capturePairs,pixelDiff} from '../tools/compare-layout.mjs';
           const viewport = {width:800,height:600};
           const cases = ['out-of-flow-in-multicolumn-114','out-of-flow-in-multicolumn-115','overflow-clip-015','overflow-clip-016','overflow-clip-017'].map(name => [name, readFileSync(process.env.WPT_SRC+'/css/css-break/'+name+'.html','utf8')]);
+          cases.push(['abspos-multicol-in-second-outer-clipped', readFileSync(process.env.WPT_SRC+'/css/css-multicol/abspos-multicol-in-second-outer-clipped.html', 'utf8')]);
           const expr = `[...document.querySelectorAll('div')].map(e => [...e.getClientRects()].slice(0,5).map(r=>[r.x,r.y,r.width,r.height]))`;
           for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport,expr,undefined,{wptClient:true})) {
             console.log(JSON.stringify({label,got,want,diff:pixelDiff(actual,expected,800)}));
           }
           JS
           node out/measure.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/geometry.txt
-          python3 - <<'PY'
-          import csv,json
-          from pathlib import Path
-          def read(key):
-              with open('docs/'+key+'.tsv') as f:
-                  return list(csv.DictReader(f,delimiter='\t'))
-          selected = {r['path'] for r in read('column-clips')}
-          assert len(selected)==36
-          wide = {r['path'] for f in ('column-fragmentation','flex-fragmentation') for r in read(f)}
-          assert len(wide) == 721
-          selected.update(wide)
-          selected.update(r['path'] for r in read('issue-wpt-6b154a0') if r['issue'] in '#37 #40 #43 #44 #45 #46 #47 #48 #50 #52 #55 #62'.split() and '.https.' not in r['path'] and '-print.' not in r['path'] and 'attr-security' not in r['path'] and r['path'] not in {'/quirks/body-fills-html-quirk-ref2.html','/quirks/reference/green-100px-square-no-red.html'})
-          Path('out/pr-wpt/tests.json').write_text(json.dumps(sorted(selected)))
-          PY
+          python3 tools/layout-acceptance.py --tests out/pr-wpt/tests.json
           export TESTS="$PWD/out/pr-wpt/tests.json"
           export WORKERS=5
           run_group() {
@@ -127,6 +116,17 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          python3 - <<'PY'
+          import csv,json
+          with open('docs/canvas-text-rechecks.tsv') as f:
+              paths = sorted({r['path'] for r in csv.DictReader(f,delimiter='\t')})
+          assert len(paths) == 113
+          open('out/pr-wpt/canvas-tests.json','w').write(json.dumps(paths))
+          PY
+          export TESTS=$PWD/out/pr-wpt/canvas-tests.json
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group canvas-node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group canvas-native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group canvas-chromium --chromium
           export WORKERS=1
           fixture=/html/canvas/element/text/2d.text.draw.fontface
           echo "[\"$fixture.notinpage.html\"]" > out/pr-wpt/cold-tests.json
@@ -139,7 +139,7 @@ jobs:
             KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group $mode-native "${extra[@]}"
             KS_HOST= WPT_LOOPBACK_SITES=0 run_group $mode-chromium --chromium "${extra[@]}"
           done
-          for suite in column-overflow column-floats nested-columns grid-area column-keeps column-sections; do
+          for suite in column-overflow column-floats nested-columns grid-area column-keeps column-sections flex-columns lane-breaks inline-groups inline-metrics ruby; do
             node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
           done
       - name: Compare the full decoration selection with the recorded baseline
@@ -190,6 +190,8 @@ jobs:
           PY
       - name: Check direct comparisons
         run: |
+          python3 tools/layout-acceptance.py --results out/pr-wpt
+          grep -F '24/24 advances' out/pr-wpt/directions.txt
           grep -F '5 edits match' out/pr-wpt/restyles.txt
           grep -F 'all passed' out/pr-wpt/node-features.txt
           grep -F 'all passed' out/pr-wpt/native-features.txt
