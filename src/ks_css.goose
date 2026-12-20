@@ -3924,6 +3924,16 @@ recursive fn css_mix_eval(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if count > 0.0 { weighted += missing * (100.0 - total) / count; }
     return weighted / 100.0;
 }
+// Constants like infinity and NaN are also identifiers. Only these four
+// keywords introduce an optional rounding strategy before the first sum.
+fn css_round_strategy(es: const Es&, t: VTok) -> i64 {
+    if t.t != VT_IDENT { return -1; }
+    if str_eq_ascii(es, t.s, "nearest") { return 0; }
+    if str_eq_ascii(es, t.s, "up") { return 1; }
+    if str_eq_ascii(es, t.s, "down") { return 2; }
+    if str_eq_ascii(es, t.s, "to-zero") { return 3; }
+    return -1;
+}
 recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     if t.t == VT_NUM { return t.a; }
     if t.t == VT_DIM {
@@ -3969,11 +3979,9 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     var third = 0.0;
     var open = false; // progress() unclamped
     if f == 24 && i < end && es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "no-clamp") { open = true; i += 1; }
-    if f == 5 && i < end && es.vt[i].t == VT_IDENT {
-        if str_eq_ascii(es, es.vt[i].s, "up") { how = 1; }
-        if str_eq_ascii(es, es.vt[i].s, "down") { how = 2; }
-        if str_eq_ascii(es, es.vt[i].s, "to-zero") { how = 3; }
-        if !chan_has(es, es.vt[i].s) { i += 2; }
+    if f == 5 && i < end {
+        let strategy = css_round_strategy(es, es.vt[i]);
+        if strategy >= 0 { how = strategy; i += 2; }
     }
     while i < end {
         // an end left open
@@ -4011,10 +4019,25 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
             if how == 1 { return ceil_f(q) * s; }
             if how == 2 { return floor(q) * s; }
             if how == 3 { if q < 0.0 { return ceil_f(q) * s; } return floor(q) * s; }
-            return floor(q + 0.5) * s;
+            let nearest = floor(q + 0.5) * s;
+            // The sign is observable inside a larger calculation, e.g.
+            // 1 / sign(round(-1em, 40px)) before the final range clamp.
+            if nearest == 0.0 { return r * 0.0; }
+            return nearest;
         },
-        6 => { if by == 0.0 { return 0.0 / by; } if by - by != 0.0 && (r < 0.0) == (by < 0.0) { return r; } return r - floor(r / by) * by; },
-        7 => { if by == 0.0 { return 0.0 / by; } if by - by != 0.0 { return r; } let q = r / by; if q < 0.0 { return r - ceil_f(q) * by; } return r - floor(q) * by; },
+        6 => {
+            // mod() takes the divisor's sign, even for an exact multiple.
+            // With an infinite divisor opposite signs yield NaN.
+            let rem = fmod(r, by);
+            if by - by != 0.0 {
+                if (r < 0.0 || is_neg_zero(r)) != (by < 0.0) { return 0.0 / 0.0; }
+                return rem;
+            }
+            if rem == 0.0 { return by * 0.0; }
+            if (rem < 0.0) != (by < 0.0) { return rem + by; }
+            return rem;
+        },
+        7 => { return fmod(r, by); },
         8 => { return m_sin(rad); },
         9 => { return m_cos(rad); },
         10 => { return m_tan(rad); },
@@ -4027,7 +4050,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
         17 => { return sqrt(r); },
         18 => { if n > 1 { if by <= 0.0 || by == 1.0 || r != r || by != by { return 0.0 / 0.0; } if r == 1.0 { return 0.0; } return m_log(r) / m_log(by); } return m_log(r); },
         19 => { return m_exp(r); },
-        20 => { return abs_f(r); },
+        20 => { if r == 0.0 { return 0.0; } return abs_f(r); },
         24 => {
             if by == third {
                 if !open || r == by { return 0.0; }
@@ -8909,7 +8932,7 @@ recursive fn css_calc_dim_tok(es: Es&, t: VTok) -> i64 {
     css_tokens(es, t.lo, t.hi);
     let end = es.vt.len;
     var i = mark;
-    if f == 5 && i < end && es.vt[i].t == VT_IDENT && !chan_has(es, es.vt[i].s) { i += 2; }
+    if f == 5 && i < end && css_round_strategy(es, es.vt[i]) >= 0 { i += 2; }
     if f == 25 && i < end && css_random_is_opt_tok(es, es.vt[i]) {
         while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') { i += 1; }
         if i < end { i += 1; }
