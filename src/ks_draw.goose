@@ -2450,7 +2450,7 @@ fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
         if str_eq_ascii(es, t.s, "url") { if es.flt.n >= 0 { let f = filter_ref(es, t, v.source); if f >= 0 && svg_is(es, f, "filter") { svg_filter(es, f, w, h); } } }
         else if str_eq_ascii(es, t.s, "blur") { let d = filter_px(es, st, t) * es.p_s; if d > 0.0 { blur_layer(es, w, h, d); } }
         else if str_eq_ascii(es, t.s, "drop-shadow") { let x, y, d, c = shadow_of(es, st, t); if s_says_current(es, sv(es, st, prop).s) { es.flt.hot = true; } drop_layer(es, w, h, x * es.p_s, y * es.p_s, d * es.p_s, c); }
-        else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); for k in w * h { let o = es.la[es.la_at + k] as f64; es.la[es.la_at + k] = (o * a + 0.5) as! u8; } }
+        else if str_eq_ascii(es, t.s, "opacity") { let a = max(0.0, min(1.0, filter_amount(es, t, 1.0))); var lut: u8[256] = [0; 256]; for i in 256 { lut[i] = ((i as f64) * a + 0.5) as! u8; } let la = es.la[es.la_at..es.la_at + w * h]; for k in w * h { la[k] = lut[la[k] as i64]; } }
         else if str_eq_ascii(es, t.s, "brightness") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 0.0); }
         else if str_eq_ascii(es, t.s, "contrast") { let a = filter_amount(es, t, 1.0); tone_layer(es, w * h, a, 127.5 - 127.5 * a); }
         else if str_eq_ascii(es, t.s, "invert") { let a = min(1.0, filter_amount(es, t, 1.0)); tone_layer(es, w * h, 1.0 - 2.0 * a, 255.0 * a); }
@@ -2482,27 +2482,41 @@ fn saturate_layer(es: Es&, n: i64, s: f64) {
     matrix_layer(es, n, [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]);
 }
 fn matrix_layer(es: Es&, n: i64, m: f64[9]) {
-    let m0 = m[0]; let m1 = m[1]; let m2 = m[2];
-    let m3 = m[3]; let m4 = m[4]; let m5 = m[5];
-    let m6 = m[6]; let m7 = m[7]; let m8 = m[8];
+    // t[k * 256 + v] = m_k * v: the same products as m_k * (v as f64), computed once per call.
+    var t: f64[2304] = [0.0; 2304];
+    for v in 256 {
+        let fv = v as f64;
+        for k in 9 { t[k * 256 + v] = m[k] * fv; }
+    }
     let fb = es.fb[es.fb_at..es.fb_at + n * 3];
+    // The previous pixel's input and output: equal input gives equal output, so reuse it.
+    var pr: i64 = -1; var pg: i64 = -1; var pb: i64 = -1;
+    var o0: u8 = 0; var o1: u8 = 0; var o2: u8 = 0;
     if es.in_layer {
         let la = es.la[es.la_at..es.la_at + n];
         for i in n {
             if la[i] == 0 { continue; }
             let p = i * 3;
-            let r = fb[p] as f64; let g = fb[p + 1] as f64; let b = fb[p + 2] as f64;
-            fb[p] = clamp8(m0 * r + m1 * g + m2 * b) as! u8;
-            fb[p + 1] = clamp8(m3 * r + m4 * g + m5 * b) as! u8;
-            fb[p + 2] = clamp8(m6 * r + m7 * g + m8 * b) as! u8;
+            let r = fb[p] as i64; let g = fb[p + 1] as i64; let b = fb[p + 2] as i64;
+            if r != pr || g != pg || b != pb {
+                pr = r; pg = g; pb = b;
+                o0 = clamp8((t[r] + t[256 + g]) + t[512 + b]) as! u8;
+                o1 = clamp8((t[768 + r] + t[1024 + g]) + t[1280 + b]) as! u8;
+                o2 = clamp8((t[1536 + r] + t[1792 + g]) + t[2048 + b]) as! u8;
+            }
+            fb[p] = o0; fb[p + 1] = o1; fb[p + 2] = o2;
         }
     } else {
         for i in n {
             let p = i * 3;
-            let r = fb[p] as f64; let g = fb[p + 1] as f64; let b = fb[p + 2] as f64;
-            fb[p] = clamp8(m0 * r + m1 * g + m2 * b) as! u8;
-            fb[p + 1] = clamp8(m3 * r + m4 * g + m5 * b) as! u8;
-            fb[p + 2] = clamp8(m6 * r + m7 * g + m8 * b) as! u8;
+            let r = fb[p] as i64; let g = fb[p + 1] as i64; let b = fb[p + 2] as i64;
+            if r != pr || g != pg || b != pb {
+                pr = r; pg = g; pb = b;
+                o0 = clamp8((t[r] + t[256 + g]) + t[512 + b]) as! u8;
+                o1 = clamp8((t[768 + r] + t[1024 + g]) + t[1280 + b]) as! u8;
+                o2 = clamp8((t[1536 + r] + t[1792 + g]) + t[2048 + b]) as! u8;
+            }
+            fb[p] = o0; fb[p + 1] = o1; fb[p + 2] = o2;
         }
     }
 }
