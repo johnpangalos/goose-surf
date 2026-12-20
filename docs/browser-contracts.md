@@ -34,6 +34,14 @@ inspector tests, six debugger tests and target startup. The shell passed
 the two inspector comparisons, all six debugger tests and startup.
 That does not cover full Chrome tab behavior.
 
+For #11 and #12, the separate [frame/domain comparison](frame-domain-checks.tsv)
+contains 2/2 Node passes for #11 and 19/24 for #12 at `fb8ed92`. In
+that latter subset, two failures are shared and three differ from
+Chromium, including the sibling fixture. Three of those 24 files overlap
+the historical #12 list. The [existing frame notes](../ROADMAP.md#nested-frames-and-document-domains)
+describe the prior gains. These counts are read-only triage of existing
+reports. They do not establish policy or isolation correctness.
+
 ## Hosted results
 
 [Actions 50613677925](https://github.com/mewhhaha/goose-surf/actions/runs/50613677925)
@@ -43,7 +51,21 @@ then compared 81 standard and four loopback WPT URLs on the pinned runners.
 [Actions 50615017238](https://github.com/mewhhaha/goose-surf/actions/runs/50615017238)
 at `45d7186966a936e34de1c7d0d08211e29c97beae` adds module attributes,
 media queries, buffer transfers, discovery changes and optional builds.
-The verification workflow changes on these commits are temporary.
+This run passed all seven new fixture comparisons on Node, native and
+Chromium. The lean build reported unavailable video. With optional
+modules enabled, the two Goose hosts passed both WebGL scenes, partial
+uploads, context pressure and cleanup. Native Goose and Chromium passed
+the local playback fixture with source fallback, worker-provided cue URL,
+cue transitions, seek, pixels, end, replacement and truncated WebM.
+They exchanged VP8, VP9, AV1, AVC and Annex B packets in both directions.
+This is a local worker equivalent to the media page checks. No sign-in,
+public browsing or listing counts were involved.
+
+[Actions 50616350545](https://github.com/mewhhaha/goose-surf/actions/runs/50616350545)
+at `d15227fd323419c5e8b7fdc47ba12d577fd6c437` adds buffered timing,
+module BOM, graphics validation, flush and finish, and the runtime
+and optional WPT selections. The shared workflow was restored to
+`739410b` after dispatch. The commands below reproduce the focused checks.
 
 The following file counts are from the first run. A successful diagnostic
 means reports were complete, including failed assertions. Skipped native
