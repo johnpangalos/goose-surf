@@ -7841,6 +7841,110 @@ T.anchorInvalidation = async ({page}) => {
   }
 };
 
+// Use the three expected-pass #43 WPT documents as data. The full WPT
+// runner separately runs the original harness assertions and scripts.
+if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({page,context}) => {
+  assert(process.env.WPT_SRC, 'Set WPT_SRC to the manifest checkout');
+  const fixture = async name => {
+    const text = await readFile(join(process.env.WPT_SRC, 'css/css-anchor-position', name+'.html'), 'utf8');
+    const html = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert(!/<script\b/i.test(html));
+    return html;
+  };
+  const check = async (name, html, read, expected) => {
+    const incremental = await page.evaluate(read);
+    const fresh = await context.newPage();
+    try {
+      await fresh.setContent(html);
+      const parsed = await fresh.evaluate(read);
+      console.log(name, JSON.stringify({incremental,parsed}));
+      assert.deepEqual(incremental, parsed, name+' differs from a fresh page');
+      assert.deepEqual(parsed, expected, name+' wrong geometry');
+    } finally { await fresh.close(); }
+  };
+
+  const lower = await fixture('anchor-name-shadow-lower-tree');
+  const left = () => {
+    const e = document.querySelector('#anchored');
+    return [e.offsetLeft, getComputedStyle(e).left];
+  };
+  await page.setContent(lower);
+  await check('lower tree', lower, left, [37,'37px']);
+  const outer = '<div id="outer" style="anchor-name:--lower-anchor;width:70px"></div>';
+  await page.evaluate(text => document.querySelector('#host').insertAdjacentHTML('beforebegin', text), outer);
+  const both = lower.replace('<div id="host">', outer+'<div id="host">');
+  await check('outer wins', both, left, [78,'78px']);
+  await page.evaluate(() => document.querySelector('#outer').remove());
+  await check('outer removed', lower, left, [37,'37px']);
+
+  const rule = await fixture('at-position-try-invalidation-shadow-dom');
+  await page.setContent(rule);
+  const offsets = () => ['host','slotted'].map(id => document.getElementById(id).offsetLeft);
+  await check('before insert', rule, offsets, [999999,999999]);
+  const css = '@position-try --pf { left: 100px; }';
+  await page.evaluate(text => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(text,0), css);
+  await check('rule inserted', rule.replace('::slotted', css+' ::slotted'), offsets, [100,100]);
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(0));
+  await check('rule deleted', rule, offsets, [999999,999999]);
+
+  const anim = await fixture('anchor-animation-iacvt');
+  const source = '<div id="source" style="position:absolute;top:60px;height:20px;anchor-name:--unknown"></div>';
+  const sampled = () => {
+    const e = document.querySelector('#anchored');
+    const motion = e.getAnimations()[0];
+    motion.pause();
+    return [0,4999500,9998999].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetTop, getComputedStyle(e).top];
+    });
+  };
+  await page.setContent(anim);
+  const auto = [[0,'0px'],[0,'0px'],[0,'0px']];
+  await check('invalid keyframes', anim, sampled, auto);
+  await page.evaluate(text => document.querySelector('#cb').insertAdjacentHTML('afterbegin', text), source);
+  await check('valid keyframes', anim.replace('<div id=cb>', '$&'+source), sampled, [[60,'60px'],[70,'70px'],[80,'80px']]);
+  await page.evaluate(() => document.querySelector('#source').remove());
+  await check('invalidated keyframes', anim, sampled, auto);
+};
+
+T.anchorSlottedScope = async ({page}) => {
+  // The declaration is in the shadow stylesheet. The queried element
+  // belongs to the document, even while it is assigned to the slot.
+  const rule = '@position-try --fit { left: anchor(--a right, 37px); width: anchor-size(--a width, 11px) }';
+  const markup = (css, widths) => `<!doctype html><style>body {margin:0}</style>
+    <div id="host"><template shadowrootmode="open"><style>
+      i { display:block; height:8px; anchor-name:--a }
+      ::slotted(div) { position:absolute; left:99999px; width:9px; position-try-fallbacks:--fit }
+      ${css}
+    </style>${widths.map(w => `<i style="width:${w}px"></i>`).join('')}<slot></slot></template>
+    <div id="probe"></div></div>`;
+  const read = () => page.evaluate(() => {
+    const e = document.querySelector('#probe');
+    return [e.offsetLeft,e.offsetWidth];
+  });
+  await page.setContent(markup('', [60,85]));
+  const warm = [await read()];
+  await page.evaluate(css => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(css,2), rule);
+  warm.push(await read());
+  for (let i=0; i<2; ++i) {
+    await page.evaluate(() => {
+      const candidates = document.querySelector('#host').shadowRoot.querySelectorAll('i');
+      candidates[candidates.length-1].remove();
+    });
+    warm.push(await read());
+  }
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(2));
+  warm.push(await read());
+  const fresh=[];
+  for (const [css,widths] of [['',[60,85]],[rule,[60,85]],[rule,[60]],[rule,[]],['',[]]]) {
+    await page.setContent(markup(css,widths));
+    fresh.push(await read());
+  }
+  console.log('slotted scope', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm,fresh);
+  assert.deepEqual(fresh,[[99999,9],[85,85],[60,60],[37,11],[99999,9]]);
+};
+
 T.cssConditions = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { --size: 2em; font-size: 15px }
