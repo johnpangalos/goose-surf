@@ -103,6 +103,8 @@ jobs:
           import csv,json
           paths=[r['path'] for r in csv.DictReader(open('docs/issue-wpt-6b154a0.tsv'),delimiter='\t') if r['issue']=='#48']
           assert len(paths)==20
+          controls=['signed-zero','round-mod-rem-computed','round-mod-rem-invalid','round-mod-rem-serialize','round-function','minmax-length-percent-computed','progress-serialize','calc-zero-percent-height']
+          paths.extend('/css/css-values/'+x+'.html' for x in controls)
           open('out/pr-wpt/tests.json','w').write(json.dumps(paths))
           PY
           export WORKERS=5
@@ -121,7 +123,7 @@ jobs:
           for host in ('node','native','chromium'):
               rows=json.loads((root/(host+'.json')).read_text())
               report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==20 and report['coverage']['ok'] and report['manifest']['ok']
+              assert len(rows)==28 and report['coverage']['ok'] and report['manifest']['ok']
               assert report['once'] and report['retries']==0 and report['lostContext']==0
               if host!='chromium':
                   assert all(r['actual']=='PASS' for p,r in rows.items() if 'calc-size-typed-om' not in p)
