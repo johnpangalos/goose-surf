@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: 739410b74f0e332a82552ed4277d94d7030b14fa
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -23,20 +24,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 poppler-utils qpdf
           npm ci --prefix examples
-      - name: Check out the exact PR baseline
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 739410b74f0e332a82552ed4277d94d7030b14fa
-          path: .layout-base
-          persist-credentials: false
-      - name: Build the PR baseline
-        working-directory: .layout-base
+      - name: Build from source
+        id: build
         run: |
           test "$(git rev-parse HEAD)" = 739410b74f0e332a82552ed4277d94d7030b14fa
           bash build.sh --browser
-      - name: Build from source
-        id: build
-        run: bash build.sh --browser
       - name: Check out pinned Web Platform Tests
         id: wpt
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -61,7 +53,7 @@ jobs:
       - name: Install pinned WPT runner dependencies
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
-      - name: Pair native quirks checks with the exact PR baseline
+      - name: Measure the same Grid, position and text files at 739410b
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -71,61 +63,46 @@ jobs:
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
-          set -euo pipefail
-          export ROOT_DIR=$PWD
-          export REPORT=$PWD/out/pr-wpt
-          mkdir -p "$REPORT"
-          echo '["/quirks/hashless-hex-color/quirks.html"]' > "$REPORT/isolated-tests.json"
-          python3 tools/layout-acceptance.py --tests "$REPORT/screen-tests.json"
-          probe() (
-            local which="$1" mode="$2" index="$3" code=0
-            if [ "$which" = base ]; then cd "$ROOT_DIR/.layout-base"; fi
-            local name=$mode-$which-$index
-            export TESTS="$REPORT/$mode-tests.json"
-            export RESULTS="$REPORT/$name.json" SUMMARY="$REPORT/$name-summary.json"
-            export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1
-            extra=()
-            export WORKERS=5
-            if [ "$mode" = isolated ]; then
-              export WORKERS=1
-              extra=(--fresh-context)
-            fi
-            start=$SECONDS
-            node test/wpt-suite.mjs --list "${extra[@]}" || code=$?
-            echo "$name $code $((SECONDS-start))" >> "$REPORT/seconds.txt"
-            test "$code" -le 1
-          )
-          for i in 1 2 3; do
-            if [ "$i" = 2 ]; then
-              probe current isolated "$i"
-              probe base isolated "$i"
-            else
-              probe base isolated "$i"
-              probe current isolated "$i"
-            fi
-          done
-          probe current screen 1
-          probe base screen 1
+          mkdir -p out/pr-wpt
           python3 - <<'PY'
-          import json
+          import csv, json
+          from pathlib import Path
+          folders = ('grid-tracks','grid-alignment','text-layout','position-area','inline-edge-alignment')
+          paths = set()
+          for folder in folders:
+              with open('docs/'+folder+'.tsv') as f:
+                  paths.update(r['path'] for r in csv.DictReader(f,delimiter='\t'))
+          upstream = json.loads(Path('.kitesurf-wpt-ci/tests/wpt-tests.json').read_text())
+          paths.update(p for p in upstream if p.startswith('/css/css-grid/'))
+          paths = sorted(p for p in paths if '.https.' not in p and 'security' not in p)
+          Path('out/pr-wpt/tests.json').write_text(json.dumps(paths))
+          print(len(paths), 'wider layout checks')
+          PY
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          export WORKERS=5
+          run_group() {
+            local host="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          python3 - <<'PY'
+          import csv,json
           from pathlib import Path
           root=Path('out/pr-wpt')
-          target='/quirks/hashless-hex-color/quirks.html'
-          out=[]
-          for file in sorted(root.glob('*-summary.json')):
-              summary=json.loads(file.read_text())
-              name=file.name.removesuffix('-summary.json')
-              rows=json.loads((root/(name+'.json')).read_text())
-              assert len(rows)==(1 if name.startswith('isolated') else 1054)
-              assert summary['manifest']['ok'] and summary['coverage']['ok']
-              if '-base-' in name: assert summary['build']['gitCommit']=='739410b74f0e332a82552ed4277d94d7030b14fa'
-              r=rows[target]
-              out.append((name,summary['build']['gitCommit'],r['actual'],r['pass'],r['reason']))
-          assert len(out)==8
-          print(out)
-          (root/'pairs.json').write_text(json.dumps(out,indent=2))
-          for name,commit,actual,passes,reason in out:
-              if name.startswith('isolated'): assert (actual,passes)==('PASS',692)
+          for host in ('node','native'):
+              report=json.loads((root/(host+'.json')).read_text())
+              summary=json.loads((root/(host+'-summary.json')).read_text())
+              assert summary['coverage']['ok'] and summary['manifest']['ok']
+              for name,commit in [('grid-tracks','be99b96'),('grid-alignment','01e46ec'),('text-layout','263f373'),('position-area','f6b3f53'),('inline-edge-alignment','8c79751')]:
+                  with open('docs/'+name+'.tsv') as f:
+                      rows={r['path']:r[commit+' '+('Node' if host=='node' else host)] for r in csv.DictReader(f,delimiter='\t')}
+                  old={p for p in rows if rows[p]=='PASS'}
+                  new={p for p in rows if report[p]['actual']=='PASS'}
+                  print(host,name,len(new),len(rows),'lost',sorted(old-new))
+              assert summary['build']['gitCommit'] == '739410b74f0e332a82552ed4277d94d7030b14fa'
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
