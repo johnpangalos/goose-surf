@@ -1059,6 +1059,31 @@ T.styleChanges = async ({ page }) => {
   }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
+// The variables WPT mixes real SVG attributes with defaults on elements
+// built in the HTML namespace. Check inheritance and a live style object
+// independently on SVG, including the fallback after a property is removed.
+T.variablePresentationStroke = async ({page}) => {
+  await page.setContent(`<!doctype html><svg width="120" height="60" style="--stroke:5px">
+    <rect width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)"/>
+    <rect x="40" width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)" style="--stroke:8px"/>
+  </svg>`);
+  const read = () => page.evaluate(() => {
+    const root = document.querySelector('svg');
+    const boxes = root.querySelectorAll('rect');
+    const styles = Array.from(boxes, el => getComputedStyle(el));
+    const widths = () => styles.map(s => s.getPropertyValue('stroke-width'));
+    const changes = [widths()];
+    root.style.setProperty('--stroke', '10px');
+    changes.push(widths());
+    boxes[1].style.removeProperty('--stroke');
+    changes.push(widths());
+    root.style.removeProperty('--stroke');
+    changes.push(widths());
+    return changes;
+  });
+  assert.deepEqual(await read(), [['5px','8px'],['10px','8px'],['10px','10px'],['2px','2px']]);
+};
+
 T.overflowAndListbox = async ({page}) => {
   await page.setContent(`<!doctype html>
     <style>div { overflow:var(--axes, hidden) }</style>
