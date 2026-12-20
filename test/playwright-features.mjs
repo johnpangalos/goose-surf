@@ -2340,7 +2340,7 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 T.canvasTextDirection = async ({page}) => {
   await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
     <span></span><canvas width="320" height="60"></canvas>`);
-  const { widths, sameInk } = await page.evaluate(() => {
+  const { widths, sameInk, joined } = await page.evaluate(() => {
     const span = document.querySelector('span'), canvas = document.querySelector('canvas');
     const ctx = canvas.getContext('2d');
     ctx.font = '32px Arial';
@@ -2363,11 +2363,36 @@ T.canvasTextDirection = async ({page}) => {
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     };
     const a = draw('ltr', 'ABC אבג'), b = draw('rtl', 'אבג ABC');
-    return { widths, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
+    const joined = [];
+    for (const dir of ['ltr', 'rtl']) {
+      span.dir = dir;
+      for (const [plain, marked] of [['سلام', 'سَلَام'], ['لا', 'لَا'], ['بلا', 'بلَّا'], ['لأ', 'لَأ'], ['لإ', 'لِإ'], ['لآ', 'لُآ']]) {
+        span.textContent = marked;
+        const unmarked = draw(dir, plain);
+        const ink = draw(dir, marked);
+        const metrics = ctx.measureText(marked);
+        const clusters = metrics.getTextClusters?.().sort((a,b) => a.start - b.start);
+        joined.push({dir, marked, plain:ctx.measureText(plain).width, canvas:metrics.width,
+          dom:span.getBoundingClientRect().width, markPainted:ink.some((v,i) => v !== unmarked[i]),
+          clusters:clusters?.map(c => [c.start,c.end,c.text])});
+      }
+    }
+    return { widths, joined, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
   });
   for (const [dir, text, dom, canvas] of widths)
     assert.ok(Math.abs(dom - canvas) <= 1 / 64, `${dir} ${text}: DOM ${dom}, canvas ${canvas}`);
   assert.ok(sameInk);
+  console.log('Arabic vowel marks', JSON.stringify(joined));
+  for (const {dir, marked, plain, canvas, dom, markPainted, clusters} of joined) {
+    const label = dir + ' ' + marked;
+    assert.ok(Math.abs(dom - canvas) <= 1 / 64, label);
+    assert.ok(Math.abs(plain - canvas) <= 1 / 64, label);
+    assert.ok(markPainted, label);
+    if (!real) {
+      const runs = [...new Intl.Segmenter('ar').segment(marked)];
+      assert.deepEqual(clusters, runs.map(({index,segment}) => [index, index+segment.length, segment]), label);
+    }
+  }
 };
 
 T.fontFamilyOverrides = async ({page,context}) => {
