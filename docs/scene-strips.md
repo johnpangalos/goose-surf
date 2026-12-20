@@ -43,12 +43,38 @@ last acknowledged image.
 The recorder requires the same document generation, horizontal position,
 integer scroll positions, unit scale, unit device pixel ratio and an
 unchanged viewport matching the requested size. An intervening capture
-invalidates the renderer ticket. For opaque band-eligible captures the
-engine keeps at most 4 MiB of filter-zero RGB rows and uses the existing
-band scratch space. It compares every overlapping byte before sending
-a strip. A changed overlap, a missing saved image, unavailable bands,
-or insufficient byte savings sends the complete image on scroll.
-Stationary text edits retain the existing changed-band path.
+invalidates the renderer ticket.
+
+Negotiation is opportunistic. The recorder uses at most **4 MiB** for
+one opaque, band-eligible base of filter-zero RGB rows. Each row starts
+with a filter byte, so the base needs `(3 * width + 1) * height` bytes.
+At unit scale 1280 × 720 fits (2,765,520 bytes). Neither 1600 × 900
+(4,320,900 bytes) nor 1920 × 1080 (6,221,880 bytes) fits. A negotiated
+client must accept complete frames, including on scroll at those sizes.
+
+For an eligible scroll the recorder regenerates rows in band-sized
+scratch space and checks every overlapping byte against the retained
+image before encoding. On reverse motion it visits the bottom band
+first to preserve the comparison source. An exact match allows it to
+encode just the exposed rows. A missing base, changed overlap or
+ineligible capture takes the ordinary full-image path.
+
+The strip also has to beat a conservative lower bound on the full
+image. The current band encoder uses stored or fixed-Huffman Deflate
+blocks. Each match covers at most 258 bytes and costs at least 12 bits
+for length and distance. Literals and stored bytes cost more per byte.
+For `n` raw bytes the recorder therefore requires the compressed strip
+plus 12 bytes for envelope and rounding to be smaller than
+`floor(n / 172)`. Otherwise it builds and sends a full frame, even
+when the strip might have saved some bytes. A change to the block
+encoding would require revisiting this bound.
+
+A successful shift invalidates the old compressed bands, tile cache
+and base64 cache. The retained rows now represent the shifted frame.
+A following screenshot rebuilds the full image and consumes the ticket.
+For a stationary edit the recorder locates changed bands against those
+rows while rebuilding the full cache, then sends only the changed
+range when possible. Only one representation goes on the wire.
 
 ## Verification
 
@@ -61,6 +87,7 @@ and masks, including resources, acknowledgments, start and stop. Separate
 runs with `profileStages: true` add `encodeMs` to frame parameters. This
 measures the engine's PNG encoding and strip checks before base64 output.
 Client timing includes resource insertion and copying replayed pixels.
+The runner reports both elapsed time and calling-thread CPU for replay.
 The report separates browser process tree PSS from Wasm linear memory.
 
 To compare shared formats, set `SCENE_REFERENCE` to the ABI 4
@@ -73,7 +100,67 @@ versioned request and response, explicit resource limits, and full-image
 fallback for unsupported operations or missing resources. None is
 enabled by negotiating vertical strips.
 
-## First hosted comparison
+## Paired comparison after moving the overlap check
+
+[Run 50678397446](https://github.com/mewhhaha/goose-surf/actions/runs/50678397446)
+compared the original strips implementation at `12912a6` with the
+overlap-first implementation at `d5b0a1a`. Six pairs per host ran
+serially on the same Ubuntu 24.04 runner, alternating revision order.
+[Benchmark code](https://github.com/mewhhaha/goose-surf/commit/bf6742db18c62ebec6f98be883c6fe3d853fc06f)
+added identical thread CPU counters to the profiled engine passes only.
+Those counters are separate from the shipped protocol. The unprofiled
+passes supplied wire bytes, client thread CPU, elapsed replay time and
+browser process tree PSS. See the
+[24 reports](https://github.com/mewhhaha/goose-surf/actions/runs/50678397446/artifacts/17387331783).
+
+In every pair the complete WebSocket episode cost **1,104,667 bytes
+by default and 170,680 bytes with strips (84.5% less)**. That includes
+the initial image, ten forward and reverse scroll updates, four text
+edits, resources, acknowledgments and stream control messages. Counting
+only the ten scroll resource batches gives a different saving of 94.8%
+(738,923 to 38,318 bytes). The four edits used 10,215 resource bytes
+in every mode.
+
+The table gives medians of six runs. Scroll columns use each run's
+median over ten scrolls, total encode CPU sums all fourteen updates
+per run, and PSS uses the highest sample per run. CPU and elapsed time
+are in milliseconds.
+
+| Host and path | Scroll encode CPU | Scroll replay CPU | Scroll replay elapsed | Total encode CPU | PSS, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Node default, original | 0.719 | 6.364 | 6.90 | 7.52 | 74,600 |
+| Node default, revised | 0.717 | 5.912 | 6.29 | 7.48 | 74,739 |
+| Node strips, original | 2.156 | 3.046 | 3.39 | 26.55 | 77,582 |
+| Node strips, revised | 1.478 | 3.078 | 3.39 | 20.31 | 77,633 |
+| Native default, original | 0.724 | 6.348 | 6.90 | 7.54 | 27,879 |
+| Native default, revised | 0.723 | 5.698 | 5.78 | 7.48 | 28,116 |
+| Native strips, original | 2.161 | 3.108 | 3.47 | 26.29 | 30,719 |
+| Native strips, revised | 1.483 | 3.130 | 3.46 | 20.33 | 30,948 |
+
+With strips, forward and reverse median encoder CPU fell from 2.124
+and 2.180 ms to 1.467 and 1.499 ms on Node, and from 2.175 and
+2.161 ms to 1.485 and 1.494 ms on native. Rebuilding the compressed
+cache raised the first edit's CPU from 1.139 to 2.078 ms on Node
+and 1.153 to 2.122 ms on native. Including all four edits, encoder
+CPU still fell in all twelve pairs. The median paired reductions were
+6.135 ms on Node and 5.892 ms on native. The default path still uses
+less encoder CPU and memory. The measurements do not establish a
+replay or memory improvement over the original strips implementation.
+
+All runs compared exact pixels on both Goose hosts. Recovery checks
+ran separately from the measured episode, including a screenshot
+immediately after a strip and a subsequent full frame, changed
+overlapping pixels, skipped and lost acknowledgments, resize, navigation
+and detach. A 96-pixel scroll at 1280 × 240 exercised the revised
+size rule. Both revisions produced full frames at 1920 × 1080.
+The pinned reference player reproduced every shared image, with
+median scroll replay of 10.76 ms on revised Node inputs and 10.84 ms
+on revised native inputs. Player sizes and linear memory were unchanged.
+These results are specific to the serial local scene. Sustained mixed
+screenshot and stream latency from input through painted acknowledgment
+remains unmeasured.
+
+## First hosted comparison (before the optimization)
 
 [Run 50676065338](https://github.com/mewhhaha/goose-surf/actions/runs/50676065338)
 checked source `8d37b2a` on Ubuntu 24.04. Each sequence has the initial
