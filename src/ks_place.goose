@@ -2639,8 +2639,10 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     var nx, ny = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, xalign, yalign, j_fills, a_fills, ma);
     if pa.active {
         let ab = es.boxes[def_ab];
-        if pa.x == 3 && ax.how == W_CENTER { nx = ab.ax + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
-        if pa.y == 3 && ay.how == W_CENTER { ny = ab.ay + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
+        // A single non-auto inset with normal alignment already pinned
+        // this axis in abs_coords. Only center an unpinned full span.
+        if pa.x == 3 && ax.how == W_CENTER && la == ra { nx = ab.ax + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
+        if pa.y == 3 && ay.how == W_CENTER && ta == ba { ny = ab.ay + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
         nx = area_safe(nx, ax, min(outer.x, ab.ax) + lb_ml(es, x), max(outer.x + outer.w, ab.ax + ab.w) - w - lb_mr(es, x));
         ny = area_safe(ny, ay, min(outer.y, ab.ay) + lb_mt(es, x), max(outer.y + outer.h, ab.ay + ab.h) - h - lb_mb(es, x));
     }
