@@ -2243,6 +2243,9 @@ const sharedSamples = list => {
   sampleGroups.set(key, group);
   return group;
 };
+// Tag transition insets only in the internal declaration string. Maps
+// used for interpolation and commitStyles keep ordinary property values.
+const transitionInset = k => k === 'top' || k === 'right' || k === 'bottom' || k === 'left';
 const sampleInto = (a, out, sample) => {
   const eff = a[MOTION].effect, s = eff && eff[MOTION];
   if (!s || !s.target || (s.pseudo && !pseudoPart(s.pseudo))) return '';
@@ -2300,7 +2303,8 @@ const sampleInto = (a, out, sample) => {
       x.sampleValue = value;
     }
     if (out) out.set(k, value);
-    else text += (text ? ';' : '') + k + ':' + value;
+    else text += (text ? ';' : '') + k + ':' + value +
+      (a[MOTION].kind === 'transition' && transitionInset(k) ? ' !important' : '');
   }
   if (cache) {
     if (cache.size >= 128) cache.clear();
@@ -3914,7 +3918,8 @@ K.motionNow = () => {
     for (const [n, m] of over) {
       let text = '';
       if (typeof m === 'string') text = m;
-      else for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v;
+      else for (const [k, v] of m) text += (text ? ';' : '') + k + ':' + v +
+        (transitionInset(k) && transitions.get(n)?.has(k) ? ' !important' : '');
       if ((painted.get(n) || '') === text) continue;
       if (text) { painted.set(n, text); applyMotion(n, text); } else { painted.delete(n); applyMotion(n, null); }
     }

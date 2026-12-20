@@ -11,9 +11,11 @@ import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
 import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
-  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
+  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
+import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
+import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -115,6 +117,7 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
   '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
@@ -255,6 +258,14 @@ const server = createServer(async (q, r) => {
   if (MODULES[pathname] !== undefined) return send(pathname.endsWith('.json') ? 'application/json' : 'text/javascript', MODULES[pathname]);
   if (/^\/Liberation(Mono|Sans)-Regular\.ttf$/.test(pathname))
     return send('font/ttf', await readFile(new URL('../fonts' + pathname, import.meta.url)));
+  if (pathname === '/timed-text.vtt') return send('text/vtt', [
+    'WEBVTT',
+    'first\n00:00.000 --> 00:01.250\nstart',
+    'seconds\n00:60.000 --> 01:03.000\ninvalid seconds',
+    'minutes\n60:00.000 --> 60:03.000\ninvalid minutes',
+    'hours\n1:00:00.000 --> 1:00:03.000\nshort hours',
+    'last\n01:00:00.000 --> 01:00:02.500\nend',
+  ].join('\n\n') + '\n');
   if (pathname === '/timed.css') return send('text/css','body{color:navy}');
   if (pathname === '/404') return send('text/html', 'nope', 404);
   if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
@@ -272,6 +283,7 @@ const T = {};
 T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
 T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
+T.moduleGraphOrder = fixture => moduleGraphOrder(fixture, base);
 T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
@@ -6049,6 +6061,10 @@ T.observables = async ({page}) => {
   assert.deepEqual(result, {runs:2, events:['a1','close1','close2'], seen:[1,2], third:2,
     order:['source','second','catch']});
 };
+T.nestedActivation = nestedActivation;
+T.nestedEventGlobals = nestedEventGlobals;
+T.eventTimeAndHandlers = eventTimeAndHandlers;
+T.shadowEventActivation = fixture => shadowEventActivation(fixture,real);
 T.events = async ({ page }) => {
   const logs = [], errors = [];
   page.on('console', m => logs.push(m.type() + ':' + m.text()));
@@ -7849,6 +7865,189 @@ T.anchorInvalidation = async ({page}) => {
   }
 };
 
+// Use the three expected-pass #43 WPT documents as data. The full WPT
+// runner separately runs the original harness assertions and scripts.
+if (only.includes('anchorWptInvalidation')) T.anchorWptInvalidation = async ({page,context}) => {
+  assert(process.env.WPT_SRC, 'Set WPT_SRC to the manifest checkout');
+  const fixture = async name => {
+    const text = await readFile(join(process.env.WPT_SRC, 'css/css-anchor-position', name+'.html'), 'utf8');
+    const html = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    assert(!/<script\b/i.test(html));
+    return html;
+  };
+  const check = async (name, html, read, expected) => {
+    const incremental = await page.evaluate(read);
+    const fresh = await context.newPage();
+    try {
+      await fresh.setContent(html);
+      const parsed = await fresh.evaluate(read);
+      console.log(name, JSON.stringify({incremental,parsed}));
+      assert.deepEqual(incremental, parsed, name+' differs from a fresh page');
+      assert.deepEqual(parsed, expected, name+' wrong geometry');
+    } finally { await fresh.close(); }
+  };
+
+  const lower = await fixture('anchor-name-shadow-lower-tree');
+  const left = () => {
+    const e = document.querySelector('#anchored');
+    return [e.offsetLeft, getComputedStyle(e).left];
+  };
+  await page.setContent(lower);
+  await check('lower tree', lower, left, [37,'37px']);
+  const outer = '<div id="outer" style="anchor-name:--lower-anchor;width:70px"></div>';
+  await page.evaluate(text => document.querySelector('#host').insertAdjacentHTML('beforebegin', text), outer);
+  const both = lower.replace('<div id="host">', outer+'<div id="host">');
+  await check('outer wins', both, left, [78,'78px']);
+  await page.evaluate(() => document.querySelector('#outer').remove());
+  await check('outer removed', lower, left, [37,'37px']);
+
+  const rule = await fixture('at-position-try-invalidation-shadow-dom');
+  // Start a new document for each WPT. Reopening an existing document
+  // with document.write can disable declarative shadow root parsing.
+  await page.goto('about:blank');
+  await page.setContent(rule);
+  const offsets = () => ['host','slotted'].map(id => document.getElementById(id).offsetLeft);
+  await check('before insert', rule, offsets, [999999,999999]);
+  const css = '@position-try --pf { left: 100px; }';
+  await page.evaluate(text => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(text,0), css);
+  await check('rule inserted', rule.replace('::slotted', css+' ::slotted'), offsets, [100,100]);
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(0));
+  await check('rule deleted', rule, offsets, [999999,999999]);
+
+  const anim = await fixture('anchor-animation-iacvt');
+  const source = '<div id="source" style="position:absolute;top:60px;height:20px;anchor-name:--unknown"></div>';
+  const sampled = () => {
+    const e = document.querySelector('#anchored');
+    const motion = e.getAnimations()[0];
+    motion.pause();
+    return [0,4999500,9998999].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetTop, getComputedStyle(e).top];
+    });
+  };
+  await page.goto('about:blank');
+  await page.setContent(anim);
+  const auto = [[0,'0px'],[0,'0px'],[0,'0px']];
+  await check('invalid keyframes', anim, sampled, auto);
+  await page.evaluate(text => document.querySelector('#cb').insertAdjacentHTML('afterbegin', text), source);
+  await check('valid keyframes', anim.replace('<div id=cb>', '$&'+source), sampled, [[60,'60px'],[70,'70px'],[80,'80px']]);
+  await page.evaluate(() => document.querySelector('#source').remove());
+  await check('invalidated keyframes', anim, sampled, auto);
+};
+
+T.anchorSlottedScope = async ({page}) => {
+  // One rule positions a shadow child and a slotted light DOM child.
+  // Only the former can see the shadow tree's named candidates.
+  const rule = '@position-try --fit { left: anchor(--a right, 37px); width: anchor-size(--a width, 11px) }';
+  const markup = (css, widths) => `<!doctype html><style>body {margin:0}</style>
+    <div id="host"><template shadowrootmode="open"><style>
+      i { display:block; height:8px; anchor-name:--a }
+      #embedded, ::slotted(div) { position:absolute; left:99999px; width:9px; position-try-fallbacks:--fit }
+      ${css}
+    </style>${widths.map(w => `<i style="width:${w}px"></i>`).join('')}<slot></slot><div id="embedded"></div></template>
+    <div id="probe"></div></div>`;
+  const read = () => page.evaluate(() => {
+    const e = document.querySelector('#probe');
+    const inner = document.querySelector('#host').shadowRoot.querySelector('#embedded');
+    return [e.offsetLeft,e.offsetWidth,inner.offsetLeft,inner.offsetWidth];
+  });
+  await page.setContent(markup('', [60,85]));
+  const warm = [await read()];
+  await page.evaluate(css => document.querySelector('#host').shadowRoot.styleSheets[0].insertRule(css,2), rule);
+  warm.push(await read());
+  for (let i=0; i<2; ++i) {
+    await page.evaluate(() => {
+      const candidates = document.querySelector('#host').shadowRoot.querySelectorAll('i');
+      candidates[candidates.length-1].remove();
+    });
+    warm.push(await read());
+  }
+  await page.evaluate(() => document.querySelector('#host').shadowRoot.styleSheets[0].deleteRule(2));
+  warm.push(await read());
+  const fresh=[];
+  for (const [css,widths] of [['',[60,85]],[rule,[60,85]],[rule,[60]],[rule,[]],['',[]]]) {
+    await page.goto('about:blank');
+    await page.setContent(markup(css,widths));
+    fresh.push(await read());
+  }
+  console.log('slotted scope', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm,fresh);
+  assert.deepEqual(fresh,[[99999,9,99999,9],[37,11,85,85],[37,11,60,60],[37,11,37,11],[99999,9,99999,9]]);
+};
+
+T.anchorRuleOrder = async ({page}) => {
+  // All of these placements fit. Inserting the larger option should
+  // move the box even though the base position still fits.
+  const css = '@position-try --fit { left: 30px; top: 60px }';
+  const markup = (rule,order) => `<!doctype html><style>
+    section { position:relative; width:200px; height:150px }
+    div { position:absolute; width:20px; height:10px; left:90px; top:20px; position-try:${order} --fit }
+    ${rule}
+  </style><section><div></div></section>`;
+  const read = () => {
+    const e = document.querySelector('div');
+    return [e.offsetLeft,e.offsetTop];
+  };
+  await page.setContent(markup('','most-width'));
+  // Keep edits in one task. Crossing a rendering opportunity between
+  // reads can record a last successful option in the reference browser.
+  const warm = await page.evaluate(text => {
+    const e = document.querySelector('div');
+    const snapshot = () => [e.offsetLeft,e.offsetTop];
+    const seen = [snapshot()];
+    document.styleSheets[0].insertRule(text,2);
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-height';
+    seen.push(snapshot());
+    e.style.positionTryOrder='most-width';
+    seen.push(snapshot());
+    document.styleSheets[0].deleteRule(2);
+    seen.push(snapshot());
+    return seen;
+  },css);
+  const fresh=[];
+  for (const [rule,order] of [['','most-width'],[css,'most-width'],[css,'most-height'],[css,'most-width'],['','most-width']]) {
+    await page.setContent(markup(rule,order));
+    fresh.push(await page.evaluate(read));
+  }
+  console.log('position-try order', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [[90,20],[30,60],[90,20],[30,60],[90,20]]);
+};
+
+T.anchorRulePriority = async ({page}) => {
+  const css = '@position-try --fit { left:50px; top:50px; width:40px }';
+  const markup = rule => `<!doctype html><style>
+    section { position: relative; width:100px; height:100px }
+    div { position:absolute; left:10px !important; top:0; width:150px; height:10px;
+          position-try-fallbacks:--fit; animation:move 1s linear paused both }
+    @keyframes move { from { top:20px } to { top:40px } }
+    ${rule}
+  </style><section><div></div></section>`;
+  const sample = () => page.evaluate(() => {
+    const e = document.querySelector('div');
+    const motion = e.getAnimations()[0];
+    return [0,500,1000].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetLeft,e.offsetTop,e.offsetWidth];
+    });
+  });
+  await page.setContent(markup(''));
+  const warm = [await sample()];
+  await page.evaluate(text => document.styleSheets[0].insertRule(text,3), css);
+  warm.push(await sample());
+  await page.evaluate(() => document.styleSheets[0].deleteRule(3));
+  warm.push(await sample());
+  const fresh = [];
+  for (const rule of ['',css,'']) {
+    await page.setContent(markup(rule));
+    fresh.push(await sample());
+  }
+  console.log('position-try priority', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [150,40,150].map(w => [20,30,40].map(top => [10,top,w])));
+};
+
 T.cssConditions = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { --size: 2em; font-size: 15px }
@@ -8406,6 +8605,7 @@ T.frameClock = async ({page}) => {
   assert.deepEqual(values, [true,true,true,true,true,true]);
 };
 
+T.timingAcrossGlobals = fixture => timingAcrossGlobals(fixture, base, real);
 T.resourceTiming = async ({page}) => {
   await page.goto(base+'/two');
   const actual = await page.evaluate(async () => {
@@ -9068,22 +9268,24 @@ T.frameHistoryEvents = async ({page}) => {
       const w = frame.contentWindow;
       frame.onload = () => { events.push('load'); resolve(); };
       w.navigation.updateCurrentEntry({state:{reading:7}});
-      w.onbeforeunload = () => { events.push('before'); };
+      const origin = w.performance.timeOrigin, before = w.performance.now();
+      const stable = () => origin === w.performance.timeOrigin && before <= w.performance.now();
+      w.onbeforeunload = () => { events.push(['before',stable()]); };
       w.onpageswap = e => {
         const a = e.activation;
         events.push([e.constructor.name, a.navigationType,
           a.from === w.navigation.currentEntry, a.from.getState().reading,
           a.entry.index, a.entry.sameDocument, new URL(a.entry.url).search]);
       };
-      w.onpagehide = e => events.push([e.constructor.name,e.persisted]);
+      w.onpagehide = e => events.push([e.constructor.name,e.persisted,stable()]);
       w.location.href = '/two?next';
     });
     await go();
     return events;
   });
   assert.deepEqual(log,[
-    'before',['PageSwapEvent','push',true,7,-1,false,'?next'],
-    ['PageTransitionEvent',false],'load'
+    ['before',true],['PageSwapEvent','push',true,7,-1,false,'?next'],
+    ['PageTransitionEvent',false,true],'load'
   ]);
 };
 T.navigationTargets = async ({page}) => {
@@ -12193,6 +12395,46 @@ T.focusAndAccessKey = async ({ page }) => {
     return [afterFocus, fr.contentDocument.activeElement.tagName];
   }), [['fr', 'adopted'], 'BODY']);
 };
+T.timedTextEvents = async ({page}) => {
+  await page.goto(base + '/two');
+  const result = await page.evaluate(async () => {
+    const video = document.createElement('video');
+    const list = video.textTracks;
+    const el = document.createElement('track');
+    el.kind = 'metadata';
+    el.id = 'chapters';
+    el.src = '/timed-text.vtt';
+    const events = [];
+    const observed = type => new Promise(resolve => {
+      list.addEventListener(type, function(e) {
+        events.push([type, this === list, e.target === list, e.currentTarget === list,
+          type === 'change' || e.track === el.track]);
+        resolve();
+      }, {once:true});
+    });
+    const added = observed('addtrack'), changed = observed('change');
+    const loaded = new Promise((resolve, reject) => {
+      el.onload = () => resolve();
+      el.onerror = () => reject(Error('failed local VTT load'));
+    });
+    video.appendChild(el);
+    el.track.mode = 'hidden';
+    await Promise.all([added,changed,loaded]);
+    const cues = Array.from(el.track.cues, cue => [cue.id,cue.startTime,cue.endTime,cue.text]);
+    const stable = [list === video.textTracks, list.constructor === TextTrackList,
+      list.getTrackById === list.getTrackById, list.getTrackById('chapters') === el.track];
+    const removed = observed('removetrack');
+    el.remove();
+    await removed;
+    return {events,cues,stable,length:list.length};
+  });
+  console.log('local timed text', JSON.stringify(result));
+  assert.deepEqual(result, {
+    events:['addtrack','change','removetrack'].map(type => [type,true,true,true,true]),
+    cues:[['first',0,1.25,'start'],['hours',3600,3603,'short hours'],['last',3600,3602.5,'end']],
+    stable:[true,true,true,true], length:0,
+  });
+};
 T.mediaTrackLifecycle = async ({page}) => {
   const values = await page.evaluate(async () => {
     const video = document.createElement('video'), track = document.createElement('track');
@@ -12566,13 +12808,14 @@ T.wasmEsmAndJspi = async ({ page }) => {
 };
 T.optionalPlatformApis = async ({ page }) => {
   await page.goto(base);
-  const res = await page.evaluate(async () => {
-    const geoErr = await new Promise(resolve => {
+  const res = await page.evaluate(async simulateDenial => {
+    // Only the local Goose provider is an inert denial fixture.
+    const geoErr = simulateDenial ? await new Promise(resolve => {
       navigator.geolocation.getCurrentPosition(
         () => resolve({ ok: true }),
         err => resolve({ code: err.code, denied: err.code === err.PERMISSION_DENIED }),
       );
-    });
+    }) : null;
     const perm = await navigator.permissions.query({ name: 'geolocation' });
     const workerUrl = URL.createObjectURL(new Blob([`postMessage({
       hasGeo: 'geolocation' in navigator,
@@ -12591,6 +12834,8 @@ T.optionalPlatformApis = async ({ page }) => {
     URL.revokeObjectURL(workerUrl);
     return {
       geoErr,
+      inactive:[document.createElement('geolocation').position, document.createElement('usermedia').stream,
+        document.createElement('install').isValid],
       permState: perm.state,
       hasPayment: 'PaymentRequest' in window,
       hasWebAuthn: 'PublicKeyCredential' in window,
@@ -12600,8 +12845,9 @@ T.optionalPlatformApis = async ({ page }) => {
       hasInstallEl: 'HTMLInstallElement' in window,
       worker,
     };
-  });
-  assert.equal(typeof res.permState, 'string');
+  }, !real);
+  assert.deepEqual(res.inactive, [null,null,false]);
+  assert.equal(res.permState, 'prompt');
   assert.equal(res.worker.hasGeo, false);
   assert.equal(res.worker.hasVendor, false);
   assert.equal(res.worker.hasPerms, true);
@@ -15019,7 +15265,7 @@ for (const [name, run] of Object.entries(T)) {
   const at = performance.now();
   let timer;
   try {
-    await Promise.race([run({ page, context, browser }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
+    await Promise.race([run({ page, context, browser, reference: real }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
     console.log(`ok   ${name} (${Math.round(performance.now() - at)} ms)`);
   } catch (e) {
     failed++;

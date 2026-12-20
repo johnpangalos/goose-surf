@@ -2,6 +2,8 @@
 // Share expectations across the native host, Node host and pinned Chromium.
 import assert from 'node:assert/strict';
 
+// Time-origin and module-microtask controls deliberately share the same branch CI,
+// but neither expected trace depends on the other fixture's queued jobs.
 export const navigationPage = `<!doctype html><script>
   const first = performance.getEntriesByType('navigation')[0];
   const initialEnd = first.loadEventEnd;
@@ -86,16 +88,41 @@ async function capabilities() {
       !!d.get, !!d.set, !!d.writable, d.enumerable, d.configurable];
   };
   const interfaces = {};
-  for (const name of ['Geolocation','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
-    'PaymentRequest','PublicKeyCredential','AuthenticatorResponse','ML','MLGraphBuilder','WorkerNavigator',
+  for (const name of ['Navigator','Permissions','PermissionStatus','Geolocation','GeolocationPosition',
+    'GeolocationPositionError','GeolocationCoordinates','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
+    'PaymentRequest','PaymentResponse','PublicKeyCredential','AuthenticatorResponse','ML','MLContext','MLGraphBuilder','WorkerNavigator',
     'WebGLRenderingContext','WebGL2RenderingContext','VTTCue','AudioContext','VideoDecoder','AudioDecoder',
     'Crypto','SubtleCrypto','CryptoKey']) interfaces[name] = describe(self, name);
-  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver'])
+  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver','vendor','languages'])
     interfaces['navigator.' + name] = describe(navigator, name);
-  for (const [name, key] of [['Geolocation','getCurrentPosition'],['HTMLUserMediaElement','setConstraints'],
+  for (const [name, key] of [['Geolocation','getCurrentPosition'],['Geolocation','watchPosition'],
+    ['Geolocation','clearWatch'],['HTMLUserMediaElement','setConstraints'],['Permissions','query'],
     ['PaymentRequest','show'],['ML','createContext'],['Crypto','getRandomValues']])
     interfaces[name + '.' + key] = self[name] ? describe(self[name].prototype, key) : null;
   const thrown = f => { try { f(); return null; } catch (e) { return e.name; } };
+  // No permission request. query() can be observed without changing state.
+  const outcome = async fn => {
+    let pending;
+    try { pending = fn(); } catch (e) { return 'threw ' + e.name; }
+    return pending.then(() => 'resolved', e => 'rejected ' + e.name);
+  };
+  const proto = Object.getPrototypeOf(navigator);
+  const receiver = {};
+  for (const key of ['permissions','languages','geolocation','vendor','webdriver']) {
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    receiver[key] = d ? thrown(() => d.get.call({})) : 'absent';
+  }
+  const status = await navigator.permissions.query({name:'geolocation'});
+  const optional = {
+    receiver, construct:thrown(() => new proto.constructor()),
+    languages:[navigator.languages === navigator.languages, Object.isFrozen(navigator.languages)],
+    permission:[status.name,status.state,navigator.permissions === navigator.permissions],
+    query:[
+      await outcome(() => Permissions.prototype.query.call({}, {name:'geolocation'})),
+      await outcome(() => navigator.permissions.query({get name() { throw new RangeError(); }})),
+      await outcome(() => navigator.permissions.query({name:'unknown-feature'})),
+    ],
+  };
   const origin = performance.timeOrigin, before = performance.now();
   const observed = new Promise(resolve => {
     const observer = new PerformanceObserver((entries, self, options) => {
@@ -120,7 +147,7 @@ async function capabilities() {
     thrown(() => table64.grow(2n)), table64.grow(1n,'retained') === 1n, table64.get(1n)];
   const marks = await observed;
   performance.clearMarks('sample');
-  return {interfaces, secure:isSecureContext, random, growth, growth64, marks,
+  return {interfaces, optional, secure:isSecureContext, random, growth, growth64, marks,
     clock:[Number.isFinite(origin), origin === performance.timeOrigin, before <= performance.now()],
     navigation:performance.getEntriesByType('navigation').length};
 }
@@ -142,7 +169,44 @@ function runWorker(url) {
   });
 }
 
-export async function browserCapabilities({page}, base) {
+function checkOptional(result, worker, reference) {
+  const {interfaces} = result;
+  // describe() returns [type, arity, getter, setter, writable, enumerable, configurable].
+  const constructor = (arity = 0) => ['function',arity,false,false,true,false,true];
+  const method = arity => ['function',arity,false,false,true,true,true];
+  const getter = (type = 'object') => [type,null,true,false,false,true,true];
+  const check = (keys, expected) => {
+    for (const key of keys) assert.deepEqual(interfaces[key], expected, key);
+  };
+  check(['Permissions','PermissionStatus',worker ? 'WorkerNavigator' : 'Navigator'], constructor());
+  check(['Permissions.query'], method(1));
+  check(['navigator.permissions','navigator.languages'], getter());
+  check([worker ? 'Navigator' : 'WorkerNavigator','ML','MLContext','MLGraphBuilder','navigator.ml','ML.createContext'], null);
+  check(['Geolocation','GeolocationPosition','GeolocationCoordinates','GeolocationPositionError',
+    'HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement'], worker ? null : constructor());
+  check(['Geolocation.getCurrentPosition','Geolocation.watchPosition','Geolocation.clearWatch'], worker ? null : method(1));
+  check(['HTMLUserMediaElement.setConstraints'], worker ? null : method(0));
+  check(['navigator.geolocation','navigator.credentials'], worker ? null : getter());
+  check(['navigator.webdriver'], worker ? null : getter('boolean'));
+  check(['navigator.vendor'], worker ? null : getter('string'));
+  // Inspect exposure only. No request, account or transaction is created.
+  const platform = reference && !worker;
+  check(['PaymentRequest'], platform ? constructor(1) : null);
+  check(['PaymentRequest.show'], platform ? method(0) : null);
+  check(['PaymentResponse','PublicKeyCredential','AuthenticatorResponse'], platform ? constructor() : null);
+
+  const windowGetter = worker ? 'absent' : 'TypeError';
+  assert.deepEqual(result.optional, {
+    receiver:{permissions:'TypeError', languages:'TypeError', geolocation:windowGetter,
+      vendor:windowGetter, webdriver:windowGetter},
+    construct:'TypeError', languages:[true,true],
+    permission:['geolocation','prompt',true],
+    query:['rejected TypeError','rejected RangeError','rejected TypeError'],
+  });
+}
+
+// Check descriptors and denied capabilities without invoking real platform services.
+export async function browserCapabilities({page, reference}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
   const workerResult = await page.evaluate(runWorker, '/contract-worker.js');
@@ -157,11 +221,8 @@ export async function browserCapabilities({page}, base) {
     assert.deepEqual(result.growth64, ['RangeError',true,131072,'RangeError',true,'retained']);
     assert.equal(result.navigation, scope === 'window' ? 1 : 0);
     assert.equal(result.interfaces['Crypto.getRandomValues'][0], 'function');
-    if (scope === 'worker') {
-      assert.equal(result.answer, 42);
-      for (const key of ['navigator.geolocation','navigator.webdriver','HTMLInstallElement','PaymentRequest','PublicKeyCredential'])
-        assert.equal(result.interfaces[key], null, key);
-    }
+    checkOptional(result, scope === 'worker', reference);
+    if (scope === 'worker') assert.equal(result.answer, 42);
   }
 }
 
@@ -230,6 +291,89 @@ export async function moduleAttributeOrder({page}, base) {
     'json',true,42,'alpha\uFEFFbeta',true,1,true,1,'TypeError',[]];
   assert.deepEqual(windowResult, expected);
   assert.deepEqual(workerResult, expected);
+}
+
+async function traceGraph() {
+  const log = self.order = [];
+  const outcomes = [];
+  const observe = promise => promise.then(() => outcomes.push('resolved'),
+    reason => outcomes.push(reason === 0 ? 'zero' : reason === null ? 'null' : reason?.name ?? 'other'));
+  // Exceptions in specifier conversion and attribute collection reject the
+  // returned promise. They run before a module can be selected.
+  await observe(import({toString() { log.push('specifier'); throw new RangeError(); }},
+    {get with() { log.push('unexpected'); }}));
+  await observe(import('/mod/data.json', {with:{get type() { log.push('type'); return 0; },
+    get extra() { log.push('extra'); throw new RangeError(); }}}));
+  await observe(import('/mod/data.json', {with:{type:0}}));
+  const first = import('/graph/entry.js');
+  log.push('returned');
+  queueMicrotask(() => log.push('caller job'));
+  const entry = await first;
+  log.push('resolved');
+  const same = entry === await import('/graph/entry.js');
+  const json = await import('/mod/data.json', {with:{type:'json'}});
+  const text = await import('/mod/data.json', {with:{type:'text'}});
+  const typed = [entry.data === json, entry.raw === text, json !== text, json.default.v, text.default];
+  await observe(import('/mod/data.json'));
+  for (const name of ['zero','null']) {
+    const url = '/graph/' + name + '.js';
+    await observe(import(url));
+    await observe(import(url));
+  }
+  return {log, outcomes, same, typed, meta:entry.meta};
+}
+
+Object.assign(contractModules, {
+  '/graph/leaf.js': `
+    self.order.push('leaf');
+    queueMicrotask(() => self.order.push('leaf job'));`,
+  '/graph/entry.js': `
+    import './leaf.js';
+    import * as data from '../mod/data.json' with {type:'json'};
+    import * as raw from '../mod/data.json' with {type:'text'};
+    export {data,raw};
+    self.order.push('entry');
+    queueMicrotask(() => self.order.push('entry job'));
+    export const meta = import.meta.resolve('../mod/data.json') === new URL('/mod/data.json', location.href).href;`,
+  '/graph/zero.js': `self.order.push('zero'); throw 0;`,
+  '/graph/null.js': `self.order.push('null'); await 0; throw null;`,
+  '/graph/worker.js': `(${traceGraph})().then(x => postMessage(x), e => postMessage(String(e)));`,
+  '/graph-sw.js': `
+    const log = ['start'];
+    queueMicrotask(() => log.push('before'));
+    import({toString() { log.push('specifier'); return './mod/lib.js'; }},
+      {get with() { log.push('with'); return {}; }}).then(
+        () => log.push('loaded'), e => log.push(e.name));
+    queueMicrotask(() => log.push('after'));
+    log.push('end');
+    addEventListener('install', () => log.push('install'));
+    addEventListener('message', e => e.source.postMessage(log));`,
+});
+
+export async function moduleGraphOrder({page}, base) {
+  await page.goto(base + '/two');
+  const windowResult = await page.evaluate(traceGraph);
+  const workerResult = await page.evaluate(runWorker, '/graph/worker.js');
+  const serviceResult = await page.evaluate(async () => {
+    const sw = navigator.serviceWorker;
+    const reg = await sw.register('/graph-sw.js', {scope:'/two'});
+    try {
+      const active = (await sw.ready).active;
+      return await new Promise(resolve => {
+        sw.onmessage = e => resolve(e.data);
+        active.postMessage('trace');
+      });
+    } finally { await reg.unregister(); }
+  });
+  console.log('module trace', JSON.stringify({windowResult,workerResult,serviceResult}));
+  const expected = {
+    log:['specifier','type','extra','returned','caller job','leaf','entry','leaf job','entry job','resolved','zero','null'],
+    outcomes:['RangeError','RangeError','TypeError','TypeError','zero','zero','null','null'],
+    same:true, typed:[true,true,true,'json','{"v":"json"}'], meta:true,
+  };
+  assert.deepEqual(windowResult, expected);
+  assert.deepEqual(workerResult, expected);
+  assert.deepEqual(serviceResult, ['start','specifier','with','end','before','TypeError','after','install']);
 }
 
 export async function mediaCapabilityReporting({page}, base) {

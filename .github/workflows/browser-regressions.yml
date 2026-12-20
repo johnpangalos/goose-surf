@@ -1,6 +1,16 @@
 name: Browser regressions
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser-regressions.yml'
+      - 'examples/package-lock.json'
+      - 'test/wpt-suite.mjs'
+      - 'test/manifest.mjs'
+      - 'test/scorecard-manifest.json'
+      - 'tools/chromium-oracle-cache.py'
+      - 'docs/issue-wpt-6b154a0.tsv'
   pull_request:
     paths:
       - '.github/workflows/browser-regressions.yml'
@@ -10,13 +20,26 @@ on:
       - 'test/**'
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
+      - 'tools/check-timing.py'
       - 'tools/bench-browser.mjs'
+      - 'tools/chromium-oracle-cache.py'
+      - 'tools/probe-browser-aot.sh'
       - 'test/retained.mjs'
       - 'test-engine-gc.py'
+      - 'tools/browser-issues.py'
+      - 'docs/worker-script-checks.tsv'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
+      cold_pr_baseline:
+        description: Time the serial PR checks with split compilation and fresh Chromium results
+        type: boolean
+        default: false
+      runtime_benchmarks:
+        description: Run the extended runtime diagnostics after correctness checks
+        type: boolean
+        default: false
       frame_retention:
         description: Run the extended frame retention diagnostic
         type: boolean
@@ -42,49 +65,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  browser:
+  # Main, manual diagnostics, forks and Dependabot keep the single-runner
+  # path. Both modes use the same step definitions and the same final gate.
+  serial:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && vars.GOOSE_SURF_SERIAL_BROWSER != '1') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      WPT_HOST_KIND: both
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - &source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - &node_setup
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Run deterministic JavaScript regressions
+      - &js_checks
+        name: Run deterministic JavaScript regressions
         run: |
           node test/performance-timeline.mjs
           node test/event-dispatch-state.mjs
-      - name: Install browser build dependencies
+          python3 tools/chromium-oracle-cache.py --self-test
+      - &deps
+        name: Install browser build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
           npm ci --prefix examples
-      - name: Build from source
+      - &compile_browser
+        name: Build from source
         id: build
+        env:
+          KS_BUILD_TIMINGS: '1'
+          # Main and explicit runtime diagnostics keep the regular build.
+          KS_SPLIT_BROWSER: ${{ (github.event_name == 'pull_request' || (inputs.cold_pr_baseline && !inputs.runtime_benchmarks && !inputs.frame_retention && !inputs.cold_canvas && !inputs.repaint_ab && !inputs.animation_ab)) && '1' || '0' }}
         run: bash build.sh --browser
-      - name: Exercise engine collection and weak references
+      - &gc
+        name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
-      - name: Run regressions on the Node host
+      - &node_regressions
+        name: Run regressions on the Node host
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
         run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
-      - name: Run regressions on the native host
+      - &native_regressions
+        name: Run regressions on the native host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
         run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
 
-      - name: Compare debugger target startup on both Goose hosts
+      - &startup
+        name: Compare debugger target startup on both Goose hosts
         run: |
           timeout 25s node test/target-start.mjs --node
           KS_HOST=out/ks-serve timeout 25s node test/target-start.mjs
 
-      - name: Check out pinned Web Platform Tests
+      - &wpt
+        name: Check out pinned Web Platform Tests
         id: wpt
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && (github.job == 'chromium' || steps.build.outcome == 'success') }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         env:
           # Large shallow packs can get canceled on the HTTP/2 transport.
@@ -96,7 +139,8 @@ jobs:
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
           path: .wpt-ci
           persist-credentials: false
-      - name: Compare exact Lato and selection references on both Goose hosts
+      - &lato
+        name: Compare exact Lato and selection references on both Goose hosts
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -108,7 +152,8 @@ jobs:
           KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
           exit "$rc"
-      - name: Check out the pinned WPT runner
+      - &upstream
+        name: Check out the pinned WPT runner
         id: wpt_runner
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -117,13 +162,15 @@ jobs:
           ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
           path: .kitesurf-wpt-ci
           persist-credentials: false
-      - name: Install pinned WPT runner dependencies
+      - &runner_deps
+        name: Install pinned WPT runner dependencies
         id: wpt_deps
         if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
-      - name: Measure pinned issue selections (diagnostic)
-        id: wpt_issues
+      - &select_tests
+        name: Generate the ordered pinned selection
+        id: selection
         if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -136,7 +183,7 @@ jobs:
           mkdir -p out/pr-wpt
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
-          python3 tools/dom-wpt.py --issue 70 --tests out/pr-wpt/form-tests.json
+          python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 - <<'PY'
           import json
           import os
@@ -181,7 +228,7 @@ jobs:
           ))
           selected.append(decor + 'text-decoration-wavy-phase-across-elements-001.html')
           # #70 uses both declared selection variants and the label helper's parent.
-          forms = json.loads(path.with_name('form-tests.json').read_text())
+          forms = json.loads(Path('out/form-tests.json').read_text())
           assert len(forms) == 18
           selected.extend(forms)
           selected.append(decor + 'invalidation/selection-pseudo-with-decoration-invalidation-001.html')
@@ -375,6 +422,18 @@ jobs:
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
+      - &host_issues
+        name: Measure pinned issue selections (diagnostic)
+        id: wpt_issues
+        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
           export TESTS="$PWD/out/pr-wpt/tests.json"
           # The runner can return 1 for known conformance misses. A missing
           # outcome or a mismatched selection is still a CI failure.
@@ -414,7 +473,7 @@ jobs:
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
           # Compare the four shared misses with Chromium below, including the experimental combobox.
-          forms = json.loads((root / 'form-tests.json').read_text())
+          forms = json.loads(Path('out/form-tests.json').read_text())
           shared = {'resets.html', 'button-type.html', 'select-as-listbox-default-styles.tentative.html',
                     'customizable-combobox-option-attributes.html'}
           required = {p: results[p] for p in forms if Path(p).name not in shared}
@@ -512,10 +571,19 @@ jobs:
                           print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
           PY
           }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
-      - name: Compare selected WPT failures with Chromium (diagnostic)
-        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
+          case "$WPT_HOST_KIND" in
+            node) KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node ;;
+            native) KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native ;;
+            both)
+              KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
+              KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
+              ;;
+            *) exit 2 ;;
+          esac
+      - &shell_setup
+        name: Install the pinned Chromium shell
+        id: shell_setup
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -545,6 +613,20 @@ jobs:
           PROFILE
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
+      - &reference_cases
+        name: Set up pinned Chromium and select reference cases
+        id: chromium_setup
+        if: ${{ !cancelled() && steps.shell_setup.outcome == 'success' && steps.selection.outcome == 'success' && (github.job == 'chromium' || steps.wpt_issues.outcome == 'success') }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison editingMixedCommandsComparison
           # Compare only startup on the headless shell; the tab-specific
@@ -570,7 +652,10 @@ jobs:
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
           assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           cases.extend(decor)
-          cases.extend(json.loads((root / 'form-tests.json').read_text()))
+          # Publish the subset once, alongside the Chromium reference.
+          forms = json.loads(Path('out/form-tests.json').read_text())
+          (root / 'form-tests.json').write_text(json.dumps(forms))
+          cases.extend(forms)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
           selection = [p for p in selected if p.startswith('/selection/')]
@@ -652,11 +737,64 @@ jobs:
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
           PY
-          export TESTS="$PWD/out/pr-wpt/chromium-tests.json"
-          rc=0
-          KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list --chromium || rc=$?
-          test "$rc" -le 1
-          test -s "$RESULTS" || { echo 'Chromium did not produce a WPT report' >&2; exit 1; }
+      - &oracle_key
+        name: Compute the exact Chromium reference key
+        id: chromium_key
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          version="$("$CHROMIUM" --version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ]; then
+            echo "Runner image is unidentified; use live Chromium results."
+            exit 0
+          fi
+          key="$({
+            printf '%s\n' 'chromium-wpt-oracle-v1' "$version" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+              'web-platform.test, workers=2, once=1, timeout=31000, sandbox=on'
+            git -C "$WPT_SRC" rev-parse HEAD
+            git -C "$KITESURF_SRC" rev-parse HEAD
+            node --version
+            dpkg-query -W | LC_ALL=C sort
+            fc-list : file | LC_ALL=C sort -u
+            sha256sum "$CHROMIUM" examples/package-lock.json out/pr-wpt/chromium-tests.json \
+              test/wpt-suite.mjs test/manifest.mjs test/scorecard-manifest.json tools/chromium-oracle-cache.py
+          } | sha256sum | cut -d' ' -f1)"
+          echo "key=surf-chromium-oracle-v1-$key" >> "$GITHUB_OUTPUT"
+      - &oracle_cache
+        name: Restore exact Chromium report data
+        id: chromium_cache
+        if: ${{ !cancelled() && steps.chromium_key.outputs.key != '' && !inputs.cold_pr_baseline && !startsWith(github.event.pull_request.title, '[cold Chromium]') }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
+      - &oracle
+        name: Measure or replay the pinned Chromium WPT comparison
+        id: chromium_oracle
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' && steps.chromium_key.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+          ORACLE_KEY: ${{ steps.chromium_key.outputs.key }}
+          ORACLE_VERSION: ${{ steps.chromium_key.outputs.version }}
+          ORACLE_HIT: ${{ steps.chromium_cache.outputs.cache-hit }}
+          ORACLE_SEED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          python3 tools/chromium-oracle-cache.py --root out/pr-wpt --snapshot "$RUNNER_TEMP/surf-oracle/chromium.json"
+      - name: Compare all three complete reports
+        id: comparison
+        if: ${{ !cancelled() && steps.chromium_oracle.outcome == 'success' }}
+        run: &compare_reports |
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -682,7 +820,14 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
-      - name: Verify browser API contracts against pinned Chromium
+      - name: Save Chromium report from the default branch
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.comparison.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
+      - &api
+        name: Verify browser API contracts against pinned Chromium
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
@@ -690,6 +835,9 @@ jobs:
         run: |
           set -o pipefail
           checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
+          checks+=(timedTextEvents mediaTrackLifecycle)
+          checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
+          checks+=(optionalPlatformApis)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -698,7 +846,16 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/browser-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/browser-contracts-$host.log"; done
           done
-      - name: Check layout fixes against pinned Chromium and fresh rendering
+      - &timing
+        name: Check performance timeline and clock assertions on all three hosts
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: python3 tools/check-timing.py out/pr-wpt/timing
+      - &layout
+        name: Check layout fixes against pinned Chromium and fresh rendering
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
@@ -718,7 +875,8 @@ jobs:
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
-      - name: Verify DOM receiver, editing and frame contracts
+      - &dom
+        name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
@@ -726,6 +884,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
+          checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -734,8 +893,9 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log"; done
           done
-      - name: Verify validation, submission and control geometry against pinned Chromium
-        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
+      - &forms
+        name: Verify validation, submission and control geometry against pinned Chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
@@ -757,14 +917,16 @@ jobs:
             timeout 100s node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" || rc=1
           done
           exit "$rc"
-      - name: Compare listbox geometry and measure rounded edges
-        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
+      - &listboxes
+        name: Compare listbox geometry and measure rounded edges
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
         env:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
           timeout 100s node test/listbox-comparison.mjs examples/node_modules/playwright-core "$CHROMIUM" --measure-paint | tee out/pr-wpt/listboxes.log
-      - name: Verify the complete original list-counter selection
+      - &counters
+        name: Verify the complete original list-counter selection
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -795,7 +957,25 @@ jobs:
           print(host, 'list-counter cases passed:', len(results))
           PY
           done
-      - name: Compare the full decoration selection with the recorded baseline
+      - &modules
+        name: Check module scripts and worker variants against pinned Chromium
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          log=out/pr-wpt/module-traces.log
+          KS_HOST= node test/playwright-features.mjs moduleGraphOrder | tee "$log"
+          KS_HOST=out/ks-serve node test/playwright-features.mjs moduleGraphOrder | tee -a "$log"
+          KS_HOST= node test/playwright-features.mjs --chromium moduleGraphOrder | tee -a "$log"
+          test "$(grep -Ec '^ok +moduleGraphOrder ' "$log")" -eq 3
+          python3 tools/browser-issues.py scripts out/pr-wpt/scripts --run
+          python3 tools/browser-issues.py loopback out/pr-wpt/loopback --run
+      - &decorations
+        name: Compare the full decoration selection with the recorded baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -848,11 +1028,13 @@ jobs:
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
           PY
-      - name: Compare retained effects with exact full redraws
+      - &retained
+        name: Compare retained effects with exact full redraws
         run: |
           set -o pipefail
           PROFILE_COMPOSITED_REPAINT=1 timeout 180s node test/retained.mjs | tee out/pr-wpt/retained-repaint.log
       - name: Baseline blended repaint and backdrop workloads (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -880,6 +1062,7 @@ jobs:
                   print(name, row['kind'], {key: round(row['median'][key], 2) for key in keys})
           PY
       - name: Measure native live capture against Chromium (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -906,6 +1089,7 @@ jobs:
               print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
       - name: Measure the same animation without screen capture (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -919,6 +1103,7 @@ jobs:
           set -o pipefail
           timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
       - name: Split animation and forced geometry costs (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -946,6 +1131,7 @@ jobs:
                   print(variant, row['kind'], 'CPU ms per callback', round(statistics.median(t['cpuMs'] / 90 for t in trials), 3))
           PY
       - name: Attribute native screencast time (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -1099,10 +1285,366 @@ jobs:
                   values = [round(t['cpuMs'] / t[count], 4) for t in data]
                   print(mode, kind, 'CPU ms per ' + count, values, 'median', statistics.median(values))
           PY
+      - &media
+        name: Verify offline playback and timed text with and without video codecs
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          python3 tools/browser-issues.py tracks out/pr-wpt/tracks --run
+          # Keep the normal build intact. The engine loads modules beside its executable.
+          mkdir -p out/media/ks-modules
+          cp -R out/ks-serve out/ks-engine out/assets out/media/
+          export KS_HOST="$PWD/out/media/ks-serve"
+          CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm --node
+          CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm
+          timeout 30s node test/video-codecs.mjs --no-video
+          timeout 30s node test/audio-codecs.mjs --no-audio
+          sudo apt-get install -y --no-install-recommends clang pkg-config libopenh264-dev libvpx-dev libaom-dev
+          clang -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+            -DKS_VPX -DKS_AOM src/native/video.c src/native/video-codec.c \
+            -o out/media/ks-modules/video.so $(pkg-config --cflags --libs openh264 vpx aom)
+          CHROMIUM= timeout 80s node test/video-playback.mjs --webm --node
+          timeout 100s node test/video-playback.mjs --webm
+          timeout 100s node test/video-codecs.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: issue-wpt-results
           path: out/pr-wpt/
           if-no-files-found: ignore
+          retention-days: 7
+
+  compile:
+    if: &parallel ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && vars.GOOSE_SURF_SERIAL_BROWSER != '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+      digest: ${{ steps.publish.outputs.digest }}
+      engine: ${{ steps.publish.outputs.engine }}
+      native: ${{ steps.publish.outputs.native }}
+      node: ${{ steps.publish.outputs.node }}
+      libraries: ${{ steps.publish.outputs.libraries }}
+    steps:
+      - *source
+      - *node_setup
+      - *js_checks
+      - *deps
+      - *compile_browser
+      - name: Package the exact build for this run
+        id: publish
+        env:
+          LIBRARIES: &libraries libsoup-3.0-0 libjson-c5 libfontconfig1 libicu74 libssl3t64 libbrotli1 zlib1g libzstd1 liblz4-1 libglib2.0-0t64
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -x out/ks-engine
+          test -x out/ks-serve
+          dpkg-query -W $LIBRARIES > "$RUNNER_TEMP/versions"
+          echo "libraries=$(sha256sum "$RUNNER_TEMP/versions" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          tar -cf - out | gzip -1 > "$RUNNER_TEMP/browser.tar.gz"
+          stat -c 'Browser archive %s bytes' "$RUNNER_TEMP/browser.tar.gz"
+          {
+            echo "attempt=$GITHUB_RUN_ATTEMPT"
+            echo "digest=$(sha256sum "$RUNNER_TEMP/browser.tar.gz" | cut -d' ' -f1)"
+            echo "engine=$(sha256sum out/ks-engine | cut -d' ' -f1)"
+            echo "native=$(sha256sum out/ks-serve | cut -d' ' -f1)"
+            echo "node=$(sha256sum host/ks-serve.mjs | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  chromium:
+    if: *parallel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - *shell_setup
+      - *reference_cases
+      - *oracle_key
+      - *oracle_cache
+      - *oracle
+      - &report_attempt
+        name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - &send_report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 7
+
+  node:
+    if: *parallel
+    needs: compile
+    env:
+      WPT_HOST_KIND: node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - &runtime
+        name: Install and verify the browser runtime libraries
+        env:
+          LIBRARIES: *libraries
+          EXPECTED: ${{ needs.compile.outputs.libraries }}
+        shell: bash
+        run: |
+          # Use a fixed package list. Only a digest comes from the build job.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $LIBRARIES
+          dpkg-query -W $LIBRARIES > "$RUNNER_TEMP/versions"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED" "$RUNNER_TEMP/versions" | sha256sum --check --
+          npm ci --prefix examples
+      - &download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: browser-${{ github.run_id }}-${{ needs.compile.outputs.attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser
+      - &verify
+        name: Check build provenance, digest and executable modes
+        id: build
+        env:
+          EXPECTED: ${{ needs.compile.outputs.digest }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          archive="$RUNNER_TEMP/browser/browser.tar.gz"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED" "$archive" | sha256sum --check --
+          python3 - "$archive" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              for item in archive:
+                  path = Path(item.name)
+                  if (not path.is_relative_to('out') or '..' in path.parts or
+                          not (item.isfile() or item.isdir())):
+                      raise ValueError('Unexpected browser archive entry')
+              archive.extractall(filter='data')
+          PY
+          test -x out/ks-engine
+          test -x out/ks-serve
+          mkdir -p out/pr-wpt
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - *host_issues
+      - *report_attempt
+      - *send_report
+
+  native:
+    if: *parallel
+    needs: compile
+    env:
+      WPT_HOST_KIND: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *runtime
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - *host_issues
+      - *report_attempt
+      - *send_report
+
+  contracts:
+    if: *parallel
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *runtime
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *shell_setup
+      - *api
+      - *timing
+      - *layout
+      - *dom
+      - *forms
+      - *listboxes
+      - *modules
+      - *media
+      - *report_attempt
+      - *send_report
+
+  rendering:
+    if: *parallel
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *runtime
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - *gc
+      - *node_regressions
+      - *native_regressions
+      - *startup
+      - *lato
+      - *counters
+      - *decorations
+      - *retained
+      - *report_attempt
+      - *send_report
+
+  # Keep the existing required check. A skipped or failed producer in the
+  # selected mode must fail the workflow, including on a partial rerun.
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [serial, compile, chromium, node, native, contracts, rendering]
+    if: always()
+    steps:
+      - name: Require every job in the selected mode
+        if: always()
+        env:
+          PARALLEL: *parallel
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          parallel = os.environ['PARALLEL'].lower() == 'true'
+          workers = {'compile', 'chromium', 'node', 'native', 'contracts', 'rendering'}
+          if set(jobs) != workers | {'serial'}:
+              raise SystemExit('Incomplete producer list')
+          active = workers if parallel else {'serial'}
+          for name, job in jobs.items():
+              print(name, job['result'])
+              if job['result'] != ('success' if name in active else 'skipped'):
+                  raise SystemExit('Unexpected job result: ' + name)
+              if parallel and name in active and not job['outputs'].get('attempt', '').isdigit():
+                  raise SystemExit('Missing producer attempt: ' + name)
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: *parallel
+        with:
+          name: reports-chromium-${{ github.run_id }}-${{ needs.chromium.outputs.attempt }}
+          path: reports/chromium
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: *parallel
+        with:
+          name: reports-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
+          path: reports/node
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: *parallel
+        with:
+          name: reports-native-${{ github.run_id }}-${{ needs.native.outputs.attempt }}
+          path: reports/native
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: *parallel
+        with:
+          name: reports-contracts-${{ github.run_id }}-${{ needs.contracts.outputs.attempt }}
+          path: reports/contracts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: *parallel
+        with:
+          name: reports-rendering-${{ github.run_id }}-${{ needs.rendering.outputs.attempt }}
+          path: reports/rendering
+
+      - name: Require identical selections, commit, executable hashes and complete coverage
+        if: *parallel
+        env:
+          ENGINE: ${{ needs.compile.outputs.engine }}
+          NODE: ${{ needs.compile.outputs.node }}
+          NATIVE: ${{ needs.compile.outputs.native }}
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          root.mkdir(parents=True)
+          for role in ('chromium', 'node', 'native', 'contracts', 'rendering'):
+              folder = Path('reports') / role
+              if role != 'contracts':
+                  selection = (folder / 'tests.json').read_bytes()
+                  if role == 'chromium':
+                      expected = selection
+                  elif selection != expected:
+                      raise ValueError('Different ordered selection: ' + role)
+              for src in folder.rglob('*'):
+                  if not src.is_file():
+                      continue
+                  dest = root / src.relative_to(folder)
+                  if dest.exists() and (dest.name != 'tests.json' or src.read_bytes() != dest.read_bytes()):
+                      raise ValueError('Conflicting report: ' + str(dest))
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(src, dest)
+          tests = json.loads(expected)
+          assert len(tests) == len(set(tests))
+          for host in ('node', 'native'):
+              summary = json.loads((root / (host + '-summary.json')).read_text())
+              build = summary['build']
+              assert build['gitCommit'] == os.environ['GITHUB_SHA']
+              assert build['hostMode'] == host and build['ksEngineSha256'] == os.environ['ENGINE']
+              assert build['hostSha256'] == os.environ[host.upper()]
+              assert summary['manifest']['ok'] and summary['coverage']['ok']
+              measured = json.loads((root / (host + '.json')).read_text())
+              assert set(measured) == {t for t in tests if host != 'native' or '.https.' not in t}
+              print(host, len(measured), 'verified', build['ksEngineSha256'])
+          PY
+      - name: Compare all three complete reports
+        if: *parallel
+        run: *compare_reports
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: *parallel
+        with:
+          name: issue-wpt-results
+          path: out/pr-wpt/
+          if-no-files-found: error
           retention-days: 7

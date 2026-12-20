@@ -699,15 +699,29 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     }
     return box_offset(es, es.nodes[n].box, p);
 }
+// Inline box origins are relative to their formatting context. CSSOM
+// offsets use the first fragment for both the target and its offsetParent.
+fn offset_origin(es: const Es&, b: i64) -> f64, f64 {
+    let q = es.boxes[b];
+    if q.kind == BX_INLINE || q.kind == BX_BR {
+        let root = ifc_root(es, b);
+        if root >= 0 {
+            for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ {
+                let f = es.frags[i];
+                if f.box == b { return q.ax + f.x, q.ay + f.y; }
+            }
+        }
+    } else if lb_sl_n(es, q) > 0 {
+        // Column pieces are stored relative to their union. The first
+        // border box can begin below it or in a column to its right.
+        let first = es.slices[lb_sl(es, q)];
+        return q.ax + first.x, q.ay + first.y;
+    }
+    return q.ax, q.ay;
+}
 fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
     if b < 0 { return 0.0, 0.0; }
-    var x = es.boxes[b].ax;
-    var y = es.boxes[b].ay;
-    let kind = es.boxes[b].kind;
-    if kind == BX_INLINE || kind == BX_BR {
-        let root = ifc_root(es, b);
-        if root >= 0 { for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ { let f = es.frags[i]; if f.box == b { x += f.x; y += f.y; break; } } }
-    }
+    var x, y = offset_origin(es, b);
     var to: i64 = -1;
     if p >= 0 { to = es.nodes[p].box; }
     var c = b;
@@ -721,7 +735,12 @@ fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
         if q.out == 4 && c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += nd_sx(es, es.boxes[c].node); y += nd_sy(es, es.boxes[c].node); }
     }
-    if to >= 0 { let q = es.boxes[to]; x -= q.ax + lb_bl(es, q); y -= q.ay + lb_bt(es, q) - lb_leg(es, q); }
+    if to >= 0 {
+        let q = es.boxes[to];
+        let px, py = offset_origin(es, to);
+        x -= px + lb_bl(es, q);
+        y -= py + lb_bt(es, q) - lb_leg(es, q);
+    }
     return x, y;
 }
 fn timeline_box(es: const Es&, n: i64, pseudo: i64) -> i64 {
@@ -899,10 +918,13 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var ay = oy + es.boxes[b].y;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
     var al = alpha;
+    // The anonymous block between inline continuations shares their
+    // relative shift, but never establishes its own containing block.
+    let split_owner = if anon && kind == BX_BLOCK { split_inline_owner(es, b) } else { -1 };
     let own = !anon && kind != BX_TEXT;
     let fl = if own { style_flags(es, st) } else { 0 };
-    if own {
-        if (fl & SF_POS) != 0 {
+    if own || split_owner >= 0 {
+        if (fl & SF_POS) != 0 || split_owner >= 0 {
             let pos = s_kw(es, st, X_POSITION);
             if pos == W_RELATIVE {
                 var bw = es.vw;
@@ -959,7 +981,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
-        if takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
     es.boxes[b].ax = ax;
@@ -985,12 +1007,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var kcb = cb;
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
-    if anon && kind == BX_BLOCK && es.boxes[b].node >= 0 {
-        // The middle block of an interrupted positioned inline belongs to
-        // the same containing block as its leading and trailing fragments.
-        let first = split_inline_owner(es, b);
-        if first >= 0 && s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
-    }
+    if split_owner >= 0 && s_kw(es, st, X_POSITION) == W_RELATIVE { kcb = split_owner; kac = clip; }
     var kclip = clip;
     var clips = clips_content(es, b);
     if es.boxes[b].hid && (kind == BX_ROW || kind == BX_GROUP || parent >= 0 && es.boxes[parent].kind == BX_ROW) {
@@ -1570,7 +1587,16 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             let qroot = if declaration_root >= 0 { declaration_root } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
             let ab = anchor_find_box(es, c, aname, qroot, cb);
             if ab >= 0 {
-                let ax = es.boxes[ab];
+                // In a fragmented block, anchor queries precede projection
+                // into a physical column. Use the unfragmented dimensions
+                // of a split anchor, not its painted union across columns.
+                var ax = es.boxes[ab];
+                if cb >= 0 && lb_sl_n(es, es.boxes[cb]) > 1 && lb_sl_n(es, ax) > 1 &&
+                    es.boxes[cb].kind == BX_BLOCK && ax.vertical_stack == es.boxes[cb].vertical_stack {
+                    let first = es.slices[lb_sl(es, ax)];
+                    ax.w = if ax.vertical_stack { first.all } else { first.w };
+                    ax.h = if ax.vertical_stack { first.h } else { first.all };
+                }
                 if kind == 1 {
                     let horiz = prop == X_LEFT || prop == X_RIGHT;
                     var frac = pct;
@@ -1722,9 +1748,13 @@ struct PositionValues {
 }
 fn position_declaration(es: const Es&, st: i64, dl: CssDecl, values: PositionValues&) {
     let prop = decl_prop(es, st, dl);
-    if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = dl.v; }
-    else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = dl.v; }
-    else if prop >= X_WIDTH && prop <= X_MAX_HEIGHT { values.sizes[prop - X_WIDTH] = dl.v; }
+    let x = es.styles[st].extra;
+    if x >= 0 && prop >= X_MARGIN_TOP && prop <= X_LEFT && (es.style_ext[x].try_priority & (1 << (prop - X_MARGIN_TOP)) as i32) != 0 { return; }
+    // Reverting just the fallback layer exposes the cascaded base value.
+    let v = if dl.v.k == CV_KW && (dl.v.s == W_REVERT_LAYER || dl.v.s == W_REVERT_RULE) { CVal {} } else { dl.v };
+    if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = v; }
+    else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = v; }
+    else if prop >= X_WIDTH && prop <= X_MAX_HEIGHT { values.sizes[prop - X_WIDTH] = v; }
     else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-anchor") { values.anchor = dl.v.s; }
     else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-area") { values.area = dl.v.s; }
 }
@@ -1794,6 +1824,42 @@ fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64, i64 {
 // the alignment property and its start edge. Only self-start/self-end
 // use the corresponding physical edge of the positioned box itself.
 struct AbsAxis { how: i64, overflow: f64, block_axis: bool, scroll: bool, back: bool, own_back: bool }
+// The scrollable containing block is measured before abspos children
+// contribute overflow. Use in-flow margin edges in local coordinates,
+// excluding transforms, relative shifts and overflowing grandchildren.
+fn anchor_scroll_rect(es: const Es&, cb: i64, local: Rect) -> Rect {
+    var left = local.x; var top = local.y;
+    var right = left + local.w; var bottom = top + local.h;
+    if cb < 0 {
+        if es.root_box < 0 { return local; }
+        let root = es.boxes[es.root_box];
+        left = min(left, root.ax - lb_ml(es, root));
+        top = min(top, root.ay - lb_mt(es, root));
+        right = max(right, root.ax + root.w + lb_mr(es, root));
+        bottom = max(bottom, root.ay + root.h + lb_mb(es, root));
+    } else {
+        let p = es.boxes[cb];
+        if p.anon || p.st < 0 || !clips_content(es, cb) { return local; }
+        let sx = scroll_axis(es, p.st, X_OVERFLOW_X);
+        let sy = scroll_axis(es, p.st, X_OVERFLOW_Y);
+        if !sx && !sy { return local; }
+        let g = box_gutters(es, p);
+        let ox = local.x - lb_bl(es, p) - (g.l as f64);
+        let oy = local.y - lb_bt(es, p) - (g.t as f64) + bx_cdy(es, cb);
+        var child = p.first;
+        while child >= 0 {
+            let q = es.boxes[child];
+            if q.out < 3 {
+                if sx && (p.back & 1) != 0 { left = min(left, ox + q.x - lb_ml(es, q) - lb_pl(es, p)); }
+                else if sx { right = max(right, ox + q.x + q.w + lb_mr(es, q) + lb_pr(es, p)); }
+                if sy && (p.back & 2) != 0 { top = min(top, oy + q.y - lb_mt(es, q) - lb_pt(es, p)); }
+                else if sy { bottom = max(bottom, oy + q.y + q.h + lb_mb(es, q) + lb_pb(es, p)); }
+            }
+            child = q.next;
+        }
+    }
+    return Rect { x: left, y: top, w: right - left, h: bottom - top };
+}
 // Each axis of the position-area grid has three tracks. A signed 2
 // selects the outer track, a signed 1 includes the middle track, 0
 // selects the middle alone and 3 spans all three.
@@ -2126,6 +2192,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let def_ab = if def_aname >= 0 { anchor_find_box(es, c, def_aname, qroot_def, kcb) } else { -1 };
     let outer = Rect { x: x0, y: y0, w: cw, h: ch };
     let pos, paired_x, paired_y = position_select(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow);
+    // An anchor() inset is indefinite until fallback selection. Project
+    // only after confirming both axes now have resolved insets.
+    if split < 0 && cb >= 0 && paired_x && paired_y && es.boxes[cb].kind == BX_BLOCK &&
+        lb_sl_n(es, es.boxes[cb]) > 1 && (sv(es, st, X_TOP).k == CV_ANCHOR || sv(es, st, X_LEFT).k == CV_ANCHOR ||
+        sv(es, st, X_BOTTOM).k == CV_ANCHOR || sv(es, st, X_RIGHT).k == CV_ANCHOR) { split = cb; }
     var nx = pos.x;
     var ny = pos.y;
     let w = pos.w;
@@ -2255,6 +2326,36 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if fixed || escaped { return -1.0e9, -1.0e9; }
     return mr, mb;
 }
+// Logical ordering follows the containing block, even when the
+// positioned element has an orthogonal writing mode.
+fn position_order_axis(es: const Es&, order: i64, vertical: bool) -> i64 {
+    if str_eq_ascii(es, order, "most-width") || str_eq_ascii(es, order, if vertical { "most-block-size" } else { "most-inline-size" }) { return 1; }
+    if str_eq_ascii(es, order, "most-height") || str_eq_ascii(es, order, if vertical { "most-inline-size" } else { "most-block-size" }) { return 2; }
+    return 0;
+}
+struct PositionRank { index: i64, room: f64 }
+// Stable merge by decreasing size. Ties keep the base first, then the
+// fallback list order. Keep indices intact for last-successful lookup.
+fn rank_positions(ranks: PositionRank[>..]&) {
+    var work: PositionRank[>..] = [];
+    var span: i64 = 1;
+    while span < ranks.len {
+        work.clear();
+        var lo: i64 = 0;
+        while lo < ranks.len {
+            let mid = min(lo + span, ranks.len);
+            let end = min(mid + span, ranks.len);
+            var a = lo; var b = mid;
+            while a < mid || b < end {
+                if b == end || a < mid && ranks[a].room >= ranks[b].room { work.push(ranks[a]); a += 1; }
+                else { work.push(ranks[b]); b += 1; }
+            }
+            lo = end;
+        }
+        for i in work.len { ranks[i] = work[i]; }
+        span *= 2;
+    }
+}
 fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool) -> Rect, bool, bool {
     let own = es.boxes[c];
     let st = own.st;
@@ -2272,6 +2373,13 @@ fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect
             position_options(es, list, scope, cst, options);
         }
     }
+    var order: i64 = 0;
+    if options.len > 1 {
+        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-try-order")], false, false);
+        if vi >= 0 && es.cvars[vi].val >= 0 {
+            order = position_order_axis(es, es.cvars[vi].val, cst >= 0 && writing_axis(s_kw(es, cst, X_WRITING_MODE)) != 0);
+        }
+    }
     var key: i64 = own.node;
     var last: i64 = 0;
     if options.len > 1 || es.try_last.count > 0 {
@@ -2282,7 +2390,7 @@ fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect
         if prev {
             let item: TryResult = prev;
             if list >= 0 && item.doc == es.doc && item.frame == es.realms[es.shown].try_frame &&
-                item.choice < options.len && str_eq(es, item.list, list) {
+                item.choice < options.len && item.order == order && str_eq(es, item.list, list) {
                 let body = options[item.choice].body;
                 if body == item.body || body >= 0 && item.body >= 0 && str_eq(es, body, item.body) { last = item.choice; }
             }
@@ -2295,21 +2403,31 @@ fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect
         let z, _ok, px, py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, PositionOption {}, false);
         return z, px, py;
     }
-    var selected = last;
-    var pos, fit, paired_x, paired_y = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[last], last != 0);
+    var ranks: PositionRank[>..] = [];
+    if order != 0 {
+        for i in options.len {
+            let region, _ok, _px, _py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[i], i != 0, true);
+            ranks.push(PositionRank { index: i, room: if order == 1 { region.w } else { region.h } });
+        }
+        rank_positions(ranks);
+    }
+    var selected = if last == 0 && order != 0 { ranks[0].index } else { last };
+    var pos, fit, paired_x, paired_y = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[selected], selected != 0);
     if !fit && options.len > 1 {
-        for i in 0..options.len {
-            if i == last { continue; }
+        for n in options.len {
+            let i = if order == 0 { n } else { ranks[n].index };
+            if i == selected { continue; }
             let z, ok, px, py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[i], i != 0);
             if ok { pos = z; paired_x = px; paired_y = py; selected = i; fit = true; break; }
         }
         if !fit {
+            selected = last;
             let z, _ok, px, py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[last], last != 0);
             pos = z; paired_x = px; paired_y = py;
         }
     }
     if options.len > 1 || es.try_last.contains(key) {
-        es.try_pending.push(TryResult { key: key, doc: es.doc, list: list, choice: selected, body: options[selected].body });
+        es.try_pending.push(TryResult { key: key, doc: es.doc, list: list, choice: selected, body: options[selected].body, order: order });
     }
     return pos, paired_x, paired_y;
 }
@@ -2343,7 +2461,7 @@ fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f6
 }
 // Compute one candidate against its own containing block. Only the
 // selected candidate is placed into the display tree.
-recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool, opt: PositionOption, used_try: bool) -> Rect, bool, bool, bool {
+recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool, opt: PositionOption, used_try: bool, measure: bool = false) -> Rect, bool, bool, bool {
     let own = es.boxes[c];
     let st = own.st;
     var x0 = outer.x; var y0 = outer.y;
@@ -2387,6 +2505,10 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     }
     if pa.active {
         let ab = es.boxes[def_ab];
+        if own.out == 3 {
+            let scroll = anchor_scroll_rect(es, kcb, outer);
+            x0 = scroll.x; y0 = scroll.y; cw = scroll.w; ch = scroll.h;
+        }
         let px, pw = area_interval(pa.x, x0, cw, ab.ax, ab.w);
         let py, ph = area_interval(pa.y, y0, ch, ab.ay, ab.h);
         x0 = px; cw = pw; y0 = py; ch = ph;
@@ -2395,15 +2517,25 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     }
     // Margins and padding use the containing block's inline axis.
     let inline_size = if cst >= 0 && writing_axis(s_kw(es, cst, X_WRITING_MODE)) != 0 { ch } else { cw };
-    box_edges(es, c, inline_size);
     var rtl = false;
     if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
-    // Resolve anchor-size() in margins.
-    let _ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, rtl, opt, values);
     var l, la = place_inset(es, c, kcb, st, X_LEFT, x0, y0, cw, ch, rtl, opt, values);
     var r, ra = place_inset(es, c, kcb, st, X_RIGHT, x0, y0, cw, ch, rtl, opt, values);
     var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, rtl, opt, values);
     var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, rtl, opt, values);
+    let explicit_insets = (if ta { 0 } else { 1 }) + (if ra { 0 } else { 2 }) +
+        (if ba { 0 } else { 4 }) + (if la { 0 } else { 8 });
+    if measure {
+        // Order by the inset-modified containing block before margins
+        // or layout. Never install dimensions on a measured candidate.
+        if values.anchor >= 0 {
+            es.styles[st].vars = old_vars;
+            if es.cvars.len == mark + 1 { es.cvars.resize(mark); }
+        }
+        return Rect { x: x0 + l, y: y0 + t, w: cw - l - r, h: ch - t - d }, false, false, false;
+    }
+    box_edges(es, c, inline_size);
+    let _ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, rtl, opt, values);
     if pa.active {
         // With normal alignment a single specified inset pins that
         // edge. Explicit alignment uses the whole remaining interval.
@@ -2581,8 +2713,10 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     var nx, ny = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, xalign, yalign, j_fills, a_fills, ma);
     if pa.active {
         let ab = es.boxes[def_ab];
-        if pa.x == 3 && ax.how == W_CENTER { nx = ab.ax + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
-        if pa.y == 3 && ay.how == W_CENTER { ny = ab.ay + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
+        // A single non-auto inset with normal alignment already pinned
+        // this axis in abs_coords. Only center an unpinned full span.
+        if pa.x == 3 && ax.how == W_CENTER && la == ra { nx = ab.ax + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
+        if pa.y == 3 && ay.how == W_CENTER && ta == ba { ny = ab.ay + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
         nx = area_safe(nx, ax, min(outer.x, ab.ax) + lb_ml(es, x), max(outer.x + outer.w, ab.ax + ab.w) - w - lb_mr(es, x));
         ny = area_safe(ny, ay, min(outer.y, ab.ay) + lb_mt(es, x), max(outer.y + outer.h, ab.ay + ab.h) - h - lb_mb(es, x));
     }
@@ -2633,6 +2767,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     }
     if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_boxes.insert(st, c); }
     es.gabs[area].tried = used_try;
+    es.gabs[area].explicit_insets = explicit_insets as u8;
     if used_try {
         // Only boxes that actually try a fallback need a CSSOM snapshot.
         // Reuse it across rejected trials and clear it with the box tree.
@@ -3013,7 +3148,23 @@ recursive fn layer_collect(es: Es&, b: i64, clipped: i64) {
             let sc = is_context(es, c);
             var z = s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0);
             if bx_top(es, c) > 0 { z = 1.0e15 + bx_top(es, c) as! f64; }
-            es.zl.push(ZEnt { z: z, box: c, sc: sc });
+            // A relative inline at z-index:auto paints all its continuations
+            // before its positioned descendants. Keep the normal traversal
+            // so clipped pieces stay excluded and hit testing sees paint order.
+            var order = es.zl.len;
+            let q = es.boxes[c];
+            if !sc && q.kind == BX_INLINE && q.node >= 0 {
+                let first = es.nodes[q.node].box;
+                if first >= 0 && bx_part(es, first) >= 0 {
+                    let slot = es.boxes[first].ext;
+                    if first == c { es.b_ext[slot].inline_layer = order as i32; }
+                    else {
+                        let at = es.b_ext[slot].inline_layer;
+                        if at >= 0 && at < order && es.zl[at].box == first { order = at; }
+                    }
+                }
+            }
+            es.zl.push(ZEnt { z: z, box: c, order: order as i32, sc: sc });
             if !sc { layer_collect(es, c, -1); }
         } else { layer_collect(es, c, -1); }
         c = es.boxes[c].next;
@@ -3113,7 +3264,9 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
         while i < es.zl.len {
             let v = es.zl[i];
             var j = i - 1;
-            while j >= mark && es.zl[j].z > v.z { es.zl[j + 1] = es.zl[j]; j -= 1; }
+            while j >= mark && (es.zl[j].z > v.z || es.zl[j].z == v.z && es.zl[j].order > v.order) {
+                es.zl[j + 1] = es.zl[j]; j -= 1;
+            }
             es.zl[j + 1] = v;
             i += 1;
         }
@@ -5861,6 +6014,58 @@ fn timeline_candidates(es: Es&, n: i64) -> i64 {
     }
     return mask;
 }
+// The style pass cannot see an inset change caused solely by selecting
+// or dropping a position fallback. Capture the previous used insets for
+// transitioning boxes before the pending placement replaces their GAbs.
+fn motion_position_area(es: const Es&, n: i64) -> i64 {
+    let b = es.nodes[n].box;
+    if b < 0 || b >= es.boxes.len || es.boxes[b].node != n || es.boxes[b].out < 3 { return -1; }
+    let area = lb_garea(es, es.boxes[b]);
+    return if area < es.gabs.len { area } else { -1 };
+}
+recursive fn position_transitions(es: Es&) {
+    if !es.realms[es.shown].has_position_tries || es.realms[es.shown].layout_off || es.css_easing.len == 0 ||
+        es.layout_ver == es.dom_ver || es.gabs.len == 0 { return; }
+    let mark = es.position_before.len;
+    for n in es.css_easing {
+        if n < 0 || motion_owner(es, n) != es.doc || es.css_over.contains(n) { continue; }
+        let st = es.nodes[n].style;
+        let at = motion_position_area(es, n);
+        if at < 0 || st < 0 { continue; }
+        if !es.gabs[at].tried {
+            let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-try-fallbacks")], false, false);
+            if vi < 0 || es.cvars[vi].val < 0 || str_eq_ascii(es, es.cvars[vi].val, "none") { continue; }
+        }
+        es.position_before.push(PositionBefore { node: n, area: es.gabs[at] });
+    }
+    if es.position_before.len == mark { return; }
+    layout_update(es);
+    var moved: dictionary<i64, i64> = dictionary<i64, i64> {};
+    for m in es.css_moves {
+        if m.prop >= X_TOP && m.prop <= X_LEFT { moved.insert(m.node * 4 + m.prop - X_TOP, 1); }
+    }
+    for j in mark..es.position_before.len {
+        let before = es.position_before[j];
+        let n = before.node;
+        let at = motion_position_area(es, n);
+        if at < 0 || es.nodes[n].style < 0 { continue; }
+        let a = before.area; let b = es.gabs[at];
+        if !a.tried && !b.tried { continue; }
+        let from = [a.top, a.right, a.bottom, a.left];
+        let to = [b.top, b.right, b.bottom, b.left];
+        let zoom = st_zoom(es, es.nodes[n].style);
+        for i in 4 {
+            if (a.explicit_insets & b.explicit_insets & (1 << i) as u8) == 0 || from[i] == to[i] { continue; }
+            // Leave ordinary transitions to the style pass. The existing
+            // animation layer selects the property and timing function.
+            if moved.contains(n * 4 + i) { continue; }
+            let was = px_text(es, from[i] / zoom);
+            let now = px_text(es, to[i] / zoom);
+            es.css_moves.push(CssMove { node: n, prop: X_TOP + i, was: was, now: now });
+        }
+    }
+    es.position_before.resize(mark);
+}
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1618 {
         layout_update(es);
@@ -6013,6 +6218,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         style_now(es);
         es.css_told = true;
         if !es.css_motion { return v_null(), true; }
+        position_transitions(es);
         let o = array_new(es);
         let els = array_new(es);
         for i in es.css_moving.len { let w = motion_target(es, es.css_moving[i]); el_push(es, els, w); }

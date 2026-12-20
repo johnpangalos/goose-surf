@@ -1230,8 +1230,7 @@ fn split_inline(es: Es&, b: i64) -> bool {
     if q.anon || q.node < 0 || es.boxes[parent].last != b || q.ruby != 0 ||
         s_kw(es, q.st, X_TRANSFORM) != W_NONE { return false; }
     let position = s_kw(es, q.st, X_POSITION);
-    if position != W_STATIC && (position != W_RELATIVE || !s_auto(es, q.st, X_LEFT) || !s_auto(es, q.st, X_RIGHT) ||
-        !s_auto(es, q.st, X_TOP) || !s_auto(es, q.st, X_BOTTOM)) { return false; }
+    if position != W_STATIC && position != W_RELATIVE { return false; }
     var c = q.first;
     var run = b;
     es.boxes[b].first = -1;
@@ -3419,7 +3418,13 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     let py = bx_bt(es, b) + bx_pt(es, b);
     var y = 0.0;
     var pm = 0.0;          // pending bottom margin
-    let rtl = is_rtl(es, b);
+    // A block interrupting an inline is a sibling of the line boxes.
+    // Its wrapper borrows the inline style for positioning, but the
+    // surrounding block determines which side receives unused space.
+    let outer = if es.boxes[b].anon && split_inline_owner(es, b) >= 0 {
+        flow_cb(es, es.boxes[b].parent)
+    } else { -1 };
+    let rtl = is_rtl(es, if outer >= 0 { outer } else { b });
     var at_top = top_collapses(es, b);
     // Unchanged siblings with inline contents cannot collapse a child's
     // top margin. At the same available size only their vertical position
@@ -3770,6 +3775,16 @@ fn justify_fallback(es: const Es&, st: i64, rtl: bool) -> i64 {
     if v == W_JUSTIFY { return W_CENTER; }
     return physical_alignment(if v == W_AUTO { W_START } else { v }, rtl);
 }
+// Unicode Bidi_Control characters still take part in reordering. For CSS
+// whitespace processing they are transparent, including across inlines.
+fn only_bidi_controls(es: const Es&, start: i64, n: i64) -> bool {
+    for i in start..start + n {
+        let c = es.ltext[i] as i64;
+        if c != 0x61C && c != 0x200E && c != 0x200F &&
+            (c < U_LRE || c > U_RLO) && (c < U_LRI || c > U_PDI) { return false; }
+    }
+    return n > 0;
+}
 // Adjust the advance of a space or the gap between adjacent ideographs.
 // Inline boundaries do not break a run of ideographs.
 fn justify_gaps(es: Es&, start: i64, end: i64, add: f64, ruby: bool) -> i64 {
@@ -3778,10 +3793,7 @@ fn justify_gaps(es: Es&, start: i64, end: i64, add: f64, ruby: bool) -> i64 {
     for j in start..end {
         let it = es.items[j];
         if it.k == IT_OPEN || it.k == IT_CLOSE || it.k == IT_ABS { continue; }
-        if it.k == IT_WORD && it.n == 1 {
-            let c = es.ltext[it.s] as i64;
-            if (c >= U_LRI && c <= U_PDI) || (c >= U_LRE && c <= U_RLO) || c == 0x200E || c == 0x200F { continue; }
-        }
+        if it.k == IT_WORD && it.w == 0.0 && only_bidi_controls(es, it.s, it.n) { continue; }
         if it.k == IT_WORD && it.n > 0 && (is_cjk(es.ltext[it.s] as i64) || (ruby && other_separator(es.ltext[it.s] as i64))) {
             if prev >= 0 {
                 count += 1;
@@ -4311,7 +4323,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
         }
-        es.il_ws = false;
+        if es.il_ws && !only_bidi_controls(es, at, n) { es.il_ws = false; }
     }
     // Preserve the marker's own suffix while collapsing whitespace
     // immediately following it in the list item.
@@ -5447,7 +5459,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     es.items[q].k = IT_SPACE;
                     es.items[q].w = 0.0;
                     trimmed = true;
-                } else if k == IT_WORD || k == IT_ATOM { break; }
+                } else if k == IT_WORD {
+                    let word = es.items[q];
+                    if word.w != 0.0 || !only_bidi_controls(es, word.s, word.n) { break; }
+                } else if k == IT_ATOM { break; }
                 q -= 1;
             }
         }

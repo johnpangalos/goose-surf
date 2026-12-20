@@ -24,11 +24,44 @@ fi
 # The browser: the engine and its script engine alone, compiled through C. The
 # engine confines itself before it runs anything (src/native/sandbox.c).
 cc="${CC:-clang}"
+build_phase() {
+  local label="$1" start end rc=0
+  shift
+  if [[ "${KS_BUILD_TIMINGS:-0}" != 1 ]]; then "$@"; return; fi
+  start="$(date +%s%3N)"
+  "$@" || rc=$?
+  end="$(date +%s%3N)"
+  printf 'build phase %s: %s ms (exit %s)\n' "$label" "$((end - start))" "$rc" >&2
+  return "$rc"
+}
+# The hosted browser job has four CPUs. Ask Goose to split just the two
+# native objects and preserve manifest order when combining the parts.
+split_browser=0
+if [[ "${1:-}" == --browser && "${KS_SPLIT_BROWSER:-0}" == 1 && "${KS_PGO:-0}" != 1 ]]; then
+  split_browser=1
+fi
+compile_split() (
+  local source=$1 binary=$2 units=12 dir
+  shift 2
+  if [[ $binary == ks-serve ]]; then units=8; fi
+  dir="$(mktemp -d "$PWD/out/$binary.XXXXXXXX")"
+  trap 'rm -rf -- "$dir"' EXIT
+  build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
+    --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
+  cd "$dir"
+  # The compiler lists runtime.c and unit-entry.c before the numbered units.
+  local -a files
+  mapfile -t files < manifest.txt
+  (( ${#files[@]} == units + 2 ))
+  build_phase "clang-object/$binary" xargs -P 4 -n 1 "$cc" "$@" -w -fstack-protector-strong -fPIE -c < manifest.txt
+  build_phase "combine/$binary" "$cc" -r "${files[@]/%.c/.o}" -o "../$binary.o"
+)
 compile_native() {
+  if (( split_browser )); then compile_split "$@"; return; fi
   local source=$1 binary=$2
   shift 2
-  "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
-  "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
+  build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
+  build_phase "clang-object/$binary" "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
   rm "out/$binary.c"
 }
 # The second link reuses the compiled objects. If the build machine
@@ -64,7 +97,7 @@ fi
 "$cc" "${font_cflags[@]}" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
-"toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
+build_phase "goose-to-wasm/scene" "toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
@@ -81,7 +114,7 @@ else
   compile_native ks_engine ks-engine -O2
 fi
 link_engine() {
-  "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
+  build_phase "native-link/ks-engine" "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm "${font_libs[@]}"
 }
 link_engine
@@ -229,7 +262,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     fi
     compile_native ks_host ks-serve "${host_cc[@]}"
     link_host() {
-      "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+      build_phase "native-link/ks-serve" "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
         out/ks-serve.o src/native/host.c src/native/http1.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
     }
     link_host

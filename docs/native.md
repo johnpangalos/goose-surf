@@ -420,7 +420,39 @@ With the pinned WPT checkout and the test dependencies installed, run
 when libvpx is available. Set `CHROMIUM` to repeat the checks
 in Chromium. For builds without the module, run
 `node test/video-playback.mjs --no-video` to check unsupported sources.
-See the [media results](media-checks.tsv) for both browsers.
+Add `--node` to exercise the Node host with the same engine. Native
+is the default. Both use the same sandbox. See the [media results](media-checks.tsv)
+and the [full pinned comparison](browser-contracts.md) for historical results.
+
+### Offline playback checks for #73
+
+The [loopback movie fixture](../test/video-playback.mjs) uses the clips
+from WPT `ed5a113c628a2fe255aad1861b2b6e6c230b1817`. It measures two
+local pages independently of any listing counts. No sign-in, public site
+or recorded account is needed.
+
+* The first page skips a truncated source and plays a 30-second MP4. A
+  local worker imports the cue URL. The active list must stay live as
+  seeking changes both the cues and the decoded pixels from blue to green
+  at 15 seconds and back. Truncated replacement must reject.
+* With `--webm`, a fresh page plays a VP9 URL supplied through the worker's
+  imported script. Playback requires an advancing media clock and a decoded
+  320 × 240 picture. Without video codecs even the valid MP4 must reject
+  with `NotSupportedError` and zero ready state.
+* `timedTextEvents` checks list targets and cue parsing without a movie.
+  `mediaTrackLifecycle` covers an interrupted play request.
+  `mediaCapabilityReporting` checks support estimates separately.
+
+With the [pinned runner](../test/scorecard-manifest.json), run
+`python3 tools/browser-issues.py tracks out/tracks --run`. This selects
+16 decoder-independent cases on Node and Chromium. Native omits the two
+HTTPS WebCodecs files. Chromium 159.0.8154.6 reports a default-cue timeout
+and incomplete WebVTT IDL support. Both are kept visible. The other three
+issue URLs need separate interpretation. Active playback requires a
+decoder, optional MIME checks include unsupported formats, and the browser
+has no Web Audio graph. Audio packet codecs are independent of audio
+playback. `node test/audio-codecs.mjs --no-audio` checks the built-in-only
+configuration.
 
 A local video can register a one-shot `requestVideoFrameCallback` or
 cancel it before presentation. The callback reports the displayed
@@ -670,8 +702,11 @@ status and decoded body size. DNS, connection, transferred bytes and
 other unavailable transport measurements remain zero. When the timing buffer fills,
 up to 250 overflow entries wait for `resourcetimingbufferfull`. A handler
 can clear or expand the primary buffer to recover entries in arrival
-order. Unrecoverable entries are dropped from the timeline; live
-observers can still receive them.
+order. Live observers receive entries before the full-buffer event.
+Each entry that misses the primary buffer increments the resource
+`droppedEntriesCount` once, including entries later recovered by a handler.
+Clearing the buffer preserves this count. A buffered observer waits for
+an entry before reporting it. See the [timing checks](timing-checks.md).
 
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
@@ -679,18 +714,40 @@ A single long script runs to completion before this collector can reclaim memory
 
 ### Optional web APIs
 
-| Family | Window | Dedicated worker |
-| --- | --- | --- |
-| Geolocation | `navigator.geolocation` reports `PERMISSION_DENIED` to the error callback. | Absent |
-| Permission elements | `<geolocation>`, `<usermedia>` and `<install>` provide layout, accessible labels and validation events. They do not grant permissions or open devices. | Absent |
-| Permissions | `navigator.permissions.query()` reports fixture state. | Available |
-| Payment Request | `PaymentRequest` is absent. | Absent |
-| Web Authentication | `PublicKeyCredential` is absent. The separate `navigator.credentials` container returns null from `get()` and `create()` in a secure context. | Absent |
-| WebNN | `navigator.ml` and `ML` are absent. | Absent |
-| Automation | `navigator.webdriver` is true. | Absent |
+These are the supported surfaces for a fresh, trustworthy loopback page
+and its dedicated worker. Both Goose hosts use the same implementation.
+The reference is the pinned Chromium 159.0.8154.6 headless shell with
+default features. Exposure alone says nothing about connected hardware.
 
-The [browser checks](browser-contracts.md) compare descriptors in both
-globals without initiating a transaction or requesting a device.
+| Family | Goose window | Goose dedicated worker | Chromium comparison |
+| --- | --- | --- | --- |
+| Navigator | `Navigator` exposes `vendor`, `webdriver` (true) and `languages`. | `WorkerNavigator` has `languages`. Both `vendor` and `webdriver` are absent. | Same scope and read-only descriptors. Repeated reads of `languages` give the same frozen array in each global. Neither interface is constructible. |
+| Permissions | `navigator.permissions.query()` returns a promise for a `PermissionStatus`. The default geolocation state is `prompt`. | Same | Same query and rejection behavior. Reading this state does not open a prompt. |
+| Geolocation | `Geolocation`, `GeolocationPosition`, `GeolocationCoordinates` and `GeolocationPositionError` are present. The local provider denies `getCurrentPosition` and `watchPosition` with `PERMISSION_DENIED`. `clearWatch` is callable. | Absent | Same interface descriptors. Only Goose runs the simulated denial. |
+| Permission elements | `HTMLGeolocationElement`, `HTMLUserMediaElement` and `HTMLInstallElement` support layout, accessible labels and validation. `setConstraints` accepts local constraint dictionaries. No devices or install service are provided. | Absent | Same exposure. Detached elements have a null position, a null stream and an invalid install control, respectively. |
+| Payment Request | `PaymentRequest` and `PaymentResponse` are absent. No payment UI. | Absent | Window exposes both interfaces and `PaymentRequest.prototype.show`. Descriptor checks only. |
+| Web Authentication | `PublicKeyCredential` and `AuthenticatorResponse` are absent. The separate secure-context `navigator.credentials` container returns null from `get()` and `create()`. | Absent | Window exposes both interfaces. Descriptor checks only. |
+| WebNN | `navigator.ml`, `ML`, `MLContext` and `MLGraphBuilder` are absent. No inference service. | Absent | Also absent in this Chromium configuration. |
+
+The [pinned WPT comparison](browser-contracts.md) for #72 recorded 9/9
+files on native, 10/14 on Node and 11/14 on Chromium. The native runner
+omitted five HTTPS files covering geolocation, payments, Web Authentication
+and WebNN. Both Goose hosts passed the eight permission element files and
+all 12 worker navigator assertions. The secure loopback checks cover both
+hosts directly without changing certificate or device settings.
+
+Run [browserCapabilities](../test/browser-contracts.mjs) and
+[optionalPlatformApis](../test/playwright-features.mjs) with the build
+environment below and `CHROMIUM` set to the pinned shell. Invalid receivers,
+throwing descriptor getters and unknown permission names must reject
+through the returned promise. Both globals then finish their remaining checks.
+
+```bash
+export KITESURF_TEST_DEPS="$PWD/examples"
+KS_HOST= node test/playwright-features.mjs browserCapabilities optionalPlatformApis
+KS_HOST=out/ks-serve node test/playwright-features.mjs browserCapabilities optionalPlatformApis
+KS_HOST= node test/playwright-features.mjs --chromium browserCapabilities optionalPlatformApis
+```
 
 ## Checking the build
 
