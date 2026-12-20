@@ -88,16 +88,41 @@ async function capabilities() {
       !!d.get, !!d.set, !!d.writable, d.enumerable, d.configurable];
   };
   const interfaces = {};
-  for (const name of ['Geolocation','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
-    'PaymentRequest','PublicKeyCredential','AuthenticatorResponse','ML','MLGraphBuilder','WorkerNavigator',
+  for (const name of ['Navigator','Permissions','PermissionStatus','Geolocation','GeolocationPosition',
+    'GeolocationPositionError','GeolocationCoordinates','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
+    'PaymentRequest','PaymentResponse','PublicKeyCredential','AuthenticatorResponse','ML','MLContext','MLGraphBuilder','WorkerNavigator',
     'WebGLRenderingContext','WebGL2RenderingContext','VTTCue','AudioContext','VideoDecoder','AudioDecoder',
     'Crypto','SubtleCrypto','CryptoKey']) interfaces[name] = describe(self, name);
-  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver'])
+  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver','vendor','languages'])
     interfaces['navigator.' + name] = describe(navigator, name);
-  for (const [name, key] of [['Geolocation','getCurrentPosition'],['HTMLUserMediaElement','setConstraints'],
+  for (const [name, key] of [['Geolocation','getCurrentPosition'],['Geolocation','watchPosition'],
+    ['Geolocation','clearWatch'],['HTMLUserMediaElement','setConstraints'],['Permissions','query'],
     ['PaymentRequest','show'],['ML','createContext'],['Crypto','getRandomValues']])
     interfaces[name + '.' + key] = self[name] ? describe(self[name].prototype, key) : null;
   const thrown = f => { try { f(); return null; } catch (e) { return e.name; } };
+  // No permission request. query() can be observed without changing state.
+  const outcome = async fn => {
+    let pending;
+    try { pending = fn(); } catch (e) { return 'threw ' + e.name; }
+    return pending.then(() => 'resolved', e => 'rejected ' + e.name);
+  };
+  const proto = Object.getPrototypeOf(navigator);
+  const receiver = {};
+  for (const key of ['permissions','languages','geolocation','vendor','webdriver']) {
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    receiver[key] = d ? thrown(() => d.get.call({})) : 'absent';
+  }
+  const status = await navigator.permissions.query({name:'geolocation'});
+  const optional = {
+    receiver, construct:thrown(() => new proto.constructor()),
+    languages:[navigator.languages === navigator.languages, Object.isFrozen(navigator.languages)],
+    permission:[status.name,status.state,navigator.permissions === navigator.permissions],
+    query:[
+      await outcome(() => Permissions.prototype.query.call({}, {name:'geolocation'})),
+      await outcome(() => navigator.permissions.query({get name() { throw new RangeError(); }})),
+      await outcome(() => navigator.permissions.query({name:'unknown-feature'})),
+    ],
+  };
   const origin = performance.timeOrigin, before = performance.now();
   const observed = new Promise(resolve => {
     const observer = new PerformanceObserver((entries, self, options) => {
@@ -122,7 +147,7 @@ async function capabilities() {
     thrown(() => table64.grow(2n)), table64.grow(1n,'retained') === 1n, table64.get(1n)];
   const marks = await observed;
   performance.clearMarks('sample');
-  return {interfaces, secure:isSecureContext, random, growth, growth64, marks,
+  return {interfaces, optional, secure:isSecureContext, random, growth, growth64, marks,
     clock:[Number.isFinite(origin), origin === performance.timeOrigin, before <= performance.now()],
     navigation:performance.getEntriesByType('navigation').length};
 }
@@ -144,7 +169,44 @@ function runWorker(url) {
   });
 }
 
-export async function browserCapabilities({page}, base) {
+function checkOptional(result, worker, reference) {
+  const {interfaces} = result;
+  // describe() returns [type, arity, getter, setter, writable, enumerable, configurable].
+  const constructor = (arity = 0) => ['function',arity,false,false,true,false,true];
+  const method = arity => ['function',arity,false,false,true,true,true];
+  const getter = (type = 'object') => [type,null,true,false,false,true,true];
+  const check = (keys, expected) => {
+    for (const key of keys) assert.deepEqual(interfaces[key], expected, key);
+  };
+  check(['Permissions','PermissionStatus',worker ? 'WorkerNavigator' : 'Navigator'], constructor());
+  check(['Permissions.query'], method(1));
+  check(['navigator.permissions','navigator.languages'], getter());
+  check([worker ? 'Navigator' : 'WorkerNavigator','ML','MLContext','MLGraphBuilder','navigator.ml','ML.createContext'], null);
+  check(['Geolocation','GeolocationPosition','GeolocationCoordinates','GeolocationPositionError',
+    'HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement'], worker ? null : constructor());
+  check(['Geolocation.getCurrentPosition','Geolocation.watchPosition','Geolocation.clearWatch'], worker ? null : method(1));
+  check(['HTMLUserMediaElement.setConstraints'], worker ? null : method(0));
+  check(['navigator.geolocation','navigator.credentials'], worker ? null : getter());
+  check(['navigator.webdriver'], worker ? null : getter('boolean'));
+  check(['navigator.vendor'], worker ? null : getter('string'));
+  // Inspect exposure only. No request, account or transaction is created.
+  const platform = reference && !worker;
+  check(['PaymentRequest'], platform ? constructor(1) : null);
+  check(['PaymentRequest.show'], platform ? method(0) : null);
+  check(['PaymentResponse','PublicKeyCredential','AuthenticatorResponse'], platform ? constructor() : null);
+
+  const windowGetter = worker ? 'absent' : 'TypeError';
+  assert.deepEqual(result.optional, {
+    receiver:{permissions:'TypeError', languages:'TypeError', geolocation:windowGetter,
+      vendor:windowGetter, webdriver:windowGetter},
+    construct:'TypeError', languages:[true,true],
+    permission:['geolocation','prompt',true],
+    query:['rejected TypeError','rejected RangeError','rejected TypeError'],
+  });
+}
+
+// Check descriptors and denied capabilities without invoking real platform services.
+export async function browserCapabilities({page, reference}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
   const workerResult = await page.evaluate(runWorker, '/contract-worker.js');
@@ -159,11 +221,8 @@ export async function browserCapabilities({page}, base) {
     assert.deepEqual(result.growth64, ['RangeError',true,131072,'RangeError',true,'retained']);
     assert.equal(result.navigation, scope === 'window' ? 1 : 0);
     assert.equal(result.interfaces['Crypto.getRandomValues'][0], 'function');
-    if (scope === 'worker') {
-      assert.equal(result.answer, 42);
-      for (const key of ['navigator.geolocation','navigator.webdriver','HTMLInstallElement','PaymentRequest','PublicKeyCredential'])
-        assert.equal(result.interfaces[key], null, key);
-    }
+    checkOptional(result, scope === 'worker', reference);
+    if (scope === 'worker') assert.equal(result.answer, 42);
   }
 }
 

@@ -12755,13 +12755,14 @@ T.wasmEsmAndJspi = async ({ page }) => {
 };
 T.optionalPlatformApis = async ({ page }) => {
   await page.goto(base);
-  const res = await page.evaluate(async () => {
-    const geoErr = await new Promise(resolve => {
+  const res = await page.evaluate(async simulateDenial => {
+    // Only the local Goose provider is an inert denial fixture.
+    const geoErr = simulateDenial ? await new Promise(resolve => {
       navigator.geolocation.getCurrentPosition(
         () => resolve({ ok: true }),
         err => resolve({ code: err.code, denied: err.code === err.PERMISSION_DENIED }),
       );
-    });
+    }) : null;
     const perm = await navigator.permissions.query({ name: 'geolocation' });
     const workerUrl = URL.createObjectURL(new Blob([`postMessage({
       hasGeo: 'geolocation' in navigator,
@@ -12780,6 +12781,8 @@ T.optionalPlatformApis = async ({ page }) => {
     URL.revokeObjectURL(workerUrl);
     return {
       geoErr,
+      inactive:[document.createElement('geolocation').position, document.createElement('usermedia').stream,
+        document.createElement('install').isValid],
       permState: perm.state,
       hasPayment: 'PaymentRequest' in window,
       hasWebAuthn: 'PublicKeyCredential' in window,
@@ -12789,8 +12792,9 @@ T.optionalPlatformApis = async ({ page }) => {
       hasInstallEl: 'HTMLInstallElement' in window,
       worker,
     };
-  });
-  assert.equal(typeof res.permState, 'string');
+  }, !real);
+  assert.deepEqual(res.inactive, [null,null,false]);
+  assert.equal(res.permState, 'prompt');
   assert.equal(res.worker.hasGeo, false);
   assert.equal(res.worker.hasVendor, false);
   assert.equal(res.worker.hasPerms, true);
@@ -15208,7 +15212,7 @@ for (const [name, run] of Object.entries(T)) {
   const at = performance.now();
   let timer;
   try {
-    await Promise.race([run({ page, context, browser }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
+    await Promise.race([run({ page, context, browser, reference: real }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
     console.log(`ok   ${name} (${Math.round(performance.now() - at)} ms)`);
   } catch (e) {
     failed++;
