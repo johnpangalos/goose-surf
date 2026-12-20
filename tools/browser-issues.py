@@ -22,7 +22,11 @@ def selection(group):
     # The 12 window URLs that timed out on #77 have no window variant.
     # Reuse the declared script URLs and separate the service worker host.
     workers = list(rows('worker-script-checks.tsv'))
-    cases = {r['path'] for r in workers if r['host'] == group}
+    host = 'named' if group == 'scripts' else group
+    cases = {r['path'] for r in workers if r['host'] == host}
+    if group == 'scripts':
+        return cases | {r['path'] for r in rows('issue-wpt-6b154a0.tsv')
+                        if r['issue'] == '#77' and r['Node'] != 'TIMEOUT'}
     if group == 'loopback':
         return cases
     for row in rows('issue-wpt-6b154a0.tsv'):
@@ -90,6 +94,35 @@ def failures(row):
     return Counter((name, status) for name, status, _ in row['failed'])
 
 
+def check_scripts(group, reports):
+    """Keep the 26 declared worker variants and all original runnable cases."""
+    workers = {r['path']: int(r['assertions each']) for r in rows('worker-script-checks.tsv')}
+    files, assertions = (4, 14) if group == 'loopback' else (40, 1430)
+    for host, results in reports.items():
+        total = 0
+        for path, row in results.items():
+            failed = failures(row)
+            count = row['pass'] + failed.total()
+            total += count
+            if (not count or count != workers.get(path, count)
+                    or row['actual'] != ('FAIL' if failed else 'PASS')):
+                raise ValueError(f'{host} incomplete script check: {path}')
+            if '/text-module/ignore-content-type.' in path:
+                # The shared failures use header values outside the byte
+                # range. Only Goose rejects the four embedded line breaks.
+                reference = failures(reports['chromium'][path])
+                if (count != 106 or reference.total() > 10 or failed.total() > 14
+                        or any(all(ord(ch) <= 255 for ch in name) for name, _ in reference)
+                        or any(status != 'FAIL' for _, status in failed)
+                        or any('\r' not in name and '\n' not in name for name, _ in failed - reference)):
+                    raise ValueError(f'{host} unexpected text MIME results: {failed}')
+            elif failed:
+                raise ValueError(f'{host} {path}: {failed}')
+        if (len(results), total) != (files, assertions):
+            raise ValueError(f'{host} incomplete script suite: {len(results)} files, {total} assertions')
+        print(host, group, 'passing assertions', sum(r['pass'] for r in results.values()), 'of', total)
+
+
 def compare(paths, directory):
     reports = {}
     for name in HOSTS:
@@ -113,11 +146,12 @@ def compare(paths, directory):
                                  ('Chromium', other - misses)]:
                 for name, status in list(group)[:4]:
                     print(' ', label, json.dumps([status, name[:160]]))
+    return reports
 
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules'])
+    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules', 'scripts'])
     cli.add_argument('directory', type=Path)
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument('--compare', action='store_true', help='Compare existing JSON reports')
@@ -135,4 +169,6 @@ if __name__ == '__main__':
     if args.run:
         run(args.group, args.directory)
     if args.compare or args.run:
-        compare(paths, args.directory)
+        reports = compare(paths, args.directory)
+        if args.group in ('scripts', 'loopback'):
+            check_scripts(args.group, reports)

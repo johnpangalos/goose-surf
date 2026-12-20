@@ -13,6 +13,8 @@ on:
       - 'tools/bench-browser.mjs'
       - 'test/retained.mjs'
       - 'test-engine-gc.py'
+      - 'tools/browser-issues.py'
+      - 'docs/worker-script-checks.tsv'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
@@ -695,6 +697,22 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
+      - name: Check module scripts and worker variants against pinned Chromium
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          log=out/pr-wpt/module-traces.log
+          KS_HOST= node test/playwright-features.mjs moduleGraphOrder | tee "$log"
+          KS_HOST=out/ks-serve node test/playwright-features.mjs moduleGraphOrder | tee -a "$log"
+          KS_HOST= node test/playwright-features.mjs --chromium moduleGraphOrder | tee -a "$log"
+          test "$(grep -Ec '^ok +moduleGraphOrder ' "$log")" -eq 3
+          python3 tools/browser-issues.py scripts out/pr-wpt/scripts --run
+          python3 tools/browser-issues.py loopback out/pr-wpt/loopback --run
       - name: Verify browser API contracts against pinned Chromium
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
@@ -702,7 +720,7 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder moduleGraphOrder mediaCapabilityReporting webglBufferTransfer)
+          checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
           for host in node native chromium; do
             export KS_HOST=
             args=()
