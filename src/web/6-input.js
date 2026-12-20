@@ -1437,9 +1437,16 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType, targetRanges: ranges }))) return;
   const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
   if (!fromExec && typed !== null && !fire(host, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: typed }))) return;
+  // beforeinput describes the original range. A listener can move the
+  // selection to another editor before the edit, history entry and input.
   r = selRange0();
-  if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
-  const result = recordEdit(host, inputType, () => act(r));
+  if (!r) return;
+  const target = K.richHost(r.startContainer);
+  if (!target || target !== K.richHost(r.endContainer) || !$.connected(target) || docOf(target) !== document) return;
+  if (target !== host && (target !== richHost($.focus()) || $.root(target) !== $.root(host) ||
+      plainHost(target) !== plainHost(host))) return;
+  host = target;
+  const result = recordEdit(host, inputType, () => act(r, host));
   if (result === false) return;
   // Keep the typing notification for a completely empty rich editor.
   // A caret at the edge of existing content only receives beforeinput.
@@ -1517,8 +1524,8 @@ K.insertText = text => {
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }
   const h = richHost(n);
-  if (h) editRich(h, r => {
-    if (plainHost(h) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
+  if (h) editRich(h, (r, host) => {
+    if (plainHost(host) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
   }, 'insertText', text);
 };
 const deleteText = (n, back, word, fromExec = false) => {
@@ -1538,10 +1545,10 @@ const deleteText = (n, back, word, fromExec = false) => {
   if (!r0 || !$.contains(h, r0.startContainer)) r0 = placeCaretStart(h);
   const targetRange = plainHost(h) ? null : computeDeleteTargetRange(h, r0, back, word);
   const inputType = word ? (back ? 'deleteWordBackward' : 'deleteWordForward') : (back ? 'deleteContentBackward' : 'deleteContentForward');
-  editRich(h, r => {
+  editRich(h, (r, host) => {
     if (word && r.collapsed) theSelection.modify('extend', back ? 'backward' : 'forward', 'word');
     const cur = selRange0() || r;
-    if (!plainHost(h)) return deleteRich(h, cur, back, word);
+    if (!plainHost(host)) return deleteRich(host, cur, back, word);
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
@@ -1604,7 +1611,7 @@ K.editing = (ask, c, or) => {
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
-const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
+const editCommand = (c, v, byKey = false) => { try { return commands().execCommand(c, false, v, undefined, byKey); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
   const n = $.focus();
@@ -1671,7 +1678,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;

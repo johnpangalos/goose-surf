@@ -132,6 +132,28 @@ def idl_ledger(root):
         csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
 
 
+def edit_ledger(root):
+    """Compare the original #64 subtests by name, preserving duplicate failures."""
+    reports = {h: json.loads((root / f'{h}.json').read_text()) for h in ('node', 'native', 'chromium')}
+    rows = [['path', 'node', 'native', 'chromium', 'shared', 'goose_only', 'chromium_only']]
+    for path in cases([64]):
+        scores, failed = [], []
+        for host, report in reports.items():
+            row = report[path]
+            total = row['pass'] + len(row['failed'])
+            if not total or row['actual'] not in ('PASS', 'FAIL'):
+                raise ValueError(f'{host} incomplete editing run for {path}')
+            scores.append(f"{row['pass']}/{total}")
+            failed.append(Counter((name, status) for name, status, _ in row['failed']))
+        goose, native, reference = failed
+        if scores[0] != scores[1] or goose != native:
+            raise ValueError(f'Editing hosts disagree on {path}')
+        rows.append([path, *scores, (goose & reference).total(),
+                     (goose - reference).total(), (reference - goose).total()])
+    with (root / 'edit-tree.tsv').open('w', newline='') as out:
+        csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
+
+
 def report(root, groups, templates=(), ledger=None):
     builds = {}
 
@@ -215,6 +237,7 @@ if __name__ == '__main__':
     action.add_argument('--tests', type=Path)
     action.add_argument('--results', type=Path)
     action.add_argument('--idl-results', type=Path, help='write dom-idl.tsv for the #67 IDL harnesses in a CI report')
+    action.add_argument('--edit-results', type=Path, help='write edit-tree.tsv for the #64 cases in a CI report')
     parser.add_argument('--ledger', type=Path, help='write per-file scores and named failure counts with --results')
     parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
@@ -223,6 +246,9 @@ if __name__ == '__main__':
         parser.error('--ledger requires --results')
     if args.idl_results:
         idl_ledger(args.idl_results)
+        raise SystemExit
+    if args.edit_results:
+        edit_ledger(args.edit_results)
         raise SystemExit
     selected = cases(args.issue)
     templates = template_cases(args.templates)
