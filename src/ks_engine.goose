@@ -19,7 +19,7 @@ fn next_line(es: Es&, line: u8[>..]&) -> bool {
         es.inq.resize(w);
         return true;
     }
-    return read_line(line);
+    return read_engine_line(line);
 }
 
 fn host_clock(es: Es&) { clock_tick(es); }
@@ -518,7 +518,7 @@ fn main() {
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.
     let _trimmed = trim_memory();
-    if !read_line(line) { return; }
+    if !read_engine_line(line) { return; }
     es.start_ticks = ks_clock_ticks();
     es.random_state = random_seed() | 1;
     es.hosted = true;

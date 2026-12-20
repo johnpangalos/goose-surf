@@ -629,9 +629,64 @@ recursive fn debug_emit_scopes(es: Es&, fi: i64, pause_group: i64) {
     out_remote(es, v_obj(realm_this(es, f.world)), pause_group);
     out(es, "}]");
 }
+// Command lines from stdin, read in blocks. read_line calls fgetc once per
+// byte. Every stdin read in the engine goes through here: the C library's
+// stdin buffer would hide bytes this buffer has not seen yet.
+extern fn ks_stdin_read(dst: u8[:]) -> i64;
+var stdin_buf: u8[>..] = [];
+var stdin_at: i64 = 0;      // first unread byte in stdin_buf
+var stdin_seen: i64 = 0;    // unread bytes already scanned, none a newline
+var stdin_done: bool = false;
+
+// Read another block of stdin after the unread bytes.
+fn stdin_fill() {
+    if stdin_at > 0 {
+        var w: i64 = 0;
+        for i in stdin_at..stdin_buf.len { stdin_buf[w] = stdin_buf[i]; w += 1; }
+        stdin_buf.resize(w);
+        stdin_at = 0;
+    }
+    let old = stdin_buf.len;
+    stdin_buf.resize(old + 65536, 0);
+    let n = ks_stdin_read(stdin_buf[old..stdin_buf.len]);
+    if n <= 0 {
+        stdin_buf.resize(old);
+        stdin_done = true;
+    } else {
+        stdin_buf.resize(old + n, 0);
+    }
+}
+
+// Next line of stdin without its newline, like read_line. A trailing \r
+// before a newline is dropped. False only at end of input with nothing left.
+fn read_engine_line(line: u8[>..]&) -> bool {
+    loop {
+        var i = stdin_at + stdin_seen;
+        let end = stdin_buf.len;
+        while i < end && stdin_buf[i] != '\n' { i += 1; }
+        if i < end {
+            var stop = i;
+            if stop > stdin_at && stdin_buf[stop - 1] == '\r' { stop -= 1; }
+            line.append(stdin_buf[stdin_at..stop]);
+            stdin_at = i + 1;
+            stdin_seen = 0;
+            return true;
+        }
+        stdin_seen = end - stdin_at;
+        if stdin_done {
+            if stdin_at >= end { return false; }
+            line.append(stdin_buf[stdin_at..end]);
+            stdin_at = end;
+            stdin_seen = 0;
+            return true;
+        }
+        stdin_fill();
+    }
+}
+
 fn read_pause_line(es: Es&) -> i64 {
     var line: u8[>..] = [];
-    if !read_line(line) { return 0; }
+    if !read_engine_line(line) { return 0; }
     if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true") {
         let text = str_new(es, line[..]);
         es.dialog_text = text;
@@ -1125,7 +1180,7 @@ recursive fn parse_text(es: Es&, s: i64) -> Val {
 // 0 end of input, 1 accepted (text in es.dialog_text), 2 dismissed, 3 something else.
 fn read_dialog_line(es: Es&) -> i64 {
     var line: u8[>..] = [];
-    if !read_line(line) { return 0; }
+    if !read_engine_line(line) { return 0; }
     if bytes_start(line[..], "{\"t\":\"dialog\",\"accept\":true") {
         let text = str_new(es, line[..]);
         es.dialog_text = text;
