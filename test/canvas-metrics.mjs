@@ -119,6 +119,9 @@ const advances = {
   pair:[25,27], separate:[27,27], en:[23], tr:[14,10], again:[23], glyph:[50],
   mark:[27,26], markSpace:[29,28], surrogate:[27,50,26], spaces:[28,16,29],
 };
+// Device coordinates have no sign at zero. Keep NaNs and all nonzero
+// values unchanged so the rest of the comparison remains exact.
+const coordinates = v => Array.isArray(v) ? v.map(coordinates) : v === 0 ? 0 : v;
 function checkMetrics(name,opts,r,reference,experimental) {
   const widths = advances[name];
   const width = widths.reduce((a,b)=>a+b,0);
@@ -208,6 +211,9 @@ export async function canvasMetrics({page,reference},base,experimental) {
   for(const [name,opts] of Object.entries(cases)) {
     const input = {...defaults,...opts};
     const result = await page.evaluate(readCase,input);
+    for (const key of ['base','bounds','full','parts','inner']) {
+      if (result[key]) result[key] = coordinates(result[key]);
+    }
     const rgb = colors(await page.screenshot(),320,160);
     result.domInk = ink(rgb,0); result.canvasInk = ink(rgb,80);
     console.log('metric',name,JSON.stringify(result));

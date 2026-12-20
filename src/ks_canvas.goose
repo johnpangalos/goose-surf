@@ -873,13 +873,16 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Va
         i += used;
         let k = gsize / es.faces[shown].upem;
         if prev >= 0 && pf == shown && gsize == size {
+            // Sharing wide punctuation bearings leaves the earlier
+            // caret intact, just as in DOM ranges. A font kerning pair
+            // instead changes the preceding glyph's advance.
             if shared_bearing(es, shown, prev_cp, c) { pen -= 0.5 * size; }
-            else if !nokern { pen += pair_px(es, shown, prev, g, size); }
-        }
-        // A pair adjustment moves the boundary before this glyph. The
-        // previous selection must end at the same pen used for drawing.
-        if measure && i > used && pen != before {
-            el_set(es, l, 3 * (i - used - 1), v_num(pen));
+            else if !nokern {
+                pen += pair_px(es, shown, prev, g, size);
+                if measure && pen != before {
+                    el_set(es, l, 3 * (i - used - 1), v_num(pen));
+                }
+            }
         }
         prev_cp = c;
         prev = if gsize == size { g } else { -1 };
