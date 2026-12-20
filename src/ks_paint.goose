@@ -2726,8 +2726,8 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             if r != 0.0 { x1 = r0(x1); }
         }
         if x1 <= x0 { return; }
-        var wave_origin = x0;
-        if turn == 0 && owner >= 0 && style == atom(es, "wavy") {
+        var pattern_origin = x0;
+        if turn == 0 && owner >= 0 && (style == W_DOTTED || style == atom(es, "wavy")) {
             let root = ifc_root(es, f.box);
             var decorating = owner;
             // Anonymous text or inline continuations can share the
@@ -2740,7 +2740,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             if root >= 0 && (es.boxes[root].st == st || es.boxes[decorating].kind == BX_INLINE) { decorating = root; }
             let decor_box = es.boxes[decorating];
             if decor_box.kind != BX_INLINE && decor_box.kind != BX_TEXT {
-                wave_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
+                pattern_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
             }
         }
         if owner >= 0 && turn == 0 {
@@ -2824,14 +2824,14 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
                     ink_gaps(es, g, x + deco_start(g, turn) - deco_start(f, turn), top, top + th, min(th, 13.0), turn);
                 }
             }
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, wave_origin, spaces[..]);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, pattern_origin, spaces[..]);
         }
         es.gaps.clear();
         if (want & 2) != 0 {
             let y = if right { center + edge } else if central { center - edge - th } else { base - asc - max(1.0, floor(th)) };
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, wave_origin, spaces[..]);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, pattern_origin, spaces[..]);
         }
-        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, wave_origin, spaces[..]); }
+        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, pattern_origin, spaces[..]); }
     }
 }
 // Is the fragment after fi more of the same text on its line?
@@ -2893,7 +2893,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
     es.segs.clear();
 }
 // One line of a decoration, without the parts in es.gaps.
-fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64, spaces: const f64[:]) {
+fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, pattern_origin: f64, spaces: const f64[:]) {
     var from = x0;
     var i: i64 = 0;
     var j: i64 = 0;
@@ -2908,7 +2908,7 @@ fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, sid
         } else if ink {
             to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); i += 2;
         }
-        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn, wave_origin); }
+        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn, pattern_origin); }
         from = max(from, next);
     }
 }
@@ -2917,20 +2917,31 @@ fn deco_shape(es: Es&, s: const Shape&, c: i64, turn: i64) {
     else if turn > 0 { let rotated = Shape { x0: -s.y1, y0: s.x0, x1: -s.y0, y1: s.x1 }; fill_shape(es, rotated, c, 1.0); }
     else { let rotated = Shape { x0: s.y0, y0: -s.x1, x1: s.y1, y1: -s.x0 }; fill_shape(es, rotated, c, 1.0); }
 }
-fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64) {
+fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, pattern_origin: f64) {
     let t = max(1.0, floor(th));
     if style == W_DOTTED || style == W_DASHED {
         var on = t;
         var off = t;
         if style == W_DASHED { if t >= 3.0 { on = t * 2.0; } else { on = t * 3.0; off = t * 2.0; } }
-        // as many as fit, spread out
+        // One horizontal dotted decoration has a fixed period, including
+        // across inline boundaries and ink gaps. Start at the first dot
+        // that could touch this slice rather than replaying the prefix.
+        let continuous = turn == 0 && style == W_DOTTED;
         let least = max(1.0, floor((x1 - x0 + off) / (on + off)));
-        if least > 1.0 {
+        if !continuous && least > 1.0 {
             let wide = (x1 - x0 - least * on) / (least - 1.0);
             let tight = (x1 - x0 - (least + 1.0) * on) / least;
             if tight <= 0.0 || abs_f(wide - off) < abs_f(tight - off) { off = wide; } else { off = tight; }
         }
-        var p = x0;
+        let pitch = on + max(off, 0.5);
+        var p = if continuous { pattern_origin + floor((from - pattern_origin) / pitch) * pitch } else { x0 };
+        // A round dot crossing a cut still has one centre. Clip each
+        // half to the current run so translucent edges paint once.
+        let left = es.cx0; let right = es.cx1;
+        if continuous && t > 3.0 {
+            es.cx0 = max(left, r0(from) as! i64);
+            es.cx1 = min(right, r0(to) as! i64);
+        }
         while p < to {
             let a = max(p, from);
             let z = min(p + on, to);
@@ -2943,8 +2954,9 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
                 }
                 else { let s = Shape { x0: a, y0: y, x1: z, y1: y + t }; deco_shape(es, s, c, turn); }
             }
-            p += on + max(off, 0.5);
+            p += pitch;
         }
+        es.cx0 = left; es.cx1 = right;
         return;
     }
     if style == atom(es, "wavy") {
@@ -2954,7 +2966,7 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
         let mid = y + w / 2.0 + side * (w + 1.0);
         var px = floor(from);
         while px < to {
-            let at = px + 0.5 - wave_origin;
+            let at = px + 0.5 - pattern_origin;
             let u = at - floor(at / (step * 2.0)) * step * 2.0;
             var a = 0.0;
             var z = 1.0;
