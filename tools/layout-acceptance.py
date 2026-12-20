@@ -34,14 +34,46 @@ def passed(root, name, paths):
     return {p for p, row in results.items() if row['actual'] == 'PASS'}
 
 
+def anchors(args):
+    rows = read('position-area')
+    paths = {r['path'] for r in rows}
+    issue = {r['path'] for r in read('issue-wpt-6b154a0') if r['issue'] == '#43'}
+    expected = {r['path'] for r in rows if r['path'] in issue and r['Kitesurf expected'] == 'PASS'}
+    if not issue <= paths or (len(paths), len(issue), len(expected)) != (191, 12, 3):
+        raise ValueError('the pinned anchor selections have changed')
+    if args.tests:
+        args.tests.write_text(json.dumps(sorted(paths), indent=2) + '\n')
+    if not args.results:
+        return
+    runs = {h: passed(args.results, h, paths) for h in ('node', 'native', 'chromium')}
+    errors = []
+    for host, current in runs.items():
+        print(host, 'expected', len(expected & current), 'original', len(issue & current), 'full', len(current))
+        if issue - current:
+            errors.append((host, 'original misses', sorted(issue - current)))
+        if args.before:
+            old = passed(args.before, host, paths)
+            print(host, 'gained', sorted(current - old), 'lost', sorted(old - current))
+            if old - current:
+                errors.append((host, 'lost', sorted(old - current)))
+    for host in ('node', 'native'):
+        print(host, 'Chromium passes missed', sorted(runs['chromium'] - runs[host]))
+        print(host, 'shared misses', sorted(paths - runs[host] - runs['chromium']))
+    if errors:
+        raise SystemExit(str(errors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--anchors', action='store_true', help='only the 191 pinned anchor cases, including issue #43')
     parser.add_argument('--tests', type=Path, help='write the screen WPT manifest')
     parser.add_argument('--results', type=Path, help='unpacked hosted screen and decoration results')
     parser.add_argument('--before', type=Path, help='unpacked baseline with the smaller screen selection and decoration')
     args = parser.parse_args()
     if not (args.tests or args.results) or args.before and not args.results:
         parser.error('supply --tests or --results, optionally --before with --results')
+    if args.anchors:
+        return anchors(args)
     by_issue = dict(groups())
     priority = set.union(*by_issue.values())
     wide = [r for f in ('column-fragmentation', 'flex-fragmentation') for r in read(f)]
