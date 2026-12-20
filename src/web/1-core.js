@@ -974,6 +974,9 @@ const liveHandler = Object.assign(Object.create(null), {
   },
   preventExtensions() { return false; },
 });
+// Same-origin frames can borrow one another's methods. A proxy or an
+// object inheriting from a real collection must not inherit its brand.
+const liveBrands = K.liveBrands = embedder?.liveBrands || new WeakMap();
 const liveList = (proto, compute, names, owner) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
@@ -988,19 +991,42 @@ const liveList = (proto, compute, names, owner) => {
     return items;
   });
   hide(t, NAMES, names || null);
-  return hide(t, SELF_LIST, new Proxy(t, liveHandler));
+  const list = hide(t, SELF_LIST, new Proxy(t, liveHandler));
+  if (proto === NodeList.prototype || proto === RadioNodeList.prototype) liveBrands.set(list, 'NodeList');
+  if (proto === HTMLCollection.prototype || proto === HTMLFormControlsCollection.prototype ||
+      proto === HTMLOptionsCollection.prototype) liveBrands.set(list, 'HTMLCollection');
+  return list;
 };
 const itemsOf = t => { const f = t[ITEMS]; return f ? f() : null; };
 class NodeList {
   constructor() { illegal(); }
-  get length() { const l = itemsOf(this); return l ? l.length : $.count(this); }
-  item(i) { need(1, arguments, "'item' on 'NodeList'"); i = toULong(i); const l = itemsOf(this); return (l ? l[i] : this[i]) || null; }
+  get length() { return liveBrands.get(this) === 'NodeList' ? itemsOf(this).length : $.count(this, true); }
+  item(i) {
+    const live = liveBrands.get(this) === 'NodeList';
+    if (!live) $.count(this, true);
+    need(1, arguments, "'item' on 'NodeList'");
+    i = toULong(i);
+    return (live ? itemsOf(this)[i] : this[i]) || null;
+  }
 }
+const checkCollection = t => {
+  if (liveBrands.get(t) !== 'HTMLCollection') throw new TypeError('Illegal invocation');
+};
 class HTMLCollection {
   constructor() { illegal(); }
-  get length() { return itemsOf(this).length; }
-  item(i) { need(1, arguments, "'item' on 'HTMLCollection'"); return itemsOf(this)[toULong(i)] || null; }
-  namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
+  get length() { checkCollection(this); return itemsOf(this).length; }
+  item(i) {
+    checkCollection(this);
+    need(1, arguments, "'item' on 'HTMLCollection'");
+    i = toULong(i);
+    return itemsOf(this)[i] || null;
+  }
+  namedItem(n) {
+    checkCollection(this);
+    need(1, arguments, "'namedItem' on 'HTMLCollection'");
+    n = str(n);
+    return byName(itemsOf(this), n);
+  }
 }
 class HTMLAllCollection {
   constructor() { illegal(); }
@@ -1021,7 +1047,7 @@ tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
 tag(HTMLAllCollection, 'HTMLAllCollection');
 // A list that stays as it is.
-const nodeList = a => $.list(a, NodeList.prototype);
+const nodeList = a => $.list(a, NodeList.prototype, true);
 const liveNodes = (compute, owner) => liveList(NodeList.prototype, compute, null, owner);
 const byName = (items, k) => { if (k === '') return null; for (const e of items) if ($.attr(e, 'id') === k || ($.ns(e) === 0 && $.attr(e, 'name') === k)) return e; return null; };
 const namesIn = items => { const out = []; for (const e of items) for (const n of [$.attr(e, 'id'), $.ns(e) === 0 ? $.attr(e, 'name') : null]) if (n && !out.includes(n)) out.push(n); return out; };

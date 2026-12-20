@@ -2456,10 +2456,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1485 { if a0.k == VK_BOOL { es.doc_quirks = truthy(es, a0); touch_shown(es); } return v_bool(es.doc_quirks), true; }
-    if id == 1486 { // list(array, prototype): the array's elements in an object that is no array
+    if id == 1486 { // list(array, prototype, isNodeList): the array's elements in an object that is no array
         if a0.k != VK_OBJ || a1.k != VK_OBJ { return v_undef(), true; }
         let o = obj_new(es, a1.r, OC_ARGUMENTS);
-        es.objs[o].d = 1; // static DOM list
+        // Only static NodeLists may take the original NodeList length
+        // getter fast path. DOMRectList and FileList use separate brands.
+        if truthy(es, a2) { es.objs[o].d = 1; }
         let k = es.objs[a0.r].el_len;
         el_reserve(es, o, k);
         let s = es.objs[o].el_start;
@@ -2467,7 +2469,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.objs[o].el_len = k;
         return v_obj(o), true;
     }
-    if id == 1487 { if a0.k == VK_OBJ { return v_int(es.objs[a0.r].el_len), true; } return v_int(0), true; }
+    if id == 1487 { // count(list, requireStaticNodeList)
+        if truthy(es, a1) && (a0.k != VK_OBJ || es.objs[a0.r].cls != OC_ARGUMENTS || es.objs[a0.r].d != 1) {
+            throw_type(es, "Illegal invocation");
+            return v_undef(), false;
+        }
+        if a0.k == VK_OBJ { return v_int(es.objs[a0.r].el_len), true; }
+        return v_int(0), true;
+    }
     if id == 1488 || id == 1489 {
         let n = node_of(es, a0);
         if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
