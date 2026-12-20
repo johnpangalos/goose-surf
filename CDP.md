@@ -83,8 +83,12 @@ With `Target.setAutoAttach` and `waitForDebuggerOnStart`, the browser
 holds a new page’s first navigation or a dedicated worker’s first script
 until each waiting client sends `Runtime.runIfWaitingForDebugger` or
 detaches. A late auto-attaching client that arrives while startup is
-still held also joins the pause; an already-started target keeps
-running. `Target.setDiscoverTargets`, `Target.setAutoAttach` and
+still held also joins the pause. The pinned Chromium shell reports
+`waitingForDebugger: false` to this late client. Goose keeps the extra
+wait so that every opted-in client can finish setup. Clients arriving
+after the first navigation see a running target on both.
+
+`Target.setDiscoverTargets`, `Target.setAutoAttach` and
 `Target.getTargets` honor CDP `TargetFilter` arrays and include
 dedicated worker targets alongside pages. A filter uses its first
 matching entry. An empty list selects nothing. With no explicit filter,
@@ -111,6 +115,10 @@ when an emulating client disconnects. Window identifiers distinguish
 separate headless windows. The bounds still describe a fixed viewport.
 Run `CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium --tabs`
 with full Chrome for the tab comparison. The shell lacks a tab strip.
+The [browser workflow](.github/workflows/browser-regressions.yml) uses
+the pinned 159.0.8154.6 shell for debugger and worker startup checks.
+It logs the runner's full Chrome version separately for tab activation,
+focus and visibility.
 
 ### Asynchronous call stacks
 
@@ -380,7 +388,10 @@ Use `setBreakpointsActive` for breakpoints and `debugger` statements,
 pauses and while stepping. The [debugger tests](test/playwright-features.mjs)
 verify breakpoints, stepping, live scopes, `evaluateOnCallFrame`,
 `setVariableValue`, blackboxing, worker debugging, multi-client detach
-and promise rejections against Chromium.
+and promise rejections against Chromium. The two-client
+[breakpoint check](test/browser-contracts.mjs) verifies that the second
+client can still read a local after the first detaches. Detaching the
+last debugger lets the caller finish without an explicit resume.
 
 Goose reports up to 64 synchronous frames. Promise rejection classification
 uses handlers already attached when the throw or `reject` call occurs.
@@ -396,6 +407,19 @@ verify classic scripts, ES modules, dynamic `eval` / `new Function`,
 dedicated worker scripts (including `importScripts`), `scriptFailedToParse`,
 SHA-256 digests, UTF-16 lengths, session behavior and navigation against
 Chromium.
+
+The [script identity check](test/debugger-scripts.mjs) evaluates the same
+source in a local frame and its parent, checks a parse failure and follows
+a fetch callback across a frame message. It repeats the evaluation after
+navigation. Each context gets a distinct script ID. For a script with
+multiple standalone `//# sourceURL=` directives, the host uses the last
+label in the final 512 UTF-16 units and reports `hasSourceURL`. These
+labels affect debugger metadata only. A worker and its `importScripts`
+dependency retain their own source text and zero-based positions.
+The import comparison uses a same-origin loopback worker. Standalone
+`data:` workers support startup and manual attachment. Their opaque
+origin is not a usable base for Goose's `importScripts` loader, so a
+helper URL can fail to resolve before any script notification.
 
 Each document or worker keeps up to 128 recent scripts and modules for
 late attachment, up to 1,048,576 UTF-16 units total. While attached, the
@@ -443,7 +467,8 @@ registered a callback receives its events while Runtime is enabled. Removing
 a binding stops event delivery and leaves the function in the current page.
 The [context binding test](test/playwright-features.mjs) checks the callback
 IDs, navigation and removal. Within a session, one registration per name is
-supported. Named worlds still share the same isolated global overlay.
+supported per world. The [isolatedWorlds check](test/playwright-features.mjs)
+verifies that two named worlds keep separate bindings and globals.
 
 ## Custom object previews
 

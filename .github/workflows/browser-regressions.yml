@@ -696,12 +696,12 @@ jobs:
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison editingMixedCommandsComparison
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
-          startup_rc=0
-          timeout 25s node test/target-start.mjs --chromium || startup_rc=$?
-          echo "Chromium debugger startup status: $startup_rc"
-          debugger_rc=0
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks || debugger_rc=$?
-          echo "Chromium debugger regression status: $debugger_rc"
+          timeout 25s node test/target-start.mjs --chromium
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+          # The runner's full Chrome supplies a tab strip. Use its existing
+          # sandbox and report the version separately from the pinned shell.
+          google-chrome --version
+          CHROMIUM="$(command -v google-chrome)" timeout 25s node test/target-start.mjs --chromium --tabs
           export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
           python3 - <<'PY'
           import json
@@ -987,6 +987,7 @@ jobs:
           checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
+          checks+=(debuggerScriptIdentity asyncStacks isolatedWorlds)
           checks+=(inspectorViewport nodeTraces domHighlight styleSources styleTracking)
           checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
           checks+=(messageOwnership channelDelivery messageNavigation workerAtomics transferredPortRealms postedMessages detachedMessages)
