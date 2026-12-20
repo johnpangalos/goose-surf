@@ -4,6 +4,7 @@
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
 import { domAcceptance } from './dom-acceptance.mjs';
+import { variableRestyles } from './variable-restyles.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -272,6 +273,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.variableRestyles = variableRestyles;
 T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
 T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
