@@ -25,11 +25,15 @@ assert.equal(paper.length,15);
 assert.deepEqual(cases.filter(path => paper.includes(path)).sort(),paper.sort());
 // Use the recorded count for each positive pair, independently of
 // agreement between an implementation and its own reference.
-const counts = new Map((await readFile(new URL('../docs/fragmentation-print.tsv', import.meta.url),'utf8'))
-  .trim().split('\n').slice(1).map(row => {
-    const fields = row.split('\t');
-    return [fields[0], Number(fields[8].split('/')[0])];
-  }));
+const [header, ...history] = (await readFile(new URL('../docs/fragmentation-print.tsv', import.meta.url), 'utf8'))
+  .trim().split('\n').map(row => row.split('\t'));
+const pageColumn = header.indexOf('d42676a pages');
+assert(pageColumn >= 0);
+const expectedPages = new Map(history.map(row => [row[0], Number(row[pageColumn].split('/')[0])]));
+// The CSS Inline tests are outside the CSS Break report. Each has two
+// fragments that meet at a single page boundary.
+for (const path of paper) if (path.includes('/text-box-trim/')) expectedPages.set(path, 2);
+for (const path of paper) assert(expectedPages.get(path) > 0, path);
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
@@ -225,7 +229,7 @@ async function check(browser, engine) {
         continue;
       }
       assert(paper.includes(path), 'Unknown print pair '+path);
-      const count = path.includes('/text-box-trim/') ? 2 : counts.get(path);
+      const count = expectedPages.get(path);
       assert.equal(test.length,count,name+' fixture page count');
       assert.equal(ref.length,count,name+' reference page count');
       checkPrintedCase(engine, path, test);

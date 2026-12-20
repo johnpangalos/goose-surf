@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
 
-const cases = [];
+// A kept block taller than a fresh column fragments there. Check both
+// 50 x 100 rectangles in addition to the upstream green-square reftest.
+const cases = [['oversized avoid at column start', `<!doctype html><style>
+  body {margin:0} main {width:100px;columns:2;column-fill:auto;column-gap:0;height:100px;background:red}
+  section {height:200px;break-inside:avoid;background:green}
+</style><main><div></div><section></section></main>`]];
 for (const h of [25,40]) {
   const block = (i, style = '') => `<div style="background:${['#fac','#04c','#180','#9ae'][i]};height:${h}px;break-inside:avoid;${style}"></div>`;
   const lead = block(0) + block(1);
