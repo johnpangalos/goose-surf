@@ -109,6 +109,8 @@ jobs:
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
           exit "$rc"
       - name: Check out the pinned WPT runner
+        id: wpt_runner
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: cloudflare/kitesurf
@@ -116,9 +118,13 @@ jobs:
           path: .kitesurf-wpt-ci
           persist-credentials: false
       - name: Install pinned WPT runner dependencies
+        id: wpt_deps
+        if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
       - name: Measure pinned issue selections (diagnostic)
+        id: wpt_issues
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -516,6 +522,7 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
       - name: Compare selected WPT failures with Chromium (diagnostic)
+        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
