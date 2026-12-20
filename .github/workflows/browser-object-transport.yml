@@ -1,0 +1,111 @@
+name: Measure browser object transport
+on:
+  push:
+    branches: [ci/goose-surf-object-transport]
+permissions:
+  contents: read
+jobs:
+  seed139:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EDIT: '139'
+      PARENT: '763bf977469098f4fdf382ffc73aa483965c752a'
+      CHILD: 'c0be7b527bea468273bc37174efb076d2e4f5670'
+    outputs: &export
+      manifest: ${{ steps.seal.outputs.manifest }}
+      attempt: ${{ steps.seal.outputs.attempt }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps: &produce
+      - &source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - &history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CHILD }}
+          path: .history
+          fetch-depth: 2
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - &setup
+        name: Install the pinned browser build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          clang --version
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          python3 -u tools/browser-object-transport.py setup
+      - name: Build parent and seal object manifest
+        id: seal
+        run: python3 -u tools/browser-object-transport.py produce
+      - name: Upload only parent objects and manifest
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: &object_name units-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ env.PARENT }}
+          path: ${{ runner.temp }}/unit-transfer/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 6
+  seed141:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EDIT: '141'
+      PARENT: '4a52e574f06d0f199418d88061b2106e6bdad10c'
+      CHILD: '0946fed69372f5681b72d3093e82e81b9e10f533'
+    outputs: *export
+    steps: *produce
+  consumer139:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    needs: seed139
+    env:
+      EDIT: '139'
+      PARENT: '763bf977469098f4fdf382ffc73aa483965c752a'
+      CHILD: 'c0be7b527bea468273bc37174efb076d2e4f5670'
+      MANIFEST_SHA: ${{ needs.seed139.outputs.manifest }}
+      ATTEMPT: ${{ needs.seed139.outputs.attempt }}
+      ARTIFACT: ${{ needs.seed139.outputs.artifact }}
+    steps: &consume
+      - *source
+      - *history
+      - *node
+      - *setup
+      - name: Start transport clock
+        id: start
+        run: |
+          test "$ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          [[ "$ARTIFACT" =~ ^[0-9]+$ && "$MANIFEST_SHA" =~ ^[0-9a-f]{64}$ ]]
+          echo "Expected immutable artifact $ARTIFACT"
+          python3 -c 'import time; print("start=" + str(time.monotonic_ns()))' >> "$GITHUB_OUTPUT"
+      - name: Download current attempt objects
+        id: download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: *object_name
+          path: ${{ runner.temp }}/unit-transfer/
+      - name: Verify objects and compare real child against cold fallback
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        env:
+          CLOCK_START: ${{ steps.start.outputs.start }}
+          DOWNLOADED: ${{ steps.download.outcome }}
+        run: python3 -u tools/browser-object-transport.py consume
+  consumer141:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    needs: seed141
+    env:
+      EDIT: '141'
+      PARENT: '4a52e574f06d0f199418d88061b2106e6bdad10c'
+      CHILD: '0946fed69372f5681b72d3093e82e81b9e10f533'
+      MANIFEST_SHA: ${{ needs.seed141.outputs.manifest }}
+      ATTEMPT: ${{ needs.seed141.outputs.attempt }}
+      ARTIFACT: ${{ needs.seed141.outputs.artifact }}
+    steps: *consume
