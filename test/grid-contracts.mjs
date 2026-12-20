@@ -14,6 +14,7 @@ export async function gridDeclarations({page}) {
     const values = ['[subgrid-start] "a" 20px [end] / 10px', '"a" 20px / [subgrid] 10px']
       .map(text => trial('grid-template', text));
     for (const prop of ['grid-template-columns', 'grid-template-rows']) {
+      values.push(trial(prop, 'repeat(auto-fit, minmax(20%, auto) [after] 10px)'));
       for (const pattern of ['minmax(auto, 40px)', 'minmax(40px, max-content)',
         'minmax(min-content, 30px)', '[auto-fit-start] 30px']) {
         values.push(trial(prop, 'repeat(auto-fill, ' + pattern + ')'));
@@ -62,6 +63,7 @@ export async function gridCapabilities({page,reference}, experimental) {
       display:'grid-lanes', 'fit-tolerance':'1px', 'grid-lanes-direction':'column track-reverse',
       'grid-lanes-pack':'dense', 'grid-lanes':'10px 20px row',
       'grid-template-columns':'repeat(auto-fill, min-content)',
+      'grid-template-rows':'repeat(auto-fit, minmax(10px, 20px) auto)',
       'column-rule':rule, 'row-rule':rule, rule, 'rule-style':'dotted, solid',
     };
     return Object.entries(samples).map(([prop,value]) => {
@@ -77,6 +79,6 @@ export async function gridCapabilities({page,reference}, experimental) {
     assert.equal(supported,expect,prop);
     assert.equal(!!specified,expect,prop);
     if (expect) assert.ok(computed,prop);
-    if (prop === 'grid-template-columns') assert.equal(computed,'none');
+    if (prop.startsWith('grid-template-')) assert.equal(computed,'none');
   }
 }
