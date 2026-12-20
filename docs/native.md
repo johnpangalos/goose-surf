@@ -5,7 +5,8 @@ Keep the host on loopback and use trusted content only.
 
 ## Build requirements
 
-For the native host on Linux x86-64 with AVX2/BMI2, install Bash, curl,
+The native browser is built for x86-64-v3 (AVX2, BMI2, FMA), so on Linux
+x86-64 it needs a CPU with those extensions. Install Bash, curl,
 tar, sha256sum, Clang (or set `CC=gcc`), Python 3, pkg-config, and the
 development packages for libsoup 3, json-c, zlib, libbrotlidec and libzstd
 (1.4 or newer). Install the Fontconfig and ICU development packages for
