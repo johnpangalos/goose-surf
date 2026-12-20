@@ -10,7 +10,7 @@ train_engine() (
   dir=$(mktemp -d out/profile.XXXXXXXX)
   trap 'rm -rf -- "$dir"' EXIT
   local train="$dir/train"
-  local flags=(-O3 -w -fPIE -fstack-protector-strong -march=x86-64-v3)
+  local flags=(-O2 -w -fPIE -fstack-protector-strong -march=x86-64-v3)
   "$gen" src/ks_engine.goose --target native -O2 --stack-reserve 64G -o "$dir/ks-engine.c"
   "$cc" "${flags[@]}" -fprofile-generate -Dmain=ks_training_main -c "$dir/ks-engine.c" -o "$train.o"
   link_trainer() {
