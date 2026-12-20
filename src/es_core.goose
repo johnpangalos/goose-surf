@@ -1515,6 +1515,7 @@ root struct Es {
     frame_layer_idx: i64 = -1, frame_rev: i64 = -1, frame_rslot: i64 = -1,
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
+    canvas_profile: i64 = -1,
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
     span_count: i64 = 0, span_change: i64 = -1, spans: PaintSpan[>..] = [],
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],

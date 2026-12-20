@@ -5803,6 +5803,25 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 // keep the existing full bounds. Expand for both image
                 // sampling and the subsequent layer projection.
                 var used_rows = false;
+                if es.canvas_profile >= 0 && q.node >= 0 && es.nodes[q.node].name == A_CANVAS {
+                    var probe: i64 = 1;
+                    if ti >= 0 { probe += 2; }
+                    if q.kind == BX_REPL { probe += 4; }
+                    if next_i == i + 2 && es.dl[i+1].k == 1 && es.dl[i+1].box == b { probe += 8; }
+                    if img_id >= 0 && old.img_id == img_id && old.motion_rev == motion_rev { probe += 16; }
+                    if old.node == q.node && old.kind == d.k && old.key == sig && old.dl_len == dl_len { probe += 32; }
+                    if old.clip_box == clip_box && old.clip_rbox == clip_rbox && old.clip_bounds == frame_clip_bounds(es, clip_id) { probe += 64; }
+                    if old.blend_mode == bmode && !inner_effects(es, q.st) && hedge(es, b) == 0.0 && vedge(es, b) == 0.0 { probe += 128; }
+                    if ti >= 0 && img_id >= 0 {
+                        let t = es.tforms[ti];
+                        let image = es.imgs[img_id as i64];
+                        if t.b == 0.0 && t.c == 0.0 && t.a >= 0.5 && t.a <= 1.0 && t.d >= 0.5 && t.d <= 1.0 { probe += 256; }
+                        if es.p_s >= 1.0 && q.w == (image.w as f64) && q.h == (image.h as f64) { probe += 512; }
+                        if old.revision > 0 && old.revision == image.previous_write && image.serial <= old.revision { probe += 1024; }
+                        if revision == image.written && revision > old.revision && image.write_y1 > image.write_y0 { probe += 2048; }
+                    }
+                    es.canvas_profile = probe;
+                }
                 if ti >= 0 && q.kind == BX_REPL && q.node >= 0 && es.nodes[q.node].name == A_CANVAS
                 && next_i == i + 2 && es.dl[i+1].k == 1 && es.dl[i+1].box == b
                 && img_id >= 0 && old.img_id == img_id && old.motion_rev == motion_rev
@@ -8099,6 +8118,7 @@ fn paint_overlay(es: Es&, rects: Val) {
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let profile = param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ;
     let begin = if profile { page_ticks(es) } else { 0 };
+    es.canvas_profile = if profile && param_true(es, p, "profileRepaint") { 0 } else { -1 };
     if es.hi_used {
         let had = es.hi_spans.len > 0;
         es.hi_at.clear();
@@ -8242,6 +8262,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
                 out(es, ",\"rasterPayloadBytes\":");
                 out_int(es, es.raster_rgba.len + es.raster_tags.len + es.raster_patches.len);
                 out(es, ",\"pngSavedBytes\":"); out_int(es, es.png_saved.len);
+                out(es, ",\"canvasEligibility\":"); out_int(es, es.canvas_profile);
             }
         }
         if stream.k == VK_OBJ {
@@ -8257,6 +8278,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
         out(es, "\"}\n");
     }
+    es.canvas_profile = -1;
     reply_open(es, id);
     out(es, "{\"data\":\"");
     if jpeg || webp { out_base64(es, es.zout[..]); }

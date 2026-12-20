@@ -590,8 +590,11 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
     else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
     if (!fresh && effect === 'flat' && engine === 'out/ks-engine') {
       const edit = data[5];
-      if (canvas === 'tiny') assert(edit.paintPartial && edit.damageBoundsPixels < edit.viewportPixels / 8,
-        'a single pixel edit should not invalidate the entire transformed canvas');
+      if (canvas === 'tiny') {
+        console.log('single-write repaint bounds',JSON.stringify({edit,eligible:rasters[5].canvasEligibility}));
+        assert(edit.paintPartial && edit.damageBoundsPixels < edit.viewportPixels / 8,
+          'a single pixel edit should not invalidate the entire transformed canvas');
+      }
       if (canvas === 'twice') assert(edit.damageBoundsPixels >= edit.viewportPixels / 8,
         'two writes must keep conservative repaint bounds');
     }
