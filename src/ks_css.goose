@@ -1415,6 +1415,15 @@ fn css_view_box_ok(es: Es&, t: VTok) -> bool {
 }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     let t = es.vt[m];
+    if id == X_MARGIN_TRIM && n == 2 {
+        let u = es.vt[m + 1];
+        if t.t == VT_IDENT && u.t == VT_IDENT && t.s != u.s &&
+            (str_eq_ascii(es, t.s, "block-start") || str_eq_ascii(es, t.s, "block-end")) &&
+            (str_eq_ascii(es, u.s, "block-start") || str_eq_ascii(es, u.s, "block-end")) {
+            css_push(es, id, cv_kw(W_BLOCK), imp);
+        }
+        return;
+    }
     if id == X_MAX_LINES && n == 2 {
         let other = es.vt[m + 1];
         let number = if t.t == VT_NUM { t } else { other };
