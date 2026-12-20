@@ -444,6 +444,11 @@ jobs:
           display.remove('/quirks/body-fills-html-quirk-ref2.html')
           display.remove('/quirks/reference/green-100px-square-no-red.html')
           selected.extend(p for p in display if p not in selected)
+          # #62 expands the ten existing canvas text checks to the original list.
+          text = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                  if row.startswith('#62\t')]
+          assert len(text) == len(set(text)) == 28
+          selected.extend(p for p in text if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -593,16 +598,26 @@ jobs:
               row = results[timing_base + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           canvas = {p: row for p, row in results.items() if p.startswith('/html/canvas/element/text/')}
-          assert len(canvas) == 10
-          print(host, 'canvas files/total assertions',
-                sum(row['actual'] == 'PASS' for row in canvas.values()), '/ 10,',
-                sum(row['pass'] for row in canvas.values()), '/ 11')
-          stable_canvas = {p:r for p,r in canvas.items() if not p.endswith('/2d.text.draw.fontface.notinpage.html')}
-          assert len(stable_canvas) == 9
-          assert all(row['actual'] == 'PASS' for row in stable_canvas.values()), {
-              p:row['actual'] for p,row in stable_canvas.items() if row['actual'] != 'PASS'
-          }
-          assert sum(row['pass'] for row in stable_canvas.values()) == 10
+          assert len(canvas) == 28
+          cold = '/html/canvas/element/text/2d.text.draw.fontface.notinpage.html'
+          # The unused face may already be cached. Only the isolated
+          # cold first-pixel failure is shared. canvasMetrics awaits the
+          # same face explicitly and requires every sample to be green.
+          row = canvas[cold]
+          if row['actual'] == 'FAIL':
+              assert row['failed'] == [['@font-face fonts should work even if they are not used in the page',
+                      'FAIL', 'assert_approx_equals: Red channel of the pixel at (5, 5) expected 0 +/- 2 but got 255']], (host, row)
+          else:
+              assert row['actual'] == 'PASS' and row['pass'] == 1, (host, row)
+          print(host, 'canvas first-use font', row)
+          for tentative, files, assertions in [(False, 11, 12), (True, 16, 95)]:
+              group = {p:r for p,r in canvas.items() if p != cold and ('.tentative.' in p) == tentative}
+              assert len(group) == files
+              assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in group.values()), {
+                  p:r for p,r in group.items() if r['actual'] != 'PASS' or not r['pass']
+              }
+              assert sum(r['pass'] for r in group.values()) == assertions
+              print(host, 'tentative' if tentative else 'standard', 'canvas files', files, 'assertions', assertions)
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
@@ -722,7 +737,7 @@ jobs:
           assert len(timing) == 9
           cases.extend(timing)
           canvas = [p for p in selected if p.startswith('/html/canvas/element/text/')]
-          assert len(canvas) == 10
+          assert len(canvas) == 28
           cases.extend(canvas)
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
           assert len(shadow) == 7
@@ -1001,7 +1016,7 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection variableRestyles numericStages displayModes displayReferences)
+          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -1010,6 +1025,10 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
           done
+          # The default shell has no TextMetrics range methods. Compare
+          # their results separately without changing the standard runs.
+          timeout 35s node test/playwright-features.mjs --chromium-experimental canvasMetrics | tee out/pr-wpt/canvas-experimental.log
+          grep -Eq '^ok +canvasMetrics ' out/pr-wpt/canvas-experimental.log
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"

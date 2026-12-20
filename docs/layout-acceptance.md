@@ -87,7 +87,7 @@ the extra clipping paths. Chromium results use the default shell.
 | #50 | 15/16 | 9/16 | The shared file passes 37/48 in Goose and 34/48 in Chromium. All 11 Goose misses concern defaults on HTML-namespace rectangles. The four SVG attribute checks pass. |
 | #52 | 6/10 | 1/10 | Three harness errors, including the missing position helper and the joined identifier ranges. The serialization check passes 696/697 in Goose. The remaining outline invert expectation conflicts with the pinned invalid-value tests. |
 | #55 | 41/43 | 23/43 | Shared 15 outline and three gradient-cursor misses. [Mode and resize checks](display-modes.md) cover all 45 original URLs. |
-| #62 | 27/28 | 11/28 | In separate single-worker runs all three engines failed the unused-font test cold and passed both files with the loading fixture first. Chromium lacks the tentative cluster method in its default configuration. |
+| #62 | 27/28 | 11/28 | In separate single-worker runs all three engines failed the unused-font test cold and passed both files with the loading fixture first. [Matched ink and cluster checks](canvas-metrics.md) separate standard and experimental Chromium. |
 
 The 387-file decoration run kept every previous pass. For #123 all
 16 misses also fail Chromium. For #124 the color, dotted and rounding
