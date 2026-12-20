@@ -63,7 +63,7 @@ jobs:
           npm ci --prefix examples
       - name: Build from source
         id: build
-        run: bash build.sh --browser
+        run: KS_WEBGL2=0 KS_VIDEO=0 bash build.sh --browser
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
       - name: Run regressions on the Node host
@@ -698,10 +698,10 @@ jobs:
           for KS_HOST in '' out/ks-serve; do
             export KS_HOST
             echo "Goose host ${KS_HOST:-node}"
-            timeout 100s node test/playwright-features.mjs liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities || rc=1
-            timeout 160s node test/playwright-features.mjs permissionControls mediaTrackLifecycle mediaData videoFrame modules wasmModules wasmValidation wasmCalls wasmExceptions wasmEsmAndJspi cryptoCapabilities symmetricCrypto digests hkdf webgl || rc=1
+            timeout 100s node test/playwright-features.mjs liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer || rc=1
+            timeout 160s node test/playwright-features.mjs optionalPlatformApis permissionControls mediaTrackLifecycle mediaData videoFrame modules wasmModules wasmValidation wasmCalls wasmExceptions wasmEsmAndJspi cryptoCapabilities symmetricCrypto digests hkdf webgl || rc=1
           done
-          KS_HOST= timeout 100s node test/playwright-features.mjs --chromium liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities || rc=1
+          KS_HOST= timeout 100s node test/playwright-features.mjs --chromium liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer || rc=1
           exit "$rc"
       - name: Browser lane WPT comparison
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
@@ -1035,6 +1035,52 @@ jobs:
                   values = [round(t['cpuMs'] / t[count], 4) for t in data]
                   print(mode, kind, 'CPU ms per ' + count, values, 'median', statistics.median(values))
           PY
+      - name: Exercise video-disabled builds
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          timeout 45s node test/video-playback.mjs --no-video
+          timeout 30s node test/video-codecs.mjs --no-video
+      - name: Exercise optional software graphics
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+          mkdir -p out/ks-modules
+          clang -Os -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+            src/native/graphics.c -o out/ks-modules/graphics.so $(pkg-config --cflags --libs egl glesv2) -lm
+          rc=0
+          for KS_HOST in '' out/ks-serve; do
+            export KS_HOST
+            echo "Goose host ${KS_HOST:-node}"
+            timeout 100s node test/playwright-features.mjs webgl webglBufferTransfer webgl2 webglPressure webglLifetime || rc=1
+          done
+          KS_HOST= timeout 70s node test/playwright-features.mjs --chromium webgl webgl2 || rc=1
+          exit "$rc"
+      - name: Exercise optional video and timed cues
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          sudo apt-get install -y --no-install-recommends libopenh264-dev libvpx-dev libaom-dev
+          mkdir -p out/ks-modules
+          clang -O2 -Wall -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now \
+            -DKS_VPX -DKS_AOM src/native/video.c src/native/video-codec.c \
+            -o out/ks-modules/video.so $(pkg-config --cflags --libs openh264 vpx aom)
+          rc=0
+          for KS_HOST in '' out/ks-serve; do
+            echo "Goose host ${KS_HOST:-node}"
+            KS_HOST="$KS_HOST" timeout 45s node test/playwright-features.mjs mediaCapabilityReporting mediaTrackLifecycle || rc=1
+          done
+          timeout 80s node test/video-playback.mjs --webm || rc=1
+          timeout 100s node test/video-codecs.mjs || rc=1
+          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
