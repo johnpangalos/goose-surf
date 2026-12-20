@@ -60,8 +60,22 @@ const cases = [
     attr('3'),() => document.querySelector('div').setAttribute('data-edge','18'),
     attr('18'),'content padding-left','::before'],
   ['transition',`@property --step { syntax:"<length>"; inherits:false; initial-value:0px }
-    div{--step:attr(data-edge px); margin:var(--step); transition:--step 1000s steps(1,start)}`,
-    attr('5'),() => document.querySelector('div').setAttribute('data-edge','42'),
+    div{--step:attr(data-edge px); margin:var(--step); transition:--step 1000s linear}`,
+    attr('6'),() => {
+      const el = document.querySelector('div');
+      el.setAttribute('data-edge','42');
+      const animation = el.getAnimations().find(a => a.transitionProperty === '--step');
+      if (!animation) return [];
+      animation.pause();
+      const style = getComputedStyle(el);
+      const samples = [];
+      for (const time of [250000,500000,750000]) {
+        animation.currentTime = time;
+        samples.push([style.getPropertyValue('--step'),style.marginLeft]);
+      }
+      animation.finish();
+      return samples;
+    },
     attr('42'),'--step margin-left'],
   ['svg stroke','',
     '<svg style="--edge:7px"><rect width="30" height="30" stroke="green" stroke-width="var(--edge,2px)"/></svg>',
@@ -87,7 +101,7 @@ const expected = {
   'invalid important': [['3px','4px','20px'],['0px','0px','20px']],
   'indirect attr': [['21px','21px'],['3px','3px']],
   'generated attr': [['"3"','3px'],['"18"','18px']],
-  'transition': [['5px','5px'],['42px','42px']],
+  'transition': [['6px','6px'],['42px','42px']],
   'svg stroke': [['7px'],['2px']],
 };
 
@@ -107,14 +121,18 @@ export async function variableRestyles({page}) {
     await page.setContent(markup(initial));
     const before = await read();
     const start = await image();
-    await page.evaluate(edit);
+    const result = await page.evaluate(edit);
     const after = await read();
     const changed = await image();
     await page.setContent(markup(final));
     const fresh = await read();
     const target = await image();
-    console.log(label,JSON.stringify({before,after,fresh,changed:!start.equals(changed),match:target.equals(changed)}));
+    const samples = label === 'transition' ? result : undefined;
+    console.log(label, JSON.stringify({before,after,fresh,samples,changed:!start.equals(changed),match:target.equals(changed)}));
     try {
+      if (label === 'transition') {
+        assert.deepEqual(samples,[['15px','15px'],['24px','24px'],['33px','33px']]);
+      }
       assert.deepEqual([before,after],expected[label]);
       assert.deepEqual(after,fresh);
       assert(!start.equals(changed));
