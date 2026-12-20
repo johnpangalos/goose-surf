@@ -13,6 +13,7 @@ import {
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
+import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +115,7 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
   '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
@@ -8398,6 +8400,7 @@ T.frameClock = async ({page}) => {
   assert.deepEqual(values, [true,true,true,true,true,true]);
 };
 
+T.timingAcrossGlobals = fixture => timingAcrossGlobals(fixture, base, real);
 T.resourceTiming = async ({page}) => {
   await page.goto(base+'/two');
   const actual = await page.evaluate(async () => {
@@ -9060,22 +9063,24 @@ T.frameHistoryEvents = async ({page}) => {
       const w = frame.contentWindow;
       frame.onload = () => { events.push('load'); resolve(); };
       w.navigation.updateCurrentEntry({state:{reading:7}});
-      w.onbeforeunload = () => { events.push('before'); };
+      const origin = w.performance.timeOrigin, before = w.performance.now();
+      const stable = () => origin === w.performance.timeOrigin && before <= w.performance.now();
+      w.onbeforeunload = () => { events.push(['before',stable()]); };
       w.onpageswap = e => {
         const a = e.activation;
         events.push([e.constructor.name, a.navigationType,
           a.from === w.navigation.currentEntry, a.from.getState().reading,
           a.entry.index, a.entry.sameDocument, new URL(a.entry.url).search]);
       };
-      w.onpagehide = e => events.push([e.constructor.name,e.persisted]);
+      w.onpagehide = e => events.push([e.constructor.name,e.persisted,stable()]);
       w.location.href = '/two?next';
     });
     await go();
     return events;
   });
   assert.deepEqual(log,[
-    'before',['PageSwapEvent','push',true,7,-1,false,'?next'],
-    ['PageTransitionEvent',false],'load'
+    ['before',true],['PageSwapEvent','push',true,7,-1,false,'?next'],
+    ['PageTransitionEvent',false,true],'load'
   ]);
 };
 T.navigationTargets = async ({page}) => {
