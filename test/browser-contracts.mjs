@@ -232,6 +232,82 @@ export async function moduleAttributeOrder({page}, base) {
   assert.deepEqual(workerResult, expected);
 }
 
+async function traceGraph() {
+  const log = self.order = [];
+  const outcomes = [];
+  const observe = promise => promise.then(() => outcomes.push('resolved'),
+    reason => outcomes.push(reason === 0 ? 'zero' : reason === null ? 'null' : reason?.name ?? 'other'));
+  // Exceptions in specifier conversion and attribute collection reject the
+  // returned promise. They run before a module can be selected.
+  await observe(import({toString() { log.push('specifier'); throw new RangeError(); }},
+    {get with() { log.push('unexpected'); }}));
+  await observe(import('/mod/data.json', {with:{get type() { log.push('type'); return 0; },
+    get extra() { log.push('extra'); throw new RangeError(); }}}));
+  await observe(import('/mod/data.json', {with:{type:0}}));
+  const first = import('/graph/entry.js');
+  log.push('returned');
+  queueMicrotask(() => log.push('caller job'));
+  const entry = await first;
+  log.push('resolved');
+  const same = entry === await import('/graph/entry.js');
+  const json = await import('/mod/data.json', {with:{type:'json'}});
+  const text = await import('/mod/data.json', {with:{type:'text'}});
+  const typed = [entry.data === json, entry.raw === text, json !== text, json.default.v, text.default];
+  await observe(import('/mod/data.json'));
+  for (const name of ['zero','null']) {
+    const url = '/graph/' + name + '.js';
+    await observe(import(url));
+    await observe(import(url));
+  }
+  return {log, outcomes, same, typed, meta:entry.meta};
+}
+
+Object.assign(contractModules, {
+  '/graph/leaf.js': `
+    self.order.push('leaf');
+    queueMicrotask(() => self.order.push('leaf job'));`,
+  '/graph/entry.js': `
+    import './leaf.js';
+    import * as data from '../mod/data.json' with {type:'json'};
+    import * as raw from '../mod/data.json' with {type:'text'};
+    export {data,raw};
+    self.order.push('entry');
+    queueMicrotask(() => self.order.push('entry job'));
+    export const meta = import.meta.resolve('../mod/data.json') === new URL('/mod/data.json', location.href).href;`,
+  '/graph/zero.js': `self.order.push('zero'); throw 0;`,
+  '/graph/null.js': `self.order.push('null'); await 0; throw null;`,
+  '/graph/worker.js': `(${traceGraph})().then(x => postMessage(x), e => postMessage(String(e)));`,
+  '/graph-sw.js': `
+    const log = ['start'];
+    queueMicrotask(() => log.push('before'));
+    import({toString() { log.push('specifier'); return './mod/lib.js'; }},
+      {get with() { log.push('with'); return {}; }}).then(
+        () => log.push('loaded'), e => log.push(e.name));
+    queueMicrotask(() => log.push('after'));
+    log.push('end');
+    addEventListener('install', () => log.push('install'));
+    addEventListener('message', e => e.source.postMessage(log));`,
+});
+
+export async function moduleGraphOrder({page}, base) {
+  await page.goto(base + '/two');
+  const windowResult = await page.evaluate(traceGraph);
+  const workerResult = await page.evaluate(runWorker, '/graph/worker.js');
+  const serviceResult = await page.evaluate(async () => {
+    const sw = navigator.serviceWorker;
+    const reg = await sw.register('/graph-sw.js', {scope:'/two'});
+    try {
+      const active = (await sw.ready).active;
+      return await new Promise(resolve => {
+        sw.onmessage = e => resolve(e.data);
+        active.postMessage('trace');
+      });
+    } finally { await reg.unregister(); }
+  });
+  console.log('module trace', JSON.stringify({windowResult,workerResult,serviceResult}));
+  assert.deepEqual(windowResult, workerResult);
+}
+
 export async function mediaCapabilityReporting({page}, base) {
   await page.goto(base + '/two');
   const result = await page.evaluate(async () => {

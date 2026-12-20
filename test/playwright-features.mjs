@@ -11,7 +11,7 @@ import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
 import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
-  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
+  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
@@ -272,6 +272,7 @@ const T = {};
 T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
 T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
+T.moduleGraphOrder = fixture => moduleGraphOrder(fixture, base);
 T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
