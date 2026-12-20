@@ -288,6 +288,152 @@ export function domAcceptance(base) {
       }
     },
 
+    async validationFocus({page}) {
+      await page.setContent('<!doctype html><button id=prior>Start</button><form><input id=a required><input id=b required><button>Go</button></form>');
+      const rows = await page.evaluate(() => {
+        const f = document.forms[0], [a,b,go] = f.elements, prior = document.querySelector('#prior');
+        const events = [];
+        let cancel, remove;
+        f.addEventListener('invalid', e => {
+          events.push('invalid-' + e.target.id);
+          if (cancel.includes(e.target.id)) e.preventDefault();
+          if (remove && e.target === a) a.remove();
+        }, true);
+        f.addEventListener('focus', e => events.push('focus-' + e.target.id), true);
+        f.addEventListener('submit', e => { events.push('submit'); e.preventDefault(); });
+        const run = (action, canceled = '', detach = false) => {
+          prior.focus();
+          cancel = canceled;
+          remove = detach;
+          const result = action() ?? null;
+          return [result, ...events.splice(0), document.activeElement.id, f.matches(':has(:user-invalid)')];
+        };
+        const rows = [
+          run(() => a.reportValidity(), 'a'),
+          run(() => f.checkValidity()),
+          run(() => f.reportValidity(), 'a'),
+          run(() => f.reportValidity(), 'ab'),
+          run(() => f.requestSubmit(go), 'a'),
+          run(() => f.requestSubmit(go), 'ab'),
+          run(() => f.requestSubmit(go), '', true),
+        ];
+        customElements.define('test-value', class extends HTMLElement {
+          static formAssociated = true;
+          constructor() { super(); this.internals = this.attachInternals(); }
+        });
+        f.innerHTML = '<test-value id=c><input id=anchor></test-value>';
+        const internals = f.firstElementChild.internals;
+        internals.setValidity({valueMissing:true}, 'Required', f.querySelector('input'));
+        rows.push(run(() => internals.reportValidity(), 'c'), run(() => f.reportValidity()));
+        return rows;
+      });
+      const both = ['invalid-a','invalid-b'];
+      assert.deepEqual(rows, [
+        [false,'invalid-a','prior',false],
+        [false,...both,'prior',false],
+        [false,...both,'focus-b','b',false],
+        [false,...both,'prior',false],
+        [null,...both,'focus-b','b',true],
+        [null,...both,'prior',true],
+        [null,...both,'focus-b','b',true],
+        [false,'invalid-c','prior',false],
+        [false,'invalid-c','focus-anchor','anchor',false],
+      ]);
+    },
+
+    async submissionOrder({page}) {
+      await page.goto(base + '/form');
+      await page.setContent(`<!doctype html><form action="/unused" accept-charset="UTF-8">
+        <fieldset disabled><legend><input name=keep value=legend></legend><input name=skip required></fieldset>
+        <input type=checkbox name=flag required><input name=q value="a +&amp;=é">
+        <button name=save value=yes formmethod=post formaction="/echo">Send</button>
+      </form>`);
+      await page.evaluate(() => {
+        const f = document.forms[0], events = [];
+        for (const type of ['invalid','input','change','submit','formdata']) {
+          f.addEventListener(type, e => {
+            events.push(e.type);
+            if (e.type === 'formdata') e.formData.append('order', events.join('-'));
+          }, true);
+        }
+        f.requestSubmit(f.querySelector('button'));
+      });
+      await page.locator('input[type=checkbox]').check();
+      await page.locator('button').click();
+      await page.waitForURL(base + '/echo');
+      assert.equal(await page.textContent('#o'), 'POST application/x-www-form-urlencoded\n' +
+        'keep=legend&flag=on&q=a+%2B%26%3D%C3%A9&save=yes&order=invalid-input-change-submit-formdata');
+    },
+
+    async formStateAndReset({page}) {
+      await page.setContent(`<!doctype html><label for=mail>Email</label>
+        <form><fieldset disabled><legend><input id=mail type=email name=email required></legend>
+          <input name=skip required></fieldset><input name=q value=abc></form>`);
+      const result = await page.evaluate(() => {
+        const f = document.forms[0], [group, mail, skip, q] = f.elements;
+        const label = document.querySelector('label');
+        const read = () => [
+          label.control === mail && mail.labels[0] === label, mail.willValidate, mail.validity.valueMissing,
+          mail.validity.typeMismatch, skip.matches(':disabled'), skip.willValidate,
+          q.selectionStart, q.selectionEnd, [...new FormData(f)],
+        ];
+        const before = read();
+        group.disabled = false;
+        mail.value = 'bad';
+        q.setSelectionRange(1,3);
+        const editing = read();
+        group.disabled = true;
+        mail.value = '  a@b.test  ';
+        q.setRangeText('X',1,3,'select');
+        const edited = read();
+        f.reset();
+        return [before, editing, edited, read()];
+      });
+      const entries = [['email',''],['q','abc']];
+      assert.deepEqual(result, [
+        [true,true,true,false,true,false,0,0,entries],
+        [true,true,false,true,false,true,1,3,[['email','bad'],['skip',''],['q','abc']]],
+        [true,true,false,false,true,false,1,2,[['email','a@b.test'],['q','aX']]],
+        [true,true,true,false,true,false,3,3,entries],
+      ]);
+    },
+
+    async resetTextSelection({page}) {
+      await page.setContent('<!doctype html><form><input value=seed><textarea>seed</textarea></form>');
+      const rows = await page.evaluate(() => {
+        const f = document.forms[0];
+        return [...f.elements].map(c => {
+          const read = () => [c.value, c.selectionStart, c.selectionEnd, c.selectionDirection === 'backward'];
+          c.value = 'seed';
+          c.setSelectionRange(1,3,'backward');
+          f.reset();
+          const same = read();
+          c.value = 'edit';
+          c.setSelectionRange(1,3,'backward');
+          f.reset();
+          return [same, read()];
+        });
+      });
+      const expected = [['seed',1,3,true],['seed',4,4,false]];
+      assert.deepEqual(rows,[expected,expected]);
+    },
+
+    async formControlBoxes({page}) {
+      // Empty content isolates the UA borders and padding from font glyph widths.
+      await page.setContent(`<!doctype html><fieldset style="width:200px;font-size:20px"><legend></legend></fieldset>
+        <button></button><select multiple style="width:100px"><option></option></select>`);
+      const boxes = await page.evaluate(() => [...document.querySelectorAll('fieldset,legend,button,select')].map(e => {
+        const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return [e.localName, r.width, r.height, s.boxSizing, s.borderTopWidth, s.paddingTop, s.paddingLeft];
+      }));
+      assert.deepEqual(boxes, [
+        ['fieldset',234,23.5,'content-box','2px','7px','15px'],
+        ['legend',4,0,'content-box','0px','0px','2px'],
+        ['button',16,6,'border-box','2px','1px','6px'],
+        ['select',100,70,'border-box','1px','0px','0px'],
+      ]);
+    },
+
     async singleLineReplacement({page}) {
       await page.setContent('<!doctype html><form><input name=q></form>');
       const rows = await page.evaluate(() => {
