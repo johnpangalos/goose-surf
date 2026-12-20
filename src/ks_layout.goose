@@ -577,9 +577,14 @@ fn layout_place(es: Es&) {
         else { max(mb, mt + b.h + (if es.paginating { 0.0 } else { lb_mb(es, b) })) - view.y });
     let x0, x1 = scroll_span(es.doc_w - view.w, es.doc_back);
     let y0, y1 = scroll_span(es.doc_h - view.h, es.doc_up);
-    es.doc_sx = max(x0, min(es.doc_sx, x1));
-    es.doc_sy = max(y0, min(es.doc_sy, y1));
-    if es.saw_sticky || es.anchor_redo {
+    let sx = max(x0, min(es.doc_sx, x1));
+    let sy = max(y0, min(es.doc_sy, y1));
+    // A larger viewport or shorter document can clamp the scroll offset
+    // after viewport-fixed boxes have already used it for placement.
+    let clamped = sx != es.doc_sx || sy != es.doc_sy;
+    es.doc_sx = sx;
+    es.doc_sy = sy;
+    if es.saw_sticky || es.anchor_redo || clamped && es.placed_absolute {
         es.anchor_redo = false;
         es.anchor_pass = 1;
         es.try_pending.clear();
@@ -2954,11 +2959,31 @@ fn quirk_margin(es: Es&, b: i64, m: f64) -> bool {
     else if k != A_P && k != A_UL && k != A_OL && k != A_DL && k != A_PRE && k != A_H3 && k != A_BLOCKQUOTE { return false; }
     return abs(m - em * s_fs(es, es.boxes[b].st)) < 0.02;
 }
+// Only in-flow margins adjoining the container edge are trimmed. Leave
+// the specified margins intact for CSSOM and subsequent layout passes.
+fn trims_margin(es: const Es&, b: i64, start: bool) -> bool {
+    if es.boxes[b].anon || es.boxes[b].kind != BX_BLOCK { return false; }
+    let k = s_kw(es, es.boxes[b].st, X_MARGIN_TRIM);
+    if k == W_BLOCK { return true; }
+    if k < 0 || k == W_NONE { return false; }
+    if start { return str_eq_ascii(es, k, "block-start"); }
+    return str_eq_ascii(es, k, "block-end");
+}
+fn trailing_margin(es: const Es&, b: i64, c: i64) -> f64 {
+    let m = bx_mb(es, c);
+    if m == 0.0 || es.boxes[c].out != 0 || !trims_margin(es, b, false) { return m; }
+    var next = es.boxes[c].next;
+    while next >= 0 {
+        if es.boxes[next].out == 0 { return m; }
+        next = es.boxes[next].next;
+    }
+    return 0.0;
+}
 // The top margin of b once its first children's margins collapse into it.
 recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
     var m = bx_mt(es, b);
     if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
-    if es.boxes[b].ifc || !top_collapses(es, b) { return m; }
+    if es.boxes[b].ifc || !top_collapses(es, b) || trims_margin(es, b, true) { return m; }
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
@@ -3425,7 +3450,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         flow_cb(es, es.boxes[b].parent)
     } else { -1 };
     let rtl = is_rtl(es, if outer >= 0 { outer } else { b });
-    var at_top = top_collapses(es, b);
+    var at_top = top_collapses(es, b) || trims_margin(es, b, true);
     // Unchanged siblings with inline contents cannot collapse a child's
     // top margin. At the same available size only their vertical position
     // and the parent's baselines need updating.
@@ -3646,6 +3671,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     }
     if all_fit && child_cnt >= 2 { flow_fit_box = b; }
     else if flow_fit_box == b { flow_fit_box = -1; }
+    if trims_margin(es, b, false) { pm = 0.0; }
     // the last bottom margin escapes through an open bottom edge
     if auto_h && es.boxes[b].kind == BX_BLOCK && bx_pb(es, b) == 0.0 && bx_bb(es, b) == 0.0 && !is_bfc(es, b) {
         if any { bx_set_mbo(es, b, margin_join(bx_mb(es, b), pm)); }
