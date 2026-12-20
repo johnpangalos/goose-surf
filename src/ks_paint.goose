@@ -863,7 +863,7 @@ fn emphasis_sesame(es: Es&, x: f64, y: f64, size: f64, color: i64, alpha: f64, o
     let ink = (color & 0xFFFFFF00) | r0((color & 255) as f64 * alpha) as! i64;
     fill_path(es, start, ink, dev_x(es, x - size * 0.5), dev_y(es, y - size * 0.5), size * es.p_s);
 }
-fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
+fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
     let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
     if value < 0 || str_eq_ascii(es, value, "none") { return; }
     let mark = es.ltext.len;
@@ -878,25 +878,20 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
     let size = fs / 2.0;
     let face = style_face(es, st);
     let width = text_width(es, face, size, 0.0, mark, len);
-    let shown_mark, glyph, _used, code = next_glyph(es, face, mark, mark + len, false);
+    let shown_mark, _glyph, _used, _code = next_glyph(es, face, mark, mark + len, false);
     let above = fs * es.faces[face].em;
-    let offset = if lay_has_ruby { mark_offset(es, f.box, under || left) } else { 0.0 };
+    let offset = if lay_has_ruby { mark_offset(es, box, under || left) } else { 0.0 };
     let base = if under { floor(y + fs - above + above * 0.5 + 0.45) + offset }
         else { y - ceil(above) - face_desc(es, face, size) - offset };
     let mid = x + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
     let mx = mid + (if left { -1.0 } else { 1.0 }) * (0.75 * fs + offset) - width * 0.5;
     let orient = if vertical { text_orientation(es, st) } else { -1 };
-    var combine_sesame = false;
-    if vertical && orient >= 0 && glyph == 0 && len == 1 && (code == 0xFE45 || code == 0xFE46) {
-        let combine, _style = kept_of(es, st, "text-combine-upright", "-webkit-text-combine", "", true);
-        combine_sesame = combine >= 0 && str_eq_ascii(es, combine, "all");
-    }
     let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
     var pen = if vertical { y } else { x };
     var prev: i64 = -1;
     var pf: i64 = -1;
-    var i = f.s as i64;
-    let end = i + f.n;
+    var i = lo;
+    let end = i + n;
     while i < end {
         // A grapheme takes one mark even when it needs multiple glyphs.
         let at_start = i;
@@ -916,12 +911,6 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
         }
         if pen - spacing <= start || !emphasis_eligible(first) { continue; }
         let center = (start + pen - spacing) * 0.5;
-        if combine_sesame {
-            // A combined upright run needs a visible mark even when the
-            // surrounding text face does not provide the sesame glyph.
-            emphasis_sesame(es, mx + width * 0.5, center, size, ink, alpha, code == 0xFE46);
-            continue;
-        }
         if vertical && orient < 0 {
             let at = if left { x - floor(fs - above * 0.5 + 0.45) - offset } else { x + ceil(above) + face_desc(es, face, size) + offset };
             draw_glyph_run(es, st, mark, len, center - width * 0.5, at, ink, alpha, 0.0, true, size);
@@ -966,6 +955,19 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         var shift = 0.0;
         if upright { cell, shift = upright_cell(es, shown, g, fs); }
         if !upright || !is_unseen(c) { pen += cell + sp; }
+        // Keep missing sesame glyphs visible in both the emphasis layer
+        // and ordinary text (including ruby). Use the same advance and
+        // baseline as a font glyph, without changing the shaped run.
+        if g == 0 && (c == 0xFE45 || c == 0xFE46) {
+            let center = pen - sp - cell * 0.5;
+            let middle = (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
+            if down {
+                emphasis_sesame(es, y + (if up { -middle } else { middle }), if up { -center } else { center }, fs, color, alpha, c == 0xFE46);
+            } else {
+                emphasis_sesame(es, center, y - middle, fs, color, alpha, c == 0xFE46);
+            }
+            continue;
+        }
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
         if upright {
@@ -1597,6 +1599,9 @@ fn draw_control_run(es: Es&, b: i64, lo: i64, n: i64, offset: i64, at: f64, widt
     }
     let axis = field_axis(es, q);
     draw_glyph_run(es, st, lo, n, if axis == 2 { -at } else { at }, y, c, 1.0, 0.0, axis != 0);
+    if es.has_emphasis && q.ctl == CT_AREA && n > 0 {
+        draw_emphasis(es, st, b, lo, n, at, y, c, 1.0, false);
+    }
 }
 // The colour behind selected text.
 const CHOSEN: i64 = 0x3390FFFF;
@@ -1881,14 +1886,16 @@ fn draw_control(es: Es&, b: i64) {
         var y = q.ay + lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs) + floor((lh - face_asc(es, face, fs) - face_desc(es, face, fs)) / 2.0);
         let wrap = area_wrap(es,q,w);
         let left = x - nd_sx(es,n);
+        let first, more, below = area_emphasis(es, q, lh);
         y -= nd_sy(es,n);
         var s: i64 = 0;
         var row_at = area_rows(es,st,lo,z.len,wrap);
         while s <= z.len && y - lh < q.ay + q.h {
             let e, next = area_line(es, st, lo, s, z.len, wrap, row_at);
             if row_at >= 0 { row_at += 1; }
-            if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c, e == next, z.len, para); }
-            y += lh;
+            if e > s { y += if s == 0 { first } else { more }; }
+            if y + lh + below > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c, e == next, z.len, para); }
+            y += lh + (if e > s { below } else { 0.0 });
             if next <= s { break; }
             s = next;
         }
@@ -3155,7 +3162,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
             draw_lines(es, d.f, pen, false, turn);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
             draw_lines(es, d.f, pen, true, turn);
-            if es.has_emphasis { draw_emphasis(es, text_st, f, q.ax + f.base, y, text_col, alpha, true); }
+            if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, q.ax + f.base, y, text_col, alpha, true); }
             return;
         }
         // justified spaces and letters carry their own widths
@@ -3163,7 +3170,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         draw_text_shadows(es, f, x, q.ay + f.base, d.f);
         draw_lines(es, d.f, x, false);
         draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
-        if es.has_emphasis { draw_emphasis(es, text_st, f, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
+        if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
         draw_lines(es, d.f, x, true);
         return;
     }
