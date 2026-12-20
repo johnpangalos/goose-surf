@@ -81,7 +81,7 @@ the extra clipping paths. Chromium results use the default shell.
 | #43 | 12/12 | 12/12 | Includes all three Kitesurf-expected passes. Anchor removal and invalidation are checked independently. |
 | #44 | 15/15 | 12/15 | Screen files only. The six clipping recoveries are additional tests. |
 | #45 | 24/24 | 9/24 | Both Kitesurf-expected files pass. First-line width changes also pass `firstLineAfterReflow`. |
-| #46 | 17/17 | 12/17 | The run used Ubuntu 24.04 with ICU 74. The separate ICU 78 build is untested. Bare RTC display and plain RT line placement remain diagnostic. |
+| #46 | 17/17 | 12/17 | The run used Ubuntu 24.04 with ICU 74. The [font and ruby comparison](ruby-metrics.md) also covers ICU 78, face selection and painted annotations. |
 | #47 | 37/37 | 18/37 | `reversedCounterMath` separately checks explicit seeds, omission, zero, hidden and boxless content. |
 | #48 | 19/20 | 8/20 | All six expected passes retained. The shared calc-size file passes 18/19 assertions. The extra parentheses affect serialization. The [numeric checks](numeric-stages.md) verify the intrinsic widths and cover all 20 paths. |
 | #50 | 15/16 | 9/16 | The shared file passes 37/48 in Goose and 34/48 in Chromium. All 11 Goose misses concern defaults on HTML-namespace rectangles. The four SVG attribute checks pass. |

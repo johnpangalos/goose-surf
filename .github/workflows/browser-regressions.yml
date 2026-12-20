@@ -422,6 +422,7 @@ jobs:
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.append('/css/css-ruby/line-spacing-on-edges.tentative.html')
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
               'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
@@ -499,7 +500,22 @@ jobs:
               assert row['actual'] == 'PASS', (name, row)
           capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
           assert capital['actual'] == 'PASS', capital
-          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances'):
+          # The native loopback broker omits the HTTPS IDL URL. The
+          # fontLoadingIdl control runs the same source on all three hosts.
+          fonts = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                   if row.startswith('#46\t')]
+          idl = '/css/css-font-loading/idlharness.https.html'
+          assert len(fonts) == 18 and idl in fonts
+          if host == 'native':
+              fonts.remove(idl)
+          for path in fonts:
+              row = results[path]
+              assert row['actual'] == 'PASS' and row['pass'] > 0 and not row['failed'], (host, path, row)
+          assert sum(results[p]['pass'] for p in fonts) == (983 if host == 'native' else 1130)
+          spacing = results['/css/css-ruby/line-spacing-on-edges.tentative.html']
+          assert spacing['actual'] == 'PASS' and spacing['pass'] == 3, spacing
+          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances',
+                       'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only'):
               row = results['/css/css-fonts/' + name + '.html']
               assert row['actual'] == 'PASS', (name, row)
           print(host, dict(collections.Counter(row['actual'] for row in results.values())))
@@ -794,6 +810,7 @@ jobs:
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.append('/css/css-ruby/line-spacing-on-edges.tentative.html')
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
               'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
@@ -1044,7 +1061,8 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
+          checks=(rubyMetrics fontLoadingIdl)
+          checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -1057,6 +1075,7 @@ jobs:
           # their results separately without changing the standard runs.
           timeout 35s node test/playwright-features.mjs --chromium-experimental canvasMetrics | tee out/pr-wpt/canvas-experimental.log
           grep -Eq '^ok +canvasMetrics ' out/pr-wpt/canvas-experimental.log
+          timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
