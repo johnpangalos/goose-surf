@@ -14,7 +14,7 @@ import {
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
-import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers } from './event-globals.mjs';
+import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -6048,6 +6048,7 @@ T.observables = async ({page}) => {
 T.nestedActivation = nestedActivation;
 T.nestedEventGlobals = nestedEventGlobals;
 T.eventTimeAndHandlers = eventTimeAndHandlers;
+T.shadowEventActivation = fixture => shadowEventActivation(fixture,real);
 T.events = async ({ page }) => {
   const logs = [], errors = [];
   page.on('console', m => logs.push(m.type() + ':' + m.text()));

@@ -98,3 +98,52 @@ export async function eventTimeAndHandlers({page}) {
   const expected = [true,true,true,[['replacement',true,true],['listener',true],['listener',false]]];
   assert.deepEqual(rows,[expected,expected]);
 }
+
+// Split the cases in relatedTarget.window.js so the first failed assertion
+// cannot hide the remaining targets or the activation that follows dispatch.
+export async function shadowEventActivation({page}, chromium) {
+  await page.setContent('<!doctype html><form><button type=submit><span></span></button></form><input type=checkbox>');
+  const result = await page.evaluate(() => {
+    const host = document.querySelector('span'), form = document.querySelector('form');
+    const shadow = host.attachShadow({mode:'closed'}), slot = shadow.appendChild(document.createElement('slot'));
+    const box = document.querySelector('input'), xhr = new XMLHttpRequest();
+    const label = n => n === null ? null : n === host ? 'host' : n === shadow ? 'root' : n === slot ? 'slot'
+      : n === box ? 'box' : n === xhr ? 'xhr' : n === window ? 'window' : 'other';
+    const focus = [], clicks = [];
+    for (const relatedTarget of [shadow,slot]) {
+      for (const target of [xhr,window,host,box]) {
+        const e = new FocusEvent('focus-probe',{relatedTarget}), seen = [];
+        const record = () => seen.push(label(e.relatedTarget));
+        target.addEventListener(e.type,record);
+        target.dispatchEvent(e);
+        target.removeEventListener(e.type,record);
+        focus.push([label(target),seen,label(e.target),label(e.relatedTarget)]);
+      }
+    }
+    for (const [target,relatedTarget] of [[host,shadow],[host,slot],[host,host],[host,null],[box,shadow]]) {
+      const e = new MouseEvent('click',{bubbles:true,cancelable:true,relatedTarget}), seen = [];
+      form.onsubmit = submit => { submit.preventDefault(); seen.push('submit'); };
+      host.onclick = () => seen.push('host');
+      box.oninput = () => seen.push(['input',label(e.target),label(e.relatedTarget),e.composedPath().length]);
+      const accepted = target.dispatchEvent(e);
+      clicks.push([accepted,seen,label(e.target),label(e.relatedTarget),e.currentTarget,e.eventPhase]);
+    }
+    return {focus,clicks};
+  });
+  console.log('shadow event activation',JSON.stringify(result));
+  // Chromium retains the original related target for non-node targets and
+  // on early return. Goose retargets to the host and clears a suppressed path.
+  const focus = ['root','slot'].flatMap(source => {
+    const related = chromium ? source : 'host';
+    return [['xhr',[related],'xhr',related],['window',[related],'window',related],
+            ['host',[],null,chromium ? source : null],['box',['host'],'box','host']];
+  });
+  assert.deepEqual(result.clicks,[
+    [true,[],null,chromium ? 'root' : null,null,0],
+    [true,[],null,chromium ? 'slot' : null,null,0],
+    [true,['host','submit'],'host','host',null,0],
+    [true,['host','submit'],'host',null,null,0],
+    [true,[['input','box','host',0]],'box','host',null,0],
+  ]);
+  assert.deepEqual(result.focus,focus);
+}

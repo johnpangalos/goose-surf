@@ -610,6 +610,7 @@ const retarget = (a, b) => {
   }
   return a;
 };
+const hasEventPath = (target, origin, related) => target !== related || target === origin;
 const pathParent = (t, e, origin) => {
   if (!$.isNode(t)) return t[K.PARENT] || null;
   const p = $.parent(t);
@@ -657,7 +658,7 @@ const dispatch = (target, ev, shown) => {
       }
       if (seen.size) touches = [...seen];
     }
-    if (target !== related || target === origin) {
+    if (hasEventPath(target, origin, related)) {
       let t = target, from = target, tgt = shown || target;
       path[path.length] = { at: t, target: tgt, related, shadow: isRootShadow(t), closed: isClosed(t), slotClosed: false };
       for (;;) {
@@ -776,7 +777,12 @@ class EventTarget {
     e.trusted = false;
     if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
-    if (e.type === 'click' && e.mouse && $.isNode(t)) return K.click(t, ev);
+    if (e.type === 'click' && e.mouse && $.isNode(t)) {
+      // Retargeting can suppress the entire path, including any ancestor
+      // activation. Still dispatch for cleanup and the cancellation result.
+      const origin = e.related;
+      if (!origin || hasEventPath(t, origin, retarget(origin, t))) return K.click(t, ev);
+    }
     return dispatch(t, ev);
   }
 }
