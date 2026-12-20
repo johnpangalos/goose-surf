@@ -2506,6 +2506,8 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     var r, ra = place_inset(es, c, kcb, st, X_RIGHT, x0, y0, cw, ch, rtl, opt, values);
     var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, rtl, opt, values);
     var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, rtl, opt, values);
+    let explicit_insets = (if ta { 0 } else { 1 }) + (if ra { 0 } else { 2 }) +
+        (if ba { 0 } else { 4 }) + (if la { 0 } else { 8 });
     if measure {
         // Order by the inset-modified containing block before margins
         // or layout. Never install dimensions on a measured candidate.
@@ -2748,6 +2750,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     }
     if own.node >= 0 && es.nodes[own.node].style != st { es.pseudo_boxes.insert(st, c); }
     es.gabs[area].tried = used_try;
+    es.gabs[area].explicit_insets = explicit_insets as u8;
     if used_try {
         // Only boxes that actually try a fallback need a CSSOM snapshot.
         // Reuse it across rejected trials and clear it with the box tree.
@@ -5976,6 +5979,59 @@ fn timeline_candidates(es: Es&, n: i64) -> i64 {
     }
     return mask;
 }
+// The style pass cannot see an inset change caused solely by selecting
+// or dropping a position fallback. Capture the previous used insets for
+// transitioning boxes before the pending placement replaces their GAbs.
+struct PositionBefore { node: i64, area: GAbs }
+fn motion_position_area(es: const Es&, n: i64) -> i64 {
+    let b = es.nodes[n].box;
+    if b < 0 || b >= es.boxes.len || es.boxes[b].node != n || es.boxes[b].out < 3 { return -1; }
+    let area = lb_garea(es, es.boxes[b]);
+    return if area < es.gabs.len { area } else { -1 };
+}
+recursive fn position_transitions(es: Es&) {
+    if !es.realms[es.shown].has_position_tries || es.realms[es.shown].layout_off || es.css_easing.len == 0 ||
+        es.layout_ver == es.dom_ver || es.gabs.len == 0 { return; }
+    let mark = es.position_before.len;
+    for n in es.css_easing {
+        if n < 0 || motion_owner(es, n) != es.doc || es.css_over.contains(n) { continue; }
+        let st = es.nodes[n].style;
+        let at = motion_position_area(es, n);
+        if at < 0 || st < 0 { continue; }
+        if !es.gabs[at].tried {
+            let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-try-fallbacks")], false, false);
+            if vi < 0 || es.cvars[vi].val < 0 || str_eq_ascii(es, es.cvars[vi].val, "none") { continue; }
+        }
+        es.position_before.push(PositionBefore { node: n, area: es.gabs[at] });
+    }
+    if es.position_before.len == mark { return; }
+    layout_update(es);
+    var moved: dictionary<i64, i64> = dictionary<i64, i64> {};
+    for m in es.css_moves {
+        if m.prop >= X_TOP && m.prop <= X_LEFT { moved.insert(m.node * 4 + m.prop - X_TOP, 1); }
+    }
+    for j in mark..es.position_before.len {
+        let before = es.position_before[j];
+        let n = before.node;
+        let at = motion_position_area(es, n);
+        if at < 0 || es.nodes[n].style < 0 { continue; }
+        let a = before.area; let b = es.gabs[at];
+        if !a.tried && !b.tried { continue; }
+        let from = [a.top, a.right, a.bottom, a.left];
+        let to = [b.top, b.right, b.bottom, b.left];
+        let zoom = st_zoom(es, es.nodes[n].style);
+        for i in 4 {
+            if (a.explicit_insets & b.explicit_insets & (1 << i) as u8) == 0 || from[i] == to[i] { continue; }
+            // Leave ordinary transitions to the style pass. The existing
+            // animation layer selects the property and timing function.
+            if moved.contains(n * 4 + i) { continue; }
+            let was = px_text(es, from[i] / zoom);
+            let now = px_text(es, to[i] / zoom);
+            es.css_moves.push(CssMove { node: n, prop: X_TOP + i, was: was, now: now });
+        }
+    }
+    es.position_before.resize(mark);
+}
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1618 {
         layout_update(es);
@@ -6128,6 +6184,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         style_now(es);
         es.css_told = true;
         if !es.css_motion { return v_null(), true; }
+        position_transitions(es);
         let o = array_new(es);
         let els = array_new(es);
         for i in es.css_moving.len { let w = motion_target(es, es.css_moving[i]); el_push(es, els, w); }

@@ -831,7 +831,7 @@ struct GAbs {
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
     left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
-    tried: bool = false, trial: i32 = -1
+    tried: bool = false, explicit_insets: u8 = 0, trial: i32 = -1
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
@@ -1232,6 +1232,7 @@ root struct Es {
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
     remembered_sizes: RememberedSize[>..] = [],
     try_pending: TryResult[>..] = [],
+    position_before: PositionBefore[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
