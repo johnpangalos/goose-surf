@@ -86,16 +86,41 @@ async function capabilities() {
       !!d.get, !!d.set, !!d.writable, d.enumerable, d.configurable];
   };
   const interfaces = {};
-  for (const name of ['Geolocation','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
-    'PaymentRequest','PublicKeyCredential','AuthenticatorResponse','ML','MLGraphBuilder','WorkerNavigator',
+  for (const name of ['Navigator','Permissions','PermissionStatus','Geolocation','GeolocationPosition',
+    'GeolocationPositionError','GeolocationCoordinates','HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement',
+    'PaymentRequest','PaymentResponse','PublicKeyCredential','AuthenticatorResponse','ML','MLContext','MLGraphBuilder','WorkerNavigator',
     'WebGLRenderingContext','WebGL2RenderingContext','VTTCue','AudioContext','VideoDecoder','AudioDecoder',
     'Crypto','SubtleCrypto','CryptoKey']) interfaces[name] = describe(self, name);
-  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver'])
+  for (const name of ['geolocation','credentials','ml','permissions','mediaCapabilities','webdriver','vendor','languages'])
     interfaces['navigator.' + name] = describe(navigator, name);
-  for (const [name, key] of [['Geolocation','getCurrentPosition'],['HTMLUserMediaElement','setConstraints'],
+  for (const [name, key] of [['Geolocation','getCurrentPosition'],['Geolocation','watchPosition'],
+    ['Geolocation','clearWatch'],['HTMLUserMediaElement','setConstraints'],['Permissions','query'],
     ['PaymentRequest','show'],['ML','createContext'],['Crypto','getRandomValues']])
     interfaces[name + '.' + key] = self[name] ? describe(self[name].prototype, key) : null;
   const thrown = f => { try { f(); return null; } catch (e) { return e.name; } };
+  // No permission request. query() can be observed without changing state.
+  const outcome = async fn => {
+    let pending;
+    try { pending = fn(); } catch (e) { return 'threw ' + e.name; }
+    return pending.then(() => 'resolved', e => 'rejected ' + e.name);
+  };
+  const proto = Object.getPrototypeOf(navigator);
+  const receiver = {};
+  for (const key of ['permissions','languages','geolocation','vendor','webdriver']) {
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    receiver[key] = d ? thrown(() => d.get.call({})) : 'absent';
+  }
+  const status = await navigator.permissions.query({name:'geolocation'});
+  const optional = {
+    receiver, construct:thrown(() => new proto.constructor()),
+    languages:[navigator.languages === navigator.languages, Object.isFrozen(navigator.languages)],
+    permission:[status.name,status.state,navigator.permissions === navigator.permissions],
+    query:[
+      await outcome(() => Permissions.prototype.query.call({}, {name:'geolocation'})),
+      await outcome(() => navigator.permissions.query({get name() { throw new RangeError(); }})),
+      await outcome(() => navigator.permissions.query({name:'unknown-feature'})),
+    ],
+  };
   const origin = performance.timeOrigin, before = performance.now();
   const observed = new Promise(resolve => {
     const observer = new PerformanceObserver((entries, self, options) => {
@@ -120,7 +145,7 @@ async function capabilities() {
     thrown(() => table64.grow(2n)), table64.grow(1n,'retained') === 1n, table64.get(1n)];
   const marks = await observed;
   performance.clearMarks('sample');
-  return {interfaces, secure:isSecureContext, random, growth, growth64, marks,
+  return {interfaces, optional, secure:isSecureContext, random, growth, growth64, marks,
     clock:[Number.isFinite(origin), origin === performance.timeOrigin, before <= performance.now()],
     navigation:performance.getEntriesByType('navigation').length};
 }
