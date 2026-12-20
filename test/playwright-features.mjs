@@ -16,6 +16,7 @@ import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
+import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -121,6 +122,7 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/wasm-contract-worker.js': wasmWorker,
   '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
@@ -5209,6 +5211,7 @@ T.verticalFlow = async ({page}) => {
     abs:[130,20],popover:[0,0,0,0]});
 };
 
+T.wasmJsApi = fixture => wasmJsApi(fixture, base);
 T.wasmModules = async ({page}) => {
   const values = await page.evaluate(async () => {
     const W = WebAssembly;
