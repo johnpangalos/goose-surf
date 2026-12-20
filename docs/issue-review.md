@@ -7652,3 +7652,7 @@ The [editing draft](https://w3c.github.io/editing/docs/execCommand/) instead req
 ### Text control command history (#64)
 
 [The pinned control replay](https://github.com/mewhhaha/goose-surf/actions/runs/50572621858) passes 694/698 assertions on each Goose host for each of text, password, and textarea. In all six plain/nested controls, the remaining checks ask if undo or redo is enabled before the fixture runs the helper that creates that history. The edit, undo, redo, resulting values, selections and events pass. Chromium shares the redo query misses. The direct regression instead queries after creating history, then verifies a replacement value clears both stacks. In the password case it uses a synthetic value and only local undo/redo; clipboard behavior is unchanged.
+
+### Forward deletion across a trailing break (#64, #65)
+
+[The three-engine trace](https://github.com/mewhhaha/goose-surf/actions/runs/50576141919) showed both Goose hosts left a second empty paragraph and moved the caret to a new text node after forward delete across collapsed spaces. [The fix](https://github.com/mewhhaha/goose-surf/actions/runs/50577812834) now joins the empty plain paragraph in the same editing host and keeps the original text/caret, matching Chromium. The direct trace verifies both the delete and following insert, and the final pinned mixed slice improves from 1,075 to 1,076 passes on both hosts. Decoration remains 367/387; other mixed-formatting differences are still open.

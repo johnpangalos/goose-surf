@@ -5186,6 +5186,17 @@ function deleteSelection(flags) {
             getSelection().collapse(editText.parentNode, lineStart);
             getActiveRange().setStart(editText.parentNode, lineStart);
             getActiveRange().collapse(true);
+        } else if (flags.clearSoleParagraph && startBlock == endBlock
+        && isHtmlElement(startBlock, "div") && !startBlock.attributes.length
+        && isEditingHost(startBlock.parentNode) && !startBlock.previousSibling && !startBlock.nextSibling
+        && isHtmlElement(startBlock.firstChild, "br") && startBlock.firstChild == startBlock.lastChild
+        && isEditable(startBlock.firstChild)) {
+            // Deleting all content of the host's only anonymous paragraph
+            // leaves its placeholder at the host level. Keep the saved
+            // typing overrides for the deleted inline formatting below.
+            var host = startBlock.parentNode;
+            host.replaceChild(startBlock.firstChild, startBlock);
+            placeParagraphCaret(host);
         } else if (startBlock && startBlock == endBlock && upstream) {
             var edge = getFirstEquivalentPoint(getActiveRange().startContainer, getActiveRange().startOffset);
             if (inSameEditingHost(startBlock, edge[0])) {
@@ -6994,7 +7005,7 @@ function deleteCommandSelection(forward) {
             return;
         }
     }
-    if (!deleteToList(range, forward)) deleteSelection();
+    if (!deleteToList(range, forward)) deleteSelection({clearSoleParagraph: !forward});
 }
 
 commands["delete"] = {

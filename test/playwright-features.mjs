@@ -12903,6 +12903,14 @@ T.editingMixedCommandsComparison = async ({page}) => {
     },[start,end,commands]);
     console.log('editing mixed command steps',JSON.stringify({label,...result}));
     assert.equal(result.states.length,commands.length+1,label);
+    if (label.startsWith('delete all bold')) {
+      assert(result.returns.every(Boolean),label);
+      assert.equal(result.states[1].html,'<br>',label);
+      assert.deepEqual(result.states[1].styles,[true,false,false],label);
+      assert.equal(result.states.at(-1).html,
+        label === 'delete all bold' ? '<b>a</b>' : '<br><div><b>a</b></div>',label);
+      assert.deepEqual(result.states.at(-1).anchor,['#text','B',1],label);
+    }
     if (label === 'forward delete on a trailing break') {
       assert.deepEqual(result.returns,[true,true]);
       assert.deepEqual(result.states.slice(1).map(s => s.html),['<p>abc</p>','<p>abcd</p>']);
