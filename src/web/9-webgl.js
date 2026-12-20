@@ -284,11 +284,14 @@
     }
     createBuffer(){ return object(this[STATE], WebGLBuffer, {data:null, usage:C.STATIC_DRAW, target:0}); }
     isBuffer(o){
-      const b = o?.[STATE];
-      return !!(o instanceof WebGLBuffer && b && b.owner === this[STATE] && !b.deleted && b.target);
+      if (o == null) return false;
+      if (!(o instanceof WebGLBuffer)) throw new TypeError('Expected WebGLBuffer');
+      const b = o[STATE];
+      return !!(b && b.owner === this[STATE] && !b.deleted && b.target);
     }
     deleteBuffer(o){
       if (o == null) return;
+      if (!(o instanceof WebGLBuffer)) throw new TypeError('Expected WebGLBuffer');
       const s = this[STATE];
       if (o[STATE]?.owner === s && o[STATE].deleted) return;
       const b = state(s,o,WebGLBuffer);
@@ -299,6 +302,7 @@
       b.data = null;
     }
     bindBuffer(target,o){
+      if (o != null && !(o instanceof WebGLBuffer)) throw new TypeError('Expected WebGLBuffer');
       const s = this[STATE];
       if (target !== C.ARRAY_BUFFER && target !== C.ELEMENT_ARRAY_BUFFER) return error(s,C.INVALID_ENUM);
       if (o != null) {
@@ -332,7 +336,12 @@
         new G.Uint8Array(data.buffer,data.byteOffset,data.byteLength), at);
     }
     getBufferParameter(target,name){
-      const s = this[STATE], b = boundBuffer(s,target);
+      const s = this[STATE];
+      if (target !== C.ARRAY_BUFFER && target !== C.ELEMENT_ARRAY_BUFFER) {
+        error(s,C.INVALID_ENUM);
+        return null;
+      }
+      const b = boundBuffer(s,target);
       if (name === K.GL_C.BUFFER_SIZE) return b?.data?.byteLength || 0;
       if (name === K.GL_C.BUFFER_USAGE) return b?.usage || 0;
       error(s,C.INVALID_ENUM);

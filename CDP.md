@@ -86,7 +86,13 @@ detaches. A late auto-attaching client that arrives while startup is
 still held also joins the pause; an already-started target keeps
 running. `Target.setDiscoverTargets`, `Target.setAutoAttach` and
 `Target.getTargets` honor CDP `TargetFilter` arrays and include
-dedicated worker targets alongside pages. The initial empty document
+dedicated worker targets alongside pages. A filter uses its first
+matching entry. An empty list selects nothing. With no explicit filter,
+`getTargets` uses the calling session's discovery filter if one is set.
+Changing that filter can announce additional targets. Previously announced
+targets continue to receive updates until destruction or discovery stops.
+
+The initial empty document
 is available during setup. Clients can install bindings and scripts
 before the requested document loads.
 
@@ -214,7 +220,10 @@ While `DOM` is enabled, live DOM mutations (`DOM.childNodeInserted`,
 `DOM.childNodeRemoved`, `DOM.childNodeCountUpdated`, `DOM.attributeModified`,
 `DOM.attributeRemoved`, `DOM.characterDataModified`, `DOM.shadowRootPushed`
 and `DOM.inlineStyleInvalidated`) are delivered per session for nodes already
-pushed to that client. `DOM.getDocument`, `DOM.describeNode` and
+pushed to that client. Removing an exposed ancestor ends mutation
+notifications for its exposed subtree, including shadow roots and
+template contents. The client can inspect the nodes again after insertion.
+`DOM.getDocument`, `DOM.describeNode` and
 `DOM.getFlattenedDocument` honor `pierce` and `depth`, reporting `open` and
 `closed` `shadowRootType`, `templateContent`, `contentDocument`, `documentURL`,
 `baseURL` and generated `pseudoElements`. `DOM.setInspectedNode` (`$0`–`$4`)
@@ -328,6 +337,14 @@ Enable `Debugger` before running the script (on a page or dedicated worker).
 (including explicit `Promise.reject` / executor `reject` calls) suspend
 the engine and emit `Debugger.paused` with live `scopeChain`, remote
 `this` / `exception` objects, `hitBreakpoints` and `asyncStackTrace`.
+
+For a URL breakpoint, specify exactly one of `url`, `urlRegex` and
+`scriptHash` along with a zero-based `lineNumber`. The optional
+`columnNumber` defaults to zero. Within a session the same selector and
+position cannot be registered twice, even with different conditions.
+Two sessions can use different conditions at the same location. Each
+receives only its own matching IDs in `hitBreakpoints` and can remove
+only its own breakpoints.
 
 While paused, clients can inspect scopes and live objects via
 `Runtime.getProperties`, `Runtime.callFunctionOn`, `Runtime.releaseObject`,

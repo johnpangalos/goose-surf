@@ -1552,6 +1552,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0,32,96,32);
       gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);
+      gl.flush();
+      gl.finish();
+      const vertices = new Float32Array(6).fill(99);
+      gl.getBufferSubData(gl.ARRAY_BUFFER,8,vertices,1,4);
       const pixels = new Uint8Array(10).fill(7);
       gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels,1);
       gl.readPixels(20,8,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(5,9));
@@ -1561,9 +1565,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       const bad = other.getError();
       return [gl instanceof WebGL2RenderingContext,gl===canvas.getContext('webgl2'),canvas.getContext('webgl')===null,
         gl.getParameter(gl.ARRAY_BUFFER_BINDING)===buffer,gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS),
-        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels)];
+        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels),Array.from(vertices)];
     });
-    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,[7,19,110,230,255,255,0,0,255,7]]);
+    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,
+      [7,19,110,230,255,255,0,0,255,7],[99,1,-1,1,1,99]]);
     const pixels = colors(await page.screenshot(),96,64);
     assert.equal(pixels.readUIntBE(3*(20+96*10),3),0x136ee6);
     assert.equal(pixels.readUIntBE(3*(20+96*40),3),0xff0000);
