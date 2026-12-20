@@ -12,6 +12,8 @@ const checks = [
   ['logarithm','calc(log(32, 2) * 1em)',60,100],
   ['progress','calc(progress(2em, 0px, 80px) * 100px)',30,50],
   ['progress percentage','calc(progress(50%, 0%, 100%) * 1em)',6,10],
+  ['progress zero basis','calc(progress(50%, 0%, 100%) * 1em)',6,10,'width','empty'],
+  ['progress mixed','calc(progress(50%, 0px, 200px) * 100px)',40,80],
   ['infinity','min(72px, infinity * 1em)',72,72],
   ['negative infinity','max(8px, -infinity * 1em)',8,8],
   ['NaN','calc(NaN * 1px)',0,0],
@@ -41,7 +43,7 @@ const checks = [
   ['round NaN','calc(12px + round(NaN * 1px, 1em))',0,0],
   ['zero with infinite divisor','calc(12px + mod(-0em, infinity * 1px))',0,0],
   ['basis change','calc(40px + 8px * sign(25% - 3em - 8px))',32,48],
-  ['calc-size','calc-size(max-content, size / 2)',60,60,'max-width'],
+  ['calc-size','calc-size(max-content, size / 2)',60,90,'max-width'],
   ['interpolation','10%',72,136,'width','animate'],
 ];
 
@@ -53,10 +55,10 @@ export async function numericStages({page}) {
     main.wide {width:320px; font-size:20px}
     div {height:2px; background:green}
     i {display:block; width:120px; height:1px}
-    @keyframes resize {from {width:calc(10% + 1em)} to {width:calc(50% + 3em)}}
+    main.wide i {width:180px}\n    section {width:0}\n    @keyframes resize {from {width:calc(10% + 1em)} to {width:calc(50% + 3em)}}
     .animate {animation:resize 1s linear -.5s both paused}
   </style><main class="${wide?'wide':''}">${checks.map(([,value,,,prop='width',cls='']) =>
-    `<div class="${cls}" style="${prop}:${value}" data-property="${prop}">${prop==='max-width'?'<i></i>':''}</div>`).join('')}</main>`;
+    `${cls==='empty'?'<section>':''}<div class="${cls}" style="${prop}:${value}" data-property="${prop}">${prop==='max-width'?'<i></i>':''}</div>${cls==='empty'?'</section>':''}`).join('')}</main>`;
   const read = wide => page.evaluate(wide => {
     if (wide) document.querySelector('main').className = 'wide';
     return Array.from(document.querySelectorAll('div'),el=>{
