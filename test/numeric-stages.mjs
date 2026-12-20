@@ -48,6 +48,20 @@ const checks = [
   ['interpolation','10%',72,136,'width','animate'],
 ];
 
+// These serializations are shared. Both signs of zero print identically
+// even though the result of dividing by the original value differs.
+const printedZero = 'calc(40px + (8px * clamp(-1, 1 / sign(0em), 1)))';
+const specified = {
+  'direct negative':printedZero,
+  'direct positive':printedZero,
+  relative:'calc(25% + 2em + 1rem)',
+  logarithm:'calc(5em)',
+  'progress percentage':'calc(0.5em)',
+  'progress zero basis':'calc(0.5em)',
+  'round infinity':'min(72px, round(infinity * 1px, 1em))',
+  interpolation:'10%',
+};
+
 // Percentages and intrinsic sizes still need layout at the computed stage.
 // CSSOM returns their used width separately through getComputedStyle().
 const pending = {
@@ -105,9 +119,10 @@ export async function numericStages({page,reference}) {
     const expected = [[computed[0],a+'px',a],[computed[1],b+'px',b]];
     const actual = [before[i].slice(1),live[i].slice(1)];
     const ok = !!before[i][0] && before[i][0] === live[i][0] &&
+      (!(label in specified) || before[i][0] === specified[label]) &&
       equal(actual,expected) && equal(live[i],fresh[i]);
     console.log(label,JSON.stringify({ok,before:before[i],live:live[i],fresh:fresh[i]}));
-    if (!ok) failures.push({label,expr,expected,actual});
+    if (!ok) failures.push({label,expr,expected,actual,specified:specified[label],serialized:before[i][0]});
   }
   assert.deepEqual(failures,[]);
 }
