@@ -581,9 +581,11 @@ and insecure or frameless document contexts remain outside this subset.
 Input composition supports replacement, selection, cancellation and commit
 in editable input and textarea controls. Rich text composition is outside
 this subset. Synthetic scrolling delivers wheel deltas at the requested
-coordinates and can repeat them. It does not simulate inertia, speed,
-overscroll or touch physics. Input suppression ends when its session
-detaches. Direct text insertion still works while events are suppressed.
+coordinates and can repeat them. Each repeat sends one wheel delta
+regardless of speed. CSS overscroll containment can stop chaining at an
+edge. There is no elastic overscroll, momentum or fling simulation.
+Input suppression ends when its session detaches. Direct text insertion
+still works while events are suppressed.
 
 For text drags, enable `Input.setInterceptDrags` before moving the
 pressed mouse. A successful `dragstart` sends `Input.dragIntercepted`
@@ -608,8 +610,11 @@ are outside this subset.
 
 `Input.dispatchTouchEvent` accepts individual contacts and batches. The
 engine tracks each identifier and its original hit target through movement,
-release and cancellation. A single contact can scroll or tap. Multi-touch
-delivers events without synthesizing pinch zoom.
+release and cancellation. A single contact can scroll or tap. Moving
+two contacts apart or together can zoom the visual viewport after the
+30 CSS pixel threshold. This raw touch path differs from the touch source
+of `Input.synthesizePinchGesture` described above. After a pan or pinch,
+`Page.getLayoutMetrics` and subsequent input use the new visible corner.
 
 [Script emulation](test/playwright-features.mjs) covers parser scripts,
 dynamic script elements, inline event attributes, noscript markup and
