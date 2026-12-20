@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
+import * as shadowMutations from './shadow-mutations.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
@@ -154,6 +155,11 @@ const server = createServer(async (q, r) => {
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
     '/css/css-font-loading/idlharness.https.html',
+    '/shadow-dom/reference-target/tentative/property-reflection.html',
+    '/shadow-dom/reference-target/tentative/property-reflection-imperative-setup.html',
+    '/shadow-dom/reference-target/tentative/resources/property-reflection-helper.js',
+    '/html/resources/common.js', '/wai-aria/scripts/aria-utils.js',
+    '/resources/testdriver.js', '/resources/testdriver-actions.js', '/resources/testdriver-vendor.js',
     '/resources/testharness.js', '/resources/testharnessreport.js', '/resources/WebIDLParser.js', '/resources/idlharness.js',
     '/interfaces/css-font-loading.idl', '/interfaces/dom.idl', '/interfaces/html.idl', '/interfaces/cssom.idl',
     '/css/css-text-decor/text-emphasis-style-002.html',
@@ -337,7 +343,8 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
-Object.assign(T, domAcceptance(base));
+Object.assign(T, domAcceptance(base), shadowMutations);
+T.shadowReflectionPages = options => shadowMutations.shadowReflectionPages(options,base);
 Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });

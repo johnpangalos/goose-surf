@@ -1291,7 +1291,10 @@ const isSlot = n => $.kind(n) === 1 && $.name(n) === 'slot' && $.ns(n) === 0;
 const slotOf = n => {
   const p = $.parent(n), sr = p && $.kind(p) === 1 && ($.kind(n) === 1 || $.kind(n) === 3) ? $.shadow(p, false) : null;
   if (!sr) return null;
-  if (sr[SROOT] && sr[SROOT].slotAssignment === 'manual') { for (const s of $.query(sr, 'slot', true)) if (s[MANUAL] && s[MANUAL].includes(n)) return s; return null; }
+  if (sr[SROOT] && sr[SROOT].slotAssignment === 'manual') {
+    const slot = n[INSLOT];
+    return slot && $.root(slot) === sr ? slot : null;
+  }
   const name = $.kind(n) === 1 ? $.attr(n, 'slot') || '' : '';
   for (const s of $.query(sr, 'slot', true)) if ($.ns(s) === 0 && ($.attr(s, 'name') || '') === name) return s;
   return null;

@@ -190,6 +190,7 @@ jobs:
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 66 --templates "$WPT_SRC" --tests out/parser-tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
+          python3 tools/dom-wpt.py --issue 69 --tests out/shadow-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
           python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
@@ -469,6 +470,10 @@ jobs:
                     if row.startswith('#83\t')]
           assert len(crypto) == len(set(crypto)) == 17
           selected.extend(crypto)
+          # Keep the original seven cases in their established positions.
+          shadow = json.loads(Path('out/shadow-tests.json').read_text())
+          assert len(shadow) == len(set(shadow)) == 22 and len(set(shadow) & set(selected)) == 7
+          selected.extend(p for p in shadow if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -778,7 +783,8 @@ jobs:
           assert len(canvas) == 28
           cases.extend(canvas)
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
-          assert len(shadow) == 7
+          assert len(shadow) == 22 and set(shadow) == set(json.loads(Path('out/shadow-tests.json').read_text()))
+          (root / 'shadow-tests.json').write_text(json.dumps(shadow))
           cases.extend(shadow)
           # Only the Chromium comparison publishes this subset. Other jobs
           # publish the identical full selection and their own results.
@@ -938,6 +944,36 @@ jobs:
                   count = sum(rows[p]['pass'] for p in group)
                   total = count + sum(len(rows[p]['failed']) for p in group)
                   print(host, name, f'{passes}/{len(group)} files, {count}/{total} assertions')
+          shadow = read('shadow-tests')
+          assert len(shadow) == len(set(shadow)) == 22
+          reflection = {p for p in shadow if p.startswith('/shadow-dom/reference-target/')}
+          assert len(reflection) == 2
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
+              for p in shadow:
+                  row = rows[p]
+                  print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
+                  if p.endswith('/wheel-event-related-target.html') and row['actual'] != 'PASS':
+                      # shadowWheelOrigin proves the initial hit is already the host.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 1, (host, p, row)
+                      _, status, message = row['failed'][0]
+                      assert status == 'FAIL' and 'relatedTarget before mouse is over shadow host' in message, (host, p, row)
+                      hit = 'null' if host == 'chromium' else 'Element node <div id="host">'
+                      assert 'but got ' + hit in message, (host, p, row)
+                      continue
+                  if p in reflection:
+                      expected = (1845 if host == 'chromium' else 2070) + int('imperative' not in p)
+                      # Keep the native driver timeout visible. The same unmodified
+                      # files must also complete via shadowReflectionPages on all hosts.
+                      if host == 'native' and row['actual'] == 'TIMEOUT':
+                          assert not row['failed'] and row['pass'] in (0, expected), (host, p, row)
+                          continue
+                      assert row['pass'] == expected, (host, p, row)
+                  if host != 'chromium' or p in reflection:
+                      assert row['actual'] == 'PASS', (host, p, row)
+              if host != 'chromium':
+                  regular = [p for p in shadow if p not in reflection and not p.endswith('/wheel-event-related-target.html')]
+                  assert sum(rows[p]['pass'] for p in regular) == 151, host
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
@@ -1192,6 +1228,7 @@ jobs:
         name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
@@ -1200,6 +1237,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
