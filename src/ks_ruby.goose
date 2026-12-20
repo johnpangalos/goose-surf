@@ -44,6 +44,17 @@ fn emphasis_mark(es: Es&, value: i64, vertical: bool) {
     let hollow: i64[5] = [0x25E6, 0x25CB, 0x25CE, 0x25B3, 0xFE46];
     es.ltext.push((if open { hollow[shape] } else { full[shape] }) as u16);
 }
+// Measure only styles that produce a mark. A color-only shorthand and
+// an empty custom string have no ink and need no additional leading.
+fn has_emphasis_mark(es: Es&, st: i64, vertical: bool) -> bool {
+    let emp = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
+    if emp < 0 || str_eq_ascii(es, emp, "none") { return false; }
+    let mark = es.ltext.len;
+    emphasis_mark(es, emp, vertical);
+    let active = es.ltext.len > mark;
+    es.ltext.resize(mark);
+    return active;
+}
 // CSS Text Decoration excludes punctuation except for symbols such
 // as percent and ampersand, including their compatibility forms.
 var emphasis_punctuation: i64[>..] = [];
@@ -1104,27 +1115,18 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
             let wup = wfs * es.faces[wf].em;
             var tt = a + shift - wup;
             var tb = a + shift + wfs - wup;
-            if es.has_emphasis {
-                let emp = emphasis_value(es, wst, "text-emphasis-style", "-webkit-text-emphasis-style");
-                if emp >= 0 && !str_eq_ascii(es, emp, "none") {
-                    let mark = es.ltext.len;
-                    let vertical = es.axis_box >= 0;
-                    emphasis_mark(es, emp, vertical);
-                    let active = es.ltext.len > mark;
-                    es.ltext.resize(mark);
-                    if active {
-                        let pos, _kind = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-                        let after = if vertical { es.axis_lr != (pos >= 0 && has_word(es, pos, "left")) } else { emphasis_under(es, wst, pos) };
-                        // Marks on a ruby base sit outside the annotations.
-                        // Leave the baseline of the base itself unchanged.
-                        if es.boxes[container].ruby == 2 {
-                            let ext = bx_ext_at(es, container);
-                            if after { es.b_ext[ext].mark_after = max(es.b_ext[ext].mark_after as f64, 0.5 * wfs) as f32; }
-                            else { es.b_ext[ext].mark_before = max(es.b_ext[ext].mark_before as f64, 0.5 * wfs) as f32; }
-                        } else if after { tb += 0.5 * wfs; under = max(under, tb); }
-                        else { tt -= 0.5 * wfs; over = min(over, tt + room); }
-                    }
-                }
+            let vertical = es.axis_box >= 0;
+            if es.has_emphasis && has_emphasis_mark(es, wst, vertical) {
+                let pos, _kind = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+                let after = if vertical { es.axis_lr != (pos >= 0 && has_word(es, pos, "left")) } else { emphasis_under(es, wst, pos) };
+                // Marks on a ruby base sit outside the annotations.
+                // Leave the baseline of the base itself unchanged.
+                if es.boxes[container].ruby == 2 {
+                    let ext = bx_ext_at(es, container);
+                    if after { es.b_ext[ext].mark_after = max(es.b_ext[ext].mark_after as f64, 0.5 * wfs) as f32; }
+                    else { es.b_ext[ext].mark_before = max(es.b_ext[ext].mark_before as f64, 0.5 * wfs) as f32; }
+                } else if after { tb += 0.5 * wfs; under = max(under, tb); }
+                else { tt -= 0.5 * wfs; over = min(over, tt + room); }
             }
             top_b = min(top_b, tt);
             bot_b = max(bot_b, tb);
