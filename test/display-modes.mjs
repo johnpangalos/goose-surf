@@ -22,17 +22,18 @@ function viewport() {
   const html = document.documentElement, body = document.body, scroll = document.scrollingElement;
   const read = e => [e.clientWidth,e.clientHeight,e.scrollWidth,e.scrollHeight,e.scrollLeft,e.scrollTop];
   const flag = el('flag');
+  const legacy = [flag.offsetWidth,getComputedStyle(flag).color];
   const visibility = [];
   for (const style of ['', 'visibility:hidden','opacity:0','display:none']) {
-    const prev = flag.style.cssText;
-    if (style) flag.style.cssText += ';'+style;
+    const [name,value] = style.split(':');
+    if (style) flag.style.setProperty(name,value);
     visibility.push([flag.checkVisibility(),flag.checkVisibility({visibilityProperty:true,opacityProperty:true}),
       document.elementFromPoint(10,10)===flag]);
-    flag.style.cssText = prev;
+    if (style) flag.style.removeProperty(name);
   }
   return {mode:document.compatMode,scroll:scroll.tagName,offset:[scrollX,scrollY],
     half:el('half').offsetHeight,strut:el('strut').offsetHeight,
-    legacy:[flag.offsetWidth,getComputedStyle(flag).color],visibility,html:read(html),body:read(body)};
+    legacy,visibility,html:read(html),body:read(body)};
 }
 
 const properties = `<style>
@@ -64,10 +65,15 @@ function styles() {
     groups[el.tagName] = test;
   }
   const trim = document.querySelector('#trim');
-  const edges = ['none','block-start','block-end','block'].map(v => {
+  const edges = ['none','block-start','block-end','block','block-end block-start','none'].map(v => {
     trim.style.setProperty('margin-trim',v);
-    return [getComputedStyle(trim).getPropertyValue('margin-trim'),trim.offsetHeight,
+    return [getComputedStyle(trim).getPropertyValue('margin-trim'),trim.offsetHeight,trim.scrollHeight,
       trim.firstChild.getBoundingClientRect().top-trim.getBoundingClientRect().top];
+  });
+  trim.insertAdjacentHTML('beforeend','<div></div><div style="position:absolute"></div>');
+  const pair = ['block','block-start','block-end','none'].map(value=>{
+    trim.style.setProperty('margin-trim',value);
+    return [trim.offsetHeight,trim.scrollHeight,...Array.from(trim.children).slice(0,2).map(el=>el.offsetTop-trim.offsetTop)];
   });
   const tentative = ['display:grid-lanes','display:inline grid-lanes','scroll-marker-group:before tabs',
     'scroll-marker-group:after links','continue:discard','max-lines:2','block-ellipsis:auto'].map(pair=>{
@@ -75,7 +81,7 @@ function styles() {
     trim.style.setProperty(prop,value);
     return [pair,CSS.supports(prop,value),trim.style.getPropertyValue(prop),getComputedStyle(trim).getPropertyValue(prop)];
   });
-  return {groups,edges,tentative};
+  return {groups,edges,pair,tentative};
 }
 const boxes = width => `<style>
   body{margin:0;background:white}
@@ -89,10 +95,10 @@ const boxes = width => `<style>
   #pane{height:30px;overflow:hidden} #pane div{width:220px;height:60px}
 </style><main><div id=clip><div></div></div><div id=clamp>${'<i></i>'.repeat(6)}</div><footer></footer><div id=pane><div></div></div></main>`;
 
-async function measure(page,width) {
-  const data = await page.evaluate(w => {
+async function measure(page,width,edit) {
+  const data = await page.evaluate(([w,edit]) => {
     const main = document.querySelector('main');
-    main.style.width = w+'px';
+    if (edit) main.style.width = w+'px';
     const clip = document.querySelector('#clip'), box = document.querySelector('#clamp');
     const pane = document.querySelector('#pane'), last = box.lastChild;
     const offsets = el => [el.clientWidth,el.clientHeight,el.scrollWidth,el.scrollHeight,el.scrollLeft,el.scrollTop];
@@ -101,7 +107,7 @@ async function measure(page,width) {
       hit:[document.elementFromPoint(w+4,10)===clip.firstChild,document.elementFromPoint(w+8,10)===clip.firstChild],
       clamp:[box.offsetHeight,box.scrollHeight,box.nextSibling.offsetTop,last.offsetTop,last.offsetLeft,
         document.elementFromPoint(last.offsetLeft+4,last.offsetTop+4)===last]};
-  },width);
+  },[width,edit]);
   const rgb = colors(await page.screenshot(),320,240);
   const pixel = (x,y) => rgb.readUIntBE((320*y+x)*3,3);
   data.ink = [pixel(width+4,10),pixel(width+8,10),pixel(8,24),pixel(8,28),pixel(8,81),
@@ -126,9 +132,9 @@ export async function displayModes({page,reference}) {
     console.log('styles',mode,JSON.stringify(await page.evaluate(styles)));
     await page.setContent(doctype+boxes(120));
     for (const width of [120,80,160]) {
-      const edited = await measure(page,width);
+      const edited = await measure(page,width,true);
       await page.setContent(doctype+boxes(width));
-      const parsed = await measure(page,width);
+      const parsed = await measure(page,width,false);
       console.log('boxes',mode,JSON.stringify({edited,parsed}));
     }
   }
