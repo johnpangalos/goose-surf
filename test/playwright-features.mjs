@@ -29,6 +29,7 @@ import { emphasisMarks } from './emphasis-marks.mjs';
 import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { decorationLines } from './decoration-lines.mjs';
+import { cssomValues } from './cssom-acceptance.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
 import { gridDeclarations, gridInterpolation, gridCapabilities } from './grid-contracts.mjs';
@@ -6501,6 +6502,7 @@ T.collation = async ({page}) => {
   };
   assert.deepEqual(await page.evaluate(values),values());
 };
+T.cssomValues = cssomValues;
 T.numericStages = numericStages;
 T.decorationLines = options => decorationLines(options,base);
 T.gridDeclarations = gridDeclarations;

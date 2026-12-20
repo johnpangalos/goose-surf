@@ -8869,7 +8869,13 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
             else if w == W_LIGHTER { var x = 100.0; if pw >= 750.0 { x = 700.0; } else if pw >= 550.0 { x = 400.0; } else if pw < 100.0 { x = pw; } es.cvals[at] = CVal { k: CV_NUM, a: x }; }
             return;
         }
-        if p == X_COLOR && w == W_CURRENTCOLOR { if parent >= 0 { es.cvals[at] = es.cvals[es.styles[parent].values + p]; } return; }
+        if p == X_COLOR && w == W_CURRENTCOLOR {
+            // Color 4 keeps currentcolor as the computed keyword. Keep
+            // the inherited color alongside it for resolved style and paint.
+            es.cvals[at] = if parent >= 0 { es.cvals[es.styles[parent].values + p] } else { es.css_init[p] };
+            es.cvals[at].b = COLOR_CURRENT;
+            return;
+        }
         es.cvals[at] = v;
         return;
     }

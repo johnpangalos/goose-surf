@@ -533,6 +533,10 @@ const CV_VAR: u8 = 8;     // s = text holding var()
 const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
 const CV_ANCHOR: u8 = 10; // s = anchor(...) function text
 
+// X_COLOR only: s holds the inherited paint value. Its otherwise unused
+// b field marks currentcolor for Typed OM without growing every CVal.
+const COLOR_CURRENT: f64 = 1.0;
+
 // CSS values, declarations, rules and computed styles (ks_css).
 struct AxisStyles { at: i64, mode: CVal, up: bool }
 struct CVal { k: u8 = 0, a: f64 = 0.0, b: f64 = 0.0, s: i32 = -1, source: i32 = -1 }

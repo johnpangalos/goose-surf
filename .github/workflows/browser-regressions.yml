@@ -516,6 +516,11 @@ jobs:
           shadow = json.loads(Path('out/shadow-tests.json').read_text())
           assert len(shadow) == len(set(shadow)) == 22 and len(set(shadow) & set(selected)) == 7
           selected.extend(p for p in shadow if p not in selected)
+          # #52. Add the other seven files to the two position tests and serialize-values.
+          cssom = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                   if row.startswith('#52\t')]
+          assert len(cssom) == len(set(cssom)) == 10
+          selected.extend(p for p in cssom if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -552,6 +557,27 @@ jobs:
           results = json.loads((root / (host + '.json')).read_text())
           summary = json.loads((root / (host + '-summary.json')).read_text())
           assert set(results) == expected and summary['coverage']['ok']
+          # #52. Check complete files and the assertions before each known fixture error.
+          for path, count in (
+              ('css-typed-om/stylevalue-subclasses/numeric-objects/to.tentative.any.worker.html', 19),
+              ('css-typed-om/the-stylepropertymap/properties/color.html', 37),
+              ('css-typed-om/the-stylepropertymap/properties/position-visibility.html', 39),
+              ('cssom/cssstyledeclaration-csstext.html', 11), ('cssom/idlharness.html', 497),
+              ('cssom/stylesheet-same-origin.sub.html', 7),
+          ):
+              row = results['/css/' + path]
+              assert row['actual'] == 'PASS' and row['pass'] >= count, (host, path, row)
+          for path, count, reason in (
+              ('css-syntax/non-ascii-codepoints.html', 15, "Cannot read properties of undefined (reading '0')"),
+              ('css-typed-om/the-stylepropertymap/properties/background-position.html', 5, "'<position>' is not a valid CSS component"),
+              ('css-typed-om/the-stylepropertymap/properties/object-position.html', 5, "'<position>' is not a valid CSS component"),
+          ):
+              row = results['/css/' + path]
+              assert row['pass'] >= count and not row['failed'], (host, path, row)
+              assert row['actual'] == 'PASS' or (row['actual'] == 'ERROR' and reason in (row['reason'] or '')), (host, path, row)
+          row = results['/css/cssom/serialize-values.html']
+          assert row['pass'] >= 696 and (row['actual'] == 'PASS' or (
+              row['actual'] == 'FAIL' and [f[0] for f in row['failed']] == ['outline-color: invert'])), (host, row)
           queries = json.loads(Path('out/query-tests.json').read_text())
           behavior = [p for p in queries if '/idlharness.' not in p]
           assert len(behavior) == 38
@@ -808,8 +834,8 @@ jobs:
           forms = json.loads(Path('out/form-tests.json').read_text())
           (root / 'form-tests.json').write_text(json.dumps(forms))
           cases.extend(forms)
-          cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
-                       or p == '/css/cssom/serialize-values.html')
+          cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/',
+                                                           '/css/cssom/', '/css/css-syntax/')))
           selection = json.loads(Path('out/selection-tests.json').read_text())
           assert len(selection) == 40
           (root / 'selection-tests.json').write_text(json.dumps(selection))
@@ -1244,7 +1270,7 @@ jobs:
           checks+=(decorationLines pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison)
           checks+=(gridDeclarations gridInterpolation gridCapabilities gridTrackFontUnits gridLines)
           lanes=(gridLaneReversal gridLaneOpenings gridLaneDistances)
-          checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
+          checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages cssomValues displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
           checks+=(emphasisMarks)
