@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 10ca8d2d67ff11041a99864c1cae4d7c5b328ec3
+          ref: 6eee070b6d4bd2c4307523d972aa48460568cc13
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -66,7 +66,7 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           set -o pipefail
-          test "$(git rev-parse HEAD)" = 10ca8d2d67ff11041a99864c1cae4d7c5b328ec3
+          test "$(git rev-parse HEAD)" = 6eee070b6d4bd2c4307523d972aa48460568cc13
           node examples/node_modules/playwright-core/cli.js install chromium --only-shell
           # Locate the installed shell directly rather than allowing a system
           # Chromium to change the reference browser between runs.
