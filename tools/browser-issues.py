@@ -19,6 +19,8 @@ def rows(file):
 
 
 def selection(group):
+    if group == 'webgl':
+        return {r['path'] for r in rows('issue-wpt-6b154a0.tsv') if r['issue'] == '#74'}
     if group == 'tracks':
         # Run the decoder-independent cases in the ordinary build. The
         # separate movie fixture exercises active cues and format support.
@@ -156,9 +158,30 @@ def compare(paths, directory):
     return reports
 
 
+def check_webgl(reports):
+    # These overload-name checks also fail in pinned Chromium. Keep the
+    # Chromium-only label result separate from any missing Goose members.
+    shared = {
+        ('WebGLRenderingContext includes WebGLRenderingContextOverloads: member names are unique', 'FAIL'),
+        ('WebGL2RenderingContext includes WebGL2RenderingContextBase: member names are unique', 'FAIL'),
+        ('WebGL2RenderingContext includes WebGL2RenderingContextOverloads: member names are unique', 'FAIL'),
+    }
+    for host, results in reports.items():
+        allowed = shared.copy()
+        if host == 'chromium':
+            allowed.add(('WebGLObject interface: attribute label', 'FAIL'))
+        if len(results) != 2:
+            raise ValueError(f'{host} expected both WebGL globals')
+        for path, row in results.items():
+            failed = failures(row)
+            if (row['pass'] + failed.total() != 2099 or failed - Counter(allowed)
+                    or row['actual'] != ('FAIL' if failed else 'PASS')):
+                raise ValueError(f'{host} unexpected WebGL IDL result for {path}: {failed}')
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules', 'scripts', 'tracks'])
+    cli.add_argument('group', choices=['named', 'loopback', 'runtime', 'modules', 'scripts', 'tracks', 'webgl'])
     cli.add_argument('directory', type=Path)
     modes = cli.add_mutually_exclusive_group()
     modes.add_argument('--compare', action='store_true', help='Compare existing JSON reports')
@@ -179,6 +202,8 @@ if __name__ == '__main__':
         reports = compare(paths, args.directory)
         if args.group in ('scripts', 'loopback'):
             check_scripts(args.group, reports)
+        if args.group == 'webgl':
+            check_webgl(reports)
         if args.group == 'tracks':
             for host, size, expected in [('node', 16, 719), ('native', 14, 89)]:
                 data = reports[host]
