@@ -2437,7 +2437,10 @@ fn shadow_of(es: Es&, st: i64, t: VTok) -> f64, f64, f64, i64 {
     return l[0], l[1], l[2], c;
 }
 // Applies a filter property to the w x h pixels being painted.
-fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64, solid_input: bool) {
+fn filter_layer(es: Es&, st: i64, prop: i64, w: i64, h: i64) {
+    filter_layer_input(es, st, prop, w, h, false);
+}
+fn filter_layer_input(es: Es&, st: i64, prop: i64, w: i64, h: i64, solid_input: bool) {
     let v = sv(es, st, prop);
     if v.k != CV_STR { return; }
     let mark = es.vt.len;
@@ -2930,7 +2933,7 @@ recursive fn paint_effects_opacity(es: Es&, b: i64, lo: i64, hi: i64, opacity: f
     if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace -= 1; }
     es.clip_base = base_was;
     flt_of(es, b, lo, hi);
-    filter_layer(es, st, X_FILTER, w, h, false);
+    filter_layer(es, st, X_FILTER, w, h);
     let base = es.cv_cov.len;
     if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, base, w * h); }
     mask_layer(es, b, w, h);
@@ -3035,7 +3038,7 @@ fn backdrop(es: Es&, b: i64) {
     // SVG filter regions use coordinates relative to the copied layer.
     let saved = es.flt;
     es.flt = Flt { n: q.node, kx: es.p_s, ky: es.p_s, tx: dev_x(es, q.ax), ty: dev_y(es, q.ay), bx: area.x - q.ax, by: area.y - q.ay, bw: area.w, bh: area.h, vw: es.vw, vh: es.vh };
-    filter_layer(es, q.st, X_BACKDROP_FILTER, w, h, solid);
+    filter_layer_input(es, q.st, X_BACKDROP_FILTER, w, h, solid);
     es.flt = saved;
     let cbase = es.cv_cov.len;
     if clip_cover(es, b, ClipTarget { w: w, h: h }) { cover_layer(es, cbase, w * h); }
