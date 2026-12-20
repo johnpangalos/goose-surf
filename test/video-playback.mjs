@@ -134,13 +134,16 @@ async function check(browser, name, noVideo) {
         for (const cue of track.cues) {
           for (const event of ['enter','exit']) cue.addEventListener(event,() => changes.push(cue.text+' '+event));
         }
-        track.oncuechange = () => changes.push('active ' + Array.from(active,c => c.text).join());
-        v.snapshot = () => [v.paused,Array.from(active,c => c.text),changes.slice(),track.activeCues === active];
+        // Chromium refreshes the existing list when activeCues is read.
+        const texts = () => Array.from(track.activeCues,c => c.text);
+        track.oncuechange = () => changes.push('active ' + texts().join());
+        v.snapshot = () => [v.paused,texts(),changes.slice(),track.activeCues === active];
         await v.play();
       },(await page.evaluate(workerResources)).track);
       await page.waitForFunction(() => document.querySelector('video').currentTime >= 0.12);
       const first = await video.evaluate(v => { v.pause(); return v.snapshot(); });
       assert.deepEqual(first.slice(0,2),[true,['first']]);
+      assert.ok(first[3], 'active cue list identity during playback');
       const seek = t => video.evaluate((v,t) => new Promise(resolve => {
         v.addEventListener('seeked',() => resolve(),{once:true});
         v.currentTime = t;
