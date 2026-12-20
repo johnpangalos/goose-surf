@@ -699,15 +699,24 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     }
     return box_offset(es, es.nodes[n].box, p);
 }
+// Inline box origins are relative to their formatting context. CSSOM
+// offsets use the first fragment for both the target and its offsetParent.
+fn offset_origin(es: const Es&, b: i64) -> f64, f64 {
+    let q = es.boxes[b];
+    if q.kind == BX_INLINE || q.kind == BX_BR {
+        let root = ifc_root(es, b);
+        if root >= 0 {
+            for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ {
+                let f = es.frags[i];
+                if f.box == b { return q.ax + f.x, q.ay + f.y; }
+            }
+        }
+    }
+    return q.ax, q.ay;
+}
 fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
     if b < 0 { return 0.0, 0.0; }
-    var x = es.boxes[b].ax;
-    var y = es.boxes[b].ay;
-    let kind = es.boxes[b].kind;
-    if kind == BX_INLINE || kind == BX_BR {
-        let root = ifc_root(es, b);
-        if root >= 0 { for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ { let f = es.frags[i]; if f.box == b { x += f.x; y += f.y; break; } } }
-    }
+    var x, y = offset_origin(es, b);
     var to: i64 = -1;
     if p >= 0 { to = es.nodes[p].box; }
     var c = b;
@@ -721,7 +730,12 @@ fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
         if q.out == 4 && c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += nd_sx(es, es.boxes[c].node); y += nd_sy(es, es.boxes[c].node); }
     }
-    if to >= 0 { let q = es.boxes[to]; x -= q.ax + lb_bl(es, q); y -= q.ay + lb_bt(es, q) - lb_leg(es, q); }
+    if to >= 0 {
+        let q = es.boxes[to];
+        let px, py = offset_origin(es, to);
+        x -= px + lb_bl(es, q);
+        y -= py + lb_bt(es, q) - lb_leg(es, q);
+    }
     return x, y;
 }
 fn timeline_box(es: const Es&, n: i64, pseudo: i64) -> i64 {
