@@ -327,7 +327,10 @@ same-origin frame, removal during a digest and a worker that closes after
 replying. A separate run omits only `crypto.so` and checks predictable
 `NotSupportedError` results for unavailable key operations. CI records
 the installed sizes of that adapter and the system libcrypto shared
-object. The latter may already be installed for other software.
+object. The [Ubuntu 24.04 run](https://github.com/mewhhaha/goose-surf/actions/runs/50656085879)
+measured 22,392 bytes for the adapter and 5,309,400 bytes for
+`libcrypto.so.3`. The latter may already be installed for other software.
+These sizes describe files on disk. No new library is required.
 
 The Node host queries its installed provider for parameter-dependent
 optional algorithms. Availability can vary by Node and OpenSSL version.
