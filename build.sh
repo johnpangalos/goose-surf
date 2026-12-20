@@ -34,7 +34,30 @@ build_phase() {
   printf 'build phase %s: %s ms (exit %s)\n' "$label" "$((end - start))" "$rc" >&2
   return "$rc"
 }
+# The hosted browser job has four CPUs. Ask Goose to split just the two
+# native objects and preserve manifest order when combining the parts.
+split_browser=0
+if [[ "${1:-}" == --browser && "${KS_SPLIT_BROWSER:-0}" == 1 && "${KS_PGO:-0}" != 1 ]]; then
+  split_browser=1
+fi
+compile_split() (
+  local source=$1 binary=$2 units=12 dir
+  shift 2
+  if [[ $binary == ks-serve ]]; then units=8; fi
+  dir="$(mktemp -d "$PWD/out/$binary.XXXXXXXX")"
+  trap 'rm -rf -- "$dir"' EXIT
+  build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
+    --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
+  cd "$dir"
+  # The compiler lists runtime.c and unit-entry.c before the numbered units.
+  local -a files
+  mapfile -t files < manifest.txt
+  (( ${#files[@]} == units + 2 ))
+  build_phase "clang-object/$binary" xargs -P 4 -n 1 "$cc" "$@" -w -fstack-protector-strong -fPIE -c < manifest.txt
+  build_phase "combine/$binary" "$cc" -r "${files[@]/%.c/.o}" -o "../$binary.o"
+)
 compile_native() {
+  if (( split_browser )); then compile_split "$@"; return; fi
   local source=$1 binary=$2
   shift 2
   build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
@@ -239,7 +262,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     fi
     compile_native ks_host ks-serve "${host_cc[@]}"
     link_host() {
-      "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+      build_phase "native-link/ks-serve" "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
         out/ks-serve.o src/native/host.c src/native/http1.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
     }
     link_host

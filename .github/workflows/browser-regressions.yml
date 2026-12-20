@@ -82,6 +82,7 @@ jobs:
         id: build
         env:
           KS_BUILD_TIMINGS: '1'
+          KS_SPLIT_BROWSER: '1'
         run: bash build.sh --browser
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
