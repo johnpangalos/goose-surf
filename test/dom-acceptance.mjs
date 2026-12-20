@@ -3,6 +3,57 @@ import assert from 'node:assert/strict';
 
 export function domAcceptance(base) {
   return {
+    async emptyHtmlContext({page}) {
+      const result = await page.evaluate(() => {
+        const root = document.createElement('html');
+        const reset = value => {
+          root.innerHTML = '<title>old</title><p>old</p>';
+          const old = root.lastChild;
+          root.innerHTML = value;
+          return [root.innerHTML,old.parentNode === null,root.firstChild?.ownerDocument === document];
+        };
+        const div = document.createElement('div');
+        div.innerHTML = '<p>old</p>';
+        div.innerHTML = '';
+        const xml = new DOMParser().parseFromString('<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>', 'application/xhtml+xml');
+        xml.documentElement.innerHTML = '';
+        return [reset(''),reset(null),div.childNodes.length,xml.documentElement.childNodes.length];
+      });
+      console.log('empty html contexts',JSON.stringify(result));
+      const expected = ['<head></head><body></body>',true,true];
+      assert.deepEqual(result,[expected,expected,0,0]);
+    },
+
+    async templateChunkAdoption({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const doc = frames[0].document, container = document.body.appendChild(document.createElement('main'));
+        const chunks = ['<!doctype html><body><tem', 'plate><b>A &am', 'p; B</b><template>',
+                        '<i>inside</i></template></tem', 'plate>'];
+        const parse = parts => {
+          doc.open();
+          for (const chunk of parts) doc.write(chunk);
+          doc.close();
+          const template = doc.querySelector('template');
+          const firstOwner = template.content.ownerDocument;
+          const before = [template.innerHTML, firstOwner !== doc, template.content.firstChild.ownerDocument === firstOwner];
+          document.adoptNode(template);
+          const adopted = template.content.ownerDocument;
+          const nested = template.content.lastElementChild;
+          const moved = [template.ownerDocument === document, adopted !== document,
+                         adopted !== firstOwner, nested.content.firstChild.ownerDocument === adopted];
+          container.replaceChildren(template.content);
+          return [before, moved, container.firstChild.textContent, container.firstChild.ownerDocument === document,
+                  container.lastChild.content.firstChild.textContent, template.content.childNodes.length];
+        };
+        return [parse([chunks.join('')]), parse(chunks)];
+      });
+      console.log('template chunk adoption', JSON.stringify(result));
+      const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
+                        [true,true,true,true], 'A & B',true,'inside',0];
+      assert.deepEqual(result, [expected,expected]);
+    },
+
     async replacementValidation({page}) {
       await page.setContent('<!doctype html><form><input name=q value="seed" required></form>');
       const result = await page.evaluate(() => {
