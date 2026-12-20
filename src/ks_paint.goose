@@ -962,7 +962,9 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         var by = base;
         var dx = if up { 0.0 - dev_y(es, 0.0 - pen) } else if down { dev_y(es, pen) } else { dev_x(es, pen) };
         let advance = adv_px(es, shown, g, if g == orig { c } else { -1 }, fs);
-        let cell = if upright { upright_advance(es, shown, g, fs) } else { advance };
+        var cell = advance;
+        var shift = 0.0;
+        if upright { cell, shift = upright_cell(es, shown, g, fs); }
         if !upright || !is_unseen(c) { pen += cell + sp; }
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
@@ -971,7 +973,7 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
             let desc = face_desc(es, shown, fs);
             let middle = y + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
             dx = dev_x(es, middle - advance * 0.5);
-            by = r0(dev_y(es, pen - sp - (cell - asc + desc) * 0.5)) as! i64;
+            by = r0(dev_y(es, pen - sp + shift - (cell - asc + desc) * 0.5)) as! i64;
         }
         if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a, down && !upright, up); continue; }
         let q = floor(dx * 4.0 + 0.5);

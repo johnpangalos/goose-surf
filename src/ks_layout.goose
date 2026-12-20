@@ -3133,6 +3133,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.b_ext[ex].cdy = 0.0;
         es.b_ext[ex].ruby_count = 0;
         es.b_ext[ex].ruby_rise = 0.0;
+        es.b_ext[ex].ruby_leading = 0.0;
         es.b_ext[ex].ruby_under = false;
         es.b_ext[ex].mark_before = 0.0;
         es.b_ext[ex].mark_after = 0.0;
@@ -3442,6 +3443,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     var y = 0.0;
+    var previous: i64 = -1;
     var pm = 0.0;          // pending bottom margin
     // A block interrupting an inline is a sibling of the line boxes.
     // Its wrapper borrows the inline style for positioning, but the
@@ -3521,6 +3523,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             es.boxes[c].y = ny;
             block_baselines(es, b, c);
             if es.boxes[c].pct { es.pct_miss += 1; }
+            previous = c;
             y = cy + es.boxes[c].h;
             pm = bx_mbo(es, c);
             any = true;
@@ -3618,7 +3621,14 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         if lay_has_ruby || es.has_emphasis {
             // Use the collapsed gap after a previous line. Empty blocks
             // without a baseline leave the preceding space available.
-            es.ruby_clearance = max(0.0, if bx_b1(es, b) >= 0.0 { cy - y } else { room + cy });
+            var gap = cy - y;
+            // Adjacent inline formatting contexts can share the free
+            // leading after the last line, just like two sibling lines.
+            // A border or formatting context boundary stops that overlap.
+            if lay_has_ruby && previous >= 0 && es.boxes[previous].ext >= 0 && bx_bb(es, previous) == 0.0 && !is_bfc(es, previous) {
+                gap += es.b_ext[es.boxes[previous].ext].ruby_leading as f64;
+            }
+            es.ruby_clearance = max(0.0, if bx_b1(es, b) >= 0.0 { gap } else { room + cy });
         }
         lay(es, c, bw, -1.0, ch);
         es.ruby_clearance = room;
@@ -3661,6 +3671,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             // margins collapse through an empty box
             if !at_top { pm = margin_join(gap, mb); }
         } else {
+            previous = c;
             y = cy + es.boxes[c].h;
             pm = mb;
             at_top = false;
@@ -5816,6 +5827,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 clamp_discard(es, p, end);
                 break;
             }
+        }
+        if lay_has_ruby && e == end && ruled < 0.0 && !blank && es.boxes[b].ruby == 0 && es.boxes[b].ifc && s_auto(es, st, X_HEIGHT) {
+            let ext = bx_ext_at(es, b);
+            es.b_ext[ext].ruby_leading = -ruled as f32;
         }
         ruby_tail = extra;
         lined = !blank;
