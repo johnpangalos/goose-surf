@@ -132,11 +132,11 @@ def idl_ledger(root):
         csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
 
 
-def edit_ledger(root):
-    """Compare the original #64 subtests by name, preserving duplicate failures."""
+def edit_ledger(root, issue=64):
+    """Compare the original editing subtests by name, preserving duplicate failures."""
     reports = {h: json.loads((root / f'{h}.json').read_text()) for h in ('node', 'native', 'chromium')}
     rows = [['path', 'node', 'native', 'chromium', 'shared', 'goose_only', 'chromium_only']]
-    for path in cases([64]):
+    for path in cases([issue]):
         scores, failed = [], []
         for host, report in reports.items():
             row = report[path]
@@ -150,7 +150,8 @@ def edit_ledger(root):
             raise ValueError(f'Editing hosts disagree on {path}')
         rows.append([path, *scores, (goose & reference).total(),
                      (goose - reference).total(), (reference - goose).total()])
-    with (root / 'edit-tree.tsv').open('w', newline='') as out:
+    name = 'edit-tree.tsv' if issue == 64 else 'edit-style.tsv'
+    with (root / name).open('w', newline='') as out:
         csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
 
 
@@ -238,6 +239,7 @@ if __name__ == '__main__':
     action.add_argument('--results', type=Path)
     action.add_argument('--idl-results', type=Path, help='write dom-idl.tsv for the #67 IDL harnesses in a CI report')
     action.add_argument('--edit-results', type=Path, help='write edit-tree.tsv for the #64 cases in a CI report')
+    action.add_argument('--style-results', type=Path, help='write edit-style.tsv for the #65 cases in a CI report')
     parser.add_argument('--ledger', type=Path, help='write per-file scores and named failure counts with --results')
     parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
@@ -249,6 +251,9 @@ if __name__ == '__main__':
         raise SystemExit
     if args.edit_results:
         edit_ledger(args.edit_results)
+        raise SystemExit
+    if args.style_results:
+        edit_ledger(args.style_results, 65)
         raise SystemExit
     selected = cases(args.issue)
     templates = template_cases(args.templates)
