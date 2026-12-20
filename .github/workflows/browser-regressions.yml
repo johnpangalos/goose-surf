@@ -11,6 +11,7 @@ on:
       - 'test/scorecard-manifest.json'
       - 'tools/chromium-oracle-cache.py'
       - 'docs/issue-wpt-6b154a0.tsv'
+      - 'docs/dom-acceptance.tsv'
   pull_request:
     paths:
       - '.github/workflows/browser-regressions.yml'
@@ -31,6 +32,7 @@ on:
       - 'tools/browser-issues.py'
       - 'docs/worker-script-checks.tsv'
       - 'docs/issue-wpt-6b154a0.tsv'
+      - 'docs/dom-acceptance.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
@@ -189,6 +191,7 @@ jobs:
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
           python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
+          python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
           python3 - <<'PY'
           import json
           import os
@@ -382,6 +385,12 @@ jobs:
                   if row.startswith('#82\t')]
           assert len(wasm) == len(set(wasm)) == 45
           selected.extend(p for p in wasm if p not in selected)
+          # Keep the archived #78 URLs and add the two parent tests and
+          # the declared worker variants from the DOM selection.
+          messages = json.loads(Path('out/message-tests.json').read_text())
+          assert len(messages) == len(set(messages)) == 31
+          assert len(set(messages) - set(selected)) == 4
+          selected.extend(p for p in messages if p not in selected)
           # #67 expands the existing six cases. The separate USVString fixture
           # also requires a working WebRTC data channel.
           query_path = Path('out/query-tests.json')
@@ -758,20 +767,14 @@ jobs:
           ))
           enrolled = set(cases)
           cases.extend(case for case in font_ruby if case not in enrolled)
-          # #78: deterministic structured clone and message delivery.
-          clone = [
-              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html',
-              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.worker.html',
-              '/html/infrastructure/safe-passing-of-structured-data/window-postmessage.window.html',
-              '/html/webappapis/structured-clone/structured-clone.any.html',
-              '/html/webappapis/structured-clone/structured-clone.any.worker.html',
-              '/webmessaging/broadcastchannel/ordering.html',
-              '/webmessaging/message-channels/cross-document.html',
-              '/workers/semantics/structured-clone/dedicated.html',
-          ]
-          clone.extend('/webmessaging/message-channels/' + name + '.any.worker.html'
-                       for name in ('worker-post-after-close', 'worker'))
-          cases.extend(clone)
+          # Keep the per-host pass counts for the complete #78 selection.
+          import csv
+          with Path('docs/dom-acceptance.tsv').open() as source:
+              messages = {row['path']:row for row in csv.DictReader(source, delimiter='\t')
+                          if row['issue'] == '#78'}
+          assert list(messages) == json.loads(Path('out/message-tests.json').read_text())
+          (root / 'message-tests.json').write_text(json.dumps(messages))
+          cases.extend(messages)
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
@@ -843,6 +846,31 @@ jobs:
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
+          messages = read('message-tests')
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              passed = assertions = 0
+              for path, baseline in messages.items():
+                  if host == 'native' and '.https.' in path:
+                      assert path not in rows
+                      continue
+                  row = rows[path]
+                  if baseline[host] == 'PASS':
+                      count = int(baseline[host + '_score'].split('/')[0])
+                      assert row['actual'] == 'PASS' and row['pass'] == count, (host, path, row)
+                      passed += 1
+                      assertions += count
+                  else:
+                      print('#78', host, path, row['actual'], row['pass'], str(row['failed'])[:250])
+                      # A rejected shared buffer must not mask a stuck local wait.
+                      if host == 'node' and 'atomics-wait-async' in path:
+                          if row['actual'] == 'PASS':
+                              assert row['pass'] == 2, row
+                          else:
+                              assert row['actual'] == 'FAIL' and row['pass'] == len(row['failed']) == 1, row
+                              name, status, reason = row['failed'][0]
+                              assert 'notification' in name and status == 'FAIL' and 'DataCloneError' in reason, row
+              print('#78', host, 'preserved', passed, 'files and', assertions, 'assertions')
+              assert (passed, assertions) == {'node':(27,933), 'native':(20,910), 'chromium':(26,927)}[host]
           # Keep #82's ordinary JS results separate from proposal coverage
           # and from the three historical URLs with harness prerequisites.
           wasm = {p for p in chromium if p.startswith('/wasm/')}
@@ -910,6 +938,7 @@ jobs:
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
           checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
+          checks+=(messageOwnership channelDelivery messageNavigation workerAtomics transferredPortRealms postedMessages detachedMessages)
           for host in node native chromium; do
             export KS_HOST=
             args=()
