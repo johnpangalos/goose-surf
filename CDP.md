@@ -241,12 +241,13 @@ and collection.
 
 Enable `DOM`, then `Overlay`. `DOM.highlightNode` and `Overlay.highlightNode`
 accept a node handle and a `highlightConfig` with content, padding, border and
-margin colors; `Overlay.highlightQuad`, `Overlay.highlightRect` and
+margin colors. `Overlay.highlightQuad`, `Overlay.highlightRect` and
 `Overlay.highlightFrame` highlight arbitrary quads, rectangles and frames.
-`DOM.getBoxModel`, `DOM.getContentQuads` and
-`Overlay.getHighlightObjectForTest` report transformed 8-point viewport quads
-for rotated, scaled and nested-frame boxes. Use `hideHighlight` in either
-domain to remove an active highlight.
+`DOM.getBoxModel` and `DOM.getContentQuads` return four transformed corners
+as eight coordinates in layout viewport CSS pixels. Frame offsets are
+already included. `Overlay.getHighlightObjectForTest` returns paths in visual
+viewport coordinates. It subtracts the visual viewport offset and applies
+page scale. Use `hideHighlight` in either domain to remove an active highlight.
 
 Ordinary screenshots and screencasts omit inspector paint, and capturing with
 `includeOverlay: true` invalidates partial-raster framebuffer reuse so overlay
@@ -288,6 +289,10 @@ Editing rules via CSSOM on an inline sheet emits `CSS.styleSheetChanged` while
 preserving the original source text; replacing a constructed sheet with
 `replaceSync` updates its inspected text and emits `CSS.styleSheetChanged`.
 Replacing an inline `<style>` element’s `textContent` retires the old ID.
+Imported rules precede their importing sheet in a source-order tie. Changing
+the order of `adoptedStyleSheets` changes the matching order even when the
+same sheets and IDs remain registered. Read ranges against the text of the
+individual sheet identified by the rule. Lines and columns start at zero.
 
 `CSS.getMatchedStylesForNode` reports user-agent, author and inspector rules
 in native cascade order (origin, shadow scoping, `@layer`, specificity,
@@ -299,6 +304,19 @@ in native cascade order (origin, shadow scoping, `@layer`, specificity,
 `CSS.addRule`, `CSS.createStyleSheet` and `CSS.forcePseudoState`. The
 [inspector checks](test/playwright-features.mjs) verify both hosts against
 Chromium.
+
+### Local inspector coverage for #98
+
+The [browser workflow](.github/workflows/browser-regressions.yml) runs
+these checks on the Node and native hosts and Chromium 159.0.8154.6.
+The table includes Goose extensions outside the pinned command list above.
+
+| Commands and options | Coverage and limits |
+| --- | --- |
+| `DOM.getDocument`, `DOM.getFlattenedDocument`, `DOM.describeNode` with `depth` and `pierce`, `DOM.pushNodesByBackendIdsToFrontend` with `backendNodeIds` | Check identity in the document, a local frame and a shadow tree. `inspectorDomMutations`, `inspectorDetachedSubtree` and `nodeTraces` check creation, edits, subtree removal and selection cleanup on navigation. `DOM.copyTo` and `DOM.setOuterHTML` are unsupported. |
+| `CSS.getMatchedStylesForNode` with `nodeId`, `CSS.getStyleSheetText` with `styleSheetId`, `CSS.setStyleTexts` with `edits` containing ID, range and text | `inspectorCssFull`, `inspectorSourceRanges`, `inspectorLiveCascadeComparison` and `styleSources` check the matched rules, shorthand expansion and live edits. The fixtures use local authored sources. `CSS.getMediaQueries` and `CSS.setMediaText` are unsupported. |
+| `CSS.trackComputedStyleUpdatesForNode` with `nodeId`, `Overlay.highlightNode` and `Overlay.getHighlightObjectForTest` | `styleTracking`, `domHighlight`, `inspectorGeometryAndOverlay` and [`inspectorViewport`](test/inspector-viewport.mjs) check updates, rotation, scroll, a width change and 2× zoom. The test object supplies box paths. It omits detailed element information, grid overlays and rulers. `Overlay.setShowViewportSizeOnResize` is acknowledged without effect. |
+| `Page.captureScreenshot` and `Page.startScreencast` with `format: "png"` | While a highlight is active the ordinary screenshot and screencast must match an unmarked image. Only Goose uses the opt-in `includeOverlay` extension. It paints the requesting session’s highlight. |
 
 ## Compiled scripts
 
