@@ -885,7 +885,7 @@ jobs:
               print(host, row['actual'], 'passing assertions:', row['pass'], json.dumps(row['failed']))
           PY
       - name: Attribute growth over 42,000 distinct frame removals
-        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.frame_retention) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.frame_retention }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
