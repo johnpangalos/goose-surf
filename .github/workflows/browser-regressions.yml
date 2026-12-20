@@ -56,6 +56,15 @@ jobs:
           ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
           path: .kitesurf-wpt-ci
           persist-credentials: false
+      - name: Check out candidate runner patches separately
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: .wheel-ci
+          sparse-checkout: |
+            test/wpt-testdriver.patch
+            test/wpt-exec.patch
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Install pinned WPT runner dependencies
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
@@ -71,6 +80,7 @@ jobs:
         run: |
           set -o pipefail
           test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          cp .wheel-ci/test/wpt-{exec,testdriver}.patch test/
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
           python3 - <<'PY'
@@ -127,6 +137,23 @@ jobs:
           for ms in 10 35 65 120 155 next; do export PACE=$ms; measure shadow "$ms"; done
           export PACE=next
           measure shadowfresh fresh
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('out/pr-wpt')
+          for tag in ['control','10','35','65','120','155','next','fresh']:
+              prefix = 'shadowfresh' if tag == 'fresh' else 'shadow'
+              base=p/(prefix+'-'+tag)
+              data=json.loads(base.with_suffix('.json').read_text())
+              assert len(data)==2
+              shadow,target=data.values()
+              assert shadow['actual']=='FAIL' and 'relatedTarget before' in str(shadow['failed']), shadow
+              assert target['actual']=='PASS' and target['pass']==1, target
+              if tag!='control':
+                  visits=[l for l in base.with_suffix('.log').read_text().splitlines() if 'target-elements.html' in l and l.startswith('wheel ')]
+                  assert len(visits)==2 and '0,"firstRootSpacer",0,25' in visits[0], visits
+              print(tag,'firstRootSpacer passed, previous failure preserved')
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
