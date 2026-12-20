@@ -680,6 +680,7 @@ struct BoxExt {
     ruby_under: bool = false,         // annotation below a nested base
     mark_before: f32 = 0.0,           // emphasis outside the ruby annotation stack
     mark_after: f32 = 0.0,
+    ruby_leading: f32 = 0.0,             // unused leading below the last line
     ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
     tab_origin: f32 = 0.0,            // inline distance from the outer line's start

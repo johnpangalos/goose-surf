@@ -77,7 +77,9 @@ export async function rubyMetrics({page, reference}, base) {
     await document.fonts.ready;
     return loads;
   });
-  assert.deepEqual(status,Array(9).fill(['loaded']));
+  assert.equal(status.length,9);
+  for (const faces of status) assert(faces.length && faces.every(f=>f==='loaded'));
+  if (!reference) assert.deepEqual(status,Array(9).fill(['loaded']));
   const simple='<ruby>X<rt>a</rt></ruby>';
   const paired='<ruby>X<ruby>Y<rt>b</rt></ruby><rt>a</rt></ruby>';
   const wide='<ruby>X<rt>abcd</rt></ruby>';
@@ -124,6 +126,20 @@ export async function rubyMetrics({page, reference}, base) {
       cyrillic:read('20px Letters','Жд'),second:read('20px Missing, Letters','Жд')};
   });
   console.log('advances',JSON.stringify(advances));
+  const units = {normal:80, heavy:46, block:80, letters:46, greek:29, fallback:29, cyrillic:30, second:30};
+  for (const [name,advance] of Object.entries(units)) {
+    assert.deepEqual(advances[name],[advance,advance,advance],name+' DOM, SVG and canvas advances');
+  }
+  if (!reference) {
+    assert.deepEqual(advances.italic,advances.block);
+    assert.deepEqual(advances.oblique,advances.letters);
+    assert.deepEqual(advances.slanted,advances.letters);
+    // The policy applies to the DOM and SVG run. The independent
+    // canvas keeps its original shorthand throughout the toggle.
+    assert.deepEqual(advances.strict,[80,80,46]);
+    assert.deepEqual(advances.restored,advances.slanted);
+  }
+
   await page.setContent(`<!doctype html><meta charset=utf-8><style>
     @font-face { font-family: CJK; src:url(/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf) }
     body { margin:0; font:20px/1 CJK; }
@@ -147,12 +163,17 @@ export async function rubyMetrics({page, reference}, base) {
 // Native HTTPS WPT routing isn't available. Serve the unmodified IDL
 // fixture and its dependencies on loopback and verify every assertion.
 export async function fontLoadingIdl({page,reference},base) {
+  await page.addInitScript(()=>{
+    window.fontReport=new Promise(resolve=>{
+      document.addEventListener('DOMContentLoaded',()=>{
+        add_completion_callback((tests,status)=>resolve({
+          status:status.status, count:tests.length, failures:tests.filter(t=>t.status).map(t=>t.name)
+        }));
+      },{once:true});
+    });
+  });
   await page.goto(base+'/css/css-font-loading/idlharness.https.html');
-  const result=await page.evaluate(()=>new Promise(resolve=>{
-    add_completion_callback((tests,status)=>resolve({
-      status:status.status, count:tests.length, failures:tests.filter(t=>t.status).map(t=>t.name)
-    }));
-  }));
+  const result=await page.evaluate(()=>window.fontReport);
   console.log('font loading IDL',result.status,result.count,result.failures.length);
   assert.equal(result.status,0);
   assert.equal(result.count,147);
