@@ -211,8 +211,9 @@ const removeNode = (node, quiet, batch, moving = false) => {
   if (wasConnected) {
     // When a different window performs the removal, the old document
     // still owns the browsing contexts of the removed subtree.
-    if (was && was !== document) was[FRAMES_GONE]?.();
-    else K.framesGone();
+    const movingRoot = moving ? node : null;
+    if (was && was !== document) was[FRAMES_GONE]?.(movingRoot);
+    else K.framesGone(movingRoot);
     K.topGone();
   }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
@@ -257,7 +258,11 @@ const inserted = (list,batch,moving) => {
     if (isFormLegend(node)) ceFieldset(batch, parent);
     ceRetargetSubtree(batch, $.root(parent), node);
   }
-  if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
+  if (last) for (const el of last) if ($.connected(el)) {
+    if ($.name(el) === 'script') K.script(el);
+    // A live iframe retained by moveBefore already has its document.
+    else if (!moving || $.name(el) !== 'iframe' || !K.frameKey(el)) K.frameChanged(el);
+  }
   if (batch) ceFlush(batch);
 };
 const nowIn = (el, n) => {

@@ -43,8 +43,9 @@ export async function frameMoves({page,context},base) {
         f.contentDocument.body.textContent = name;
       }
     });
-    const start = await snapshot(page,c,['b','a'],['a','b']);
     const first = page.frame({name:'a'}), second = page.frame({name:'b'});
+    await second.goto(base+'/two?committed');
+    const start = await snapshot(page,c,['b','a'],['a','b']);
     const a = await first.$('body'), b = await second.$('body');
     const live = async () => {
       assert.equal(await page.evaluate(n => n === window[0].document.body,a),true);
@@ -54,6 +55,16 @@ export async function frameMoves({page,context},base) {
     await live();
     await page.evaluate(() => document.body.moveBefore(window[0].frameElement,window[1].frameElement));
     assert.deepEqual(await snapshot(page,c,['a','b'],['a','b']),start);
+    await live();
+    // A committed frame in a moved subtree must also keep its document.
+    await page.evaluate(() => {
+      const wrap = document.createElement('div');
+      document.body.append(wrap);
+      wrap.moveBefore(window[1].frameElement,null);
+      document.body.moveBefore(wrap,window[0].frameElement);
+    });
+    assert.deepEqual(await snapshot(page,c,['b','a'],['a','b']),start);
+    assert.equal(await second.evaluate(() => location.search),'?committed');
     await live();
     await page.evaluate(() => { window.removed = window[0].frameElement; removed.remove(); });
     const removed = await snapshot(page,c,['b'],['b']);
