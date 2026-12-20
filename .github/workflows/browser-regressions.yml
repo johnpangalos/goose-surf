@@ -928,6 +928,26 @@ jobs:
               print('#63', host, 'two byte-equal references and', passes, 'passing assertions')
               if host != 'chromium':
                   assert passes >= 528, host
+          # #22 checks every named target-range failure, including
+          # duplicate names. Keep the ordinary typing and textInput tests green.
+          inputs = read('input-tests')
+          assert len(inputs) == len(set(inputs)) == 10
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              passes = total = 0
+              for case in inputs:
+                  row = rows[case]
+                  count = row['pass'] + len(row['failed'])
+                  assert row['actual'] in ('PASS', 'FAIL') and count > 0, (case, host, row)
+                  assert count == chromium[case]['pass'] + len(chromium[case]['failed']), (case, host, count)
+                  failures = Counter((name, status) for name, status, _ in row['failed'])
+                  reference = Counter((name, status) for name, status, _ in chromium[case]['failed'])
+                  assert not failures - reference, (host, case, failures - reference)
+                  if host != 'chromium' and 'get-target-ranges' not in case:
+                      assert row['actual'] == 'PASS', (case, host, row)
+                  passes += row['pass']
+                  total += count
+              print('#22', host, passes, '/', total, 'input assertions')
+              assert total == 1927 and (host == 'chromium' or passes >= 1767), host
           # Keep #82's ordinary JS results separate from proposal coverage
           # and from the three historical URLs with harness prerequisites.
           wasm = {p for p in chromium if p.startswith('/wasm/')}
@@ -1052,7 +1072,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
-          checks+=(richComposition)
+          checks+=(richComposition editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do

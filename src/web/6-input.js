@@ -862,7 +862,7 @@ const restoreEditSelection = (host, point) => {
 // A deletion can be a supported command even when there is nothing to
 // remove. Keep that distinct from failure and from an actual edit.
 const unchangedDeletion = {};
-const recordEdit = (host, inputType, act) => {
+const recordEdit = (host, inputType, act, compositionGroup = null) => {
   if (!host || treeState.editLog) return act();
   const h = historyOf(host), start = editSelection(host);
   const changes = [];
@@ -881,8 +881,11 @@ const recordEdit = (host, inputType, act) => {
   }
   const end = editSelection(host), prev = h.undo[h.undo.length - 1];
   const typing = inputType === 'insertText';
-  if (typing && h.group === inputType && prev?.end && start &&
-      start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so) {
+  // Provisional IME replacements share one undo entry even when the
+  // IME selects a subrange between updates. Never combine two sessions.
+  if ((compositionGroup && h.group === compositionGroup && prev) ||
+      (typing && h.group === inputType && prev?.end && start &&
+      start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so)) {
     // Bound the cost of joining a long typing run. Undo rewrites a
     // span at a time instead of copying the entire text node per key.
     for (const change of changes) {
@@ -898,7 +901,7 @@ const recordEdit = (host, inputType, act) => {
     if (h.undo.length > 100) h.undo.shift();
   }
   h.redo.length = 0;
-  h.group = typing ? inputType : null;
+  h.group = typing ? inputType : compositionGroup;
   return result;
 };
 const replayEdit = (host, entry, redo) => {
@@ -955,6 +958,10 @@ const recordControlUndo = (n, inputType) => {
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
 };
+const editTargets = r => r ? [new G.StaticRange({
+  startContainer: r.startContainer, startOffset: r.startOffset,
+  endContainer: r.endContainer, endOffset: r.endOffset
+})] : [];
 const runHistory = (n, redo, fromExec = false) => {
   const inputType = redo ? 'historyRedo' : 'historyUndo';
   if (isEditable(n)) {
@@ -979,7 +986,11 @@ const runHistory = (n, redo, fromExec = false) => {
   const h = historyOf(host);
   const from = redo ? h.redo : h.undo, to = redo ? h.undo : h.redo;
   if (fromExec && !from.length) return false;
-  if (!fromExec && !fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
+  if (!fromExec) {
+    const r = selRange0();
+    const targetRanges = r && $.contains(host, r.startContainer) && $.contains(host, r.endContainer) ? editTargets(r) : [];
+    if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType, targetRanges }))) return false;
+  }
   h.group = null;
   if (from.length) {
     const entry = from.pop();
@@ -1433,7 +1444,7 @@ const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data, targetRanges = null, fromExec = false) => {
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
-  const ranges = targetRanges ?? [new G.StaticRange({ startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset })];
+  const ranges = targetRanges ?? editTargets(r);
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType, targetRanges: ranges }))) return;
   const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
   if (!fromExec && typed !== null && !fire(host, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: typed }))) return;
@@ -1486,20 +1497,80 @@ const compositionEvent = (n,type,data) => fire(n,new CompositionEvent(type,{
 const endComposition = () => {
   const c = composing;
   composing = null;
-  if (c) compositionEvent(c.n,'compositionend',c.text);
+  if (c) compositionEvent(c.host || c.n,'compositionend',c.text);
+};
+// The replacement extent is a live DOM range. It is independent of the
+// selection shown inside the provisional text and stays in this editor.
+const composeRich = (n, host, p, commit) => {
+  const previous = composing, text = p.text;
+  if (!previous && !text) return true;
+  let r = previous?.range || selRange0();
+  if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
+    const run = textRun(host, true, true);
+    const start = runPoint(run, p.replacementStart, false), end = runPoint(run, p.replacementEnd, true);
+    if (start && end) r = newRange(start[0],start[1],end[0],end[1]);
+  }
+  const valid = () => r && $.focus() === n && $.connected(host) && docOf(host) === document &&
+    K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host;
+  if (!valid()) return false;
+  if (r !== selRange0()) selected(theSelection, r);
+  if (!previous) compositionEvent(host,'compositionstart',r.toString());
+  if (!valid()) return false;
+  const c = composing = { n, host, text, group: previous?.group || {} };
+  compositionEvent(host,'compositionupdate',text);
+  if (composing !== c || !valid()) return false;
+  const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
+  fire(host,new InputEvent('beforeinput',{...init,data:text,targetRanges:editTargets(r)}));
+  if (composing !== c || !valid()) return false;
+  recordEdit(host, init.inputType, () => {
+    const node = r.startContainer, start = r.startOffset;
+    if (node === r.endContainer && $.kind(node) === 3 && (text || start || r.endOffset < node.length)) {
+      replaceData(node,start,r.endOffset-start,text);
+      c.range = newRange(node,start,node,start+text.length);
+    } else {
+      // Let the editing commands retain formatting and line placeholders
+      // when a replacement crosses wrappers or clears the last character.
+      selected(theSelection,r);
+      if (plainHost(host)) insertRich(r,text);
+      else if (!editCommand('inserttext',text)) return;
+      const end = selRange0();
+      if (!end || !text) return;
+      const run = textRun(host,true,true);
+      const at = runPlace(run,end.endContainer,end.endOffset);
+      const point = runPoint(run,at-text.length,false);
+      if (point) c.range = newRange(point[0],point[1],end.endContainer,end.endOffset);
+    }
+    if (!c.range) return;
+    const position = k => Math.min(text.length, Math.max(0, k ?? text.length));
+    const a = position(p.selectionStart), b = position(p.selectionEnd);
+    const first = c.range.startContainer, offset = c.range.startOffset;
+    if (first === c.range.endContainer && $.kind(first) === 3)
+      selected(theSelection,newRange(first,offset+a,first,offset+b));
+  },c.group);
+  revealCaret(host);
+  fire(host,new InputEvent('input',{...init,data:text || previous?.text || null}));
+  if (composing === c && (commit || !text)) endComposition();
+  return true;
 };
 K.composition = (p,commit = false) => {
   const n = $.focus();
-  if (!n || !isEditable(n) || $.attr(n,'readonly') !== null || $.disabled(n)) return false;
+  if (!n) return false;
   if (composing && composing.n !== n) endComposition();
+  if (!isEditable(n)) {
+    const host = richHost(n);
+    return !!host && composeRich(n,host,p,commit);
+  }
+  if ($.attr(n,'readonly') !== null || $.disabled(n)) return false;
   let {start,end} = composing || editRange(n);
   if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
     start = Math.min(n.value.length,p.replacementStart);
     end = Math.min(n.value.length,p.replacementEnd);
   }
   const text = $.name(n) === 'input' ? p.text.replace(/[\r\n]+/g,'') : p.text;
-  if (!composing) {
-    if (!text) return true;
+  const initial = !composing;
+  if (!text && initial) return true;
+  caret(n,start,end);
+  if (initial) {
     compositionEvent(n,'compositionstart',n.value.slice(start,end));
     if ($.focus() !== n) return false;
   }
@@ -1509,6 +1580,7 @@ K.composition = (p,commit = false) => {
   const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
   fire(n,new InputEvent('beforeinput',{...init,data:text}));
   if (composing !== c) return false;
+  if (initial) recordControlUndo(n,init.inputType);
   $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
   editValueRanges(n, start, end, text.length);
   hide(n,DIRTY,true); hide(n,EDITED,true);

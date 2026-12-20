@@ -1,29 +1,159 @@
 import assert from 'node:assert/strict';
 
-// A new IME update replaces the complete provisional string, independent
-// of the selected subrange inside it.
-export async function richComposition({page,context}) {
-  await page.setContent('<div contenteditable><b>abcd</b></div>');
-  const session = await context.newCDPSession(page);
-  await page.evaluate(() => {
-    const host = document.querySelector('div'), text = host.firstChild.firstChild;
+// Exercise the same replacement in controls and in nested text nodes.
+// Inspect StaticRanges during dispatch, then compare the live selection
+// independently after each keystroke or composition update.
+async function prepare(page, kind) {
+  await page.setContent('<!doctype html><main></main>');
+  await page.evaluate(kind => {
+    const rich = kind === 'rich' || kind === 'shadow';
+    const root = document.querySelector('main');
+    const scope = kind === 'shadow' ? root.attachShadow({mode:'open'}) : root;
+    scope.innerHTML = rich ? '<div contenteditable><b>abcd</b></div>'
+      : kind === 'input' ? '<input value=abcd>' : '<textarea>abcd</textarea>';
+    const host = scope.firstChild;
     host.focus();
-    getSelection().setBaseAndExtent(text,1,text,3);
-    window.events = [];
-    for (const name of ['compositionstart','compositionupdate','beforeinput','input','compositionend'])
-      host.addEventListener(name, e => events.push([e.type, e.data, e.inputType, e.isComposing, e.cancelable,
-        e.getTargetRanges?.().map(r => [r.startOffset,r.endOffset])]));
-  });
-  const rows = [];
-  for (const text of ['xy','z','文']) {
-    if (text === '文') await session.send('Input.insertText',{text});
-    else await session.send('Input.imeSetComposition',{text,selectionStart:0,selectionEnd:1});
-    rows.push(await page.evaluate(() => {
-      const host = document.querySelector('div'), sel = getSelection();
-      return [host.innerHTML,sel.anchorOffset,sel.focusOffset,events.splice(0)];
-    }));
+    const text = () => host.firstChild.firstChild;
+    if (rich) getSelection().setBaseAndExtent(text(),1,text(),3);
+    else host.setSelectionRange(1,3);
+    const point = r => r.startContainer === text() && r.endContainer === text() ?
+      [r.startOffset,r.endOffset] : ['wrong node'];
+    const selection = () => rich ?
+      point(getSelection().getComposedRanges({shadowRoots:scope===root?[]:[scope]})[0]) :
+      [host.selectionStart,host.selectionEnd];
+    const events = [];
+    window.capture = () => [rich ? host.innerHTML : host.value,selection(),events.splice(0)];
+    for (const name of ['compositionstart','compositionupdate','beforeinput','input','compositionend']) {
+      host.addEventListener(name, e => {
+        events.push([e.target === host && e.type,e.data,selection(),
+          ...('inputType' in e ? [e.inputType,e.isComposing,e.cancelable,e.getTargetRanges().map(point)] : [])]);
+        // A normal canceled insertion must stop here. Composition edits are
+        // noncancelable and remain owned by the IME until commit or abort.
+        if (name === 'beforeinput' && (e.data === '!' || e.isComposing)) e.preventDefault();
+      });
+    }
+  },kind);
+}
+
+function controls(page,kind) {
+  const rich = kind === 'shadow' || kind === 'rich';
+  const check = async (text,selection,events) => {
+    const row = await page.evaluate(() => capture());
+    console.log('edit step',kind,JSON.stringify(row));
+    assert.deepEqual(row,[rich ? '<b>'+text+'</b>' : text,selection,events],kind+' '+text);
+  };
+  const before = (type,data,selection,range=selection) => ['beforeinput',data,selection,type,
+    type === 'insertCompositionText',type !== 'insertCompositionText',rich?[range]:[]];
+  const input = (type,data,selection) => ['input',data,selection,type,type==='insertCompositionText',false,[]];
+  return {rich,check,before,input};
+}
+
+export async function editEvents({page}) {
+  for (const kind of ['input','textarea','rich','shadow']) {
+    await prepare(page,kind);
+    const {check,before,input} = controls(page,kind);
+    await page.keyboard.press('Backspace');
+    await check('ad',[1,1],[before('deleteContentBackward',null,[1,3]),input('deleteContentBackward',null,[1,1])]);
+    await page.keyboard.press('Delete');
+    await check('a',[1,1],[before('deleteContentForward',null,[1,1],[1,2]),input('deleteContentForward',null,[1,1])]);
+    await page.keyboard.insertText('Q');
+    await check('aQ',[2,2],[before('insertText','Q',[1,1]),input('insertText','Q',[2,2])]);
+    await page.keyboard.insertText('!');
+    await check('aQ',[2,2],[before('insertText','!',[2,2])]);
+  }
+}
+
+// An update replaces the complete provisional text even when the IME
+// selected only the first of two characters. One undo restores the
+// original selection, including after cancellation with an empty string.
+export async function richComposition({page,context}) {
+  const session = await context.newCDPSession(page);
+  const compose = text => session.send('Input.imeSetComposition',{text,selectionStart:0,selectionEnd:text?1:0});
+  for (const kind of ['input','textarea','rich','shadow']) for (const cancel of [false,true]) {
+    await prepare(page,kind);
+    const {rich,check,before,input} = controls(page,kind);
+    const update = (text,from,to) => [['compositionupdate',text,from],
+      before('insertCompositionText',text,from),input('insertCompositionText',text || (rich?'xy':null),to)];
+    await compose('xy');
+    await check('axyd',[1,2],[['compositionstart','bc',[1,3]],...update('xy',[1,3],[1,2])]);
+    if (!cancel) {
+      await compose('z');
+      await check('azd',[1,2],update('z',[1,3],[1,2]));
+    }
+    const final = cancel ? 'ad' : 'a文d', text = cancel ? '' : '文', to = cancel ? [1,1] : [2,2];
+    if (cancel) await compose('');
+    else await session.send('Input.insertText',{text});
+    await check(final,to,[...update(text,cancel?[1,3]:[1,2],to),['compositionend',text,to]]);
+    await page.keyboard.press('Control+z');
+    await check('abcd',[1,3],[before('historyUndo',null,to),input('historyUndo',null,[1,3])]);
+    await page.keyboard.press('Control+Shift+z');
+    await check(final,to,[before('historyRedo',null,[1,3]),input('historyRedo',null,to)]);
   }
   await session.detach();
-  console.log('rich composition',JSON.stringify(rows));
-  assert.deepEqual(rows.map(row=>row.slice(0,3)),[['<b>axyd</b>',1,2],['<b>azd</b>',1,2],['<b>a文d</b>',2,2]]);
+}
+
+export async function fillFocus({page}) {
+  await page.setContent('<!doctype html><iframe srcdoc="<textarea>child</textarea>"></iframe><div contenteditable>old</div><main></main>');
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    main.attachShadow({mode:'open'}).innerHTML = '<section contenteditable><p>tail</p></section>';
+  });
+  const frame = page.frameLocator('iframe').locator('textarea');
+  await frame.focus();
+  const focused = () => page.evaluate(() => document.activeElement.localName);
+  assert.equal(await focused(),'iframe');
+  const editor = page.locator('div[contenteditable]');
+  await editor.fill('one\ntwo');
+  assert.equal(await editor.innerText(),'one\ntwo');
+  assert.equal(await focused(),'div');
+  assert.equal(await frame.inputValue(),'child');
+  await frame.fill('first\nsecond');
+  assert.equal(await focused(),'iframe');
+  const nested = page.locator('section');
+  await nested.pressSequentially('ab');
+  await nested.pressSequentially('cd');
+  assert.equal(await focused(),'main');
+  assert.equal(await frame.inputValue(),'first\nsecond');
+  assert.equal(await editor.innerText(),'one\ntwo');
+  const snapshot = () => nested.evaluate(host => {
+    const root = host.getRootNode();
+    const [r] = getSelection().getComposedRanges({shadowRoots:[root]});
+    return [root.activeElement===host,host.innerHTML,r.startContainer===host.firstChild.firstChild,
+      r.endContainer===host.firstChild.firstChild,r.startOffset,r.endOffset];
+  });
+  const edited = [true,'<p>abcdtail</p>',true,true,4,4];
+  const rows = [await snapshot()];
+  await page.keyboard.press('Control+z');
+  rows.push(await snapshot());
+  await page.keyboard.press('Control+Shift+z');
+  rows.push(await snapshot());
+  console.log('focus and history',JSON.stringify(rows));
+  assert.deepEqual(rows,[edited,[true,'<p>tail</p>',true,true,0,0],edited]);
+}
+
+// A page that takes ownership in beforeinput must not receive a second
+// insertion or an input notification from the canceled default action.
+export async function handledFill({page}) {
+  await page.setContent('<input value="old"><div contenteditable>old</div><main></main>');
+  await page.evaluate(() => {
+    const shadow = document.querySelector('main').attachShadow({mode:'open'});
+    shadow.innerHTML = '<section contenteditable>old</section>';
+    for (const host of [document.querySelector('input'),document.querySelector('div'),shadow.firstChild]) {
+      host.log = [];
+      host.onbeforeinput = e => {
+        e.preventDefault();
+        host.log.push([e.type,e.inputType,e.data,e.defaultPrevented]);
+        if ('value' in host) host.value = '['+e.data+']';
+        else host.textContent = '['+e.data+']';
+      };
+      host.oninput = e => host.log.push(e.type);
+    }
+  });
+  for (const selector of ['input','div','section']) {
+    const target = page.locator(selector);
+    await target.fill('handled');
+    const row = await target.evaluate(host => [host.value ?? host.textContent,host.log]);
+    console.log('handled',selector,JSON.stringify(row));
+    assert.deepEqual(row,['[handled]',[['beforeinput','insertText','handled',true]]]);
+  }
 }
