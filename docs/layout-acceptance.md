@@ -138,6 +138,45 @@ produced unchanged images for the combination of an HTML list value
 edit and a custom marker using `counter(list-item)`. That comparison
 cannot establish whether the mutation was rendered correctly.
 
+## Independent controls and paper output
+
+[The next hosted run](https://github.com/mewhhaha/goose-surf/actions/runs/50616118508)
+used the same patched engine. Both list directions now check two
+independent changes. The native list marker uses the HTML value
+attribute. The authored marker reads a separately named CSS counter
+with an explicit set. Both the Goose and Chromium screenshots had to
+change in each case, and each edited image had to equal its freshly
+parsed final image. All eight [live edits](../test-engine-layout-restyles.mjs)
+passed, including the four list checks, anchor removal, a changing
+column origin, shorthand substitution with mixed units, and clip resize.
+The [new vertical test](../test-engine-vertical-insets.mjs) matched all
+144 positions and hit targets after changing direction and inline size.
+These are fresh controls, separate from the historical 144 positions.
+
+Both hosts passed all 15 positive print pairs from #44 in sheet counts
+and 96 dpi page images. The extra mismatch reference differed as expected.
+The [print runner](../test/print-checks.mjs) requests streamed and inline
+PDFs for the same inputs. Every page raster agreed across delivery modes.
+All 1,098 generated PDFs passed the qpdf syntax and stream check.
+
+| Pinned print group | Node | Native | Independent content checks per host |
+| --- | ---: | ---: | ---: |
+| CSS Break | 70/70 | 70/70 | 8/8 |
+| CSS Page | 177/180 | 177/180 | 11/11 |
+
+The two hosts produced the same page hashes. As in the
+[earlier comparison](print-differences.tsv), three CSS Page results
+differ. The two-page fixed iframe and three-page page-box-005 files
+have matching sheet counts and maximum channel differences of one.
+The named-page absolute-positioning test has two sheets against one
+in the reference. These three cases also differed in the recorded
+Chromium comparison. Chromium was not rerun for paper output.
+
+For the native quirks timeout an isolated, fresh 31-second run passed
+all 692 assertions. A three-worker, 60-second replay of the full
+selection passed 1,004/1,054. Only the quirks file and the cache-sensitive
+unused font case changed from the previous native run.
+
 ## Hosted runs and tested revisions
 
 All runs used manual dispatch on the isolated layout branch. The
@@ -149,6 +188,9 @@ workflow used for diagnosis can be viewed at each tested commit.
 | [50613664267](https://github.com/mewhhaha/goose-surf/actions/runs/50613664267) | `a1768ba3d3d62af652e96c2356817a7447b808f8` | First column corrections |
 | [50614320562](https://github.com/mewhhaha/goose-surf/actions/runs/50614320562) | `92dc9270a15d8338568e5657551f144525eed77e` | Floats, nested columns and Arabic shaping |
 | [50615174090](https://github.com/mewhhaha/goose-surf/actions/runs/50615174090) | `3aad7e3191c3bf005d36f01fa981f4a1dc139d09` | Prior pass checks, terminal column overflow, live edits and canvas |
+| [50616118508](https://github.com/mewhhaha/goose-surf/actions/runs/50616118508) | `865abedca555e80089d4f2f11a1aa779f3a69218` | Visible marker edits, wider layout checks, native replay and print |
+| [50616244547](https://github.com/mewhhaha/goose-surf/actions/runs/50616244547) | `8c0ac133eb073c871be1f745fefd2596e4c3de1d` and `739410b` | Native quirks comparisons |
+| [50616816699](https://github.com/mewhhaha/goose-surf/actions/runs/50616816699) | `739410b74f0e332a82552ed4277d94d7030b14fa` | Wider layout baseline checked out by the diagnostic workflow |
 
 ## Reproduce the comparison
 
@@ -174,7 +216,9 @@ for host in node native chromium; do
 done
 node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
 node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
+node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
 node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM"
+KITESURF_TEST_DEPS="$PWD/examples" node test/print-checks.mjs
 ```
 
 Use the existing full-decoration step for both Goose hosts. Put its
