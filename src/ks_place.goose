@@ -1125,7 +1125,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 if clips {
                     let ck = es.boxes[c].kind;
                     if ck != BX_TEXT && ck != BX_INLINE && ck != BX_BR {
-                        let under = if bpb == 0.0 && bbb == 0.0 && !is_bfc(es, b) { 0.0 } else { bx_mb(es, c) };
+                        let under = if bpb == 0.0 && bbb == 0.0 && !is_bfc(es, b) { 0.0 } else { trailing_margin(es, b, c) };
                         d = max(d, by + es.boxes[c].y + es.boxes[c].h + under + bpb);
                         r = max(r, bx + es.boxes[c].x + es.boxes[c].w + bx_mr(es, c) + bpr);
                         es.ext_l = min(es.ext_l, bx + es.boxes[c].x - bx_ml(es, c) - bpl);
@@ -6561,8 +6561,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
-        if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
-        else if vertical_field { sw = cw; }
+        // Viewport metrics were returned above for the scrolling element.
+        // In quirks mode the root itself can have a different scroll area.
+        if vertical_field { sw = cw; }
         else if field { sh = ch; }
         else if x.ctl != CT_AREA && (!clips_content(es, b) || x.kind == BX_REPL) {
             let mr, mb = visible_extent(es, b);
@@ -6658,16 +6659,19 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
         mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
     }
     if x.kind == BX_REPL { return mr, mb; }
+    // An absolutely positioned descendant contributes only when its
+    // containing block lies inside the box being measured.
+    let inside = positioned(es, b) || holds_fixed(es, b);
     var c = x.first;
     while c >= 0 {
         let k = es.boxes[c];
-        if k.out != 4 {
-            let r, d = content_extent(es, c);
+        if k.out != 4 && (k.out != 3 || inside) {
+            let r, d = content_extent(es, c, false, inside);
             mr = max(mr, r);
             mb = max(mb, d);
             if k.out < 3 && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
                 mr = max(mr, x.ax + k.x + k.w + lb_mr(es, k) + lb_pr(es, x));
-                var under = lb_mb(es, k);
+                var under = trailing_margin(es, b, c);
                 // a margin that collapses through the bottom is outside
                 if lb_pb(es, x) == 0.0 && lb_bb(es, x) == 0.0 && !is_bfc(es, b) { under = 0.0; }
                 mb = max(mb, x.ay + lb_cdy(es, x) + k.y + k.h + under + lb_pb(es, x));
@@ -6678,7 +6682,7 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     return mr, mb;
 }
 // How far b's contents reach (document coordinates).
-recursive fn content_extent(es: const Es&, b: i64, continuous: bool = false) -> f64, f64 {
+recursive fn content_extent(es: const Es&, b: i64, continuous: bool, inside: bool = false) -> f64, f64 {
     let x = es.boxes[b];
     var w = x.w; var h = x.h;
     if continuous {
@@ -6701,10 +6705,11 @@ recursive fn content_extent(es: const Es&, b: i64, continuous: bool = false) -> 
         mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
     }
     if x.kind == BX_REPL { return mr, mb; }
+    let contains = inside || positioned(es, b) || holds_fixed(es, b);
     var c = x.first;
     while c >= 0 {
-        if es.boxes[c].out != 4 && (!continuous || es.boxes[c].out < 3) {
-            let r, d = content_extent(es, c, continuous);
+        if es.boxes[c].out < 3 || es.boxes[c].out == 3 && !continuous && contains {
+            let r, d = content_extent(es, c, continuous, contains);
             mr = max(mr, r);
             mb = max(mb, d);
         }

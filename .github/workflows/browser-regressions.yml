@@ -420,6 +420,14 @@ jobs:
           formats = json.loads(Path('out/edit-style.json').read_text())
           assert len(formats) == len(set(formats)) == 49
           selected.extend(formats)
+          # #55 includes two standalone reference pages. displayReferences
+          # renders both directly instead of waiting for testharness timeouts.
+          display = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')]
+          assert len(display) == len(set(display)) == 45
+          display.remove('/quirks/body-fills-html-quirk-ref2.html')
+          display.remove('/quirks/reference/green-100px-square-no-red.html')
+          selected.extend(p for p in display if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -703,8 +711,11 @@ jobs:
           # publish the identical full selection and their own results.
           queries = json.loads(Path('out/query-tests.json').read_text())
           (root / 'query-tests.json').write_text(json.dumps(queries))
-          display_ui = [p for p in selected if p not in queries and p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
-          assert len(display_ui) == 12  # #45 adds display-first-line and two quirks cases.
+          display = {row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')}
+          display_ui = [p for p in selected if p not in queries and
+                        (p in display or p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/')))]
+          assert len(display_ui) == 46  # 43 #55 tests and three #45 cases.
           cases.extend(display_ui)
           grid = [p for p in selected if p.startswith('/css/css-grid/')]
           assert len(grid) == 9
@@ -849,6 +860,11 @@ jobs:
                       assert (files, passes) == (len(group), expected)
               for p in sorted(core | {window}):
                   print('#82', host, p, rows[p]['actual'], rows[p]['pass'])
+          display = {row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')} & chromium.keys()
+          assert len(display) == 43
+          for host, rows in goose_results.items():
+              assert sum(rows[p]['pass'] for p in display) >= 3587, host
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -864,6 +880,13 @@ jobs:
                         'shared:', json.dumps(sorted(failed & reference_failed)),
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
+                  if case in display:
+                      assert row['actual'] in ('PASS', 'FAIL'), (host, case, row)
+                      assert row['pass'] > 0 or (row['reason'] or '').startswith('reftest [match] byte-equal'), (host, case, row)
+                      assert failed <= reference_failed, (host, case, failed - reference_failed)
+                      if row['actual'] == 'FAIL':
+                          limits = {'canonical-order-outline-sub-properties-001.html': 15, 'cursor-computed.html': 3}
+                          assert 0 < len(row['failed']) <= limits.get(Path(case).name, 0), (host, case, row)
           PY
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
           python3 tools/dom-wpt.py --edit-results out/pr-wpt
@@ -907,12 +930,13 @@ jobs:
         name: Check layout fixes against pinned Chromium and fresh rendering
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection variableRestyles numericStages)
+          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection variableRestyles numericStages displayModes displayReferences)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -921,6 +945,7 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
           done
+          timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
