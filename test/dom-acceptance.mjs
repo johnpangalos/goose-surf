@@ -71,7 +71,7 @@ export function domAcceptance(base) {
         for (const type of ['text','search','tel','url','password']) {
           input.type = type;
           for (const mode of ['select','end','preserve']) {
-            input.value = 'abcdef';
+            input.value = 'abcdefghi';
             input.setSelectionRange(4,5);
             input.setRangeText('X\r\nY\n', 1, 3, mode);
             rows.push([type, mode, input.value, input.selectionStart, input.selectionEnd,
@@ -82,8 +82,8 @@ export function domAcceptance(base) {
       });
       console.log('single-line replacement', JSON.stringify(rows));
       for (const [type, mode, ...values] of rows) {
-        const offsets = {select:[1,6],end:[6,6],preserve:[6,6]};
-        assert.deepEqual(values, ['aXYdef', ...offsets[mode], 'aXYdef'], type + ' ' + mode);
+        const offsets = {select:[1,6],end:[6,6],preserve:[7,8]};
+        assert.deepEqual(values, ['aXYdefghi', ...offsets[mode], 'aXYdefghi'], type + ' ' + mode);
       }
     },
   };
