@@ -3143,7 +3143,23 @@ recursive fn layer_collect(es: Es&, b: i64, clipped: i64) {
             let sc = is_context(es, c);
             var z = s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0);
             if bx_top(es, c) > 0 { z = 1.0e15 + bx_top(es, c) as! f64; }
-            es.zl.push(ZEnt { z: z, box: c, sc: sc });
+            // A relative inline at z-index:auto paints all its continuations
+            // before its positioned descendants. Keep the normal traversal
+            // so clipped pieces stay excluded and hit testing sees paint order.
+            var order = es.zl.len;
+            let q = es.boxes[c];
+            if !sc && q.kind == BX_INLINE && q.node >= 0 {
+                let first = es.nodes[q.node].box;
+                if first >= 0 && bx_part(es, first) >= 0 {
+                    let slot = es.boxes[first].ext;
+                    if first == c { es.b_ext[slot].inline_layer = order as i32; }
+                    else {
+                        let at = es.b_ext[slot].inline_layer;
+                        if at >= 0 && at < order && es.zl[at].box == first { order = at; }
+                    }
+                }
+            }
+            es.zl.push(ZEnt { z: z, box: c, order: order as i32, sc: sc });
             if !sc { layer_collect(es, c, -1); }
         } else { layer_collect(es, c, -1); }
         c = es.boxes[c].next;
@@ -3243,7 +3259,9 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
         while i < es.zl.len {
             let v = es.zl[i];
             var j = i - 1;
-            while j >= mark && es.zl[j].z > v.z { es.zl[j + 1] = es.zl[j]; j -= 1; }
+            while j >= mark && (es.zl[j].z > v.z || es.zl[j].z == v.z && es.zl[j].order > v.order) {
+                es.zl[j + 1] = es.zl[j]; j -= 1;
+            }
             es.zl[j + 1] = v;
             i += 1;
         }
