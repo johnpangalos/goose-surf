@@ -12795,6 +12795,37 @@ T.editingCommandArgumentComparison = async ({page}) => {
   }
 };
 
+T.editingBlockFormatStateComparison = async ({page}) => {
+  for (const [label,html] of [
+    ['definition term and description','<dl><dt>foo<dd>bar</dl>'],
+    ['same paragraphs','<p>foo<p>bar'],
+    ['same paragraphs beside unselected paragraph','<p>foo<p>bar<p>baz'],
+    ['different blocks','<p>foo<h1>bar</h1>'],
+  ]) {
+    await page.setContent('<!doctype html><div contenteditable id="host">' + html + '</div>');
+    const result = await page.evaluate(() => {
+      const host = document.querySelector('#host');
+      host.focus();
+      const walker = document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
+      const start = walker.nextNode(), end = walker.nextNode();
+      const range = document.createRange(), selection = getSelection();
+      range.setStart(start,0); range.setEnd(end,end.length);
+      selection.removeAllRanges(); selection.addRange(range);
+      const read = () => ({
+        html:host.innerHTML,
+        raw:selection.getRangeAt(0).cloneContents().textContent,
+        value:document.queryCommandValue('formatBlock'),
+        indeterminate:document.queryCommandIndeterm('formatBlock'),
+      });
+      const before = read();
+      const returned = document.execCommand('formatBlock',false,'blockquote');
+      return {before,returned,after:read()};
+    });
+    console.log('editing block format state',JSON.stringify({label,...result}));
+    assert.equal(result.before.raw,'foobar');
+  }
+};
+
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;
   await page.setViewportSize({width,height});
