@@ -12711,7 +12711,8 @@ T.editingListCommandValues = async ({page}) => {
       values:commands.map(cmd => [document.queryCommandState(cmd),document.queryCommandValue(cmd)]),
       list:cell.firstElementChild?.localName ?? null,
       neighbor:cell.nextElementSibling.textContent,
-      selected:selection.toString()
+      selected:selection.getRangeAt(0).cloneContents().textContent,
+      renderedSelection:selection.toString()
     });
     const steps = [read()];
     for (const command of ['insertOrderedList','insertUnorderedList','insertUnorderedList']) {

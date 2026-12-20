@@ -410,6 +410,16 @@ jobs:
           attached = results['/custom-elements/HTMLElement-attachInternals.html']
           assert attached['actual'] == 'PASS' and attached['pass'] == 4, attached
           print(host, 'ElementInternals assertions', 76, '/ 76')
+          for name, count in (('other/insert-paragraph-in-void-element.tentative.html', 72),
+                              ('other/keeping-attributes-at-joining-elements.tentative.html?method=backspace', 112),
+                              ('other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete', 112),
+                              ('plaintext-only/insertLineBreak.html?white-space=normal', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre-wrap', 147),
+                              ('run/caret-navigation-after-removing-line-break.html', 2),
+                              ('run/delete-list-items-in-table-cell.html', 36),
+                              ('run/delete-to-make-editing-host-empty.html', 12)):
+              row = results['/editing/' + name]
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           for name, count in (('form-associated-callback-order', 6),
                               ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),
