@@ -1,6 +1,7 @@
 // #48. Keep the sign observable until the *outermost* calculation.
 // 1 / sign(-0) is -infinity, giving 32px. Positive zero gives 48px.
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual as equal } from 'node:util';
 const signed = expr => `calc(40px + 8px * clamp(-1, 1 / sign(${expr}), 1))`;
 const checks = [
   ['inch','1in',96,96],
@@ -47,7 +48,23 @@ const checks = [
   ['interpolation','10%',72,136,'width','animate'],
 ];
 
-export async function numericStages({page}) {
+// Percentages and intrinsic sizes still need layout at the computed stage.
+// CSSOM returns their used width separately through getComputedStyle().
+const pending = {
+  'relative':['calc(25% + 40px)','calc(25% + 56px)'],
+  'deferred':['max(12px, 50% - 45px)','max(20px, 50% - 45px)'],
+  'progress mixed':Array(2).fill('calc(100px * progress(50%, 0px, 200px))'),
+  'basis change':['calc(40px + (8px * sign(25% - 44px)))','calc(40px + (8px * sign(25% - 68px)))'],
+  'calc-size':['calc-size(max-content, 0.5 * size)','calc-size(max-content, 0.5 * size)'],
+  'interpolation':['calc(30% + 24px)','calc(30% + 40px)'],
+};
+const item = ([,value,,,prop='width',cls='']) => {
+  const child = prop === 'max-width' ? '<i></i>' : '';
+  const box = `<div class="${cls}" style="${prop}:${value}" data-property="${prop}">${child}</div>`;
+  return cls === 'empty' ? `<section>${box}</section>` : box;
+};
+
+export async function numericStages({page,reference}) {
   const markup = wide => `<!doctype html><style>
     html {font-size:16px; line-height:24px}
     body {margin:0}
@@ -55,10 +72,11 @@ export async function numericStages({page}) {
     main.wide {width:320px; font-size:20px}
     div {height:2px; background:green}
     i {display:block; width:120px; height:1px}
-    main.wide i {width:180px}\n    section {width:0}\n    @keyframes resize {from {width:calc(10% + 1em)} to {width:calc(50% + 3em)}}
+    main.wide i {width:180px}
+    section {width:0}
+    @keyframes resize {from {width:calc(10% + 1em)} to {width:calc(50% + 3em)}}
     .animate {animation:resize 1s linear -.5s both paused}
-  </style><main class="${wide?'wide':''}">${checks.map(([,value,,,prop='width',cls='']) =>
-    `${cls==='empty'?'<section>':''}<div class="${cls}" style="${prop}:${value}" data-property="${prop}">${prop==='max-width'?'<i></i>':''}</div>${cls==='empty'?'</section>':''}`).join('')}</main>`;
+  </style><main class="${wide?'wide':''}">${checks.map(item).join('')}</main>`;
   const read = wide => page.evaluate(wide => {
     if (wide) document.querySelector('main').className = 'wide';
     return Array.from(document.querySelectorAll('div'),el=>{
@@ -72,11 +90,24 @@ export async function numericStages({page}) {
   const live=await read(true);
   await page.setContent(markup(true));
   const fresh=await read(false);
-  const failures=[];
+  const failures = [];
   for (const [i,[label,expr,a,b]] of checks.entries()) {
-    const ok=before[i][3]===a && live[i][3]===b && JSON.stringify(live[i])===JSON.stringify(fresh[i]);
+    // Chromium 159 rejects the same mixed type as progress-computed.html.
+    // Check its auto fallback separately. Goose must resolve both widths.
+    if (reference && label === 'progress mixed' && !before[i][0]) {
+      assert.deepEqual(before[i],['','auto','160px',160]);
+      assert.deepEqual(live[i],['','auto','320px',320]);
+      assert.deepEqual(live[i],fresh[i]);
+      console.log(label,'unsupported by the reference shell');
+      continue;
+    }
+    const computed = pending[label] ?? [a+'px',b+'px'];
+    const expected = [[computed[0],a+'px',a],[computed[1],b+'px',b]];
+    const actual = [before[i].slice(1),live[i].slice(1)];
+    const ok = !!before[i][0] && before[i][0] === live[i][0] &&
+      equal(actual,expected) && equal(live[i],fresh[i]);
     console.log(label,JSON.stringify({ok,before:before[i],live:live[i],fresh:fresh[i]}));
-    if (!ok) failures.push(label);
+    if (!ok) failures.push({label,expr,expected,actual});
   }
   assert.deepEqual(failures,[]);
 }
