@@ -312,9 +312,8 @@ const checkDocumentReceiver = d => {
 const documentRealm = d => { checkDocumentReceiver(d); return peerRealm(d); };
 // Instances from same-origin frames may be passed to borrowed methods.
 // Keep their associated documents independent of the prototype chain.
-const implementations = K.implementations = embedder?.implementations || new WeakMap();
 const implementationDocument = impl => {
-  const doc = implementations.get(impl);
+  const doc = treeState.implementations.get(impl);
   if (!doc) throw new TypeError('Illegal invocation');
   return doc;
 };
@@ -355,7 +354,7 @@ class Document extends Node {
     checkDocumentReceiver(this);
     return cached(this, 'implementation', () => {
       const impl = Object.create(DOMImplementation.prototype);
-      implementations.set(impl, this);
+      treeState.implementations.set(impl, this);
       return impl;
     });
   }
