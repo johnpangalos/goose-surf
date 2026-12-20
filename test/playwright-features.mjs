@@ -12862,6 +12862,50 @@ T.textControlCommandHistory = async ({page}) => {
   }
 };
 
+T.editingMixedCommandsComparison = async ({page}) => {
+  const cases = [
+    ['delete all bold', '<div><b>abc</b></div>', ['b',0,0], ['b',0,3],
+      [['delete'],['insertText','a']]],
+    ['delete all bold then paragraph', '<div><b>abc</b></div>', ['b',0,0], ['b',0,3],
+      [['delete'],['insertParagraph'],['insertText','a']]],
+    ['switch bold and italic at an inline boundary', 'a<i>c</i>', ['#host',0,1], ['#host',0,1],
+      [['bold'],['italic'],['insertText','b']]],
+    ['replace text within a smaller subscript', 'foo<sub><font size=2>bar</font></sub>baz',
+      ['font',0,0], ['font',0,3], [['delete'],['insertText','a']]],
+    ['replace smaller subscript through plain suffix', 'foo<sub><font size=2>bar</font></sub>baz',
+      ['font',0,0], ['#host',2,3], [['delete'],['insertText','a']]],
+    ['forward delete on a trailing break', '<p>abc<br> </p> <p><br></p>',
+      ['p',0,3], ['p',0,3], [['forwardDelete'],['insertText','d']]],
+  ];
+  for (const [label,html,start,end,commands] of cases) {
+    await page.setContent('<!doctype html><div contenteditable id="host">' + html + '</div>');
+    const result = await page.evaluate(([start,end,commands]) => {
+      const host = document.querySelector('#host');
+      host.focus();
+      document.execCommand('styleWithCSS',false,'false');
+      const point = ([selector,index,offset]) => [document.querySelector(selector).childNodes[index],offset];
+      const range = document.createRange(), selection = getSelection();
+      range.setStart(...point(start)); range.setEnd(...point(end));
+      selection.removeAllRanges(); selection.addRange(range);
+      const read = () => ({
+        html:host.innerHTML, text:host.textContent,
+        anchor:[selection.anchorNode?.nodeName,selection.anchorNode?.parentNode?.nodeName,selection.anchorOffset],
+        focus:[selection.focusNode?.nodeName,selection.focusNode?.parentNode?.nodeName,selection.focusOffset],
+        styles:['bold','italic','subscript'].map(name => document.queryCommandState(name)),
+        size:document.queryCommandValue('fontSize'),
+      });
+      const states = [read()], returns = [];
+      for (const [command,value = ''] of commands) {
+        returns.push(document.execCommand(command,false,value));
+        states.push(read());
+      }
+      return {states,returns};
+    },[start,end,commands]);
+    console.log('editing mixed command steps',JSON.stringify({label,...result}));
+    assert.equal(result.states.length,commands.length+1,label);
+  }
+};
+
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;
   await page.setViewportSize({width,height});
