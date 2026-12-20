@@ -182,10 +182,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   // 2. Worker Debugger: pause on debugger; inspect local scope + evaluateOnCallFrame + resume.
   await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{type: 'worker'}]});
   const mark2 = events.length;
-  const helper = 'function bonusOf() { return 7; }\n//# sourceURL=worker-bonus.js';
-  const wCode = 'function calc(n) {\n  let bonus = bonusOf();\n  debugger;\n  return n + bonus;\n}\n' +
-    'importScripts(' + JSON.stringify('data:application/javascript,' + encodeURIComponent(helper)) + ');\n' +
-    'postMessage(calc(35));\n//# sourceURL=worker-calc.js';
+  const wCode = 'function calc(n) {\n  let bonus = 7;\n  debugger;\n  return n + bonus;\n}\npostMessage(calc(35));\n//# sourceURL=worker-calc.js';
   await evalPage(`window.wAns = 0; window.w2 = new Worker(${JSON.stringify('data:application/javascript,' + encodeURIComponent(wCode))}); w2.onmessage = e => window.wAns = e.data; 0`);
   const wAttached = await until(() => events.slice(mark2).find(e => e.sessionId === pageSession && e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'worker')?.params);
   assert.equal(wAttached.waitingForDebugger, true);
@@ -199,15 +196,31 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   const wSrc = await send('Debugger.getScriptSource', {scriptId: wPaused.callFrames[0].location.scriptId}, wSid);
   assert.equal(wSrc.scriptSource, wCode);
   const loc = wPaused.callFrames[0].location;
-  const entries = events.slice(mark2).filter(e => e.sessionId === wSid && e.method === 'Debugger.scriptParsed').map(e => e.params);
-  const named = entries.filter(e => e.length === helper.length || e.length === wCode.length);
-  console.log('Debugger worker',JSON.stringify([loc.lineNumber,loc.columnNumber,named.map(e => [
-    e.url.startsWith('data:') ? 'data:' : e.url,e.scriptId===loc.scriptId,e.hasSourceURL,e.startLine,e.startColumn,e.endLine,e.endColumn
-  ])]));
+  assert.deepEqual([loc.lineNumber,loc.columnNumber],[2,2]);
   const wEval = await send('Debugger.evaluateOnCallFrame', {callFrameId: wPaused.callFrames[0].callFrameId, expression: 'n + bonus', returnByValue: true}, wSid);
   assert.equal(wEval.result.value, 42);
   await send('Debugger.resume', {}, wSid);
   await until(async () => await evalPage('window.wAns') === 42);
+
+  // Load the second script after the first result. This separates worker
+  // startup from importScripts and keeps the script IDs comparable.
+  const helper = 'function bonusOf() { return 7; }\n//# sourceURL=worker-bonus.js';
+  const helperURL = 'data:application/javascript,' + encodeURIComponent(helper);
+  const extra = await send('Runtime.evaluate', {
+    expression:'importScripts(' + JSON.stringify(helperURL) + '); bonusOf()', returnByValue:true,
+  },wSid);
+  assert.equal(extra.result.value,7,extra.exceptionDetails?.text);
+  const entries = events.slice(mark2).filter(e => e.sessionId === wSid && e.method === 'Debugger.scriptParsed').map(e => e.params);
+  const workerScripts = entries.filter(e => ['worker-calc.js','worker-bonus.js'].includes(e.url));
+  const positions = workerScripts.map(e => [e.url, e.scriptId===loc.scriptId, e.hasSourceURL,
+    e.startLine, e.startColumn, e.endLine, e.endColumn]);
+  console.log('Debugger worker',JSON.stringify([loc.lineNumber,loc.columnNumber,positions]));
+  assert.deepEqual(positions, [
+    ['worker-calc.js',true,true,0,0,6,28],
+    ['worker-bonus.js',false,true,0,0,1,29],
+  ]);
+  const imported = await send('Debugger.getScriptSource',{scriptId:workerScripts[1].scriptId},wSid);
+  assert.equal(imported.scriptSource,helper);
   await evalPage('w2.terminate(); 0');
   await call('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false});
   await send('Target.setDiscoverTargets', {discover: false}, observer);
@@ -235,7 +248,11 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
     e.method==='Target.attachedToTarget' && e.params.targetInfo.targetId===heldId)?.params);
   await autoPage(late);
   const join = await attachment(late);
+  console.log('Debugger late client waiting',join.waitingForDebugger);
   await send('Runtime.runIfWaitingForDebugger', {}, a2.sessionId);
+  // The pinned shell reports an existing target as running even here.
+  // Goose holds it for the additional client until it resumes or detaches.
+  assert.equal(join.waitingForDebugger,!reference);
   if (join.waitingForDebugger) {
     await delay(50);
     assert.notEqual((await send('Target.getTargetInfo',{targetId:heldId})).targetInfo.title, 'early-detach-ok');

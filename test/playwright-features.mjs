@@ -14076,7 +14076,7 @@ T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
     const appP = waitScript('step-test.js');
     await runner.send('Runtime.evaluate', { expression: vendorSrc });
     await runner.send('Runtime.evaluate', { expression: appSrc });
-    await vendorP;
+    const vendorScript = await vendorP;
     const appScript = await appP;
     assert.ok(appScript, 'step-test.js not reported via scriptParsed');
 
@@ -14118,6 +14118,7 @@ T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
       await dbg.send('Debugger.stepInto');
       ev = await pauseP;
       assert.notEqual(ev.callFrames[0].url, 'vendor-lib.js');
+      assert.notEqual(ev.callFrames[0].location.scriptId, vendorScript.scriptId);
     }
     assert.equal(ev.callFrames[0].functionName, 'helper');
     // stepOut leaves helper back to runLoop/arrow.

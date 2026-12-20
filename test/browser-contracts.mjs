@@ -70,8 +70,21 @@ export async function debuggerSessionBreakpoints({page, context}) {
     assert.deepEqual(left.hitBreakpoints, []);
     assert.deepEqual(right.hitBreakpoints, [second.breakpointId]);
     await b.send('Debugger.removeBreakpoint', {breakpointId:second.breakpointId});
+
+    // The first departure preserves the live scope for the remaining
+    // debugger. The last departure lets the independent caller finish.
+    const both = Promise.all([pause(a), pause(b)]);
+    const pending = runner.send('Runtime.evaluate', {
+      expression:'(function holding(n) { debugger; return n + 1; })(41)'});
+    const [,held] = await both;
+    await a.detach();
+    const live = await b.send('Debugger.evaluateOnCallFrame', {
+      callFrameId:held.callFrames[0].callFrameId, expression:'n', returnByValue:true});
+    assert.equal(live.result.value,41);
+    await b.detach();
+    assert.equal((await pending).result.value,42);
   } finally {
-    await Promise.all([a.detach(), b.detach(), runner.detach()]);
+    await Promise.all([a.detach().catch(() => {}), b.detach().catch(() => {}), runner.detach()]);
   }
 }
 
