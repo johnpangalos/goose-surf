@@ -203,6 +203,7 @@ function checkOptional(result, worker, reference) {
   });
 }
 
+// Check descriptors and denied capabilities without invoking real platform services.
 export async function browserCapabilities({page, reference}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
