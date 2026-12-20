@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
-import { richComposition, editEvents, fillFocus, handledFill } from './editable-input.mjs';
+import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
 import { formattingSteps } from './edit-style.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
@@ -328,7 +328,7 @@ T.scriptExecution = async ({page,context}) => {
 };
 
 Object.assign(T, domAcceptance(base));
-Object.assign(T, { richComposition, editEvents, fillFocus, handledFill });
+Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 

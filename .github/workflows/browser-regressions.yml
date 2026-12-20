@@ -1073,7 +1073,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
-          checks+=(richComposition editEvents fillFocus handledFill contenteditable)
+          checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do

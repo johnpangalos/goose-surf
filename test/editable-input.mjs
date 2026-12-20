@@ -157,3 +157,43 @@ export async function handledFill({page}) {
     assert.deepEqual(row,['[handled]',[['beforeinput','insertText','handled',true]]]);
   }
 }
+
+// A commit with no text delta still changes the redo caret. Exercise
+// element boundaries as well as an explicit replacement in existing text.
+export async function compositionHistory({page,context,reference}) {
+  const session = await context.newCDPSession(page);
+  for (const [html,changed,offset,original] of [
+    ['','日本',0,['host',0,'host',0]],
+    ['<p>word</p>','<p>w日本d</p>',1,['P',1,'P',3]],
+    ['<b>ab</b><i>cd</i>','<b>a日本</b><i>d</i>',1,['B',1,'I',1]],
+  ]) {
+    await page.setContent('<div contenteditable>'+html+'</div>');
+    await page.evaluate(() => {
+      const host = document.querySelector('div');
+      host.focus();
+      if (host.children.length === 2)
+        getSelection().setBaseAndExtent(host.firstChild.firstChild,1,host.lastChild.firstChild,1);
+    });
+    const read = () => page.evaluate(() => {
+      const sel = getSelection(), host = document.querySelector('div');
+      const point = node => node === host ? 'host' : node.parentNode.nodeName;
+      return [host.innerHTML,point(sel.anchorNode),sel.anchorOffset,point(sel.focusNode),sel.focusOffset];
+    });
+    const replace = original[0] === 'P' ? {replacementStart:1,replacementEnd:3} : {};
+    await session.send('Input.imeSetComposition',{text:'日本',selectionStart:0,selectionEnd:1,...replace});
+    const rows = [await read()];
+    await session.send('Input.insertText',{text:'日本'});
+    rows.push(await read());
+    await page.keyboard.press('Control+z');
+    rows.push(await read());
+    await page.keyboard.press('Control+Shift+z');
+    rows.push(await read());
+    console.log('composition history',JSON.stringify(rows));
+    const parent = html ? original[0] : 'DIV', end = offset+2, after = [changed,parent,end,parent,end];
+    // When the replacement crossed wrappers Chromium collapses to the
+    // first text node on undo. Goose preserves the original selected span.
+    const undone = reference && parent === 'B' ? ['B',1,'B',1] : original;
+    assert.deepEqual(rows,[[changed,parent,offset,parent,offset+1],after,[html,...undone],after]);
+  }
+  await session.detach();
+}

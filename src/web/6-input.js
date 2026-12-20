@@ -870,6 +870,10 @@ const recordEdit = (host, inputType, act, compositionGroup = null) => {
   let result;
   try { result = act(); } finally { treeState.editLog = null; }
   if (!changes.length) {
+    // Committing the last provisional value can move only the selection.
+    // Redo must restore the committed caret.
+    if (compositionGroup && h.group === compositionGroup && h.undo.length)
+      h.undo[h.undo.length - 1].end = editSelection(host);
     if (result === false || !inputType.startsWith('delete')) return result;
     // At the host boundary a backwards search may finish at an ancestor
     // of the original text. Keep the caret in its original formatting.
@@ -883,14 +887,17 @@ const recordEdit = (host, inputType, act, compositionGroup = null) => {
   const typing = inputType === 'insertText';
   // Provisional IME replacements share one undo entry even when the
   // IME selects a subrange between updates. Never combine two sessions.
-  if ((compositionGroup && h.group === compositionGroup && prev) ||
-      (typing && h.group === inputType && prev?.end && start &&
-      start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so)) {
+  const continuation = typing && h.group === inputType && prev?.end && start &&
+    start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so;
+  if (continuation || (compositionGroup && h.group === compositionGroup && prev)) {
     // Bound the cost of joining a long typing run. Undo rewrites a
     // span at a time instead of copying the entire text node per key.
     for (const change of changes) {
       const last = prev.changes[prev.changes.length - 1];
-      if (last.offset !== undefined && change.offset !== undefined && last.target === change.target &&
+      if (compositionGroup && change.offset !== undefined && last.target === change.target &&
+          last.offset === change.offset && !last.split && !change.split && last.value === change.old)
+        last.value = change.value;
+      else if (last.offset !== undefined && change.offset !== undefined && last.target === change.target &&
           last.old === '' && change.old === '' && last.offset + last.value.length === change.offset &&
           last.value.length + change.value.length <= 256) last.value += change.value;
       else prev.changes.push(change);
@@ -1507,11 +1514,17 @@ const composeRich = (n, host, p, commit) => {
   let r = previous?.range || selRange0();
   if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
     const run = textRun(host, true, true);
-    const start = runPoint(run, p.replacementStart, false), end = runPoint(run, p.replacementEnd, true);
+    const start = runPoint(run, p.replacementStart, false);
+    const end = p.replacementStart === p.replacementEnd ? start : runPoint(run, p.replacementEnd, true);
     if (start && end) r = newRange(start[0],start[1],end[0],end[1]);
+    else if (run.text.length) return false;
   }
-  const valid = () => r && $.focus() === n && $.connected(host) && docOf(host) === document &&
-    K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host;
+  const valid = () => {
+    if (r && $.focus() === n && $.connected(host) && docOf(host) === document &&
+        K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host) return true;
+    if (composing?.n === n) endComposition();
+    return false;
+  };
   if (!valid()) return false;
   if (r !== selRange0()) selected(theSelection, r);
   if (!previous) compositionEvent(host,'compositionstart',r.toString());
@@ -1522,7 +1535,7 @@ const composeRich = (n, host, p, commit) => {
   const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
   fire(host,new InputEvent('beforeinput',{...init,data:text,targetRanges:editTargets(r)}));
   if (composing !== c || !valid()) return false;
-  recordEdit(host, init.inputType, () => {
+  const applied = recordEdit(host, init.inputType, () => {
     const node = r.startContainer, start = r.startOffset;
     if (node === r.endContainer && $.kind(node) === 3 && (text || start || r.endOffset < node.length)) {
       replaceData(node,start,r.endOffset-start,text);
@@ -1532,21 +1545,26 @@ const composeRich = (n, host, p, commit) => {
       // when a replacement crosses wrappers or clears the last character.
       selected(theSelection,r);
       if (plainHost(host)) insertRich(r,text);
-      else if (!editCommand('inserttext',text)) return;
+      else if (!editCommand('inserttext',text)) return false;
+      if (!text) return;
       const end = selRange0();
-      if (!end || !text) return;
+      if (!end) return false;
       const run = textRun(host,true,true);
       const at = runPlace(run,end.endContainer,end.endOffset);
-      const point = runPoint(run,at-text.length,false);
-      if (point) c.range = newRange(point[0],point[1],end.endContainer,end.endOffset);
+      const point = at >= text.length && runPoint(run,at-text.length,false);
+      if (!point) return false;
+      c.range = newRange(point[0],point[1],end.endContainer,end.endOffset);
     }
-    if (!c.range) return;
     const position = k => Math.min(text.length, Math.max(0, k ?? text.length));
-    const a = position(p.selectionStart), b = position(p.selectionEnd);
+    const a = position(p.selectionStart), b = Math.max(a,position(p.selectionEnd));
     const first = c.range.startContainer, offset = c.range.startOffset;
     if (first === c.range.endContainer && $.kind(first) === 3)
       selected(theSelection,newRange(first,offset+a,first,offset+b));
   },c.group);
+  if (applied === false) {
+    if (composing === c) endComposition();
+    return false;
+  }
   revealCaret(host);
   fire(host,new InputEvent('input',{...init,data:text || previous?.text || null}));
   if (composing === c && (commit || !text)) endComposition();
