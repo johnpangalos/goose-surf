@@ -97,5 +97,6 @@ for await (const {label, got, want, actual, expected} of capturePairs(stacks, vi
   assert.deepEqual(got, want, label);
   assert.deepEqual(got[0], ['loaded'], label);
   assert.deepEqual(rows(actual,label,got[2]), rows(expected,label,want[2]), label);
+  } catch (e) { console.log('assertion failed',String(e).slice(0,140)); process.exitCode=1; }
 }
 console.log(`${boxes.length} emphasis line boxes, ${masks} ink masks and ${stacks.length} ruby stacks matched Chromium`);
