@@ -13,7 +13,7 @@ Shared failures can have different causes.
 | --- | ---: | ---: | ---: | --- |
 | #37 | 1/9 | 1/9 | 0/9 | Separate baseline offsets and static positions from track serialization. The [direct Grid comparisons](grid-references.tsv) include identical pixels for the safe alignment miss. Replay all 53 and keep experimental lanes separate. |
 | #40 | — | — | — | [31/32 on both hosts at 6b154a0](issue-wpt-6b154a0.tsv). Recheck the shared tentative subpixel failure, split inline hit targets and the 144 vertical coordinates after reflow. |
-| #43 | 12/12 | 12/12 | 12/12 | Preserve animated invalidation and shadow scope checks. Compare fresh and incremental placement after changing rules. |
+| #43 | 12/12 | 12/12 | 12/12 | See the [anchor invalidation checks](anchor-invalidation.md) for live rule, tree and animation edits against fresh pages and the wider 191-file run. |
 | #44 | — | — | — | [30/36 on both hosts at d1107fb](column-clips.tsv). Six misses passed Chromium, including positioned descendants in 114 and 115. Check fragment geometry before paint. Keep [print comparisons](print-differences.tsv) and PDF modes separate from screen results. |
 | #45 | 24/24 | 24/24 | 9/24 | Keep the Lato, bidi and resize controls. Compare the wider [line and text selection](text-layout.tsv) separately. |
 | #46 | 18/18 | 17/17 | 12/18 | Native omitted the HTTPS IDL test. The [ruby probe](issue-review.md#ruby-annotation-geometry-46) still reports different line and child positions. Compare both library versions and cold font selection. |
