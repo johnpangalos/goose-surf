@@ -43,9 +43,9 @@ Across each run's 120 measured effects frames, 5,040 of 12,720 complete
 rows matched with identical damage bounds to the base. Comparing trial
 mean paint times gave 10/10 and 9/10 wins. Live row payload was 271,890
 bytes for effects and zero for the other three scenes. Two 8192-pixel
-panels reached the 311,296-byte limit. After disposal, reconstruction and
-navigation the live readings were 0, 311,296 and 0 bytes. These counts
-exclude metadata and allocator overhead.
+panels reached the 311,296-byte limit. Renderer disposal returned the
+live reading to zero and reconstruction repopulated the payload. These
+counts exclude metadata and allocator overhead.
 
 ## Native seek through PNG
 
@@ -82,9 +82,16 @@ cache would require more evidence.
 ## Pixel checks and reproduction
 
 Both builds passed the 618 original checks on both runners. Each runner
-also compared 633 candidate frames to the predecessor and to full redraws.
-These include 560 paused-card frames, 33 overlap frames at three scales
-and 40 narrow-strip frames. The last two groups are now in
+also checked 560 paused-card frames, 33 overlap frames at three scales
+and 39 narrow-strip frames against the predecessor and full redraws.
+An attempted raw document replacement returned the prior image on
+both builds despite clearing the counter. It is excluded from those counts.
+
+[The navigation replay](https://github.com/mewhhaha/goose-surf/actions/runs/50677538955)
+uses the host commit queue to replace the process. It verifies the new
+document ID, a teal pixel, a clean row counter and the full image against
+a forced redraw. The renderer is identical to the paired experiment.
+The 33 overlap, 39 strip and one host replacement check are now in
 [the regular retained comparison](../test/retained.mjs). They exercise
 motion under a translucent multiply group, changing backgrounds, effect
 removal and reversal, overlapping blur bounds, clipping, alpha, scale
@@ -92,5 +99,5 @@ changes in both directions, renderer disposal and document replacement.
 
 Run `PROFILE_COMPOSITED_REPAINT=1 node test/retained.mjs` after building
 the browser. The [paired workflow](https://github.com/mewhhaha/goose-surf/blob/84c17b22777d7e28643ac5198b73c92d02746f21/.github/workflows/blur-91.yml)
-and [row counters and assertions](https://github.com/mewhhaha/goose-surf/blob/84c17b22777d7e28643ac5198b73c92d02746f21/test/paint-91.mjs)
+and [row counters and assertions](https://github.com/mewhhaha/goose-surf/blob/449a4bc4917b0cabf57770c48893a9a1dccdf878/test/paint-91.mjs)
 are preserved on the experimental revision for reproduction.

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
 import { colors } from '../tools/reference-png.mjs';
+import { Engine } from '../host/engine.mjs';
 
 // A baseline engine must load the web bindings from its own revision.
 const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
@@ -672,8 +673,7 @@ function checkPanels(name, metrics, html, sequence, inspect) {
     const cdp = (method,params) => commands.push({t:'cdp',id:commands.length,method,params});
     for (const step of sequence) {
       if (typeof step !== 'string') {
-        if (step.t === 'commit') commands.push(step);
-        else cdp(step.method,step.params);
+        cdp(step.method,step.params);
         continue;
       }
       cdp('Runtime.evaluate',{expression:step+(full?';document.documentElement.toggleAttribute("data-force")':'')});
@@ -693,7 +693,33 @@ function checkPanels(name, metrics, html, sequence, inspect) {
   return live;
 }
 
-function checkBackdropDependencies() {
+// A top-level navigation replaces the process through the host's commit
+// queue. A second raw commit on the old process cannot test that transition.
+async function checkPanelNavigation(program,metrics,html,expected) {
+  const page = new Engine(program,assetsFor(program));
+  const replacement = {url:'https://fixture.invalid/replaced',metrics,
+    html:'<!doctype html><body id=replaced style="background:teal">'};
+  const shot = () => page.call('Page.captureScreenshot',{format:'png'});
+  try {
+    page.commit({url:'https://fixture.invalid/',metrics,html});
+    for (const [i,ms] of [0,300,600].entries()) {
+      const evaluation = await page.call('Runtime.evaluate',{expression:'window.action.currentTime='+ms});
+      assert(!evaluation.exceptionDetails);
+      assert.equal(frameDigest((await shot()).data),expected[i]);
+    }
+    page.commit(replacement);
+    const id = await page.call('Runtime.evaluate',{expression:'document.body.id'});
+    assert.equal(id.result.value,'replaced');
+    const next = await shot();
+    const rgb = colors(Buffer.from(next.data,'base64'),metrics.width,metrics.height);
+    assert.equal(rgb.readUIntBE(3*(112*metrics.width+256),3),0x008080);
+    const fresh = captureFrames(program,[{t:'commit',...replacement},
+      {t:'cdp',id:1,method:'Page.captureScreenshot',params:{format:'png',skipPartial:true}}]);
+    assert.equal(frameDigest(next.data),fresh.images[0]);
+  } finally { page.kill(); }
+}
+
+async function checkBackdropDependencies() {
   const html = `<!doctype html><style>body{margin:0;background:#124365}
     div,aside{position:absolute;width:138px;height:98px;border-radius:15px;top:42px}
     #low{left:32px;background:linear-gradient(70deg,#f36,#3c3);opacity:.72}
@@ -753,9 +779,7 @@ function checkBackdropDependencies() {
       sequence.push(...[0,300,600,300].map(seek));
     }
     if (name==='three') {
-      sequence.push({method:'Kitesurf.disposeRenderer',params:{}},...[0,300,600].map(seek),
-        {t:'commit',url:'https://fixture.invalid/replaced',html:'<!doctype html><body style="background:teal">',metrics},
-        'document.body.offsetWidth');
+      sequence.push({method:'Kitesurf.disposeRenderer',params:{}},...[0,300,600].map(seek));
     }
     const {images,rasters} = checkPanels(name,metrics,scene,sequence);
     for (const [i,dpr] of scales.entries()) {
@@ -767,14 +791,15 @@ function checkBackdropDependencies() {
     }
     if (name==='three') {
       assert.deepEqual(images.slice(4,7),images.slice(0,3));
-      assert.notEqual(images[7],images[6]);
+      await checkPanelNavigation('out/ks-engine',metrics,scene,images);
+      if (process.env.BASE_ENGINE) await checkPanelNavigation(process.env.BASE_ENGINE,metrics,scene,images);
     }
   }
   console.log('Backdrop checks passed for 33 overlap frames and 40 strip, scale and reset frames');
 }
 
 if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
-  checkBackdropDependencies();
+  await checkBackdropDependencies();
   const scale = 1.25;
   const engine = 'out/ks-engine';
   const original = compositedFrames(engine,scale,true);
