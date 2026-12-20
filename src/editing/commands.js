@@ -5866,7 +5866,7 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace, editText) {
 ///// Indenting and outdenting /////
 //@{
 
-function indentNodes(nodeList) {
+function indentNodes(nodeList, cssIndent) {
     // "If node list is empty, do nothing and abort these steps."
     if (!nodeList.length) {
         return;
@@ -5900,9 +5900,7 @@ function indentNodes(nodeList) {
         function(node) { return isSimpleIndentationElement(node) },
         function() {
             var block = firstNode.ownerDocument.createElement("blockquote");
-            // CSS indentation shifts the text without the blockquote's
-            // default vertical and right margins. Leave legacy markup alone.
-            if (cssStylingFlag) block.setAttribute("style", "margin: 0 0 0 40px; border: none; padding: 0px;");
+            if (cssIndent) block.setAttribute("style", "margin: 0 0 0 40px; border: none; padding: 0px;");
             return block;
         });
 
@@ -7851,6 +7849,23 @@ commands.forwarddelete = {
 commands.indent = {
     preservesOverrides: true,
     action: function() {
+        // Text after a nested list still belongs to the enclosing item.
+        // Normalizing first would turn it into a new li and then append
+        // that li to the sublist, changing the numbering and hierarchy.
+        var range = getActiveRange();
+        var selectedLines = cssStylingFlag && !range.collapsed;
+        var text = range.startContainer, item = text.parentNode;
+        if (text.nodeType == Node.TEXT_NODE && range.endContainer == text
+        && isHtmlElement(item, "li") && isHtmlElement(item.parentNode, ["ol", "ul"])
+        && isEditable(item) && isEditable(item.parentNode)) {
+            var previous = text.previousSibling;
+            while (previous && previous.nodeType == Node.TEXT_NODE) previous = previous.previousSibling;
+            if (isHtmlElement(previous, ["ol", "ul"])) {
+                indentNodes([item]);
+                return true;
+            }
+        }
+
         // "Let items be a list of all lis that are ancestor containers of the
         // active range's start and/or end node."
         //
@@ -7929,7 +7944,12 @@ commands.indent = {
             }
 
             // "Indent sublist."
-            indentNodes(sublist);
+            // Offset selected lines at the editing root without adding
+            // blockquote margins on the other sides. Preserve existing
+            // quotes, nested flow, caret typing and outdent reconstruction.
+            var cssIndent = selectedLines && isEditingHost(sublist[0].parentNode)
+                && !sublist.some(isIndentationElement);
+            indentNodes(sublist, cssIndent);
         }
 
         // "Return true."

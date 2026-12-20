@@ -63,6 +63,10 @@ export async function formattingSteps({page,reference}) {
       ['indent',indent,'0.0.0:0','0.0.0:3','...',{css:true}],
       ['outdent','<p>abc</p>','0.0:0','0.0:3','...',{css:true}],
     ]],
+    ['list tail',8,9,[
+      ['','<ul><li>x</li><li>foo<ul><li>bar</li></ul>baz</li></ul>','0.1.2:1','0.1.2:2','..........'],
+      ['indent','<ul><li>x</li><ul><li>foo<ul><li>bar</li></ul>baz</li></ul></ul>','0.1.0.2:1','0.1.0.2:2','..........'],
+    ]],
   ];
 
   for (const [name,from,to,steps] of cases.filter(([name]) => ['mixed end','nested','css'].includes(name))) {
@@ -120,7 +124,7 @@ export async function formattingSteps({page,reference}) {
       const plain = rows[0].plain;
       const state = [
         [!!flags.bold,!!flags.mixed,value(flags.bold)],[!!flags.italic,false,value(flags.italic)],
-        [!!flags.css,false,''],[false,false,name === 'strike' ? '' : flags.heading ? 'h2' : 'p'],
+        [!!flags.css,false,''],[false,false,name === 'strike' || name === 'list tail' ? '' : flags.heading ? 'h2' : 'p'],
         [!!flags.center,false,flags.center ? 'center' : 'left'],[false,false,color],
         [false,false,''],[false,false,''],[false,false,''],[!!flags.strike,!!flags.mixedStrike,value(flags.strike)],
       ];

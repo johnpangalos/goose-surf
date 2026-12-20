@@ -519,7 +519,7 @@ jobs:
           assert ordered['pass'] >= 644 and ordered['pass'] + len(ordered['failed']) == 761
           assert not any(name.endswith(' compare innerHTML') for name, _, _ in ordered['failed'])
           indent = results['/editing/run/indent.html']
-          assert indent['pass'] >= 1325 and indent['pass'] + len(indent['failed']) == 1329
+          assert indent['pass'] >= 1326 and indent['pass'] + len(indent['failed']) == 1329
           for name, count in (('form-associated-callback-order', 6),
                               ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),
