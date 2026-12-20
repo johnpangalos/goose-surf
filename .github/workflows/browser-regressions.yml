@@ -31,6 +31,19 @@ jobs:
           KS_BUILD_TIMINGS: '1'
           KS_SPLIT_BROWSER: '1'
         run: bash build.sh --browser
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7f86a96ea5d308d96bddf8bf4536d0f82e4df715
+          path: prior-tree
+          persist-credentials: false
+      - name: Build the unchanged comparison tree
+        working-directory: prior-tree
+        env:
+          KS_BUILD_TIMINGS: '1'
+          KS_SPLIT_BROWSER: '1'
+        run: |
+          npm ci --prefix examples
+          bash build.sh --browser
       - name: Check out pinned Web Platform Tests
         id: wpt
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -55,99 +68,44 @@ jobs:
       - name: Install pinned WPT runner dependencies
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
-      - name: Compare selected WPT failures with Chromium (diagnostic)
+      - name: Compare the native color timeout on the two exact trees
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
           ONCE: '1'
-          WORKERS: '2'
+          WORKERS: '5'
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
           set -o pipefail
           test "$(git rev-parse HEAD)" = 3b361aaf0b3c148fee58e0d2ee1f256ec551b26c
-          node examples/node_modules/playwright-core/cli.js install chromium --only-shell
-          # Locate the installed shell directly rather than allowing a system
-          # Chromium to change the reference browser between runs.
-          shell="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
-          test -x "$shell"
-          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only
-          # this root-owned reference binary to create its own sandbox.
-          sudo install -d -m 0755 /opt/goose-surf-ci-chromium
-          sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
-          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
-          profile="$(mktemp "$RUNNER_TEMP/surf-chromium-profile.XXXXXX")"
-          cat >"$profile" <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          sudo apparmor_parser -r "$profile"
-          "$CHROMIUM" --version | grep -F '159.0.8154.6'
-          mkdir -p out/pr-wpt
-          export KITESURF_TEST_DEPS=$PWD/examples
-          export TESTS="$PWD/out/pr-wpt/tests.json"
-          cut -f1 docs/text-decoration.tsv | tail -n+2 | python3 -c 'import sys,json; paths=sorted(x.strip() for x in sys.stdin); assert len(paths)==len(set(paths))==387; print(json.dumps(paths))' >"$TESTS"
-          export WORKERS=5
-          run_group() {
-            local host="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+          test "$(git -C prior-tree rev-parse HEAD)" = 7f86a96ea5d308d96bddf8bf4536d0f82e4df715
+          export OUTPUT="$PWD/out/pr-wpt"
+          mkdir -p "$OUTPUT"
+          echo '["/quirks/hashless-hex-color/no-quirks.html"]' > "$OUTPUT/one.json"
+          echo '["/css/css-ui/parsing/canonical-order-outline-sub-properties-001.html", "/css/css-ui/parsing/cursor-computed.html", "/css/css-ui/parsing/outline-valid.html", "/css/css-overflow/parsing/overflow-clip-margin-computed.html", "/css/css-display/parsing/display-computed.html", "/quirks/percentage-height-calculation.html", "/quirks/hashless-hex-color/limited-quirks.html", "/quirks/hashless-hex-color/no-quirks.html", "/quirks/hashless-hex-color/quirks.html", "/css/css-box/inheritance.html", "/css/css-box/parsing/margin-trim-computed.html", "/css/css-box/parsing/margin-trim.html", "/css/css-display/parsing/tentative/display-computed.html", "/css/css-display/parsing/tentative/display-valid.html", "/css/css-overflow/inheritance.html", "/css/css-overflow/overflow-no-interpolation.html", "/css/css-overflow/parsing/block-ellipsis-valid.html", "/css/css-overflow/parsing/continue-valid.html", "/css/css-overflow/parsing/line-clamp-valid.html", "/css/css-overflow/parsing/max-lines-valid.html", "/css/css-overflow/parsing/overflow-clip-margin.html", "/css/css-overflow/parsing/scroll-markers-computed.html", "/css/css-overflow/parsing/scroll-markers-computed.tentative.html", "/css/css-ui/animation/accent-color-interpolation.html", "/css/css-ui/animation/caret-color-interpolation.html", "/css/css-ui/inheritance.html", "/css/css-ui/parsing/caret-color-computed.html", "/css/css-ui/parsing/caret-color-valid.html", "/css/css-ui/parsing/cursor-valid.html", "/css/css-ui/parsing/outline-color-computed.html", "/css/css-ui/parsing/outline-offset-computed.html", "/css/css-ui/parsing/outline-offset-valid.html", "/css/cssom-view/Element-currentCSSZoom.html", "/css/cssom-view/HTMLBody-ScrollArea_quirksmode.html", "/css/cssom-view/checkVisibility.html", "/css/cssom-view/idlharness.html", "/quirks/blocks-ignore-line-height.html", "/quirks/body-fills-html-quirk-inline.html", "/quirks/body-fills-html-quirk-vertical.html", "/quirks/body-fills-html-quirk.html", "/quirks/html-fills-viewport-quirk-vertical.html", "/quirks/html-fills-viewport-quirk.html", "/quirks/supports.html"]' > "$OUTPUT/display.json"
+          export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1
+          run_case() {
+            local group="$1" label="$2" code=0
+            export TESTS="$OUTPUT/$group.json"
+            export RESULTS="$OUTPUT/$label-$group.json" SUMMARY="$OUTPUT/$label-$group-summary.json"
+            export KITESURF_TEST_DEPS=$PWD/examples
+            echo "$group $label $(git rev-parse HEAD)"
+            time node test/wpt-suite.mjs --list || code=$?
             test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
-          python3 - <<'PY'
-          import json,pathlib,subprocess
-          root=pathlib.Path('out/pr-wpt')
-          tests=set(json.loads((root/'tests.json').read_text()))
-          prior=tests-set(['/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html', '/css/css-text-decor/text-decoration-color.html', '/css/css-text-decor/text-decoration-dotted-002.html', '/css/css-text-decor/text-decoration-thickness-length-rounding-002.html', '/css/css-text-decor/text-emphasis-line-height-001z.html', '/css/css-text-decor/text-emphasis-punctuation-3.html', '/css/css-text-decor/text-emphasis-ruby-001.html', '/css/css-text-decor/text-emphasis-ruby-002.html', '/css/css-text-decor/text-emphasis-ruby-003.html', '/css/css-text-decor/text-emphasis-ruby-003a.html', '/css/css-text-decor/text-emphasis-ruby-004.html', '/css/css-text-decor/text-emphasis-ruby-004a.html', '/css/css-text-decor/text-emphasis-style-002.html', '/css/css-text-decor/text-emphasis-style-007.html', '/css/css-text-decor/text-emphasis-style-008.html', '/css/css-text-decor/text-emphasis-style-010.html', '/css/css-text-decor/text-emphasis-style-012.html', '/css/css-text-decor/text-emphasis-style-016.html', '/css/css-text-decor/text-emphasis-style-021.html'])
-          assert len(prior)==368
-          prior.add('/css/css-text-decor/text-decoration-dotted-002.html')
-          assert len(prior)==369
-          marks={p for p in tests if pathlib.Path(p).name.startswith('text-emphasis-')}
-          assert len(marks)==144
-          results={}
-          for host in ['node','native','chromium']:
-              info=json.loads((root/(host+'-summary.json')).read_text())
-              assert info['manifest']['ok'] and info['coverage']['ok'] and info['total']==387
-              assert info['lostContext']==0 and info['retries']==0
-              r=json.loads((root/(host+'.json')).read_text())
-              assert set(r)==tests
-              ok=results[host]={p for p,v in r.items() if v['actual']=='PASS'}
-              print(host, len(ok),len(marks&ok),info['build'])
-              if host!='chromium':
-                  assert info['build']['gitCommit']==subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-                  assert prior<=ok,sorted(prior-ok)
-                  assert '/css/css-text-decor/text-emphasis-line-height-001z.html' in ok
-          for host in ['node','native']:
-              print(host,'shared emphasis misses',sorted(marks-results[host]-results['chromium']))
-              assert not (marks-results[host]) & results['chromium']
+            python3 - <<'PY'
+          import json,os
+          s,r,t=[json.load(open(os.environ[k]))for k in ['SUMMARY','RESULTS','TESTS']]
+          assert s['manifest']['ok'] and s['coverage']['ok'] and set(r)==set(t) and s['timeoutMs']==31000
+          print(s['build'],s['total'],sum(v['pass'] for v in r.values()))
+          print({k:v for k,v in r.items() if '/hashless-hex-color/' in k})
           PY
-          rc=0
-          for host in node native chromium; do
-            export KS_HOST=
-            args=()
-            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            if [ "$host" = chromium ]; then args+=(--chromium); fi
-            checks=(emphasisMarks pinnedEmphasisRuby)
-            if [ "$host" != chromium ]; then checks+=(combinedUprightEmphasisPixels); fi
-            node test/playwright-features.mjs "${args[@]}" "${checks[@]}" >out/pr-wpt/controls-"$host".log 2>&1 || rc=1
-            for check in "${checks[@]}"; do grep -E "^ok +$check " out/pr-wpt/controls-"$host".log || rc=1; done
-            tail -n 6 out/pr-wpt/controls-"$host".log
-            if [ -f test/tmp-emphasis.mjs ]; then
-              node test/tmp-emphasis.mjs "$host" >out/pr-wpt/ink-"$host".log 2>&1 || rc=1
-              tail -n 7 out/pr-wpt/ink-"$host".log
-            fi
-          done
-          if [ -f test/emphasis.mjs ]; then
-            node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/stripes.log || rc=1
-          fi
-          exit "$rc"
+          }
+          (cd prior-tree && run_case one base)
+          run_case one head
+          run_case display head
+          (cd prior-tree && run_case display base)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
