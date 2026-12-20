@@ -77,18 +77,4 @@ export async function rubyMetrics({page, reference}, base) {
       cyrillic:read('20px Letters','Жд'),second:read('20px Missing, Letters','Жд')};
   });
   console.log('advances',JSON.stringify(advances));
-  const samples=await page.evaluate(()=>{
-    let rows=[];
-    document.body.innerHTML='<div style="height:1px"></div><p><ruby>x<rt><span style="display:inline-block;width:42px;background:red"></span></rt></ruby><i style="display:inline-block;width:1px;height:0px"></i></p>';
-    const p=document.querySelector('p'),r=p.querySelector('ruby'),rt=p.querySelector('rt'),child=p.querySelector('span'),i=p.querySelector('i');
-    for(const family of ['"Liberation Serif"','Blocks']) for(const side of ['over','under']) for(const [gap,lh,h,fs] of [[0,'normal',20,0],[0,'normal',20,8],[12,'normal',20,8],[12,'normal',20,0],[0,'normal',8,8],[0,'normal',12,8],[0,'normal',32,8],[0,48,20,8],[12,48,20,8],[0,16,16,6]]) {
-      p.style.cssText='font:16px/'+(lh==='normal'?lh:lh+'px')+' '+family+';margin-top:'+gap+'px;ruby-position:'+side;
-      rt.style.fontSize=fs+'px';
-      child.style.height=h+'px';
-      const box=p.getBoundingClientRect();
-      rows.push([family,side,gap,lh,h,fs,box.height,...[r,rt,child,i].map(e=>e.getBoundingClientRect().y-box.y)]);
-    }
-    return rows;
-  });
-  console.log('calibrate',JSON.stringify(samples));
 }

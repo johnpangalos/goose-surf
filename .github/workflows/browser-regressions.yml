@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  browser:
+  linux-x64:
     if: github.ref == 'refs/heads/bob/surf-close-46-ci'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -19,20 +19,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Install browser build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
-          npm ci --prefix examples
-      - name: Build from source
-        id: build
-        env:
-          KS_BUILD_TIMINGS: '1'
-          KS_SPLIT_BROWSER: '1'
-        run: bash build.sh --browser
       - name: Check out pinned Web Platform Tests
         id: wpt
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         env:
           # Large shallow packs can get canceled on the HTTP/2 transport.
@@ -54,84 +43,53 @@ jobs:
       - name: Install pinned WPT runner dependencies
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
-      - name: Compare selected WPT failures with Chromium (diagnostic)
-        env:
-          WPT_SRC: ${{ github.workspace }}/.wpt-ci
-          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
-          ONCE: '1'
-          WORKERS: '2'
-          TIMEOUT: '31000'
-          VERIFY_MANIFEST: '1'
+      - name: Build and check the other supported Linux library versions
         run: |
-          node examples/node_modules/playwright-core/cli.js install chromium --only-shell
-          # Locate the installed shell directly rather than allowing a system
-          # Chromium to change the reference browser between runs.
-          shell="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
-          test -x "$shell"
-          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only
-          # this root-owned reference binary to create its own sandbox.
-          sudo install -d -m 0755 /opt/goose-surf-ci-chromium
-          sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
-          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
-          profile="$(mktemp "$RUNNER_TEMP/surf-chromium-profile.XXXXXX")"
-          cat >"$profile" <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          sudo apparmor_parser -r "$profile"
-          "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
-          export KITESURF_TEST_DEPS=$PWD/examples
-          export TESTS="$PWD/out/pr-wpt/tests.json"
+          cat > "$RUNNER_TEMP/Dockerfile" <<'END'
+          FROM archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
+          RUN printf 'Server = https://archive.archlinux.org/repos/2026/12/17/$repo/os/$arch\n' > /etc/pacman.d/mirrorlist && pacman -Syu --noconfirm --needed clang gcc pkgconf libsoup3 json-c fontconfig icu openssl brotli zlib zstd lz4 git python nodejs-lts-krypton ttf-liberation noto-fonts-emoji python-pip diffutils which
+          END
+          docker build --tag ruby-arch - < "$RUNNER_TEMP/Dockerfile"
+          npm ci --prefix examples
+          mkdir -p toolchain
+          curl -fsSL 'https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-1/goose-to-wasm-v2026.6-1-linux-x64.tar.gz' -o toolchain/goose.tar.gz
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD/.wpt-ci:/project/.wpt-ci" --workdir /project/.wpt-ci --env HOME=/tmp ruby-arch bash -ec '
+            python3 -m venv _venv3
+            _venv3/bin/python3 -m pip install -r tools/serve/requirements.txt
+          '
+          docker run -i --rm --user "$(id -u):$(id -g)" --network none --volume "$PWD:/project" --workdir /project --env HOME=/tmp ruby-arch bash -seuo pipefail <<'IN'
+          pkg-config --modversion icu-uc openssl libsoup-3.0 fontconfig | tee out/pr-wpt/libraries.txt
+          KS_SPLIT_BROWSER=1 bash build.sh --browser
+          ldd out/ks-serve | tee out/pr-wpt/ldd.txt
+          for bin in out/ks-intl out/ks-crypto; do if test -x "$bin"; then ldd "$bin" >>out/pr-wpt/ldd.txt; fi; done
+          fc-match ':charset=1f600'
+          ls out/
+          (cd .wpt-ci && timeout 9 python3 wpt serve --no-h2 || test "$?" = 124)
+          export TESTS="$PWD/out/pr-wpt/tests.json" WORKERS=5 ONCE=1 TIMEOUT=31000 VERIFY_MANIFEST=1
+          export KITESURF_TEST_DEPS="$PWD/examples" WPT_SRC="$PWD/.wpt-ci" KITESURF_SRC="$PWD/.kitesurf-wpt-ci"
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 46 --tests "$TESTS"
-          export WORKERS=5
-          run_group() {
-            local host="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
-            test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          rc=0
+          for mode in node native; do
+            export KS_HOST= WPT_LOOPBACK_SITES=0
+            if [ "$mode" = native ]; then export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1; fi
+            code=0
+            RESULTS="$PWD/out/pr-wpt/$mode.json" SUMMARY="$PWD/out/pr-wpt/$mode-summary.json" node test/wpt-suite.mjs --list || code=$?
+            test "$code" -le 1 || rc=1
+            node test/playwright-features.mjs rubyAnnotationGeometry fontSynthesisRendering canvasMetrics rubyMetrics | tee "out/pr-wpt/$mode-direct.txt" || rc=1
+          done
           python3 - <<'PY'
-          import json, pathlib
-          root=pathlib.Path('out/pr-wpt')
-          for host in ('node','native','chromium'):
-              rows=json.loads((root/(host+'.json')).read_text())
-              report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==(17 if host=='native' else 18) and report['coverage']['ok'] and report['manifest']['ok']
-              assert report['once'] and report['retries']==0 and report['lostContext']==0
+          import json
+          for h,n in [('node',18), ('native',17)]:
+            rows=json.load(open(f'out/pr-wpt/{h}.json'))
+            assert len(rows)==n and all(v['actual']=='PASS' for v in rows.values()), list((p,r['actual']) for p,r in rows.items() if r['actual']!='PASS')
           PY
-          pkg-config --modversion icu-uc openssl libsoup-3.0 fontconfig >out/pr-wpt/libraries.txt
-          node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/offline.txt
-          for mode in node native chromium; do
-            export KS_HOST=
-            flags=()
-            if [ "$mode" = native ]; then export KS_HOST=out/ks-serve; fi
-            if [ "$mode" = chromium ]; then flags+=(--chromium); fi
-            node test/playwright-features.mjs "${flags[@]}" rubyAnnotationGeometry fontSynthesisRendering canvasMetrics rubyMetrics | tee "out/pr-wpt/$mode-direct.txt"
-          done
-          export KS_HOST=out/ks-serve
-          node test/ruby-display.mjs >out/pr-wpt/display.tsv || test "$(wc -l <out/pr-wpt/display.tsv)" = 35
-          for mode in inline spaces levels fragments following; do
-            flags=()
-            if [ "$mode" != inline ]; then flags+=("--$mode"); fi
-            node test/ruby-tabs.mjs "${flags[@]}" >"out/pr-wpt/$mode.tsv" || test "$(wc -l <"out/pr-wpt/$mode.tsv")" -gt 1
-          done
-          cut -f1 docs/ruby-comparison.tsv | tail -n+2 | python3 -c 'import sys,json; print(json.dumps([r.strip() for r in sys.stdin]))' >out/pr-wpt/ruby-tests.json
-          export TESTS="$PWD/out/pr-wpt/ruby-tests.json"
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group ruby-node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group ruby-native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group ruby-chromium --chromium
+          exit "$rc"
+          IN
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: issue-wpt-results
+          name: linux-x64
           path: out/pr-wpt/
           if-no-files-found: ignore
           retention-days: 7
