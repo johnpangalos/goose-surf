@@ -8856,7 +8856,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
             // Color 4 keeps currentcolor as the computed keyword. Keep
             // the inherited color alongside it for resolved style and paint.
             es.cvals[at] = if parent >= 0 { es.cvals[es.styles[parent].values + p] } else { es.css_init[p] };
-            es.cvals[at].current_color = true;
+            es.cvals[at].b = COLOR_CURRENT;
             return;
         }
         es.cvals[at] = v;
