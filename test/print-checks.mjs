@@ -1,7 +1,7 @@
 // Print the CSS fragmentation, printing and text trimming references in the rendering selection.
 // Compare each browser to its own rendering of the supplied reference.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -42,6 +42,23 @@ async function print(browser, file, name) {
     await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
       margin: { left: margin, right: margin, top: margin, bottom: margin } });
     const sheets = await raster(name);
+    // Playwright uses ReturnAsStream. Print the same fixture through
+    // the inline CDP reply and compare every raster, ignoring metadata.
+    const session = await page.context().newCDPSession(page);
+    try {
+      const inches = size => parseFloat(size) / (size.endsWith('px') ? 96 : 1);
+      const edge = inches(margin);
+      const reply = await session.send('Page.printToPDF', {
+        transferMode: 'ReturnAsBase64', printBackground: true,
+        paperWidth: inches(width), paperHeight: inches(height),
+        marginTop: edge, marginBottom: edge, marginLeft: edge, marginRight: edge,
+      });
+      if (!reply.data || reply.stream) throw Error('Expected inline PDF data for ' + file);
+      await writeFile(prefix + '-inline.pdf', Buffer.from(reply.data, 'base64'));
+      const inline = await raster(name + '-inline');
+      if (sheets.length !== inline.length || sheets.some((image, i) => !image.equals(inline[i])))
+        throw Error('Inline PDF differs from streamed paper for ' + file);
+    } finally { await session.detach(); }
     if (html.includes('@page')) {
       await page.pdf({ path: prefix + '-css.pdf', preferCSSPageSize: true, printBackground: true });
       const css = await raster(name + '-css');
