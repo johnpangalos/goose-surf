@@ -33,3 +33,38 @@ indicated. Both Goose hosts passed the resource timing regression, five
 inspector tests, six debugger tests and target startup. The shell passed
 the two inspector comparisons, all six debugger tests and startup.
 That does not cover full Chrome tab behavior.
+
+## Hosted results
+
+[Actions 50613677925](https://github.com/mewhhaha/goose-surf/actions/runs/50613677925)
+passed on `0182b8054fca392b2879151bf0ed7fe49b2d4188`.
+It ran the four initial local fixtures on both Goose hosts and Chromium,
+then compared 81 standard and four loopback WPT URLs on the pinned runners.
+[Actions 50615017238](https://github.com/mewhhaha/goose-surf/actions/runs/50615017238)
+at `45d7186966a936e34de1c7d0d08211e29c97beae` adds module attributes,
+media queries, buffer transfers, discovery changes and optional builds.
+The verification workflow changes on these commits are temporary.
+
+The following file counts are from the first run. A successful diagnostic
+means reports were complete, including failed assertions. Skipped native
+HTTPS URLs are omitted from run denominators.
+
+| Selection | Native passes/run | Node passes/run | Chromium passes/run | Diagnostic detail |
+| --- | --- | --- | --- | --- |
+| #72 | 9/9 | 10/14 | 11/14 | Both hosts agree on every sampled descriptor. The worker navigator check passes 12 assertions each. Chromium exposes Payment Request and WebAuthn in the window. Both browsers lack WebNN in this configuration. |
+| #73 | 14/16 | 16/19 | 14/19 | No video decoder in this build. The loading step of activeCues times out. Chromium errors in both cue-list fixtures. Web Audio is absent. WebCodecs IDL passes 315 assertions per global on Node and Chromium. |
+| #74 | 0/2 | 0/2 | 0/2 | In each global both Goose hosts pass 2,096 assertions and share three failures with Chromium. Chromium passes 2,095. This leaves zero Goose-only IDL failures. |
+| #77 | 42/44 | 42/44 | 42/44 | All 26 [worker URLs](worker-script-checks.tsv) pass the same 56 assertions in each browser. Both text-module MIME files have ten common failures and four more on Goose involving line breaks in the MIME value. HTTP header validation stays intact. |
+| #83 | 2/3 | 6/6 | 6/6 | Both globals pass all 39 random-value assertions. Node and Chromium pass 82 IDL assertions per global and 13 context-disposal checks. The historical worker expects a non-secure context. Native uses trusted loopback, so its three failures do not justify hiding secure APIs there. |
+
+The WebAssembly checks in the shared workflow cover 34 URLs. Both Goose
+hosts passed all 31 runnable constructor, JS API, storage and transfer
+files outside the two core growth files. The pinned
+[nested worker source](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/wasm/serialization/module/nested-worker-success.any.js)
+only declares worker variants. The worker passes and the window times out
+on all three browsers. Both Goose hosts pass 64/66 memory64 and 31/33
+table64 assertions. Each last pair gives an array of permitted answers
+to a [runner comparing one scalar](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/wasm/core/js/async_index.js#L358).
+Chromium shares the table failures and times out on the memory file.
+Keep the four failures in reports and check ordinary bounded growth
+and recovery independently.
