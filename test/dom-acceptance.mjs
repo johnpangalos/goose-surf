@@ -426,7 +426,7 @@ export function domAcceptance(base) {
         const read = () => {
           const css = getComputedStyle(s), box = s.getBoundingClientRect();
           return [box.width, box.height, s.clientWidth, s.clientHeight,
-                  css.whiteSpace, css.backgroundColor, css.borderTopLeftRadius];
+                  css.whiteSpace, css.backgroundColor, css.borderTopLeftRadius, css.verticalAlign];
         };
         const results = [read()];
         s.multiple = true;
@@ -446,10 +446,10 @@ export function domAcceptance(base) {
         return results;
       });
       console.log('listbox defaults', JSON.stringify(rows));
-      const menu = [100,19,98,17,'pre','rgb(239, 239, 239)','0px'];
-      const list = height => [100,height,98,height-2,'nowrap','rgb(255, 255, 255)','2px'];
+      const menu = [100,19,98,17,'pre','rgb(239, 239, 239)','0px','baseline'];
+      const list = height => [100,height,98,height-2,'nowrap','rgb(255, 255, 255)','2px','text-bottom'];
       assert.deepEqual(rows,[menu,list(70),menu,list(36),list(36),menu,list(53),
-                             [100,53,98,51,'pre-wrap','rgb(255, 0, 0)','0px']]);
+                             [100,53,98,51,'pre-wrap','rgb(255, 0, 0)','0px','text-bottom']]);
     },
 
     async listboxCorners({page}) {

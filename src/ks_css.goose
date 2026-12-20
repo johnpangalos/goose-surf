@@ -6617,13 +6617,6 @@ fn style_hints(es: Es&, n: i64) {
             }
         }
         if es.nodes[n].attr >= 0 {
-            // Use the display size parsed by layout, including multiple
-            // with size=1. Author rules can override each listbox default.
-            if nm == A_SELECT && list_rows(es, n) > 1 {
-                style_hint(es, X_WHITE_SPACE, cv_kw(W_NOWRAP));
-                style_hint(es, X_BACKGROUND_COLOR, CVal { k: CV_STR, s: atom(es, "field") as i32 });
-                for i in 4 { style_hint(es, X_BORDER_TOP_LEFT_RADIUS + i, cv_px(2.0)); }
-            }
             if nm == A_LI { let k, ok = attr_whole(es, n, A_VALUE_ATTR); if ok { style_hint(es, X_COUNTER_SET, counter_hint(es, "list-item ", k)); } }
             if nm == A_OL {
                 let k, ok = attr_whole(es, n, A_START_ATTR);
