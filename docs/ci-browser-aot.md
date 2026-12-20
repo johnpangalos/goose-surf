@@ -50,12 +50,28 @@ percentages describe build time only.
 
 ## Direct Wasm64 experiment
 
-The separate **Browser AOT build probe** workflow uses pinned Goose v2026.6-10 and
-wtime-aot v0.18.4, verifies their release digests, and compiles the actual
-`src/ks_engine.goose` in a scratch directory. It compares current and newer
-Goose C emission as controls and reports direct Wasm and AOT wall times,
-exit codes and output sizes. The AOT artifact is never started. If the
-probe succeeds, a replacement is still conditional on supplying equivalent
-native host bindings, preserving sandbox/process/file limits, matching
-browser regression checks, and winning measured build time on the same
-runner. A compile failure is diagnostic, not a result for the default build.
+The **Browser AOT build probe** workflow measures the unchanged native
+build, checks the compiler release digests and runs the compile-only
+`tools/probe-browser-aot.sh` in scratch space. Each candidate phase has a
+240-second timeout. Its TSV records exit status, milliseconds and output
+bytes even when compilation fails. No candidate is loaded or executed.
+
+A [matched Actions experiment](https://github.com/mewhhaha/goose-surf/actions/runs/50627459407)
+used Ubuntu 24.04, four Intel Xeon 6973P-C vCPUs and wtime-aot v0.18.4.
+Both Goose versions compiled the real engine with `-O2`. Native C emission
+used `--target native --stack-reserve 64G`. The Wasm path used
+`--target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144`.
+
+| Goose release | Native C | Wasm64 | wtime x64 executable | wtime x64 shared library |
+| --- | ---: | ---: | ---: | ---: |
+| v2026.6-1 | 1,845 ms | 1,766 ms | failed at 421 ms | failed at 1,028 ms |
+| v2026.6-10 | 1,207 ms | 1,179 ms | failed at 332 ms | failed at 898 ms |
+
+Both modules had 40 imports, including 16 browser-specific functions.
+`wtime-aot --backend x64` rejected `env.ks_audio` (eight i64 arguments,
+one i64 result). Adding `--cdylib` rejected `goose.write` (i64 and i32,
+no result). All four attempts exited 4 and produced zero bytes. The
+[probe source](https://github.com/mewhhaha/goose-surf/blob/19a517dd104d188caad46e74c5f99b28182c9d3f/tools/probe-browser-aot.sh)
+includes both controls and static import inspection. A future replacement
+would need matching native bindings, confinement, loading policy and
+browser results, plus a repeatable timing gain on matched runners.

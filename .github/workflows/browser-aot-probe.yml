@@ -23,11 +23,15 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1-dev
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
       - name: Measure unchanged browser build
         env:
           KS_BUILD_TIMINGS: '1'
-        run: bash build.sh --browser
+        run: |
+          uname -m
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          clang --version
+          time bash build.sh --browser
       - name: Compile the actual browser engine with direct Goose Wasm and wtime
         run: |
           bash -n tools/probe-browser-aot.sh
