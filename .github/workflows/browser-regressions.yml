@@ -1799,7 +1799,7 @@ jobs:
               if parallel and name in active and not job['outputs'].get('attempt', '').isdigit():
                   raise SystemExit('Missing producer attempt: ' + name)
           PY
-      - name: Check out the IDL report tool and pinned issue list
+      - name: Check out the report tools and pinned issue list
         if: *parallel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -1808,6 +1808,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dom-wpt.py
+            /tools/check-scroll.py
             /docs/issue-wpt-6b154a0.tsv
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: *parallel
