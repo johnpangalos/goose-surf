@@ -358,6 +358,13 @@ jobs:
               'run/fontsize.html?1001-2000',
               'run/fontsize.html?2001-last',
               'run/insertimage.html',
+              # #65: keep the full formatBlock corpus visible across slices.
+              'run/formatblock.html?1-1000',
+              'run/formatblock.html?1001-2000',
+              'run/formatblock.html?2001-3000',
+              'run/formatblock.html?3001-4000',
+              'run/formatblock.html?4001-5000',
+              'run/formatblock.html?5001-last',
           ))
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
@@ -566,7 +573,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 14
+          assert len(editing) == 20
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
