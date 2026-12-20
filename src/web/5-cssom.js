@@ -1481,7 +1481,7 @@ const collectAllRoots = () => {
   }
   return roots;
 };
-const collectSheetEntries = () => {
+const collectSheetEntries = cascade => {
   const out = new Map();
   const addWithImports = (s, root, origin = 'regular') => {
     if (!s || out.has(s)) return;
@@ -1491,6 +1491,9 @@ const collectSheetEntries = () => {
         if (r instanceof CSSImportRule && r.styleSheet) addWithImports(r.styleSheet, root, origin);
       }
     } catch {}
+    // The registry keeps stable sheet IDs. Matching instead follows the
+    // current document/adoption order, with imports before the parent.
+    cascade?.push(s);
   };
   for (const root of collectAllRoots()) {
     for (const s of styleSheetsOf(root)) addWithImports(s, root, 'regular');
@@ -1559,9 +1562,9 @@ const inspectSheets = {
     if (observed) for (const [sheet, entry] of observed) if (entry.id === id) return [sheet, entry];
     return null;
   },
-  refresh() {
+  refresh(cascade) {
     if (!observed) return;
-    const found = collectSheetEntries();
+    const found = collectSheetEntries(cascade);
     const remove = (s, entry) => {
       observed.delete(s);
       $.post('sheet', JSON.stringify({ event: 'Removed', id: entry.id }));
@@ -1719,7 +1722,8 @@ const INSPECT_PSEUDOS = ['before', 'after', 'marker', 'backdrop', 'first-line', 
 // Report authored, UA, shadow, imported, constructed, nested, scoped and
 // container-qualified rules in exact native cascade order with source ranges.
 K.matchedStyles = (el, prefix) => {
-  inspectSheets.refresh();
+  const cascade = [];
+  inspectSheets.refresh(cascade);
   const parsedSheets = [];
   if (!uaParsedCache) {
     const uaText = $.uaCss();
@@ -1729,7 +1733,8 @@ K.matchedStyles = (el, prefix) => {
   if (observed) {
     const layersByRoot = new Map();
     const anonCounter = { n: 0 };
-    for (const [sheet, entry] of observed) {
+    for (const sheet of cascade) {
+      const entry = observed.get(sheet);
       const media = sheet.media.mediaText;
       if (sheet.disabled || (media && !$.media(media))) continue;
       const rootKey = entry.root || document;

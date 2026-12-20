@@ -153,9 +153,13 @@ function rgbaCss(c, fallback) {
   const byte = x => Math.max(0,Math.min(255,Math.round(Number(x)||0)));
   return `rgba(${byte(c.r)}, ${byte(c.g)}, ${byte(c.b)}, ${c.a ?? 1})`;
 }
-export const highlightPaths = (model, config = {}) => {
+export const highlightPaths = (model, config = {}, visual) => {
   return parts.map((name,i) => {
-    const [x,y,a,b,c,d,e,f] = model[name];
+    // The protocol path is in visual viewport pixels. Keep the box model
+    // in layout pixels so the rasterizer applies its own transform once.
+    const [x,y,a,b,c,d,e,f] = visual
+      ? model[name].map((v,j) => (v - (j % 2 ? visual.y : visual.x)) * visual.scale)
+      : model[name];
     const defaults = ['rgba(255, 0, 0, 0)','rgba(0, 255, 0, 0)','rgba(0, 0, 255, 0)','rgba(255, 255, 255, 0)'];
     return {name,path:['M',x,y,'L',a,b,'L',c,d,'L',e,f,'Z'],fillColor:rgbaCss(config[name+'Color'], defaults[i])};
   });
