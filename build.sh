@@ -55,6 +55,19 @@ embed_program() {
   fi
   rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
 }
+host_cc=(-O2)
+if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then host_cc=(-Os -ffunction-sections -fdata-sections); fi
+compile_host() {
+  compile_native ks_host ks-serve "${host_cc[@]}"
+}
+# Only the independent object builds may overlap. Both links and prelude
+# recordings retain their original order and share out/ks-prelude.h.
+host_pid=
+if [[ "${1:-}" == --browser && "${KS_PARALLEL_BROWSER:-0}" == 1 && "${KS_PGO:-0}" != 1 ]]; then
+  compile_host &
+  host_pid=$!
+  trap 'wait "$host_pid" || :' EXIT
+fi
 font_cflags=()
 font_libs=()
 if [[ "${KS_BROTLI:-auto}" != 0 ]] && command -v pkg-config >/dev/null && pkg-config --exists libbrotlidec; then
@@ -89,6 +102,10 @@ if [[ "${KS_PGO:-0}" == 1 ]]; then
   if command -v ld.lld >/dev/null; then engine_ld+=(-fuse-ld=lld -Wl,--icf=safe); fi
 else
   compile_native ks_engine ks-engine -O2
+fi
+if [[ -n "$host_pid" ]]; then
+  wait "$host_pid"
+  trap - EXIT
 fi
 link_engine() {
   build_phase "native-link/ks-engine" "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
@@ -232,14 +249,12 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
     build_node_intl
-    host_cc=(-O2)
     if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then
-      host_cc=(-Os -ffunction-sections -fdata-sections)
       host_flags+=(-Wl,--gc-sections)
     fi
-    compile_native ks_host ks-serve "${host_cc[@]}"
+    if [[ -z "$host_pid" ]]; then compile_host; fi
     link_host() {
-      "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+      build_phase "native-link/ks-serve" "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
         out/ks-serve.o src/native/host.c src/native/http1.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
     }
     link_host
