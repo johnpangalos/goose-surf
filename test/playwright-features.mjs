@@ -17,6 +17,7 @@ import {
 } from './browser-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { numericStages } from './numeric-stages.mjs';
+import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
 import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
@@ -6464,6 +6465,8 @@ T.collation = async ({page}) => {
   assert.deepEqual(await page.evaluate(values),values());
 };
 T.numericStages = numericStages;
+T.displayModes = displayModes;
+T.displayReferences = displayReferences;
 T.numericFormats = async ({page}) => {
   const values = () => {
     const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',
