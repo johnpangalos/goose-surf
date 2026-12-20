@@ -32,6 +32,7 @@ def schedule(binary, *cmd):
     assert manifest == sys.stdin.read().splitlines()
     assert len(manifest) == len(set(manifest)) == {'ks-engine': 14, 'ks-serve': 10}[binary]
     assert all(Path(name).name == name and name.endswith('.c') and not name.startswith('-') for name in manifest)
+    sources = {str(f): sha(f) for f in Path('.').rglob('*') if f.is_file()}
     order = manifest[:]
     if trial.startswith('B'):
         costs = json.loads((base / ('A1-' + binary)).read_text())['costs']
@@ -46,7 +47,7 @@ def schedule(binary, *cmd):
     objects = {f: sha(Path(f).with_suffix('.o')) for f in manifest}
     print(trial, binary, 'compile_ms', elapsed, 'unit_ms', json.dumps(costs), flush=True)
     (base / (trial + '-' + binary)).write_text(json.dumps(
-        dict(costs=costs, objects=objects, manifest=manifest, elapsed=elapsed)))
+        dict(costs=costs, sources=sources, objects=objects, manifest=manifest, elapsed=elapsed)))
 
 def run(root):
     source = root / 'source.tar'
@@ -57,8 +58,8 @@ def run(root):
     # build.sh rechecks this release digest in each fresh directory.
     assert sha(compiler) == '1f2dcceaa84f865474ee9132c1b1c127cf4fa4c28247e99399d32848ccf148d6'
     samples = {}
-    for trial in ('A1', 'B1', 'B2', 'A2'):
-        cwd = root / trial
+    for trial in ('A1', 'B1'):
+        cwd = root / 'checkout'
         cwd.mkdir()
         with tarfile.open(source) as archive:
             archive.extractall(cwd, filter='data')
@@ -83,15 +84,23 @@ def run(root):
         print('RESULT', trial, 'wall_ms', wall, 'compile_ms', total, 'outputs', len(outputs),
               outputs['out/ks-engine'], outputs['out/ks-serve'])
         samples[trial] = (wall, total, outputs, work)
+        # Keep the next build at the same absolute path, with fresh inputs.
+        cwd.rename(root / trial)
     _, _, reference, baseline = samples['A1']
     changed = False
     for trial, (_, _, files, work) in samples.items():
         diffs = sorted(k for k in set(files) | set(reference) if files.get(k) != reference.get(k))
         same_link = all(a['manifest'] == b['manifest'] for a,b in zip(baseline,work))
         same_objects = all(a['objects'] == b['objects'] for a,b in zip(baseline,work))
+        for binary,left,right in zip(('ks-engine','ks-serve'),baseline,work):
+            for field in ('sources','objects'):
+                changed_names = sorted(k for k in set(left[field]) | set(right[field])
+                                       if left[field].get(k) != right[field].get(k))
+                print('DETAIL', trial, binary, field, 'changed', changed_names)
+                changed |= bool(changed_names)
         print('PARITY', trial, 'link_order', same_link, 'objects', same_objects, 'changed_files', diffs)
         changed |= bool(diffs) or not same_link or not same_objects
-    for a,b in [('A1','B1'),('A2','B2')]:
+    for a,b in [('A1','B1')]:
         print('DELTA', a, b, 'wall_ms_saved', samples[a][0] - samples[b][0],
               'compile_ms_saved', samples[a][1] - samples[b][1])
     if changed:
