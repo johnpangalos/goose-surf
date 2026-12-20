@@ -122,8 +122,7 @@ fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
         trace = text as! i32;
         es.ubuf.resize(mark);
     }
-    // The parser expects comments (including processing instructions)
-    // at the tail. Never put them into recycled slots.
+    // Keep comments, processing instructions and fragments out of recycled slots.
     if es.free_node >= 0 && (kind == NK_ELEMENT || kind == NK_TEXT || kind == NK_DOCUMENT || kind == NK_DOCTYPE) {
         let n = es.free_node;
         es.free_node = es.nodes[n].next;
@@ -746,6 +745,11 @@ recursive fn serialize_node(es: Es&, n: i64, scripting: bool) {
     if is_text(d.kind) {
         if d.parent >= 0 && es.nodes[d.parent].kind == NK_ELEMENT && es.nodes[d.parent].ns == 0 && is_raw_tag(es, es.nodes[d.parent].name, scripting) { units_add(es, d.data); }
         else { units_escaped(es, d.data, false); }
+        return;
+    }
+    if d.kind == 7 {
+        units_ascii(es, "<?"); units_add(es, d.name); units_ascii(es, " ");
+        units_add(es, d.data); units_ascii(es, "?>");
         return;
     }
     if d.kind == NK_COMMENT { units_ascii(es, "<!--"); units_add(es, d.data); units_ascii(es, "-->"); return; }

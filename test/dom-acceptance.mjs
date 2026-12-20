@@ -254,6 +254,26 @@ export function domAcceptance(base) {
         `<b ${xmlns}>a</b>`,`<i ${xmlns}>B &amp; C</i>`,'B & C',`<template ${xmlns}><i>B &amp; C</i></template>`]);
     },
 
+    async templateInstructions({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const doc = frames[0].document;
+        const parts = ['<!doctype html><body><template><?no','te chapter?', '><?end><i>text</i></template>'];
+        const read = chunks => {
+          doc.open();
+          for (const chunk of chunks) doc.write(chunk);
+          doc.close();
+          const t = doc.querySelector('template'), item = t.content.firstChild;
+          return [t.content.nodeType, item.nodeType, item.target, item.data, item.ownerDocument === t.content.ownerDocument,
+                  t.innerHTML, t.content.lastChild.textContent];
+        };
+        return [read([parts.join('')]),read(parts)];
+      });
+      console.log('template instructions', JSON.stringify(result));
+      const expected = [11,7,'note','chapter',true,'<?note chapter?><?end ?><i>text</i>','text'];
+      assert.deepEqual(result,[expected,expected]);
+    },
+
     async templateChunkAdoption({page}) {
       await page.goto(base + '/frames');
       const result = await page.evaluate(() => {
@@ -276,12 +296,13 @@ export function domAcceptance(base) {
           return [before, moved, container.firstChild.textContent, container.firstChild.ownerDocument === document,
                   container.lastChild.content.firstChild.textContent, template.content.childNodes.length];
         };
-        return [parse([chunks.join('')]), parse(chunks)];
+        const source = chunks.join('');
+        return [parse([source]), parse(chunks), parse(source.split(''))];
       });
       console.log('template chunk adoption', JSON.stringify(result));
       const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
                         [true,true,true,true], 'A & B',true,'inside',0];
-      assert.deepEqual(result, [expected,expected]);
+      assert.deepEqual(result, [expected,expected,expected]);
     },
 
     async shadowSelectionSnapshot({page}) {

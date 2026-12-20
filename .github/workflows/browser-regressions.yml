@@ -823,7 +823,10 @@ jobs:
           assert list(messages) == json.loads(Path('out/message-tests.json').read_text())
           (root / 'message-tests.json').write_text(json.dumps(messages))
           cases.extend(messages)
-          parsing = json.loads(Path('out/parser-tests.json').read_text())
+          with Path('docs/dom-acceptance.tsv').open() as source:
+              parsing = {row['path']:row for row in csv.DictReader(source, delimiter='\t')
+                         if row['issue'] in ('#66', 'template')}
+          assert list(parsing) == json.loads(Path('out/parser-tests.json').read_text())
           (root / 'parser-tests.json').write_text(json.dumps(parsing))
           cases.extend(parsing)
           assert len(cases) == len(set(cases))
@@ -898,13 +901,21 @@ jobs:
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
           parsing = read('parser-tests')
-          release = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
-                     if row.startswith('#66\t')]
+          release = [p for p, baseline in parsing.items() if baseline['issue'] == '#66']
           templates = [p for p in parsing if p.startswith('/html/semantics/scripting-1/the-template-element/')]
           assert len(release) == 18 and len(templates) == 76 and set(parsing) == set(release + templates)
           for host, rows in {**goose_results, 'chromium': chromium}.items():
+              for path, baseline in parsing.items():
+                  row = rows[path]
+                  floor, size = map(int, baseline[host + '_score'].split('/'))
+                  # The empty-root follow-up fixed one more case after the ledger.
+                  if host != 'chromium' and path == '/html/syntax/parsing/html5lib_url.html?file=tests_innerHTML_1':
+                      floor = size
+                  assert row['actual'] in ('PASS', 'FAIL') and row['pass'] >= floor, (host, path, row['actual'], row['pass'])
+                  assert row['pass'] + len(row['failed']) == size, (host, path, size)
+                  if floor == size:
+                      assert row['actual'] == 'PASS', (host, path)
               for name, group in (('#66', release), ('separate templates', templates)):
-                  assert all(rows[p]['actual'] in ('PASS','FAIL') for p in group)
                   passes = sum(rows[p]['actual'] == 'PASS' for p in group)
                   count = sum(rows[p]['pass'] for p in group)
                   total = count + sum(len(rows[p]['failed']) for p in group)
@@ -1089,10 +1100,7 @@ jobs:
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
             log="out/pr-wpt/html-parser-$host.log"
-            code=0
-            timeout 100s node test/html-parser.mjs "${args[@]}" | tee "$log" || code=$?
-            test "$code" -le 1
-            grep -Eq '^[0-9]+ parsed as expected, [0-9]+ did not, 42 skipped$' "$log"
+            timeout 100s node test/html-parser.mjs --check-pinned "${args[@]}" | tee "$log"
           done
       - &dom
         name: Verify DOM receiver, editing and frame contracts
@@ -1104,7 +1112,7 @@ jobs:
           set -o pipefail
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
-          checks+=(parsedDocuments parsedNamespaces)
+          checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)

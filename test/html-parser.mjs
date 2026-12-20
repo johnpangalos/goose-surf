@@ -1,5 +1,5 @@
 // Compares the HTML parser with the html5lib tests that web-platform-tests
-// carries (WPT_SRC): KS_HOST=out/ks-serve node test/html-parser.mjs [--verbose] [--chromium]
+// carries (WPT_SRC): KS_HOST=out/ks-serve node test/html-parser.mjs [--verbose] [--chromium] [--check-pinned]
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -57,20 +57,34 @@ const run = t => page.evaluate(([html, fragment]) => {
   return out.join('\n');
 }, [t.parts.data.join('\n'), t.parts['document-fragment']?.[0]]);
 
-let passed = 0, failed = 0, skipped = 0;
+const misses = [];
+let passed = 0, skipped = 0;
 for (const t of tests) {
   const context = t.parts['document-fragment']?.[0];
   // what depends on running or ignoring scripts needs a page of its own
   if ('script-off' in t.parts || ('script-on' in t.parts && !context)) { skipped++; continue; }
   while (t.parts.document.at(-1) === '') t.parts.document.pop();
   const want = t.parts.document.join('\n');
-  const got = await run(t).catch(e => String(e).split('\n')[0]);
+  const got = await run(t);
   if (got === want) { passed++; continue; }
-  failed++;
-  console.log(`mismatch ${t.file}#${t.index}`);
+  const id = `${t.file}#${t.index}`;
+  misses.push(id);
+  console.log('mismatch', id);
   if (process.argv.includes('--verbose')) console.log(`--- ${t.file} ${context ?? ''}\n${t.parts.data.join('\n')}\nexpected\n${want}\ngot\n${got}`);
 }
-console.log(`${passed} parsed as expected, ${failed} did not, ${skipped} skipped`);
+console.log(`${passed} parsed as expected, ${misses.length} did not, ${skipped} skipped`);
 await browser.close();
 host?.kill();
-process.exit(failed ? 1 : 0);
+// The standalone comparison still fails on any difference. CI compares
+// individual cases at the WPT pin so improvements cannot mask new misses.
+if (process.argv.includes('--check-pinned')) {
+  const known = process.argv.includes('--chromium') ? {
+    'plain-text-unsafe': [24,25,26,47,48], 'search-element': [4,5,6,7,8],
+    template: [120,124], tests19: [48,49,50,51], tests_innerHTML_1: [76],
+  } : { tests1: [41], webkit02: [45,46,47,48] };
+  const allowed = new Set(Object.entries(known).flatMap(([file, ids]) => ids.map(i => `${file}.dat#${i}`)));
+  const unexpected = misses.filter(id => !allowed.has(id));
+  if (passed + misses.length !== 1931 || skipped !== 42 || unexpected.length) {
+    throw new Error('Changed html5lib coverage or unexpected mismatches: ' + unexpected.join(', '));
+  }
+} else if (misses.length) process.exitCode = 1;
