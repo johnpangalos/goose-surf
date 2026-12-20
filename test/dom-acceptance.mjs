@@ -318,6 +318,33 @@ export function domAcceptance(base) {
       ]);
     },
 
+    async formattingHistory({page}) {
+      await page.setContent('<!doctype html><div contenteditable>abc<span contenteditable="false">def</span>ghi</div>');
+      const result = await page.evaluate(() => {
+        const editor = document.querySelector('div'), protectedNode = editor.querySelector('span');
+        const selection = getSelection(), events = [];
+        editor.focus();
+        selection.setBaseAndExtent(editor.firstChild,2,protectedNode.firstChild,1);
+        editor.addEventListener('input',e => events.push([e.inputType,e.target === editor]));
+        const run = command => {
+          const ok = document.execCommand(command);
+          return [ok,editor.innerHTML,editor.querySelector('span') === protectedNode,
+                  selection.getRangeAt(0).toString(),selection.anchorOffset,selection.focusOffset];
+        };
+        const edited = run('bold');
+        protectedNode.setAttribute('title','kept');
+        return [edited,run('undo'),run('redo'),events];
+      });
+      console.log('formatting history',JSON.stringify(result));
+      const span = '<span contenteditable="false" title="kept">def</span>';
+      assert.deepEqual(result,[
+        [true,'ab<b>c</b><span contenteditable="false">def</span>ghi',true,'c',0,0],
+        [true,'abc'+span+'ghi',true,'c',2,0],
+        [true,'ab<b>c</b>'+span+'ghi',true,'c',0,0],
+        [['formatBold',true],['historyUndo',true],['historyRedo',true]],
+      ]);
+    },
+
     async singleLineReplacement({page}) {
       await page.setContent('<!doctype html><form><input name=q></form>');
       const rows = await page.evaluate(() => {
