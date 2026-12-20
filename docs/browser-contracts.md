@@ -18,7 +18,7 @@ establish matching assertions.
 | #82 | 42 / 42 / 20 of 45 | Exercise bounded growth and failure recovery, constructor conversions, JS API and transfer. Distinguish tentative features, memory64 and nested workers from ordinary validation. |
 | #83 | 2 / 13 / 7 of 17 | Check public size and receiver rules, page and worker reporting, context disposal and supported operations. Native alone missed the historical worker file. Keep optional algorithms separate. |
 | #11 | 11 / 11 / 8 of 16 | Read-only. Both move-node files and indexed access now pass on both Goose hosts. Three child pages have no standalone harness. The ancestor file still fails in all three. Storage-access prerequisites remain for the srcdoc lifecycle fixture. |
-| #12 | 10 / 22 / 22 of 27 | Read-only. The sibling frame case times out on native and fails on Node while Chromium passes. Twelve other native misses pass on both Node and Chromium. Two timeouts and the PDF failure are shared. One native HTTPS omission. Keep routing, policy support and independent review distinct. |
+| #12 | 10 / 23 / 22 of 27 | Read-only. The sibling frame case times out on native and fails on Node while Chromium passes. Twelve other native misses pass on both Node and Chromium. Two timeouts and the PDF failure are shared. One native HTTPS omission. Keep routing, policy support and independent review distinct. |
 
 ## Evidence at the branch point
 
