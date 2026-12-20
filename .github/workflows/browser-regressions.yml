@@ -2,7 +2,7 @@ name: Browser regressions
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/goose-surf-split-browser]
     paths:
       - '.github/workflows/browser-regressions.yml'
       - 'examples/package-lock.json'
@@ -83,7 +83,14 @@ jobs:
         env:
           KS_BUILD_TIMINGS: '1'
           KS_SPLIT_BROWSER: '1'
-        run: bash build.sh --browser
+        run: |
+          uname -m
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          clang --version
+          time bash build.sh --browser
+          test -s out/assets/web.seal
+          test -s out/assets/host.seal
+          sha256sum out/ks-engine out/ks-serve out/assets/{host,web}.seal
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
       - name: Run regressions on the Node host
