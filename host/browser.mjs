@@ -136,7 +136,7 @@ export class Browser {
   #sessions = new Map(); // sessionId -> page/worker, or null for the browser itself
   #autoAttach = new Map(); // browser session -> { wait, filter }
   #automatic = new Map(); // child session -> auto-attach owner
-  #discover = new Map(); // browser session (or null) -> TargetFilter | null
+  #discover = new Map(); // browser session (or null) -> { filter, announced }
   #remoteLocations = [];
   #remoteTargets = new Map(); // targetId -> TargetInfo
   #remoteTimer = null;
@@ -151,19 +151,26 @@ export class Browser {
   }
 
   send(message) { this.write(JSON.stringify(message)); }
-  // An event of the browser, for the sessions that see matching targets.
-  emit(method, params, explicitType) {
-    if (!this.#discover.size) return;
-    const type = explicitType ?? params.targetInfo?.type ?? this.#pages.get(params.targetId)?.info.type ?? this.#workers.get(params.targetId)?.info.type ?? this.#remoteTargets.get(params.targetId)?.type;
-    for (const [owner, filter] of this.#discover) {
-      if (type == null || matchesTargetFilter(filter, type)) {
-        this.send({ method, params, ...(owner ? { sessionId: owner } : {}) });
-      }
+  // Changing the discovery filter applies to new announcements. Previously
+  // announced targets still receive updates and a single destruction event.
+  #notifyDiscovery(owner, subscription, method, params) {
+    const {filter, announced} = subscription;
+    const id = params.targetInfo?.targetId ?? params.targetId;
+    if (method === 'Target.targetCreated') {
+      if (announced.has(id) || !matchesTargetFilter(filter, params.targetInfo.type)) return;
+      announced.add(id);
+    } else {
+      if (!announced.has(id)) return;
+      if (method === 'Target.targetDestroyed') announced.delete(id);
     }
+    this.send({ method, params, ...(owner ? { sessionId: owner } : {}) });
+  }
+  emit(method, params) {
+    for (const [owner, sub] of this.#discover) this.#notifyDiscovery(owner, sub, method, params);
   }
   registerWorker(worker) {
     this.#workers.set(worker.id, worker);
-    this.emit('Target.targetCreated', { targetInfo: worker.info }, 'worker');
+    this.emit('Target.targetCreated', { targetInfo: worker.info });
     for (const [parent, sub] of this.#autoAttach) {
       if (Array.isArray(sub.filter) && sub.filter.some(e => e?.type === 'worker') && matchesTargetFilter(sub.filter, 'worker')) {
         this.attach(worker, sub.wait, parent, true);
@@ -172,7 +179,7 @@ export class Browser {
   }
   unregisterWorker(worker) {
     if (!this.#workers.delete(worker.id)) return;
-    this.emit('Target.targetDestroyed', { targetId: worker.id }, 'worker');
+    this.emit('Target.targetDestroyed', { targetId: worker.id });
   }
   close() {
     this.#closed = true;
@@ -336,7 +343,7 @@ export class Browser {
     if (opening.opener && navigate) page.main.opening = true;
     tabs.add(page);
     this.#pages.set(page.id, page);
-    this.emit('Target.targetCreated', { targetInfo: page.info }, 'page');
+    this.emit('Target.targetCreated', { targetInfo: page.info });
     for (const [parent, sub] of this.#autoAttach) {
       if (this.#matchesPageAutoAttach(sub.filter)) this.attach(page, sub.wait, parent, true);
     }
@@ -369,7 +376,7 @@ export class Browser {
       windows.splice(windows.indexOf(page.tabs), 1);
     }
     for (const id of [...page.sessions.keys()]) this.detach(id);
-    this.emit('Target.targetDestroyed', { targetId: page.id }, 'page');
+    this.emit('Target.targetDestroyed', { targetId: page.id });
     return true;
   }
   // Route between engines in the same context, origin and top-level site.
@@ -716,13 +723,9 @@ export class Browser {
         if (p.filter !== undefined && !Array.isArray(p.filter)) throw Object.assign(new Error('Invalid filter'), { code: -32602 });
         const owner = sessionId ?? null;
         if (p.discover) {
-          const filter = p.filter ?? null;
-          this.#discover.set(owner, filter);
-          const sendTarget = info => {
-            if (matchesTargetFilter(filter, info.type)) {
-              this.send({ method: 'Target.targetCreated', params: { targetInfo: info }, ...(owner ? { sessionId: owner } : {}) });
-            }
-          };
+          const sub = {filter:p.filter ?? null, announced:this.#discover.get(owner)?.announced ?? new Set()};
+          this.#discover.set(owner, sub);
+          const sendTarget = targetInfo => this.#notifyDiscovery(owner, sub, 'Target.targetCreated', {targetInfo});
           for (const q of this.#pages.values()) sendTarget(q.info);
           for (const w of this.#workers.values()) sendTarget(w.info);
           for (const info of this.#remoteTargets.values()) sendTarget(info);
@@ -731,6 +734,7 @@ export class Browser {
             return this.#syncRemoteTargets(seq).then(() => ({}));
           }
         } else {
+          if (p.filter?.length) throw Object.assign(new Error('Unexpected filter when discovery is off'), {code:-32602});
           this.#discover.delete(owner);
           if (!this.#discover.size) this.#stopRemotePoll();
         }
@@ -776,7 +780,8 @@ export class Browser {
           ...[...this.#workers.values()].map(w => w.info),
           ...this.#remoteTargets.values(),
         ];
-        return { targetInfos: all.filter(info => matchesTargetFilter(p.filter, info.type)) };
+        const filter = p.filter ?? this.#discover.get(sessionId ?? null)?.filter;
+        return { targetInfos: all.filter(info => matchesTargetFilter(filter, info.type)) };
       }
       case 'Target.getTargetInfo':
         if (p.targetId) return { targetInfo: this.#remoteTargets.get(p.targetId) ?? this.#target(p.targetId).info };
