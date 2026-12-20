@@ -95,8 +95,9 @@ jobs:
             node test/wpt-suite.mjs --list "${extra[@]}" 2>&1 | tee "out/pr-wpt/$1-$2.log"
             python3 -c 'import os,json; r=json.load(open(os.environ["RESULTS"])); print(list(r.values())[-1])'
           }
-          measure shadow unchanged
-          measure shadowfresh unchanged
+          # Keep both files, fixtures and assertions unchanged. Vary only
+          # when the driver sends the middle wheel step of the first file.
+          measure shadow control
           python3 - <<'PY'
           from pathlib import Path
           p=Path('test/wpt-suite.mjs')
@@ -107,14 +108,25 @@ jobs:
             const orig = readFileSync(driver,'utf8');
             const call = '    await mouse("mouseWheel", { button: "none", deltaX, deltaY });';
             if (orig.split(call).length !== 2) throw Error('unrecognized driver');
-            const probe = `    console.error('wheel',x,y,deltaY,JSON.stringify(await page.evaluate(() => [location.pathname,scrollY,document.elementFromPoint(12,12)?.id,document.querySelector('#firstRootSpacer')?.getBoundingClientRect().top,document.querySelector('#secondRootSpacer')?.getBoundingClientRect().top])));`;
+            const probe = `    if (deltaY===10 && process.env.PACE) {
+                const t=Date.now();
+                if (process.env.PACE==='next') {
+                  while (Date.now()-t < 240 && page.url().includes('wheel-event-related-target')) await new Promise(resolve=>setTimeout(resolve,2));
+                } else {
+                  await new Promise(resolve=>setTimeout(resolve,Number(process.env.PACE)));
+                }
+                console.error('held wheel step',Date.now()-t,page.url());
+              }
+              console.error('wheel',x,y,deltaY,JSON.stringify(await page.evaluate(() => [location.pathname,scrollY,document.elementFromPoint(12,12)?.id,document.querySelector('#firstRootSpacer')?.getBoundingClientRect().top,document.querySelector('#secondRootSpacer')?.getBoundingClientRect().top])));`;
             writeFileSync(driver,orig.replace(call,probe+'\\n'+call));
           }
           """
           assert s.count(before)==1
           p.write_text(s.replace(before,probe+before))
           PY
-          for k in single shadow shadowfresh columns caret overflow; do measure "$k" traced; done
+          for ms in 10 35 65 120 155 next; do export PACE=$ms; measure shadow "$ms"; done
+          export PACE=next
+          measure shadowfresh fresh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
