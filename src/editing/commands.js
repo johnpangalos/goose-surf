@@ -8571,6 +8571,19 @@ commands.insertparagraph = {
             return commands.insertlinebreak.action();
         }
 
+        // Preserve the bare first line of an emptied editor when moving
+        // pending typing styles into a new paragraph.
+        if (node == editHost && !offset && isBlockNode(editHost) && hasOverrides()
+        && editHost.firstChild == editHost.lastChild && isHtmlElement(editHost.firstChild, "br")
+        && !editHost.firstChild.attributes.length && isEditable(editHost.firstChild)
+        && isAllowedChild(defaultSingleLineContainerName, editHost)) {
+            var nextLine = document.createElement(defaultSingleLineContainerName);
+            nextLine.appendChild(document.createElement("br"));
+            editHost.appendChild(nextLine);
+            placeParagraphCaret(nextLine);
+            return true;
+        }
+
         // "If container is not editable or not in the same editing host as
         // node or is not a single-line container:"
         if (!isEditable(container)
