@@ -100,8 +100,8 @@ jobs:
           rc=0
           KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
-          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison || rc=1
-          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison || rc=1
+          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory || rc=1
           exit "$rc"
       - name: Check out the pinned WPT runner
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -368,6 +368,8 @@ jobs:
               'other/exec-command-with-text-editor.tentative.html?type=password',
               'other/exec-command-with-text-editor.tentative.html?type=text',
               'other/exec-command-with-text-editor.tentative.html?type=textarea',
+              'run/multitest.html?8001-9000',
+              'run/multitest.html?9001-last',
           ))
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
@@ -576,7 +578,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 23
+          assert len(editing) == 25
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9

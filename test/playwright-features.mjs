@@ -12826,6 +12826,42 @@ T.editingBlockFormatStateComparison = async ({page}) => {
   }
 };
 
+T.textControlCommandHistory = async ({page}) => {
+  for (const [markup,nested] of [
+    ['<input>',false], ['<input type="password">',true], ['<textarea></textarea>',true],
+  ]) {
+    await page.setContent('<!doctype html><div' + (nested ? ' contenteditable' : '') + '>' + markup + '</div>');
+    const result = await page.evaluate(() => {
+      const field = document.querySelector('input,textarea');
+      field.focus();
+      field.value = 'abc';
+      field.setSelectionRange(1,2);
+      const events = [];
+      field.addEventListener('input',e => events.push(e.inputType));
+      const read = () => [
+        field.value,field.selectionStart,field.selectionEnd,
+        document.queryCommandEnabled('undo'),document.queryCommandEnabled('redo'),
+      ];
+      const steps = [read()], returns = [];
+      for (const name of ['delete','undo','redo']) {
+        returns.push(document.execCommand(name));
+        steps.push(read());
+      }
+      field.value = 'replacement';
+      steps.push(read().slice(-2));
+      return {steps,returns,events};
+    });
+    assert.deepEqual(result,{
+      steps:[
+        ['abc',1,2,false,false], ['ac',1,1,true,false],
+        ['abc',1,2,false,true], ['ac',1,1,true,false], [false,false],
+      ],
+      returns:[true,true,true],
+      events:['deleteContentBackward','historyUndo','historyRedo'],
+    });
+  }
+};
+
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;
   await page.setViewportSize({width,height});
