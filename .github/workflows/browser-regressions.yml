@@ -185,6 +185,7 @@ jobs:
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
+          python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
           python3 - <<'PY'
           import json
           import os
@@ -401,22 +402,15 @@ jobs:
           enrolled = set(selected)
           selected.extend(case for case in font_ruby if case not in enrolled)
           assert set(font_ruby) <= set(selected)
-          # #64: isolate tree changes, caret endpoints, and input events.
+          # #64 includes the full insertion, deletion and list slices.
+          edits = json.loads(Path('out/edit-tree.json').read_text())
+          assert len(edits) == len(set(edits)) == 53
+          selected.extend(edits)
+          # Keep the independent formatting slices.
           selected.extend('/editing/' + case for case in (
-              'event.html',
-              'other/insert-paragraph-in-void-element.tentative.html',
-              'other/keeping-attributes-at-joining-elements.tentative.html?method=backspace',
-              'other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete',
-              'plaintext-only/insertLineBreak.html?white-space=normal',
-              'plaintext-only/insertLineBreak.html?white-space=pre-wrap',
-              'run/caret-navigation-after-removing-line-break.html',
-              'run/delete-list-items-in-table-cell.html',
-              'run/delete-to-make-editing-host-empty.html',
-              'run/insert-list-items-in-table-cell.html',
               'run/fontsize.html?1-1000',
               'run/fontsize.html?1001-2000',
               'run/fontsize.html?2001-last',
-              'run/insertimage.html',
               # #65: keep the full formatBlock corpus visible across slices.
               'run/formatblock.html?1-1000',
               'run/formatblock.html?1001-2000',
@@ -424,9 +418,6 @@ jobs:
               'run/formatblock.html?3001-4000',
               'run/formatblock.html?4001-5000',
               'run/formatblock.html?5001-last',
-              'other/exec-command-with-text-editor.tentative.html?type=password',
-              'other/exec-command-with-text-editor.tentative.html?type=text',
-              'other/exec-command-with-text-editor.tentative.html?type=textarea',
               'run/multitest.html?8001-9000',
               'run/multitest.html?9001-last',
           ))
@@ -678,7 +669,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 25
+          assert len(editing) == 64
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
@@ -839,6 +830,7 @@ jobs:
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
+          python3 tools/dom-wpt.py --edit-results out/pr-wpt
       - name: Save Chromium report from the default branch
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.comparison.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -905,6 +897,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo)
           rc=0
           for host in node native chromium; do
             export KS_HOST=
@@ -914,6 +907,7 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log" || rc=1
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log" || rc=1; done
           done
+          timeout 100s node test-engine-editing.mjs examples/node_modules/playwright-core "$CHROMIUM" || rc=1
           exit "$rc"
       - &forms
         name: Verify validation, submission and control geometry against pinned Chromium
