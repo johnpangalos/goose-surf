@@ -483,7 +483,7 @@ async function measurePaint(page) {
       };
     });
   } else await animatedCards(page);
-  const times = [], seeks = [], screenshots = [];
+  const times = [], seeks = [], screenshots = [], pngBytes = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
     const start = performance.now();
@@ -506,6 +506,7 @@ async function measurePaint(page) {
       times.push(end - start);
       seeks.push(sought - start);
       screenshots.push(end - sought);
+      pngBytes.push(last.length);
     }
     if (!frame) first = last;
   }
@@ -540,10 +541,10 @@ async function measurePaint(page) {
     const from = 3 * 1280 * 400;
     assert(before.subarray(from).equals(after.subarray(from)), 'Stationary effects changed');
   }
-  for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
+  for (const samples of [times, seeks, screenshots, pngBytes]) samples.sort((a,b) => a-b);
   const mid = samples => (samples[5] + samples[6]) / 2;
   return {medianCaptureMs:mid(times), p90CaptureMs:times[10],
-          medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots)};
+          medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots), medianPngBytes:mid(pngBytes)};
 }
 
 async function measureRows(page, i, spawned) {

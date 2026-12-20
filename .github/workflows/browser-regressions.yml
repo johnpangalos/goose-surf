@@ -736,6 +736,33 @@ jobs:
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
           PY
+      - name: Baseline blended repaint and backdrop workloads (diagnostic)
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          CHROMIUM_SANDBOX: '1'
+          CPU_TIME: '1'
+          RUNS: '3'
+        run: |
+          set -o pipefail
+          for workload in effects backdrop masks children; do
+            timeout 90s node tools/bench-browser.mjs stock "$workload" | tee "out/pr-wpt/repaint-$workload.jsonl"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for name in ('effects', 'backdrop', 'masks', 'children'):
+              rows = [json.loads(line) for line in Path('out/pr-wpt/repaint-' + name + '.jsonl').read_text().splitlines()]
+              assert len(rows) == 2 and {row['kind'] for row in rows} == {'goose', 'chromium'}
+              for row in rows:
+                  assert row['workload'] == name and row['runs'] == len(row['data']) == 3
+                  keys = ('medianSeekMs', 'medianScreenshotMs', 'medianCaptureMs',
+                          'p90CaptureMs', 'medianPngBytes', 'cpuMs', 'pss')
+                  for t in row['data']:
+                      assert all(t[key] > 0 for key in keys), t
+                  print(name, row['kind'], {key: round(row['median'][key], 2) for key in keys})
+          PY
       - name: Measure native live capture against Chromium (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
