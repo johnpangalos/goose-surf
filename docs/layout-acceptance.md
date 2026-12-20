@@ -31,7 +31,9 @@ Shared failures can have different causes.
 The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50613058220)
 used unchanged engine sources at 739410b. Both hosts passed 319/343,
 including 30/36 [one-axis clipping cases](column-clips.tsv). Chromium
-passed all six clipping cases Goose missed. The 387 decoration paths on
+passed all six clipping cases Goose missed. The original and baseline reports record the same engine SHA-256,
+`a14266460fc9f0ea48dbe3374f6c9d8ae2a6ab91d485f9842ad45b0757c2adda`.
+The 387 decoration paths on
 each host had the same 367 passes as the original PR run.
 
 The [column probe](../test-engine-column-insets.mjs) removes the WPT
@@ -54,6 +56,45 @@ identified a 100-pixel loss in each of the flex and Grid Lanes tests
 `multi-line-column-flex-fragmentation-016` and
 `column-multi-lane-fragmentation-030`. These containers already project
 the first fragment themselves.
+
+The [second comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50614320562)
+reached 36/36 in the WPT clip selection. In `overflow-clip-017` the
+first 30px of the flow root fit before the deferred float. The remainder
+starts below the float in column two. In
+`abspos-multicol-in-second-outer-clipped` the nested flow continues
+in the second outer column. This run still had the two wider regressions.
+Two additional direct cases with a 315px inner flow showed 45px in a
+fourth column where Chromium kept a 135px last piece in column three.
+The standalone marker control produced no image change. These findings
+kept the direct checks red.
+
+## Issue results on the 343-file selection
+
+The second run above used the same 343-file subset inside the larger
+screen run. Node and native agreed on all 343 outcomes. Both passed
+325 files, six more than the baseline. The following counts exclude
+the extra clipping paths. Chromium results use the default shell.
+
+| Issue | Each Goose host | Chromium | What the remaining results mean |
+| --- | ---: | ---: | --- |
+| #37 | 45/53 | 15/53 | Seven shared reftest failures. The six baseline cases have different pixel counts. Both engines pass 37 of the 42 content-sized track assertions. |
+| #40 | 31/32 | 13/32 | The tentative file sets only width but expects vertical overflow. Horizontal scrolling for a 5.1px box stops at 44.90625px in Goose and 45px in Chromium. The assertion requires 44.9px. |
+| #43 | 12/12 | 12/12 | Includes all three Kitesurf-expected passes. Anchor removal and invalidation are checked independently. |
+| #44 | 15/15 | 12/15 | Screen files only. The six clipping recoveries are additional tests. |
+| #45 | 24/24 | 9/24 | Both Kitesurf-expected files pass. First-line width changes also pass `firstLineAfterReflow`. |
+| #46 | 17/17 | 12/17 | The run used Ubuntu 24.04 with ICU 74. The separate ICU 78 build is untested. Bare RTC display and plain RT line placement remain diagnostic. |
+| #47 | 37/37 | 18/37 | `reversedCounterMath` separately checks explicit seeds, omission, zero, hidden and boxless content. |
+| #48 | 19/20 | 8/20 | All six expected passes retained. The shared calc-size file passes 18/19 assertions. The remaining assertion requires extra parentheses around a multiplication. |
+| #50 | 15/16 | 9/16 | The shared file passes 37/48 in Goose and 34/48 in Chromium. All 11 Goose misses concern defaults on HTML-namespace rectangles. The four SVG attribute checks pass. |
+| #52 | 6/10 | 1/10 | Three harness errors, including the missing position helper and the joined identifier ranges. The serialization check passes 696/697 in Goose. The remaining outline invert expectation conflicts with the pinned invalid-value tests. |
+| #55 | 41/43 | 23/43 | Shared 15 outline and three gradient-cursor misses. Neither browser accepts those cursor declarations. |
+| #62 | 27/28 | 11/28 | In separate single-worker runs all three engines failed the unused-font test cold and passed both files with the loading fixture first. Chromium lacks the tentative cluster method in its default configuration. |
+
+The 387-file decoration run kept every previous pass. For #123 all
+16 misses also fail Chromium. For #124 the color, dotted and rounding
+misses also fail Chromium. The selection comparison differs by 4,449
+pixels on both hosts. The [selection control](issue-review.md#selection-decoration-invalidation-124)
+distinguishes a highlight color disagreement from stale pixels.
 
 ## Reproduce the comparison
 
