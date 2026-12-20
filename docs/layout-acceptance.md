@@ -33,8 +33,7 @@ used unchanged engine sources at 739410b. Both hosts passed 319/343,
 including 30/36 [one-axis clipping cases](column-clips.tsv). Chromium
 passed all six clipping cases Goose missed. The original and baseline reports record the same engine SHA-256,
 `a14266460fc9f0ea48dbe3374f6c9d8ae2a6ab91d485f9842ad45b0757c2adda`.
-The 387 decoration paths on
-each host had the same 367 passes as the original PR run.
+The 387 decoration paths on each host had the same 367 passes as the original PR run.
 
 The [column probe](../test-engine-column-insets.mjs) removes the WPT
 instruction text, which accounts for 2,488 differing pixels in the first
@@ -177,6 +176,60 @@ all 692 assertions. A three-worker, 60-second replay of the full
 selection passed 1,004/1,054. Only the quirks file and the cache-sensitive
 unused font case changed from the previous native run.
 
+## Exact baseline and native timing
+
+[The paired native run](https://github.com/mewhhaha/goose-surf/actions/runs/50616244547)
+built 739410b and the patched source on the same runner. With one
+worker, fresh contexts and a 31-second timeout, all three attempts on
+each build passed the 692 assertions in `hashless-hex-color/quirks.html`.
+The order was base first, patched first, base first. Both builds also
+passed that file in the 1,054-path selection with five workers, reused
+contexts and the same timeout.
+
+| Native paired run | Baseline | Patched |
+| --- | ---: | ---: |
+| Screen passes | 995/1,054 | 1,002/1,054 |
+| One-axis clipping | 30/36 | 36/36 |
+| Column fragmentation | 489/526 | 493/526 |
+| Flex fragmentation | 294/294 | 294/294 |
+| Test files with a timeout | 0 | 1 |
+
+The eight gains are the same eight column and clipping cases above.
+In this paired run, `hashless-hex-color/limited-quirks.html` timed out
+on the patched build before returning any assertions. It passed all 684
+on the baseline, in the previous patched five-worker run, and in the
+three-worker patched replay. Neither timeout was a failed CSS assertion.
+The cause remains unresolved. Keep both five-worker results separate
+from the longer replay.
+
+To compare the paired reports with [the existing tool](../tools/compare-wpt.py),
+run `python3 tools/compare-wpt.py screen-base-1.json screen-current-1.json`
+from the repository root with the paths adjusted to the unpacked artifact.
+
+## Wider layout replay
+
+For both Node and native, all 2,585 per-file result records were
+identical between the [739410b checkout](https://github.com/mewhhaha/goose-surf/actions/runs/50616816699)
+and the [patched checkout](https://github.com/mewhhaha/goose-surf/actions/runs/50616118508).
+Both passed 2,535 files and missed 50. The issue-specific sets below
+overlap. The wider selection also includes Kitesurf's pinned Grid paths.
+
+| Selection | Files passed on each build and host |
+| --- | ---: |
+| [Grid tracks](grid-tracks.tsv) | 727/731 |
+| [Grid alignment](grid-alignment.tsv) | 720/729 |
+| [Text layout](text-layout.tsv) | 709/734 |
+| [Anchor positioning](position-area.tsv) | 180/191 |
+| [Inline alignment](inline-edge-alignment.tsv) | 161/163 |
+
+Compared with the older 263f373 text column, both hosted builds missed
+five previously passing files and gained two. The five are
+`pre-wrap-018`, `word-break-break-all-007`, `word-break-break-all-008`,
+`word-break-normal-bo-000` and `word-break-normal-hi-000`. The matched
+comparison found no change on those files. The direct comparisons
+also matched Chromium on 288 fractional Grid, 324 percentage Grid,
+312 subgrid and 84 positioned layouts.
+
 ## Hosted runs and tested revisions
 
 All runs used manual dispatch on the isolated layout branch. The
@@ -218,7 +271,7 @@ node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROM
 node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
 node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
 node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM"
-KITESURF_TEST_DEPS="$PWD/examples" node test/print-checks.mjs
+KS_HOST=out/ks-serve CHROMIUM= KITESURF_TEST_DEPS="$PWD/examples" node test/print-checks.mjs
 ```
 
 Use the existing full-decoration step for both Goose hosts. Put its
@@ -226,8 +279,8 @@ Use the existing full-decoration step for both Goose hosts. Put its
 `python3 tools/layout-acceptance.py --results out/layout`. To audit the
 [baseline ledger](layout-misses.tsv), add `--before out/baseline` with
 the unpacked 343-file baseline artifact. The check compares all 343
-and 387 paths to those hosted results, and
-the 721 fragmentation paths to d27cb43. The 1,054 screen paths are a
+and 387 paths to those hosted results and the 721 fragmentation paths
+to d27cb43. The 1,054 screen paths are a
 union with overlaps. Chromium decoration counts use the recorded ledger.
 Print, the HTTPS IDL case, three attribute security tests and two
 standalone quirks reference documents are outside the screen selection.
