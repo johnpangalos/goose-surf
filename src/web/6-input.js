@@ -2435,7 +2435,9 @@ K.touch = p => {
           g.pinchDist = dist;
           const scale = Math.max(1, Math.min(4, visual.scale * factor));
           const [width, height] = vp();
-          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          // Contacts are in layout coordinates. Apply the zoom around
+          // their midpoint relative to the visible corner exactly once.
+          const mx = (a.x + b.x) / 2 - visual.x, my = (a.y + b.y) / 2 - visual.y;
           const shift = 1 - visual.scale / scale;
           const clamp = (offset, anchor, size) => Math.max(0, Math.min(size - size / scale, offset + Math.round(anchor * shift)));
           const left = clamp(visual.x, mx, width), top = clamp(visual.y, my, height);

@@ -42,8 +42,12 @@ for host in ('chromium', 'node', 'native'):
             assert status == 'PASS' and row['reason'].startswith('reftest [match]'), (host, row)
             continue
         count = counts.get(Path(case).name, 1)
-        if host == 'chromium' and status != 'PASS' and ('wheel-event-' in case or 'visual-viewport' in case):
-            # Independent CDP wheels and raw pinch are input-dependent in the shell.
+        if host == 'chromium' and status == 'FAIL' and ('wheel-event-' in case or 'visual-viewport' in case):
+            # The shell can start independent wheel transactions and deliver
+            # visual viewport completion in a different order. Require a
+            # complete assertion report even for these disagreements.
+            assert failed and passed + len(failed) == count, (case, row)
+            assert all(f[1] == 'FAIL' for f in failed), (case, row)
             continue
         if case == frames + 'window.html' and status == 'TIMEOUT':
             assert passed == 1 and len(failed) == 5, (host, row)

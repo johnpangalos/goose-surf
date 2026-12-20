@@ -26,7 +26,9 @@ export async function scrollResnap({page}) {
       box[key] = 108;
     }, horizontal);
     const check = async offset => {
-      await frames(page, 6);
+      // Reflow must wake its own layout check even on an idle page.
+      await page.waitForFunction(() => trace.some(([type]) => type === 'scrollend'), null, {polling:25});
+      await frames(page);
       const trace = await page.evaluate(() => window.trace.splice(0));
       console.log('#42 re-snap', horizontal ? 'x' : 'y', offset, JSON.stringify(trace));
       assert.deepEqual(trace, [['scroll', true, offset], ['scrollend', true, offset]]);
@@ -230,7 +232,7 @@ export async function scrollGestures({page, context, reference}) {
   }
 }
 
-export async function scrollPinch({page, context}) {
+export async function scrollPinch({page, context, reference}) {
   await page.setViewportSize({width:640,height:480});
   await page.setContent('<!doctype html><body style="height:1500px;margin:0">');
   const session = await context.newCDPSession(page);
@@ -248,6 +250,9 @@ export async function scrollPinch({page, context}) {
     console.log('#42 pinch', actual, [v.scale, v.offsetX, v.offsetY]);
     assert.ok(actual[0] > 1 && actual[1] > 0 && actual[2] > 0);
     assert.deepEqual(actual, [v.scale, v.offsetX, v.offsetY]);
+    // Goose subtracts the 30px threshold once. Zooming from 1 to 160/110
+    // then 2 at (200,200) adds 63px then 55px on each axis.
+    if (!reference) assert.deepEqual(actual, [2,118,118]);
   } finally {
     await session.send('Emulation.setTouchEmulationEnabled', {enabled:false});
     await session.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});

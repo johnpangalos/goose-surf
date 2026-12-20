@@ -2400,6 +2400,48 @@ KS_HOST= RESULTS=out/scroll-node.json node test/wpt-suite.mjs --list
 )
 ```
 
+#### Scroll completion and reflow
+
+The [#42 comparison](tools/check-scroll.py) covers 15 pinned files at WPT
+`ed5a113c628a2fe255aad1861b2b6e6c230b1817`. The 37 URLs include 21
+isolated script variants, seven wheel variants and the combined resize
+control. The fixed background document is a pixel reference for the smooth
+scroll test. The inner frame is loaded by its parent. Neither support
+document has a standalone testharness result.
+
+* [Input traces](test/scroll-events.mjs) check event target, order and
+  a single completion after script, wheel, smooth and touch movement.
+  They count animation samples separately and check the final offset.
+  Unchanged offsets and contained input at the limit produce no completion.
+* A rendered wheel target stays latched at the same pointer location
+  through resize. Hiding or removing it forces a new hit test. Separate
+  CDP wheel commands in Chromium can target a new element after resize.
+  At a measured 2× page scale the visual viewport moves independently of
+  the layout viewport. The shell may deliver visual wheel completion
+  before its scroll callback. Goose delivers scroll first.
+* Reflow preserves the mandatory snap area on each axis if it remains
+  eligible. Moving or resizing a preceding sibling can move the snapped
+  area even when another item now occupies its old offset. A new explicit
+  scroll selects a destination again. Active drags and smooth scrolls
+  finish before layout snapping. Proximity snapping remains a distance
+  heuristic. [CDP input](CDP.md) describes pinch, speed and inertia limits.
+
+The iframe test can time out at a scrollbar gutter click after touch
+passes. The report distinguishes this exact stop from a full pass. The
+separate frame checks exercise wheel and script delivery to the element
+and child document and check that the parent stays still.
+
+```sh
+node test/playwright-features.mjs scrollResnap scrollDispatch scrollWheelRetarget \
+  scrollViewport scrollGestures scrollPinch touchScroll pinch smoothScrolling \
+  scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame
+python3 tools/check-scroll.py out/pr-wpt
+```
+
+Use `KS_HOST=out/ks-serve` for native or `--chromium` with the pinned
+`CHROMIUM` shell for the Playwright command. The Python command reads the
+three reports produced by Browser regressions.
+
 ### Printed pages
 
 The screenshot runner switches to print media and captures one viewport.
@@ -4778,8 +4820,8 @@ mandatory horizontal snap positions against Chromium. The multi-touch test
 checks per-finger targets and cancellation. The separate scrolling
 WPT run passed 17 of 34 files, including all 11 upstream passes. The engine
 handles single-finger drags without inertia and uses a third of the viewport
-as the proximity snap distance. It does not re-snap after arbitrary layout
-changes.
+as the proximity snap distance. Mandatory snap areas now retain their
+identity across reflow, as covered by the [scroll checks](#smooth-scrolling).
 
 Counting new compilation units instead of every template avoids triggering
 a full collection when an iframe copies the page prelude. With one worker,
