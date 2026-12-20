@@ -63,6 +63,7 @@ jobs:
           sparse-checkout: |
             test/wpt-testdriver.patch
             test/wpt-exec.patch
+            test/scorecard-manifest.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Install pinned WPT runner dependencies
@@ -80,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
           test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
-          cp .wheel-ci/test/wpt-{exec,testdriver}.patch test/
+          cp .wheel-ci/test/wpt-{exec,testdriver}.patch .wheel-ci/test/scorecard-manifest.json test/
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
           python3 - <<'PY'
