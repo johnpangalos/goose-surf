@@ -1,0 +1,26 @@
+name: Full Chrome tab readiness evidence
+on:
+  push:
+    branches: [ci/surf-tab-focus-evidence]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Compare fixed samples on the runner's full Chrome
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v google-chrome)"
+          "$CHROMIUM" --version
+          node --version
+          git diff --exit-code 20ef654af286ebb5bb77b019b7f0c6fc2e04e503 HEAD -- test/target-start.mjs
+          python3 -Bu tools/tab-readiness-evidence.py
