@@ -25,6 +25,7 @@ import { webCryptoGlobals, webCryptoProviders, cryptoWorker } from './webcrypto-
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
+import { decorationLines } from './decoration-lines.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
@@ -6489,6 +6490,7 @@ T.collation = async ({page}) => {
   assert.deepEqual(await page.evaluate(values),values());
 };
 T.numericStages = numericStages;
+T.decorationLines = options => decorationLines(options,base);
 T.displayModes = displayModes;
 T.displayReferences = displayReferences;
 T.scrollResnap = scrollResnap;
@@ -13089,6 +13091,16 @@ T.pinnedSelectionDecoration = async ({page}) => {
     actual:actual.state, reference:reference.state, actualBands:actual.bands, referenceBands:reference.bands, differing,
     explicitBands:explicit.bands, explicitMatches:explicit.rgb.equals(actual.rgb),
   }));
+  assert.deepEqual(actual.state.bounds,reference.state.bounds,'moving the selection preserves the paragraph box');
+  assert.equal(actual.bands[1].yellow,reference.bands[1].yellow,'equal highlight coverage');
+  if (!real) {
+    // currentColor falls back to the originating decoration. The test
+    // instead introduces explicit black waves in the highlight itself.
+    assert.equal(actual.bands[1].green,0);
+    assert(reference.bands[1].green > 0);
+    assert.equal(differing[1],reference.bands[1].green);
+    assert.equal(actual.bands[1].black-reference.bands[1].black,differing[1]);
+  }
   assert.equal(differing[0],0,'the moved selection leaves no stale decoration pixels in the first paragraph');
   assert.deepEqual(actual.state.selected,reference.state.selected,'the final selection has the same bounds');
   assert(explicit.rgb.equals(actual.rgb), 'explicit highlight color recolors the full originating wave, including the end');

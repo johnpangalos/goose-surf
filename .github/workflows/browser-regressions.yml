@@ -1150,6 +1150,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(rubyMetrics fontLoadingIdl)
+          checks+=(decorationLines pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison)
           checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
@@ -1165,6 +1166,7 @@ jobs:
           # their results separately without changing the standard runs.
           timeout 35s node test/playwright-features.mjs --chromium-experimental canvasMetrics | tee out/pr-wpt/canvas-experimental.log
           grep -Eq '^ok +canvasMetrics ' out/pr-wpt/canvas-experimental.log
+          timeout 100s node test/decoration.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
@@ -1339,6 +1341,13 @@ jobs:
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
           focused = {p for p in focused if '/text-decoration-skip-spaces-' not in p}
           assert len(focused) == 16 and focused <= baseline.keys()  # Includes #45 vertical-lr emphasis.
+          # Preserve each a4bf496 pass plus dotted continuity. A new pass
+          # cannot cancel an unrelated regression in the aggregate count.
+          lines = {p for p in baseline if not Path(p).name.startswith('text-emphasis-')}
+          disagreements = {'/css/css-text-decor/' + p for p in (
+              'invalidation/selection-pseudo-with-decoration-invalidation-001.html',
+              'text-decoration-color.html', 'text-decoration-thickness-length-rounding-002.html')}
+          assert len(lines) == 243 and disagreements <= lines
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
@@ -1349,6 +1358,9 @@ jobs:
               print(host, 'new passes', json.dumps(sorted(passes - previous)))
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
+              required = previous | (lines - disagreements) | {'/css/css-text-decor/text-emphasis-color-001.xht'}
+              assert len(required) == 369
+              assert required <= passes, sorted(required - passes)
           PY
       - &retained
         name: Compare retained effects with exact full redraws
