@@ -41,7 +41,7 @@ const variants = cases.flatMap(([label,html]) => [
 const viewport = {width:480,height:180};
 const expression = `Array.from(document.querySelectorAll('b,select,option'),el=>{
   const r=el.getBoundingClientRect();
-  return [r.x,r.y,r.width,r.height,el.clientWidth,el.clientHeight];
+  return [r.x,r.y,r.width,r.height,el.clientWidth,el.clientHeight,el.localName];
 })`;
 if (process.argv.includes('--measure-paint')) {
   // Report rounded-edge differences separately. Geometry and square corners
@@ -54,6 +54,18 @@ if (process.argv.includes('--measure-paint')) {
     const diff = pixelDiff(actual,expected,viewport.width);
     console.log(JSON.stringify({label,...diff}));
     assert(label.endsWith('(default corners)'),label);
+    // Only the default 2px corner arcs can differ. Check every pixel,
+    // including all straight edges, even when one corner differs.
+    const boxes = got.filter(row => row[6] === 'select');
+    for (let i=0; i<actual.length; i+=3) {
+      if (actual.readUIntBE(i,3) === expected.readUIntBE(i,3)) continue;
+      const x=i/3%viewport.width, y=Math.floor(i/3/viewport.width);
+      assert(boxes.some(([l,t,w,h]) => {
+        const dx=Math.min(x-Math.round(l),Math.round(l+w)-1-x);
+        const dy=Math.min(y-Math.round(t),Math.round(t+h)-1-y);
+        return dx>=0 && dx<2 && dy>=0 && dy<2;
+      }),label+' outside corner at '+x+','+y);
+    }
     rounded++;
     differentPixels += diff.differentPixels;
     absoluteRgbDelta += diff.absoluteRgbDelta;

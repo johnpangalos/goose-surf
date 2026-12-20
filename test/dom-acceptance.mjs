@@ -475,6 +475,40 @@ export function domAcceptance(base) {
       assert.deepEqual(corners[0],corners[3]);
     },
 
+    async roundedBorderCoverage({page,reference}) {
+      // The sampled pixels lie outside the padding box. An opaque border
+      // must hide the fill there, including at a partially covered pixel.
+      await page.setViewportSize({width:192,height:64});
+      let html = '';
+      for (const [row,tag] of ['select','div'].entries()) {
+        for (let i=0; i<6; ++i) {
+          const width = i<2 ? 1 : 2, color = i<4 ? '#767676' : '#76767680';
+          html += `<${tag} ${row ? '' : 'multiple'} style="left:${4+32*i}px;top:${4+32*row}px;
+            background:${i%2 ? 'black' : 'white'};border:${width}px solid ${color};
+            border-radius:${width*2}px"></${tag}>`;
+        }
+      }
+      await page.setContent(`<!doctype html><style>body{margin:0;background:#325675}
+        select,div{position:absolute;width:24px;height:24px;box-sizing:border-box}</style>${html}`);
+      const rgb = colors(await page.screenshot(),192,64);
+      const pixel = (x,y) => rgb.toString('hex',3*(192*y+x),3*(192*y+x+1));
+      for (const y of [4,36]) {
+        const edges = Array.from({length:6},(_,i) => {
+          const x = 4+32*i, d = i<2 ? 0 : 1;
+          assert.equal(pixel(x+12,y+12),i%2 ? '000000' : 'ffffff');
+          return [pixel(x+d,y),pixel(x+23-d,y),pixel(x+d,y+23),pixel(x+23-d,y+23)];
+        });
+        console.log('rounded border coverage',y,JSON.stringify(edges));
+        // Chromium 159 also picks up some fill at the two lower corners
+        // of the 1px border. Keep all four samples visible and gate Goose
+        // on the same fill independence at the bottom as at the top.
+        assert.deepEqual(edges[0].slice(0,2),edges[1].slice(0,2));
+        if (!reference) assert.deepEqual(edges[0],edges[1]);
+        assert.deepEqual(edges[2],edges[3]);
+        assert.notDeepEqual(edges[4],edges[5]);
+      }
+    },
+
     async formControlBoxes({page}) {
       // Empty content isolates the UA borders and padding from font glyph widths.
       await page.setContent(`<!doctype html><fieldset style="width:200px;font-size:20px"><legend></legend></fieldset>

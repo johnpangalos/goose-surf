@@ -903,7 +903,8 @@ jobs:
           set -o pipefail
           rc=0
           checks=(validationFocus submissionOrder formControlBoxes formStateAndReset resetTextSelection
-                  userValidity forms requiredRadioValidity listBoxSizing customControlValidity listboxDefaults listboxCorners)
+                  userValidity forms requiredRadioValidity listBoxSizing customControlValidity listboxDefaults listboxCorners
+                  roundedBorderCoverage)
           for host in node native chromium; do
             export KS_HOST=
             args=()
