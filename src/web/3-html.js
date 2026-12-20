@@ -1600,7 +1600,13 @@ class Selection {
     showSelection();
     // Scope a selection enclosed by one table cell to that cell.
     // Neighbouring cells should not add rendered table separators.
-    const cell = node => ($.kind(node) === 1 ? node : $.parent(node))?.closest?.('td,th');
+    const cell = node => {
+      for (let n = node; n; n = $.parent(n)) if ($.kind(n) === 1 && $.ns(n) === 0) {
+        const name = $.name(n);
+        if (name === 'td' || name === 'th') return n;
+      }
+      return null;
+    };
     const start = cell(r.startContainer);
     const end = cell(r.endContainer);
     return $.selectedText(start && start === end ? start : document.documentElement);

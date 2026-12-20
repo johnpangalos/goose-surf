@@ -12731,6 +12731,7 @@ T.editingListCommandValues = async ({page}) => {
     'the adjacent cell and selected text survive without stray table separators');
   const cellRanges = await page.evaluate(() => {
     const [first,second] = document.querySelectorAll('td');
+    second.closest = () => { throw new Error('Selection consulted page-defined closest'); };
     const range = document.createRange(), selection = getSelection();
     const read = () => {
       selection.removeAllRanges(); selection.addRange(range);
@@ -12744,6 +12745,32 @@ T.editingListCommandValues = async ({page}) => {
   });
   assert.equal(cellRanges[0],'keep','a non-first cell does not gain a leading tab');
   assert.equal(cellRanges[1],'alpha\tkeep','a cross-cell selection still separates cell text');
+};
+
+T.editingCommandArgumentComparison = async ({page}) => {
+  const cases = [
+    ['fontSize','15px'], ['fontSize','7'], ['fontSize','invalid'],
+    ['formatBlock','quasit'], ['formatBlock','<h2>'],
+    ['insertImage',''], ['insertImage','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7']
+  ];
+  for (const [command,value] of cases) {
+    await page.setContent('<!doctype html><div contenteditable id="host"><p>sample</p></div>');
+    const result = await page.evaluate(([cmd,arg]) => {
+      const host = document.querySelector('#host');
+      host.focus();
+      const range = document.createRange(), selection = getSelection();
+      range.selectNodeContents(host.firstElementChild);
+      selection.removeAllRanges(); selection.addRange(range);
+      const events = [];
+      for (const name of ['beforeinput','input']) host.addEventListener(name, e => {
+        events.push([name,e.inputType,e.data,e.isTrusted,e.cancelable,e.target === host]);
+      });
+      const before = host.innerHTML;
+      const returned = document.execCommand(cmd,false,arg);
+      return {returned,before,after:host.innerHTML,selected:selection.toString(),events};
+    },[command,value]);
+    console.log('editing command argument',JSON.stringify({command,value,...result}));
+  }
 };
 
 T.pinnedEmphasisRuby = async ({page}) => {
