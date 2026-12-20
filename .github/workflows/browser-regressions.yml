@@ -992,6 +992,41 @@ jobs:
                   values = [round(t['cpuMs'] / t[count], 4) for t in data]
                   print(mode, kind, 'CPU ms per ' + count, values, 'median', statistics.median(values))
           PY
+      - name: Run scoped DOM probes and compare pinned WPT cases
+        if: ${{ !cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.wpt.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          rc=0
+          controls=(listenerIncumbent collectionReceivers singleLineReplacement)
+          KS_HOST= node test/playwright-features.mjs "${controls[@]}" || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs "${controls[@]}" || rc=1
+          KS_HOST= node test/playwright-features.mjs --chromium "${controls[@]}" || rc=1
+          for host in '' out/ks-serve; do
+            KS_HOST="$host" node test/playwright-features.mjs editableAndUndo composition sharedRanges postedMessages detachedMessages frameListenerLifetime documentDomains receiverConversionOrder shadow || rc=1
+          done
+          node test/html-parser.mjs || echo "html5lib comparison reported misses"
+          export TESTS="$PWD/out/pr-wpt/dom/tests.json"
+          python3 tools/dom-wpt.py --tests "$TESTS"
+          run_dom_cases() {
+            local name="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/dom/$name.json" SUMMARY="$PWD/out/pr-wpt/dom/$name-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_dom_cases node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_dom_cases native
+          KS_HOST= WPT_LOOPBACK_SITES=0 WORKERS=3 run_dom_cases chromium --chromium
+          python3 tools/dom-wpt.py --results out/pr-wpt/dom
+          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
