@@ -14,6 +14,7 @@ import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
+import { numericStages } from './numeric-stages.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
 import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
@@ -6385,6 +6386,7 @@ T.collation = async ({page}) => {
   };
   assert.deepEqual(await page.evaluate(values),values());
 };
+T.numericStages = numericStages;
 T.numericFormats = async ({page}) => {
   const values = () => {
     const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',
