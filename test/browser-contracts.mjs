@@ -176,3 +176,46 @@ export async function inspectorDetachedSubtree({page,context}) {
     assert.deepEqual(changes, [['attr','one'],['attr','two'],['remove',nodeId],['text','still attached']]);
   } finally { await c.detach(); }
 }
+
+async function moduleTrace() {
+  const log = [];
+  const options = {get with() {
+    log.push('with');
+    return {get type() { log.push('type'); return 'json'; }};
+  }};
+  const spec = {toString() { log.push('specifier'); return '/mod/data.json'; }};
+  const pending = import(spec, options);
+  log.push('returned');
+  queueMicrotask(() => log.push('microtask'));
+  const json = await pending;
+  log.push('resolved');
+  const repeat = await import('/mod/data.json', {with:{type:'json'}});
+  const first = await import('/contract-entry.js', {with:Object.create({type:'json'})});
+  const second = await import('/contract-entry.js', {with:Object.defineProperty({}, 'type', {value:'json'})});
+  let count = 0, rejected;
+  await import('/contract-entry.js', {with:{type:'json'}}).then(
+    () => { count++; }, e => { count++; rejected = e.name; });
+  return [log, json.default.v, json === repeat, first === second, first.value, first.resolved,
+    count, rejected, ['%import','%import_source','%meta'].filter(k => Object.hasOwn(self, k))];
+}
+
+contractModules['/contract-entry.js'] = `
+  import {n} from './mod/lib.js';
+  export const value = n;
+  export const resolved = import.meta.resolve('./mod/lib.js') === new URL('./mod/lib.js', import.meta.url).href;`;
+contractModules['/contract-module-worker.js'] = `
+  (${moduleTrace})().then(result => postMessage(result), e => postMessage(String(e)));`;
+
+export async function moduleAttributeOrder({page}, base) {
+  await page.goto(base + '/two');
+  const windowResult = await page.evaluate(moduleTrace);
+  const workerResult = await page.evaluate(() => new Promise((resolve, reject) => {
+    const worker = new Worker('/contract-module-worker.js');
+    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+    worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
+  }));
+  const expected = [['specifier','with','type','returned','microtask','resolved'],
+    'json',true,true,1,true,1,'TypeError',[]];
+  assert.deepEqual(windowResult, expected);
+  assert.deepEqual(workerResult, expected);
+}

@@ -3692,6 +3692,19 @@ recursive fn slow_cond_jf(es: Es&, op: i64, s1: i64, s2: i64, fi: i64, pc: i64) 
     return if truthy(es, r) { 0 } else { 1 }, true;
 }
 recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i64, fi: i64, pc: i64, for_call: bool) -> bool {
+    // Classic scripts lower dynamic import to a compiler-only identifier.
+    // Look it up on this realm's prelude hooks, never on the Window or
+    // worker object. Module code already captures its own base-URL binding.
+    if str_eq_ascii(es, name, "%import") || str_eq_ascii(es, name, "%import_source") {
+        let hooks = es.realms[world_realm(world)].hooks;
+        if hooks >= 0 {
+            let slot = own_prop(es, hooks, name);
+            if slot < 0 { return throw_not_defined(es, name); }
+            push(es, val_unpack(es.props[slot].v));
+            if for_call { push(es, v_undef()); }
+            return true;
+        }
+    }
     let wp = world_prop(es, world, name);
     if wp >= 0 {
         if (es.props[wp].flags & PF_ACCESSOR) != 0 {

@@ -263,13 +263,24 @@ const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } 
 const importer = base => async (spec, o) => {
   if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   spec = str(spec);
-  if (o !== undefined && (o === null || typeof o !== 'object')) throw new TypeError('The second argument of import() must be an object');
-  const w = o && o.with;
+  const objectLike = v => v !== null && (typeof v === 'object' || typeof v === 'function');
+  if (o !== undefined && !objectLike(o)) throw new TypeError('The second argument of import() must be an object');
+  const w = o?.with;
+  let type;
   if (w !== undefined) {
-    if (w === null || typeof w !== 'object') throw new TypeError("The 'options' argument's 'with' property must be an object");
-    for (const k of Object.keys(w)) { if (typeof w[k] !== 'string') throw new TypeError('Import attribute value must be a string'); if (k !== 'type') throw new TypeError(`Invalid attribute key "${k}".`); }
+    if (!objectLike(w)) throw new TypeError("The 'options' argument's 'with' property must be an object");
+    // Snapshot enumerable own attributes once. Reading w.type again would
+    // invoke an accessor twice or include a non-enumerable/inherited value.
+    let invalid;
+    for (const key of Object.keys(w)) {
+      const value = w[key];
+      if (typeof value !== 'string') throw new TypeError('Import attribute value must be a string');
+      if (key === 'type') type = value;
+      else invalid ??= key;
+    }
+    if (invalid !== undefined) throw new TypeError(`Invalid attribute key "${invalid}".`);
   }
-  const m = fetchModule(resolveModule(spec, base()), w && w.type);
+  const m = fetchModule(resolveModule(spec, base()), type);
   await loadGraph(m).catch(f => { throw f.e || f; });
   await runModule(m);
   return m.ns;
@@ -281,5 +292,5 @@ const sourceImporter = base => async spec => {
   await loadGraph(m).catch(f => { throw f.e || f; });
   return m.ns;
 };
-Object.defineProperty(G, '%import', { value: importer(() => K.baseURL()) });
-Object.defineProperty(G, '%import_source', { value: sourceImporter(() => K.baseURL()) });
+Object.defineProperty(K, '%import', { value: importer(() => K.baseURL()) });
+Object.defineProperty(K, '%import_source', { value: sourceImporter(() => K.baseURL()) });
