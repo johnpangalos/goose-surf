@@ -188,6 +188,7 @@ jobs:
           mkdir -p out/pr-wpt
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
+          python3 tools/dom-wpt.py --issue 66 --templates "$WPT_SRC" --tests out/parser-tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
@@ -460,6 +461,10 @@ jobs:
           inputs = json.loads(Path('out/input-tests.json').read_text())
           assert len(inputs) == len(set(inputs)) == 10
           selected.extend(p for p in inputs if p not in selected)
+          # The historical template sample shares one file with #66.
+          parsing = json.loads(Path('out/parser-tests.json').read_text())
+          assert len(parsing) == len(set(parsing)) == 93 and len(set(parsing) & set(selected)) == 18
+          selected.extend(p for p in parsing if p not in selected)
           crypto = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                     if row.startswith('#83\t')]
           assert len(crypto) == len(set(crypto)) == 17
@@ -835,6 +840,12 @@ jobs:
           assert list(messages) == json.loads(Path('out/message-tests.json').read_text())
           (root / 'message-tests.json').write_text(json.dumps(messages))
           cases.extend(messages)
+          with Path('docs/dom-acceptance.tsv').open() as source:
+              parsing = {row['path']:row for row in csv.DictReader(source, delimiter='\t')
+                         if row['issue'] in ('#66', 'template')}
+          assert list(parsing) == json.loads(Path('out/parser-tests.json').read_text())
+          (root / 'parser-tests.json').write_text(json.dumps(parsing))
+          cases.extend(parsing)
           cases.extend(p for p in selected if p.startswith('/WebCryptoAPI/'))
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
@@ -907,6 +918,26 @@ jobs:
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
+          parsing = read('parser-tests')
+          release = [p for p, baseline in parsing.items() if baseline['issue'] == '#66']
+          templates = [p for p in parsing if p.startswith('/html/semantics/scripting-1/the-template-element/')]
+          assert len(release) == 18 and len(templates) == 76 and set(parsing) == set(release + templates)
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              for path, baseline in parsing.items():
+                  row = rows[path]
+                  floor, size = map(int, baseline[host + '_score'].split('/'))
+                  # The empty-root follow-up fixed one more case after the ledger.
+                  if host != 'chromium' and path == '/html/syntax/parsing/html5lib_url.html?file=tests_innerHTML_1':
+                      floor = size
+                  assert row['actual'] in ('PASS', 'FAIL') and row['pass'] >= floor, (host, path, row['actual'], row['pass'])
+                  assert row['pass'] + len(row['failed']) == size, (host, path, size)
+                  if floor == size:
+                      assert row['actual'] == 'PASS', (host, path)
+              for name, group in (('#66', release), ('separate templates', templates)):
+                  passes = sum(rows[p]['actual'] == 'PASS' for p in group)
+                  count = sum(rows[p]['pass'] for p in group)
+                  total = count + sum(len(rows[p]['failed']) for p in group)
+                  print(host, name, f'{passes}/{len(group)} files, {count}/{total} assertions')
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
@@ -1139,6 +1170,24 @@ jobs:
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+      - &html_parser
+        name: Compare pinned html5lib documents and fragments
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.wpt.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          mkdir -p out/pr-wpt
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            log="out/pr-wpt/html-parser-$host.log"
+            timeout 100s node test/html-parser.mjs --check-pinned "${args[@]}" | tee "$log"
+          done
       - &dom
         name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -1149,6 +1198,7 @@ jobs:
           set -o pipefail
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
+          checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
@@ -1833,6 +1883,7 @@ jobs:
       - *api
       - *timing
       - *layout
+      - *html_parser
       - *dom
       - *forms
       - *listboxes

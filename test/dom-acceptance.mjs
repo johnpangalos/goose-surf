@@ -194,6 +194,86 @@ export function domAcceptance(base) {
       assert.deepEqual(result,[expected,expected,0,0]);
     },
 
+    async parsedDocuments({page}) {
+      await page.goto(base + '/two');
+      const result = await page.evaluate(() => {
+        const parser = new DOMParser();
+        const markup = '<noscript><b>A &amp; B</b></noscript>';
+        const doc = parser.parseFromString('<!doctype html><base href="/books/"><body>' + markup, 'text/html');
+        const parsed = doc.body.firstChild;
+        doc.body.insertAdjacentHTML('beforeend', markup);
+        const frag = doc.body.lastChild;
+        const active = document.createElement('div');
+        active.innerHTML = markup;
+        const mode = prefix => {
+          const d = parser.parseFromString(prefix + '<body>', 'text/html');
+          d.body.innerHTML = '<p>lead<table></table>end';
+          const el = d.createElement('section');
+          el.insertAdjacentHTML('afterbegin', '<p>lead<table></table>end');
+          return [d.compatMode, d.body.innerHTML, el.innerHTML];
+        };
+        return [doc.URL, doc.documentURI, doc.baseURI, parsed.baseURI, frag.baseURI, doc.defaultView,
+                parsed.firstChild.nodeName, parsed.innerHTML, frag.firstChild.nodeName, frag.innerHTML,
+                active.firstChild.firstChild.nodeType, active.firstChild.textContent,
+                mode(''), mode('<!doctype html>'), document.compatMode];
+      });
+      console.log('parsed documents', JSON.stringify(result));
+      const url = base + '/two', books = base + '/books/', html = '<b>A &amp; B</b>';
+      const quirks = '<p>lead<table></table>end</p>', standards = '<p>lead</p><table></table>end';
+      assert.deepEqual(result, [url,url,books,books,books,null,'B',html,'B',html,3,html,
+        ['BackCompat',quirks,quirks],['CSS1Compat',standards,standards],'CSS1Compat']);
+    },
+
+    async parsedNamespaces({page, reference}) {
+      await page.goto(base + '/two');
+      const result = await page.evaluate(() => {
+        const parser = new DOMParser(), serializer = new XMLSerializer();
+        const doc = parser.parseFromString('<r xmlns="urn:book" xmlns:e="urn:edit"><chapter/></r>', 'application/xml');
+        const chapter = doc.documentElement.firstChild;
+        chapter.innerHTML = '<e:note e:name="A &amp; &quot;B&quot;">&lt;first&gt;</e:note>';
+        chapter.insertAdjacentHTML('beforeend', '<line>two &amp; three</line>');
+        const note = chapter.firstChild;
+        let error;
+        try { chapter.innerHTML = '<line></chapter>'; } catch (e) { error = e.name; }
+        const malformed = parser.parseFromString('<r></other>', 'text/xml');
+        const xhtml = parser.parseFromString('<template xmlns="http://www.w3.org/1999/xhtml"><b>a</b></template>', 'application/xhtml+xml');
+        const template = xhtml.documentElement;
+        const first = template.innerHTML;
+        template.innerHTML = '<i>B &amp; C</i>';
+        return [doc.URL, doc.baseURI, doc.contentType, note.namespaceURI, note.prefix,
+                note.getAttributeNS('urn:edit','name'), chapter.lastChild.namespaceURI,
+                chapter.lastChild.ownerDocument === doc, serializer.serializeToString(doc), error,
+                [...malformed.getElementsByTagName('parsererror')].map(n => n.namespaceURI),
+                first, template.innerHTML, template.content.firstChild.textContent, serializer.serializeToString(template)];
+      });
+      console.log('parsed namespaces', JSON.stringify(result));
+      const url = base + '/two', xmlns = 'xmlns="http://www.w3.org/1999/xhtml"';
+      assert.deepEqual(result, [url,url,'application/xml','urn:edit','e','A & "B"','urn:book',true,
+        '<r xmlns="urn:book" xmlns:e="urn:edit"><chapter><e:note e:name="A &amp; &quot;B&quot;">&lt;first&gt;</e:note><line>two &amp; three</line></chapter></r>',
+        'SyntaxError',[reference ? 'http://www.w3.org/1999/xhtml' : 'http://www.mozilla.org/newlayout/xml/parsererror.xml'],
+        `<b ${xmlns}>a</b>`,`<i ${xmlns}>B &amp; C</i>`,'B & C',`<template ${xmlns}><i>B &amp; C</i></template>`]);
+    },
+
+    async templateInstructions({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const doc = frames[0].document;
+        const parts = ['<!doctype html><body><template><?no','te chapter?', '><?end><i>text</i></template>'];
+        const read = chunks => {
+          doc.open();
+          for (const chunk of chunks) doc.write(chunk);
+          doc.close();
+          const t = doc.querySelector('template'), item = t.content.firstChild;
+          return [t.content.nodeType, item.nodeType, item.target, item.data, item.ownerDocument === t.content.ownerDocument,
+                  t.innerHTML, t.content.lastChild.textContent];
+        };
+        return [read([parts.join('')]),read(parts)];
+      });
+      console.log('template instructions', JSON.stringify(result));
+      const expected = [11,7,'note','chapter',true,'<?note chapter?><?end ?><i>text</i>','text'];
+      assert.deepEqual(result,[expected,expected]);
+    },
+
     async templateChunkAdoption({page}) {
       await page.goto(base + '/frames');
       const result = await page.evaluate(() => {
@@ -216,12 +296,13 @@ export function domAcceptance(base) {
           return [before, moved, container.firstChild.textContent, container.firstChild.ownerDocument === document,
                   container.lastChild.content.firstChild.textContent, template.content.childNodes.length];
         };
-        return [parse([chunks.join('')]), parse(chunks)];
+        const source = chunks.join('');
+        return [parse([source]), parse(chunks), parse(source.split(''))];
       });
       console.log('template chunk adoption', JSON.stringify(result));
       const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
                         [true,true,true,true], 'A & B',true,'inside',0];
-      assert.deepEqual(result, [expected,expected]);
+      assert.deepEqual(result, [expected,expected,expected]);
     },
 
     async shadowSelectionSnapshot({page}) {
