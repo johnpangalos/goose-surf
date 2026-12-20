@@ -45,28 +45,58 @@ for await (const {label,got,want,actual,expected} of pairs(vertical, {width:800,
   const index = want.findIndex((r,i) => !equal(r,got[i]));
   console.log('vertical',label,exact,want.length,pixelDiff(actual,expected,800).differentPixels,
     index < 0 ? '' : JSON.stringify([got[index],want[index]]));
-  if (exact !== want.length || got.length !== want.length) mismatches.push(label);
+  if (index >= 0 || got.length !== want.length) mismatches.push(label);
 }
 console.log(count,'of 144 historical absolute boxes match');
+
+// The one shared tentative miss gives the scroller a width but no height.
+// Check its actual size against a deliberately constrained second axis.
+const overflow = `<!doctype html><style>body{margin:0}main{overflow:hidden}
+  div{width:50px;height:50px}</style><main><div></div></main>`;
+const scroll = `(() => {
+  const scroller = document.querySelector('main');
+  const read = (width,height) => {
+    scroller.style.width = width + 'px';
+    scroller.style.height = height;
+    scroller.scrollTo(scroller.scrollWidth,scroller.scrollHeight);
+    const r = scroller.getBoundingClientRect();
+    return [r.width,r.height,scroller.scrollLeft,scroller.scrollTop];
+  };
+  return [5.1,5.5,5.9].map(size => [read(size,'auto'),read(size,size+'px')]);
+})()`;
+for await (const {got,want} of pairs([['subpixel',overflow]],{width:100,height:100},scroll)) {
+  for (const [[w,h,x,y],[sw,sh,sx,sy]] of [...got,...want]) {
+    assert.equal(h,50);
+    assert.equal(y,0);
+    assert.equal(w,sw);
+    assert.equal(sw,sh);
+    assert.equal(x,sx);
+    assert.equal(sx,sy);
+    assert(sy>40);
+  }
+  console.log('subpixel overflow',JSON.stringify({got,want}));
+}
 
 const cases = [];
 for (const mode of ['horizontal-tb','vertical-lr','vertical-rl']) {
   for (const dir of ['ltr','rtl']) {
-    for (const shift of [false,true]) {
-      const label = [mode,dir,shift ? 'shifted' : 'auto'].join(' ');
+    for (const variant of ['auto','shifted','nested']) {
+      const shift=variant!=='auto';
+      const inner=variant==='nested' ? ' dir="'+(dir==='ltr'?'rtl':'ltr')+'"' : '';
+      const label = [mode,dir,variant].join(' ');
       for (const edit of [true,false]) {
         cases.push([label,`<!doctype html><style>
           ${font}
-          body {margin:0; font:16px/16px Ahem}
+          body {margin:0; color:transparent; font:16px/16px Ahem}
           main {margin:32px; width:160px; height:160px; writing-mode:${mode}; background:#eee}
           main.start {inline-size:104px}
-          #split {position:relative; color:green}
+          #split {position:relative; background:green}
           .move #split {left:12px;top:8px}
           #middle {inline-size:80px; block-size:32px; background:orange}
           i {position:absolute;display:inline; inline-size:8px;block-size:8px; background:blue}
           #pin {inset-inline-start:2px;inset-block-end:2px; background:red}
         </style><main id="root" class="${edit ? 'start' : shift ? 'move' : ''}"
-          dir="${edit ? (dir==='ltr'?'rtl':'ltr') : dir}" data-dir="${dir}" data-class="${shift?'move':''}">X<span id="split">XX<div id="middle"><i id="pin"></i></div>XXXXX<i id="auto"></i></span>X</main>`]);
+          dir="${edit ? (dir==='ltr'?'rtl':'ltr') : dir}" data-dir="${dir}" data-class="${shift?'move':''}">X<span id="split"${inner}>XX<div id="middle"><i id="pin"></i></div>XXXXX<i id="auto"></i></span>X</main>`]);
       }
     }
   }
@@ -94,9 +124,10 @@ for await (const fresh of pairs(cases,{width:240,height:240},read)) {
   const {label,got,want,actual,expected} = changed;
   const live = equal(got[1],fresh.got[1]) && actual.equals(fresh.actual);
   const ref = equal(want[1],fresh.want[1]) && expected.equals(fresh.expected);
-  const diff = pixelDiff(actual,expected,240).differentPixels;
+  const pixels = pixelDiff(actual,expected,240);
+  const diff = pixels.differentPixels;
   const ok = live && ref && equal(got[1],want[1]) && !diff;
-  console.log('split',label,JSON.stringify({ok,live,ref,diff,got:got[1],want:want[1]}));
+  console.log('split',label,JSON.stringify({ok,live,ref,diff,first:pixels.first,got:got[1],want:want[1]}));
   if (!ok) mismatches.push(label);
   changed=undefined;
 }
