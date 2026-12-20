@@ -1211,6 +1211,7 @@ jobs:
           checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
+          checks+=(emphasisMarks)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -1234,6 +1235,7 @@ jobs:
           timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
       - &html_parser
@@ -1415,10 +1417,11 @@ jobs:
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
               assert results.keys() == baseline.keys() and summary['coverage']['ok']
               passes = {p for p, r in results.items() if r['actual'] == 'PASS'}
-              # Keep the emphasis baseline and the inherited color recovery by URL.
+              # Keep the recorded emphasis baseline and subsequent gains by URL.
               marks = {p for p in emphasis if baseline[p][column] == 'PASS'}
               marks.add('/css/css-text-decor/text-emphasis-color-001.xht')
-              assert len(marks) == 129 and marks <= emphasis
+              marks.add('/css/css-text-decor/text-emphasis-line-height-001z.html')
+              assert len(marks) == 130 and marks <= emphasis
               print(host, 'emphasis passes', len(passes & emphasis), '/ 144')
               assert marks <= passes, sorted(marks - passes)
               previous = {p for p, r in baseline.items() if r[column] == 'PASS'}
