@@ -18,3 +18,6 @@ probe succeeds, a replacement is still conditional on supplying equivalent
 native host bindings, preserving sandbox/process/file limits, matching
 browser regression checks, and winning measured build time on the same
 runner. A compile failure is diagnostic, not a result for the default build.
+
+The isolated probe logs compile metadata and discards the candidate binary.
+Its status never gates the standard browser regression workflow.
