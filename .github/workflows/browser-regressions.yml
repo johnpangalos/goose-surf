@@ -454,6 +454,10 @@ jobs:
           inputs = json.loads(Path('out/input-tests.json').read_text())
           assert len(inputs) == len(set(inputs)) == 10
           selected.extend(p for p in inputs if p not in selected)
+          crypto = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                    if row.startswith('#83\t')]
+          assert len(crypto) == len(set(crypto)) == 17
+          selected.extend(crypto)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -825,6 +829,7 @@ jobs:
           assert list(messages) == json.loads(Path('out/message-tests.json').read_text())
           (root / 'message-tests.json').write_text(json.dumps(messages))
           cases.extend(messages)
+          cases.extend(p for p in selected if p.startswith('/WebCryptoAPI/'))
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
@@ -987,6 +992,10 @@ jobs:
           assert len(display) == 43
           for host, rows in goose_results.items():
               assert sum(rows[p]['pass'] for p in display) >= 3587, host
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for case in sorted(p for p in rows if p.startswith('/WebCryptoAPI/')):
+                  row = rows[case]
+                  print('#83', host, case, row['actual'], row['pass'], len(row['failed']), str(row['failed'][:1])[:160])
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -1031,6 +1040,7 @@ jobs:
           checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
+          checks+=(digests hkdf symmetricCrypto aesModes cryptoCapabilities webCryptoGlobals webCryptoProviders)
           checks+=(debuggerScriptIdentity asyncStacks isolatedWorlds)
           checks+=(inspectorViewport nodeTraces domHighlight styleSources styleTracking)
           checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
