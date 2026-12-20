@@ -13,6 +13,7 @@ import {
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
+import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers } from './event-globals.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -6041,6 +6042,9 @@ T.observables = async ({page}) => {
   assert.deepEqual(result, {runs:2, events:['a1','close1','close2'], seen:[1,2], third:2,
     order:['source','second','catch']});
 };
+T.nestedActivation = nestedActivation;
+T.nestedEventGlobals = nestedEventGlobals;
+T.eventTimeAndHandlers = eventTimeAndHandlers;
 T.events = async ({ page }) => {
   const logs = [], errors = [];
   page.on('console', m => logs.push(m.type() + ':' + m.text()));
