@@ -126,6 +126,12 @@
  "styles scale 1.5": [
   "png 900x900 rgb 318a0ab805a8f2a1fead1732"
  ],
+ "filters": [
+  "png 760x420 rgb 2bdb741ad569a2d764b9abaf"
+ ],
+ "filters scale 2": [
+  "png 760x420 rgb 5e4959028b5f1a5fd196ae42"
+ ],
  "script results": [
   "js d74ad8f7c64819b319003126",
   "js 2a2ca0926394b81d8884c2a2",
@@ -134,6 +140,8 @@
   "js 9f18fd08dd058fb4d327391a",
   "js c29fc09266549440122696a9",
   "js 367a61bf562d03f9bbcfff7c",
+  "js cd6a53dfdde650e174686ae1",
+  "js bdd25ac4b11e2327ee24bcba",
   "js 73475cb40a568e8da8a045ce"
  ]
 }

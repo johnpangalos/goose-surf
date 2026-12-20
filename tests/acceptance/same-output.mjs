@@ -176,6 +176,16 @@ add('styles', `<!doctype html><style>body{font:16px/1.4 Arial;margin:12px}div{ma
   <path d="M150 70 L180 10 L200 70 Z" fill="orange"/></svg>`, {width: 800, height: 900, steps: ['geometry', 'shot']});
 add('styles scale 1.5', pages.at(-1)[1], {width: 600, height: 600, scale: 1.5, steps: ['shot']});
 
+// Every CSS filter function, on solid boxes, text and gradients, inside and outside layers.
+const filterList = ['opacity(.37)', 'grayscale(.6)', 'sepia(.8)', 'saturate(2.3)', 'saturate(.2)', 'hue-rotate(77deg)', 'invert(.7)',
+  'brightness(1.4)', 'contrast(.6)', 'blur(2px)', 'drop-shadow(3px 4px 2px rgba(20,0,90,.6))', 'opacity(.8) saturate(1.7) hue-rotate(200deg)'];
+add('filters', `<!doctype html><style>body{margin:8px;font:15px Arial}div{display:inline-block;width:140px;height:70px;margin:6px;padding:6px;
+  background:linear-gradient(90deg,#e33,#3e3 50%,#33e);color:#fff;border-radius:10px;border:3px solid #fc0}
+  div:nth-child(even){background:#3a7;color:#111;box-shadow:0 2px 6px #000a}</style>` +
+  filterList.map((f, i) => `<div style="filter:${f}${i % 3 ? ';transform:rotate(' + (i * 7) + 'deg)' : ''}">Filter ${f}</div>`).join(''),
+  {width: 760, height: 420, steps: ['shot']});
+add('filters scale 2', pages.at(-1)[1], {width: 380, height: 210, scale: 2, steps: ['shot']});
+
 // Script engine results (the compute benchmarks' kinds of work).
 add('script results', '<!doctype html><title>s</title>', {width: 200, height: 100, steps: [
   `(()=>{const n=200000,s=new Uint8Array(n+1);let c=0;for(let i=2;i<=n;i++){if(!s[i]){c++;for(let j=i*i;j<=n;j+=i)s[j]=1}}return c})()`,
@@ -187,6 +197,10 @@ add('script results', '<!doctype html><title>s</title>', {width: 200, height: 10
   `(()=>{const w=['Äpfel','Zebra','Öl','Apfel','Mühle','Muehle','ähnlich','Ahorn'];return [w.slice().sort().join(),w.map(x=>x.normalize('NFD').length).join(),w.map(x=>x.toUpperCase()).join()]})()`,
   `(()=>{const a=[];a[9999999]=1;for(let i=0;i<10000;i++)a[(i*7919)%10000000]=i;let s=0;for(let i=0;i<10000;i++)s+=a[(i*7919)%10000000];return s})()`,
   `(()=>{let s='';for(let i=0;i<2000;i++)s+=String.fromCharCode(65+i%26);return [s.length,s.replace(/[AEIOU]/g,'').length,/(AB)+C/.exec(s)?.[0].length, (1.1).toFixed(20), 0.1+0.2, 2**53+1, (123.456).toExponential(3), BigInt(2)**100n+'' ]})()`,
+  `(()=>{const o={a:'plain text run',b:'esc " \\\\ / '+String.fromCharCode(8,12,10,13,9)+' end',c:'\\u00e9\\u4e2d'+String.fromCodePoint(0x1F600)+' x',
+    d:['long plain '.repeat(400),'mixed\\t'.repeat(50)]};const t=JSON.stringify(o);const back=JSON.parse(t);return [t.length,JSON.stringify(back)===t,back.c,back.b.length,back.d[1].length]})()`,
+  `(()=>{const q=String.fromCharCode(34),s=String.fromCharCode(92);const bad=[q+s+'x'+q,q+'a'+s+'u12'+q,q+'unterminated',q+'ctl'+String.fromCharCode(1)+q];
+    return bad.map(t=>{try{JSON.parse(t);return 'ok'}catch(e){return e.name}})})()`,
   `(()=>{const b=new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);
     return new WebAssembly.Instance(new WebAssembly.Module(b)).exports.add(20,22)})()`,
 ]});
