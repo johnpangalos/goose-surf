@@ -11,6 +11,7 @@ on:
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
       - 'tools/bench-browser.mjs'
+      - 'test/retained.mjs'
       - 'test-engine-gc.py'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
@@ -736,6 +737,10 @@ jobs:
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
           PY
+      - name: Compare retained effects with exact full redraws
+        run: |
+          set -o pipefail
+          PROFILE_COMPOSITED_REPAINT=1 timeout 180s node test/retained.mjs | tee out/pr-wpt/retained-repaint.log
       - name: Baseline blended repaint and backdrop workloads (diagnostic)
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples

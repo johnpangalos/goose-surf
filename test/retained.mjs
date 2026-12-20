@@ -202,14 +202,17 @@ console.log('10 text edits and element rectangles match fresh layout');
 function captureFrames(engine, commands) {
   const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
     timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
-  const images=[], modes=[];
+  const images=[], modes=[], rasters=[];
   for(const line of lines){
     assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
-    if(line.raster) modes.push(line.partial);
+    if(line.raster) {
+      modes.push(line.partial);
+      rasters.push(line);
+    }
     if(!line.result?.data)continue;
     images.push(frameDigest(line.result.data));
   }
-  return {images, modes};
+  return {images, modes, rasters};
 }
 
 // Some transformed layers stand still while others move across them.
@@ -511,7 +514,7 @@ console.log('96 frames match full redraws under gradient masks and isolated back
 // A transformed canvas can have an opaque interior and translucent edges.
 // The backdrop must still show through those edges. Separately, moving
 // pixels behind a stationary blurred backdrop can change adjacent tiles.
-function compositedFrames(engine, scale, fresh) {
+function compositedFrames(engine, scale, fresh, profile = false) {
   const commands = [{t:'commit', url:'https://fixture.invalid/',
     metrics:{width:519,height:307,deviceScaleFactor:scale},
     html:`<!doctype html><style>
@@ -540,17 +543,33 @@ function compositedFrames(engine, scale, fresh) {
     5:'ctx.clearRect(130,20,36,49);',
     10:'document.querySelector("aside").style.backdropFilter="blur(1.5px)";'
   };
+  if (profile) {
+    positions.push(610, 160, 0);
+    edits[16] = 'document.querySelector("aside").style.backdropFilter="none";';
+    edits[18] = 'document.querySelector("aside").style.backdropFilter="blur(3px) contrast(160%)";';
+  }
   for (const [i,t] of positions.entries()) {
     commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
       'moving.currentTime='+t+';'+(edits[i]||'')+
       (fresh?'document.documentElement.toggleAttribute("data-force");':'')}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot',
-      params:{format:'png',skipPartial:fresh,reportRaster:true}});
+      params:{format:'png',skipPartial:fresh,reportRaster:true,
+        ...(profile ? {profileCast:true,castViewport:{}} : {})}});
   }
-  const {images,modes}=captureFrames(engine,commands);
+  const {images,modes,rasters}=captureFrames(engine,commands);
   assert.equal(images.length,positions.length);
   assert.ok(new Set(images).size>=14);
   if (!fresh) assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
+  if (profile) {
+    assert.equal(rasters.length,positions.length);
+    assert(rasters.every(r => Number.isInteger(r.paintTicks) && r.paintTicks >= 0
+      && Number.isInteger(r.encodeTicks) && r.encodeTicks >= 0));
+    const data = rasters.map((r,i) => ({
+      index:i, time:positions[i], partial:r.partial, paintMs:r.paintTicks/10, encodeMs:r.encodeTicks/10,
+    }));
+    assert(data.some(row => row.paintMs > 0) && data.some(row => row.encodeMs > 0));
+    console.log(JSON.stringify({profile:'composited-repaint',scale,fresh,data}));
+  }
   return images;
 }
 for (const scale of [1,1.25,1.5]) {
@@ -558,3 +577,14 @@ for (const scale of [1,1.25,1.5]) {
   assert.deepEqual(compositedFrames('out/ks-engine',scale,false),full);
 }
 console.log('48 moving frames match full redraws across translucent canvases and overlapping effects');
+
+if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
+  const scale = 1.25;
+  const engine = 'out/ks-engine';
+  const original = compositedFrames(engine,scale,true);
+  const full = compositedFrames(engine,scale,true,true);
+  const partial = compositedFrames(engine,scale,false,true);
+  assert.deepEqual(full.slice(0,original.length),original,'profiling must preserve reference pixels');
+  assert.deepEqual(partial,full,'effect removal, reversal and restoration must match full redraw');
+  console.log('19 profiled captures match full redraws including effect removal and reversal');
+}
