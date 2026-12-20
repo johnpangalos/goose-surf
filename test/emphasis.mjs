@@ -8,6 +8,9 @@ import { capturePairs } from '../tools/compare-layout.mjs';
 // even when both paint the mark on top of the pronunciation.
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
+// The 16px ruby cells need a face containing the base AND the readings.
+// A generic serif fallback can leave all the kana in the blue row blank.
+const japanese = (await readFile(join(root, 'fonts/mplus-1p-regular.woff'))).toString('base64');
 const modes = ['horizontal-tb', 'vertical-rl', 'vertical-lr'];
 const sides = ['over right', 'under left'];
 const boxes = [], stacks = [];
@@ -24,7 +27,8 @@ for (const mode of modes) for (const pos of sides) {
   }
   for (const ruby of ['over','under']) {
     stacks.push([name + '/' + ruby, `<!doctype html><meta charset=utf-8>
-      <style>main{font:16px/5 serif;${css};color:white;ruby-position:${ruby};text-emphasis:circle red}rt{color:blue}</style>
+      <style>@font-face{font-family:Readings;src:url(data:font/woff;base64,${japanese})}
+      main{font:16px/5 Readings;${css};color:white;ruby-position:${ruby};text-emphasis:circle red}rt{color:blue}</style>
       <main lang="ja">と<ruby>圏<rt>けん</rt>点<rt>てん</rt></ruby>を</main>`]);
   }
 }
@@ -59,6 +63,7 @@ function rows(image, label) {
     const cell = Math.floor(((vertical ? y : x) - 8) / 16);
     (image[i]>image[i+2] ? red : blue)[cell].push(vertical ? x : y);
   }
+  console.log('ruby',label,JSON.stringify([red,blue].map(a=>a.map(c=>[c.length,Math.min(...c),Math.max(...c)]))));
   const first = Math.min(...red[0]);
   assert(Number.isFinite(first) && red[3].length, label);
   return [1,2].map(j=>{
@@ -67,8 +72,14 @@ function rows(image, label) {
     return Math.sign(Math.min(...red[j])-first);
   });
 }
-for await (const {label, got, want, actual, expected} of capturePairs(stacks, viewport, size, process.env.RUNTIME, {wptClient:true})) {
+const loaded = `(async () => {
+  const faces = await document.fonts.load('16px Readings', 'と圏けん点てを●');
+  await document.fonts.ready;
+  return [faces.map(f=>f.status), ...${size}];
+})()`;
+for await (const {label, got, want, actual, expected} of capturePairs(stacks, viewport, loaded, process.env.RUNTIME, {wptClient:true})) {
   assert.deepEqual(got, want, label);
+  assert.deepEqual(got[0], ['loaded'], label);
   assert.deepEqual(rows(actual,label), rows(expected,label), label);
 }
 console.log(`${boxes.length} emphasis line boxes, ${masks} ink masks and ${stacks.length} ruby stacks matched Chromium`);
