@@ -203,9 +203,8 @@ const letOut = s => {
   const r = K.ask('decompress', { format: 'brotli', bytes: s.slice(at, at + size), last: true });
   return r && r.bytes ? s.slice(0, at) + r.bytes : '';
 };
-// Match the three font styles separately, even when two of them lean.
-const fontSlant = style => /^oblique/.test(style.trim()) ? 2 : style.trim() === 'italic' ? 1 : 0;
-const fontFace = f => [lc(f.family), ...fontWeights(f.weight), fontSlant(f.style), charRanges(f.unicodeRange).join(' ')];
+// Gives the loaded bytes to the engine. (`more`: there are other sources.)
+const fontFace = f => [lc(f.family), ...fontWeights(f.weight), /^(italic|oblique)/.test(f.style.trim()), charRanges(f.unicodeRange).join(' ')];
 // The fonts that get loaded once the page has text for them, by number.
 const waitingFonts = new Map();
 const awaitFont = (face, owner, offset) => {
@@ -303,17 +302,12 @@ const fontsFor = (set, font, text) => {
   const s = parseFont(font);
   if (!s) fail('SyntaxError', `Could not resolve '${font}' as a font.`);
   if (!text) return [];
-  const names = s.families.map(lc), bold = s.weight, slant = fontSlant(s.style);
+  const names = s.families.map(lc), bold = s.weight, slant = s.style !== 'normal';
   const out = [];
   for (let i = 0; i < names.length; i++) {
     const n = names[i];
     if (!(s.quoted && s.quoted[i]) && isGenericFamily(n)) continue;
-    const l = [...set[FACE].list].filter(f => lc(f.family) === n);
-    const off = f => {
-      const [a, b] = fontWeights(f.weight), face = fontSlant(f.style);
-      const rank = face === slant ? 0 : face === 2 || (slant === 2 && face === 1) ? 1 : 2;
-      return rank * 1000 + (bold < a ? a - bold : bold > b ? bold - b : 0);
-    };
+    const l = [...set[FACE].list].filter(f => lc(f.family) === n), off = f => { const [a, b] = fontWeights(f.weight); return (slant !== /^(italic|oblique)/.test(f.style) ? 1000 : 0) + (bold < a ? a - bold : bold > b ? bold - b : 0); };
     const least = Math.min(...l.map(off));
     out.push(...l.filter(f => off(f) === least && coversText(f, text)));
   }

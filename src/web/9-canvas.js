@@ -840,7 +840,7 @@ const textSetup = (c, text) => {
   const lang = effectiveLang(c);
   const noLig = /^(tr|az|crh|tt|ba)(?:-|$)/.test(lang);
   const rtl = s.direction === 'rtl' || (s.direction === 'inherit' && c.owner instanceof HTMLElement && $.connected(c.owner) && $.style(c.owner, 'direction') === 'rtl');
-  const font = [s.px, s.font.weight, fontSlant(s.font.style), gap(s.letter), gap(s.word), s.kerning === 'none' ? 1 : 0, caps, noLig ? 1 : 0, rtl ? 1 : 0], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
+  const font = [s.px, s.font.weight, s.font.style === 'normal' ? 0 : 1, gap(s.letter), gap(s.word), s.kerning === 'none' ? 1 : 0, caps, noLig ? 1 : 0, rtl ? 1 : 0], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
   text = str(text).replace(/[\t\n\v\f\r]/g, ' ').replace(/\0/g, '');
   let l = $.textPath(text, families, font, null);
   // Shaping selects the faces needed by these characters. If a face was
