@@ -190,6 +190,7 @@ jobs:
           python3 tools/dom-wpt.py --issue 66 --templates "$WPT_SRC" --tests out/parser-tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
+          python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
           python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
           python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
           python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
@@ -451,6 +452,9 @@ jobs:
                   if row.startswith('#62\t')]
           assert len(text) == len(set(text)) == 28
           selected.extend(p for p in text if p not in selected)
+          inputs = json.loads(Path('out/input-tests.json').read_text())
+          assert len(inputs) == len(set(inputs)) == 10
+          selected.extend(p for p in inputs if p not in selected)
           # The historical template sample shares one file with #66.
           parsing = json.loads(Path('out/parser-tests.json').read_text())
           assert len(parsing) == len(set(parsing)) == 93 and len(set(parsing) & set(selected)) == 18
@@ -748,6 +752,9 @@ jobs:
           assert len(selection) == 40
           (root / 'selection-tests.json').write_text(json.dumps(selection))
           cases.extend(selection)
+          inputs = json.loads(Path('out/input-tests.json').read_text())
+          (root / 'input-tests.json').write_text(json.dumps(inputs))
+          cases.extend(inputs)
           mode_less = [p for p in selected if p.startswith('/selection/') and p not in selection]
           assert len(mode_less) == 2
           cases.extend(mode_less)
@@ -969,6 +976,26 @@ jobs:
               print('#63', host, 'two byte-equal references and', passes, 'passing assertions')
               if host != 'chromium':
                   assert passes >= 528, host
+          # #22 checks every named target-range failure, including
+          # duplicate names. Keep the ordinary typing and textInput tests green.
+          inputs = read('input-tests')
+          assert len(inputs) == len(set(inputs)) == 10
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              passes = total = 0
+              for case in inputs:
+                  row = rows[case]
+                  count = row['pass'] + len(row['failed'])
+                  assert row['actual'] in ('PASS', 'FAIL') and count > 0, (case, host, row)
+                  assert count == chromium[case]['pass'] + len(chromium[case]['failed']), (case, host, count)
+                  failures = Counter((name, status) for name, status, _ in row['failed'])
+                  reference = Counter((name, status) for name, status, _ in chromium[case]['failed'])
+                  assert not failures - reference, (host, case, failures - reference)
+                  if host != 'chromium' and 'get-target-ranges' not in case:
+                      assert row['actual'] == 'PASS', (case, host, row)
+                  passes += row['pass']
+                  total += count
+              print('#22', host, passes, '/', total, 'input assertions')
+              assert total == 1927 and (host == 'chromium' or passes >= 1767), host
           # Keep #82's ordinary JS results separate from proposal coverage
           # and from the three historical URLs with harness prerequisites.
           wasm = {p for p in chromium if p.startswith('/wasm/')}
@@ -1115,6 +1142,7 @@ jobs:
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
+          checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do
@@ -1582,6 +1610,28 @@ jobs:
             done
           done
           KS_HOST= timeout 60s node test/playwright-features.mjs --chromium webgl webgl2 webglBufferTransfer webglPixelTransfer
+      - &playwright_source
+        name: Check out the scorecard Playwright tests
+        if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' && steps.build.outcome == 'success' }}
+        id: playwright_source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: microsoft/playwright
+          ref: e3950d9c140d007bd52853b45813c6274b24e36f
+          path: .playwright-ci
+          persist-credentials: false
+      - &playwright_fill
+        name: Verify fill, history and shadow typing with the pinned Playwright suite
+        if: ${{ !cancelled() && steps.playwright_source.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/.playwright-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          npm_config_ignore_scripts: 'true'
+        run: |
+          git -C "$PLAYWRIGHT_SRC" apply "$KITESURF_SRC/scripts/patches/playwright/0001-kitesurf-page-fixtures.patch"
+          npm ci --prefix "$PLAYWRIGHT_SRC" --no-fund --no-audit
+          npm run build --prefix "$PLAYWRIGHT_SRC"
+          timeout 240s node test/playwright-fill.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1809,6 +1859,8 @@ jobs:
       - *counters
       - *decorations
       - *retained
+      - *playwright_source
+      - *playwright_fill
       - *report_attempt
       - *send_report
 
