@@ -5816,7 +5816,11 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                         let t = es.tforms[ti];
                         let image = es.imgs[img_id as i64];
                         if t.b == 0.0 && t.c == 0.0 && t.a >= 0.5 && t.a <= 1.0 && t.d >= 0.5 && t.d <= 1.0 { probe += 256; }
-                        if es.p_s >= 1.0 && q.w == (image.w as f64) && q.h == (image.h as f64) { probe += 512; }
+                        if image.w >= 1 && image.h >= 1 && q.w > 0.0 && q.h > 0.0 {
+                            let area = object_area(es, q.st, q.w, q.h, image.w as f64, image.h as f64, true);
+                            let scale = q.h / (image.h as f64);
+                            if es.p_s >= 0.5 && scale >= 0.5 && scale <= 2.0 && area.x == 0.0 && area.y == 0.0 && area.w == q.w && area.h == q.h { probe += 512; }
+                        }
                         if old.revision > 0 && old.revision == image.previous_write && image.serial <= old.revision { probe += 1024; }
                         if revision == image.written && revision > old.revision && image.write_y1 > image.write_y0 { probe += 2048; }
                     }
@@ -5831,20 +5835,24 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                     let t = es.tforms[ti];
                     let image = es.imgs[img_id as i64];
                     if t.b == 0.0 && t.c == 0.0 && t.a >= 0.5 && t.a <= 1.0 && t.d >= 0.5 && t.d <= 1.0
-                    && es.p_s >= 1.0 && q.w == (image.w as f64) && q.h == (image.h as f64)
+                    && es.p_s >= 0.5 && image.w >= 1 && image.h >= 1 && q.w > 0.0 && q.h > 0.0
                     && old.revision > 0 && old.revision == image.previous_write && image.serial <= old.revision
                     && revision == image.written && revision > old.revision && image.write_y1 > image.write_y0 {
-                        let top = q.ay + (max(0, image.write_y0 - 3) as f64);
-                        let bottom = q.ay + (min(image.h, image.write_y1 + 3) as f64);
-                        let rows = tf_bounds(es, ti, q.ax, top, q.w, bottom - top);
-                        let dirty = InkRect {
-                            x: min(old.tight.x, tight.x),
-                            y: max(min(old.tight.y, tight.y), (floor(dev_y(es, rows.y)) as! i64) - 2),
-                            end: max(old.tight.end, tight.end),
-                            bottom: min(max(old.tight.bottom, tight.bottom), (ceil_f(dev_y(es, rows.y + rows.h)) as! i64) + 2),
-                        };
-                        frame_invalidate(es, dirty);
-                        used_rows = true;
+                        let area = object_area(es, q.st, q.w, q.h, image.w as f64, image.h as f64, true);
+                        let scale = q.h / (image.h as f64);
+                        if scale >= 0.5 && scale <= 2.0 && area.x == 0.0 && area.y == 0.0 && area.w == q.w && area.h == q.h {
+                            let top = q.ay + (max(0, image.write_y0 - 3) as f64) * scale;
+                            let bottom = q.ay + (min(image.h, image.write_y1 + 3) as f64) * scale;
+                            let rows = tf_bounds(es, ti, q.ax, top, q.w, bottom - top);
+                            let dirty = InkRect {
+                                x: min(old.tight.x, tight.x),
+                                y: max(min(old.tight.y, tight.y), (floor(dev_y(es, rows.y)) as! i64) - 2),
+                                end: max(old.tight.end, tight.end),
+                                bottom: min(max(old.tight.bottom, tight.bottom), (ceil_f(dev_y(es, rows.y + rows.h)) as! i64) + 2),
+                            };
+                            frame_invalidate(es, dirty);
+                            used_rows = true;
+                        }
                     }
                 }
                 if !used_rows { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
