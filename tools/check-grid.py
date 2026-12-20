@@ -34,6 +34,7 @@ def group(path):
 
 expected = {'chromium':'Chromium 159', 'node':'01e46ec Node', 'native':'01e46ec native'}
 groups = sorted({group(p) for p in cases})
+reference = json.loads((root / 'chromium.json').read_text())
 for host, column in expected.items():
     rows = json.loads((root / (host + '.json')).read_text())
     for path, old in cases.items():
@@ -42,12 +43,15 @@ for host, column in expected.items():
         reason = row['reason'] or ''
         assert result in ('PASS', 'FAIL'), (host, path, result)
         assert reason.startswith('reftest') or row['pass'] + len(row['failed']) > 0, (host, path, row)
-        if old[column] == 'PASS':
+        if old[column] == 'PASS' or reference[path]['actual'] == 'PASS':
             assert result == 'PASS', (host, path, row)
         if path == baseline:
             assert reason.startswith('reftest [match] byte-equal'), (host, row)
         if path == resolution:
             assert row['pass'] >= 37 and row['pass'] + len(row['failed']) == 42, (host, row)
+            missed = {name for name, status, _ in row['failed'] if status == 'FAIL'}
+            assert len(missed) == len(row['failed'])
+            assert missed <= {entry[0] for entry in reference[path]['failed']}, (host, missed)
         if path == baseline or result == 'FAIL':
             print('#37', host, path, result, row['pass'], reason[:130], str(row['failed'][:1])[:130])
     for name in groups:

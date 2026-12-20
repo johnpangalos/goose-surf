@@ -52,4 +52,5 @@ for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport
 }
 console.log('#37',count,'Grid layouts,',boxes,'rectangles and offsets,',count*viewport.width*viewport.height,'pixels');
 assert.equal(count,48);
+assert.equal(boxes,306);
 assert.deepEqual(misses,[],JSON.stringify(misses));

@@ -69,16 +69,17 @@ export async function gridCapabilities({page,reference}, experimental) {
     return Object.entries(samples).map(([prop,value]) => {
       el.style.cssText = '';
       el.style.setProperty(prop,value);
-      return [prop, CSS.supports(prop,value), el.style.getPropertyValue(prop),
+      return [prop, value, CSS.supports(prop,value), el.style.getPropertyValue(prop),
         getComputedStyle(el).getPropertyValue(prop)];
     });
   });
   console.log('#37 capabilities', experimental ? 'experimental' : 'default', JSON.stringify(values));
-  for (const [prop,supported,specified,computed] of values) {
+  for (const [prop,value,supported,specified,computed] of values) {
     const expect = !reference || experimental || prop.includes('rule');
     assert.equal(supported,expect,prop);
-    assert.equal(!!specified,expect,prop);
-    if (expect) assert.ok(computed,prop);
-    if (prop.startsWith('grid-template-')) assert.equal(computed,'none');
+    assert.equal(specified,expect ? value : '',prop);
+    const resolved = prop.startsWith('grid-template-') ? 'none'
+      : expect ? value.replace('blue','rgb(0, 0, 255)') : prop === 'display' ? 'block' : '';
+    assert.equal(computed,resolved,prop);
   }
 }
