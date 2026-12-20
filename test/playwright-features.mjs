@@ -1472,6 +1472,64 @@ T.domArguments = async ({ page }) => {
     [['class', 'old'], ['id', null], ['slot', null]], [['id', null, 'one'], ['id', 'one', 'two']]
   ]);
 };
+T.webglPixelTransfer = async ({page,reference}) => {
+  const rows = await page.evaluate(() => ['webgl','webgl2'].map(name => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 2;
+    const gl = canvas.getContext(name,{antialias:false,preserveDrawingBuffer:true});
+    if (!gl) return null;
+    const state = () => [gl.getParameter(gl.PACK_ALIGNMENT),gl.getParameter(gl.UNPACK_ALIGNMENT),
+      gl.getParameter(gl.SAMPLES),gl.getParameter(gl.SAMPLE_BUFFERS),gl.getError()];
+    const initial = state();
+    gl.pixelStorei(gl.PACK_ALIGNMENT,8);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+    gl.clearColor(0,1,1,1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.flush();
+    gl.finish();
+    const read = () => {
+      // An RGBA row is four bytes. Only the first row needs padding.
+      const data = new Uint8Array(14);
+      data[0] = data[13] = 77;
+      gl.readPixels(0,0,1,2,gl.RGBA,gl.UNSIGNED_BYTE,data.subarray(1,13));
+      return Array.from(data);
+    };
+    const clear = read(), changed = state();
+    gl.pixelStorei(gl.PACK_ALIGNMENT,3);
+    const invalid = gl.getError();
+    const texture = gl.createTexture(), transfers = [];
+    if (texture) {
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      for (const format of [gl.RGB,gl.RGBA]) {
+        const rgb = format === gl.RGB;
+        const pixels = new Uint8Array(rgb ? [5,6,7,8,9,10] : [5,6,7,255,8,9,10,255]);
+        gl.texImage2D(gl.TEXTURE_2D,0,format,1,2,0,format,gl.UNSIGNED_BYTE,pixels);
+        pixels.fill(0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+        transfers.push([gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE,read(),gl.getError()]);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.deleteFramebuffer(fb);
+      gl.deleteTexture(texture);
+    }
+    canvas.width = 2;
+    const resized = state();
+    return {initial,changed,clear,invalid,transfers,resized};
+  }));
+  console.log('WebGL pixel transfer',JSON.stringify(rows));
+};
+
+async function webglPixels(page,width,height) {
+  const url = await page.evaluate(() => document.querySelector('canvas').toDataURL());
+  assert.ok(url.startsWith('data:image/png;base64,'));
+  const exported = colors(Buffer.from(url.split(',')[1],'base64'),width,height);
+  const visible = colors(await page.screenshot(),width,height);
+  assert.ok(visible.equals(exported),'exported WebGL pixels must match the screenshot');
+  return visible;
+}
 T.webgl = async ({page}) => {
   await page.setViewportSize({width:128,height:128});
   await page.setContent('<style>body{margin:0}</style><canvas width=128 height=128></canvas>');
@@ -1512,7 +1570,7 @@ T.webgl = async ({page}) => {
     return [gl.getError(),canvas.getContext('2d')===null,gl.getShaderParameter(bad,gl.COMPILE_STATUS),Array.from(pixel)];
   });
   assert.deepEqual(actual,[0,true,false,[65,193,64,255]]);
-  const pixels=colors(await page.screenshot(),128,128);
+  const pixels=await webglPixels(page,128,128);
   assert.deepEqual([...pixels.subarray((39*128+40)*3,(39*128+40)*3+3)],actual[3].slice(0,3));
   assert.equal(pixels.readUIntBE(0,3),0xff0000);
 };
@@ -1581,7 +1639,7 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
     });
     assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,
       [7,19,110,230,255,255,0,0,255,7],[99,1,-1,1,1,99]]);
-    const pixels = colors(await page.screenshot(),96,64);
+    const pixels = await webglPixels(page,96,64);
     assert.equal(pixels.readUIntBE(3*(20+96*10),3),0x136ee6);
     assert.equal(pixels.readUIntBE(3*(20+96*40),3),0xff0000);
     assert.deepEqual(await page.evaluate(() => {

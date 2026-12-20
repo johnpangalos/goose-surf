@@ -1288,6 +1288,41 @@ jobs:
           CHROMIUM= timeout 80s node test/video-playback.mjs --webm --node
           timeout 100s node test/video-playback.mjs --webm
           timeout 100s node test/video-codecs.mjs
+      - &webgl
+        name: Compare WebGL interfaces and software scenes with and without Mesa
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          mkdir -p out/ks-modules
+          module=out/ks-modules/graphics.so
+          if test -f "$module"; then
+            mv "$module" "$RUNNER_TEMP/original-graphics.so"
+            trap 'mv "$RUNNER_TEMP/original-graphics.so" "$module"' EXIT
+          fi
+          scenes=(webgl webglBufferTransfer webglPixelTransfer)
+          for mode in fallback mesa; do
+            if [ "$mode" = mesa ]; then
+              sudo apt-get install -y --no-install-recommends clang pkg-config libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+              clang -Os -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+                src/native/graphics.c -o "$module" $(pkg-config --cflags --libs egl glesv2) -lm
+              scenes+=(webgl2 webglPressure webglLifetime)
+            fi
+            python3 tools/browser-issues.py webgl "out/pr-wpt/webgl-$mode" --run
+            for host in node native; do
+              export KS_HOST=
+              if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+              echo "$mode $host"
+              log="out/pr-wpt/webgl-$mode/$host"
+              timeout 90s node test/playwright-features.mjs "${scenes[@]}" | tee "$log-scenes.log"
+              for check in "${scenes[@]}"; do grep -Eq "^ok +$check " "$log-scenes.log"; done
+            done
+          done
+          KS_HOST= timeout 60s node test/playwright-features.mjs --chromium webgl webgl2 webglBufferTransfer webglPixelTransfer
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1483,6 +1518,7 @@ jobs:
       - *dom
       - *modules
       - *media
+      - *webgl
       - *report_attempt
       - *send_report
 
