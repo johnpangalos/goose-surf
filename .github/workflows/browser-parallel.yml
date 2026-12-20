@@ -1,0 +1,1207 @@
+# Push-only prototype. The normal merge workflow and its triggers stay unchanged.
+name: Parallel browser correctness experiment
+on:
+  push:
+    branches: [ci/goose-surf-parallel-correctness]
+permissions:
+  contents: read
+concurrency:
+  group: parallel-browser-experiment-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+      digest: ${{ steps.publish.outputs.digest }}
+      engine: ${{ steps.publish.outputs.engine }}
+      native: ${{ steps.publish.outputs.native }}
+      node: ${{ steps.publish.outputs.node }}
+    steps:
+      - &source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - &node_setup
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Run deterministic JavaScript regressions
+        run: |
+          node test/performance-timeline.mjs
+          node test/event-dispatch-state.mjs
+          python3 tools/chromium-oracle-cache.py --self-test
+      - &deps
+        name: Install browser build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          npm ci --prefix examples
+      - name: Build from source
+        id: build
+        env:
+          KS_BUILD_TIMINGS: '1'
+          KS_SPLIT_BROWSER: '1'
+        run: bash build.sh --browser
+      - name: Package the exact build for this run
+        id: publish
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -x out/ks-engine && test -x out/ks-serve
+          tar -cf - out | gzip -1 > "$RUNNER_TEMP/browser.tar.gz"
+          stat -c 'Browser archive %s bytes' "$RUNNER_TEMP/browser.tar.gz"
+          {
+            echo "attempt=$GITHUB_RUN_ATTEMPT"
+            echo "digest=$(sha256sum "$RUNNER_TEMP/browser.tar.gz" | cut -d' ' -f1)"
+            echo "engine=$(sha256sum out/ks-engine | cut -d' ' -f1)"
+            echo "native=$(sha256sum out/ks-serve | cut -d' ' -f1)"
+            echo "node=$(sha256sum host/ks-serve.mjs | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - &wpt
+        name: Check out pinned Web Platform Tests
+        id: wpt
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          # Large shallow packs can get canceled on the HTTP/2 transport.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+        with:
+          repository: web-platform-tests/wpt
+          ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
+          path: .wpt-ci
+          persist-credentials: false
+      - &upstream
+        name: Check out the pinned WPT runner
+        id: wpt_runner
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: cloudflare/kitesurf
+          ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
+          path: .kitesurf-wpt-ci
+          persist-credentials: false
+      - &runner_deps
+        name: Install pinned WPT runner dependencies
+        id: wpt_deps
+        if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
+        working-directory: .kitesurf-wpt-ci
+        run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
+      - &select_tests
+        name: Generate the ordered pinned selection
+        id: wpt_issues
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          mkdir -p out/pr-wpt
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
+            --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+          path = Path('out/pr-wpt/tests.json')
+          excluded = {'/hr-time/unload-manual.html', '/hr-time/cross-origin-isolated-timing-attack.https.html'}
+          paths = json.loads(path.read_text())
+          # These are data/reference pages, not independently runnable cases.
+          excluded.update({
+              '/css/cssom-view/add-background-attachment-fixed-during-smooth-scroll-ref.html',
+              '/dom/events/scrolling/scrollend-event-fires-to-iframe-inner-frame.html',
+          })
+          assert len(paths) == len(set(paths)) == 90 and excluded.issubset(paths)
+          # The manifest uses query variants for these files. Separate them
+          # so their scroll position and registered listeners are isolated.
+          scroll = '/dom/events/scrolling/scrollend-event-fired-for-'
+          variants = {scroll + name + '.html': count for name, count in (
+              ('programmatic-scroll', 8), ('scroll-attr-change', 8), ('scrollIntoView', 5)
+          )}
+          wheel = '/dom/events/scrolling/wheel-event-transactions-'
+          variants.update({wheel + 'basic.html': 3, wheel + 'target-display-change.html': 2})
+          assert variants.keys() <= set(paths)
+          selected = []
+          for case in paths:
+              if case in variants:
+                  fixture = Path(os.environ['WPT_SRC']) / case.lstrip('/')
+                  queries = re.findall(r'<meta name="variant" content="(\?include=[a-zA-Z0-9-]+)"', fixture.read_text())
+                  assert len(set(queries)) == len(queries) == variants[case], case
+                  selected.extend(case + query for query in queries)
+              elif case not in excluded:
+                  selected.append(case)
+          # Underline and vertical emphasis misses plus adjacent passing controls.
+          decor = '/css/css-text-decor/'
+          selected.extend(decor + name + '.html' for name in (
+              'text-decoration-thickness-fixed', 'text-decoration-thickness-ink-skip-dilation',
+              'text-decoration-thickness-from-font-variable', 'text-decoration-thickness-from-zero-sized-font',
+              'text-decoration-thickness-length-rounding-001', 'text-decoration-thickness-length-rounding-min-val',
+          ))
+          selected.extend(decor + name + '.html' for name in (
+              'text-combine-emphasis', 'text-emphasis-style-property-003', 'text-emphasis-style-property-004',
+          ))
+          selected.append(decor + 'text-decoration-wavy-phase-across-elements-001.html')
+          # #70: the selection fixture has two declared variants; running
+          # its historical bare URL gives nonsensical type expectations.
+          forms = '/html/semantics/forms/'
+          selected.extend(forms + name for name in (
+              'textfieldselection/selection-not-application.html?default',
+              'textfieldselection/selection-not-application.html?week,month',
+              'constraints/form-validation-validity-valueMissing.html',
+              'input-change-event-properties.html',
+              'the-input-element/radio.html',
+          ))
+          selected.append(decor + 'invalidation/selection-pseudo-with-decoration-invalidation-001.html')
+          selected.append(decor + 'ruby-text-decoration-01.html')
+          selected.append(decor + 'text-shadow/decorations-multiple-zorder.html')
+          selected.extend(decor + name + '.html' for name in (
+              'text-decoration-inset-011', 'text-decoration-inset-orthogonal-block-001',
+              'text-decoration-inset-percentage-padding',
+          ))
+          # Separate numeric computation from Typed OM conversion and serialization.
+          selected.extend((
+              '/css/css-values/signs-abs-computed.html',
+              '/css/css-values/calc-size/calc-size-typed-om.html',
+              '/css/css-values/typed_arithmetic.html',
+              '/css/css-typed-om/the-stylepropertymap/properties/background-position.html',
+              '/css/css-typed-om/the-stylepropertymap/properties/object-position.html',
+              '/css/cssom/serialize-values.html',
+          ))
+          # #63: exercise live selection and event delivery alongside the
+          # two preformatted caret references from the original report.
+          selected.extend('/selection/' + case for case in (
+              'caret/collapse-pre-linestart-1.html',
+              'caret/collapse-pre-linestart-2.html',
+              'fire-selectionchange-event-on-pressing-backspace.html',
+              'fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html',
+              'script-and-style-elements.html',
+              'selection-range-in-shadow-after-the-shadow-removed.tentative.html',
+              'shadow-dom/tentative/Selection-getComposedRanges-dom-mutations-removal.html',
+              'shadow-dom/tentative/Selection-getComposedRanges-range-update.html',
+          ))
+          selected.extend('/web-animations/timing-model/animations/' + name + '.html' for name in (
+              'finishing-an-animation', 'playing-an-animation',
+              'seamlessly-updating-the-playback-rate-of-an-animation',
+              'pausing-an-animation', 'reversing-an-animation', 'canceling-an-animation',
+              'setting-the-playback-rate-of-an-animation',
+              'setting-the-current-time-of-an-animation', 'setting-the-start-time-of-an-animation',
+          ))
+          # #62: distinguish existing canvas text metrics and font loading
+          # from the proposed text-cluster APIs.
+          selected.extend('/html/canvas/element/text/' + name + '.html' for name in (
+              '2d.text.draw.baseline.ideographic', '2d.text.draw.fontface.notinpage',
+              '2d.text.drawing.style.font-relative.spacing', '2d.text.drawing.style.fontKerning',
+              '2d.text.font.parse.basic', '2d.text.font.parse.family',
+              '2d.text.measure.baselines', '2d.text.measure.lang', '2d.text.measure.lang.inherit',
+              'parent-style-relative-units',
+          ))
+          selected.extend((
+              '/html/semantics/forms/the-button-element/button-type.html',
+              '/html/rendering/non-replaced-elements/form-controls/resets.html',
+              '/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html',
+          ))
+          # #69: recheck slot distribution, fallback, hit testing, and wheel events.
+          selected.extend((
+              '/shadow-dom/slotchange.html',
+              '/shadow-dom/imperative-slot-api-disconnected.html',
+              '/shadow-dom/imperative-slot-api-cross-shadow-root.html',
+              '/shadow-dom/imperative-slot-layout-invalidation-001.html',
+              '/shadow-dom/slot-fallback-content-006.html',
+              '/shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html',
+              '/shadow-dom/wheel-event-related-target.html',
+          ))
+          # #55: keep CSS parsing and the three document modes distinguishable.
+          selected.extend((
+              '/css/css-ui/parsing/canonical-order-outline-sub-properties-001.html',
+              '/css/css-ui/parsing/cursor-computed.html',
+              '/css/css-ui/parsing/outline-valid.html',
+              '/css/css-overflow/parsing/overflow-clip-margin-computed.html',
+              '/css/css-display/parsing/display-computed.html',
+              '/quirks/percentage-height-calculation.html',
+              '/quirks/hashless-hex-color/limited-quirks.html',
+              '/quirks/hashless-hex-color/no-quirks.html',
+              '/quirks/hashless-hex-color/quirks.html',
+          ))
+          # #37: stable Grid layout and track resolution, without tentative grid lanes.
+          selected.extend((
+              '/css/css-grid/abspos/grid-abspos-staticpos-align-self-safe-001.html',
+              '/css/css-grid/alignment/grid-baseline-align-001.html',
+              '/css/css-grid/alignment/grid-baseline-justify-001.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-001.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-002.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-003.html',
+              '/css/css-grid/alignment/grid-item-content-baseline-004.html',
+              '/css/css-grid/alignment/grid-item-mixed-baseline-001.html',
+              '/css/css-grid/parsing/grid-content-sized-columns-resolution.html',
+          ))
+          # #124: all nine space-skipping render references are diagnostic.
+          selected.extend(decor + f'text-decoration-skip-spaces-{number:03}.html'
+                          for number in range(1, 10))
+          selected.extend('/custom-elements/form-associated/ElementInternals-' + name + '.html'
+                          for name in ('setValidity-normalize-newlines', 'validation',
+                                       'NotSupportedError', 'setFormValue'))
+          selected.append('/custom-elements/HTMLElement-attachInternals.html')
+          # #70: record each lifecycle failure before wiring reactions.
+          selected.extend('/custom-elements/form-associated/' + name + '.html'
+                          for name in ('form-associated-callback',
+                                       'form-associated-callback-order',
+                                       'form-associated-callback-form-attribute-removal',
+                                       'form-disabled-callback', 'form-disabled-legend',
+                                       'form-upgrade-reactions', 'form-reset-callback'))
+          # #67: adoption, live queries, namespaces, and reaction order.
+          selected.extend((
+              '/dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html',
+              '/dom/nodes/Node-appendChild-cereactions-vs-script.window.html',
+              '/dom/nodes/ParentNode-replaceChildren.html',
+              '/dom/nodes/ParentNode-querySelector-escapes.html',
+              '/dom/nodes/adoption.window.html',
+              '/html/dom/elements/global-attributes/custom-attrs.html',
+          ))
+          selected.extend(('/css/css-pseudo/selection-originating-decoration-color.html',
+                           '/css/css-pseudo/selection-originating-underline-order.html'))
+          # #82: core growth and JS constructor/value conversion in both globals.
+          selected.extend((
+              '/wasm/core/memory64/memory_grow64.wast.js.html',
+              '/wasm/core/memory64/table_grow64.wast.js.html',
+              '/wasm/jsapi/constructor/instantiate.any.html',
+              '/wasm/jsapi/constructor/instantiate.any.worker.html',
+              '/wasm/jsapi/constructor/multi-value.any.html',
+              '/wasm/jsapi/constructor/multi-value.any.worker.html',
+          ))
+          # Separate baseline constructor behavior from tentative type reflection.
+          for case in ('table/constructor', 'memory/constructor-types.tentative',
+                       'table/constructor-types.tentative', 'table/type.tentative',
+                       'memory/type.tentative', 'tag/type.tentative'):
+              selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          for case in ('jspi/js-promise-integration', 'jspi/notraps', 'jspi/rejects',
+                       'exception/getArg.tentative', 'global/type.tentative'):
+              selected.extend('/wasm/jsapi/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          for case in ('serialization/module/nested-worker-success',
+                       'serialization/module/serialization-via-idb', 'webapi/historical'):
+              selected.extend('/wasm/' + case + '.any' + suffix + '.html'
+                              for suffix in ('', '.worker'))
+          # #47: replay the full exact historical set on all three engines.
+          lists = [row.split('\t')[1]
+                   for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                   if row.startswith('#47\t')]
+          assert len(lists) == len(set(lists)) == 37
+          selected.extend(lists)
+          # #43: compare the full original anchor positioning set.
+          anchors = [row.split('\t')[1]
+                     for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#43\t')]
+          assert len(anchors) == len(set(anchors)) == 12
+          selected.extend(anchors)
+          assert len(set(selected)) == len(selected) == 301
+          # #45: first-line, bidi, quirks and related text properties.
+          text_lines = [row.split('\t')[1]
+                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                        if row.startswith('#45\t')]
+          assert len(text_lines) == len(set(text_lines)) == 24
+          text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
+          enrolled = set(selected)
+          selected.extend(case for case in text_lines if case not in enrolled)
+          assert set(text_lines) <= set(selected)
+          font_ruby = [row.split('\t')[1]
+                       for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                       if row.startswith('#46\t')]
+          assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
+              'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
+              'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
+          ))
+          enrolled = set(selected)
+          selected.extend(case for case in font_ruby if case not in enrolled)
+          assert set(font_ruby) <= set(selected)
+          # #64: isolate tree changes, caret endpoints, and input events.
+          selected.extend('/editing/' + case for case in (
+              'event.html',
+              'other/insert-paragraph-in-void-element.tentative.html',
+              'other/keeping-attributes-at-joining-elements.tentative.html?method=backspace',
+              'other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete',
+              'plaintext-only/insertLineBreak.html?white-space=normal',
+              'plaintext-only/insertLineBreak.html?white-space=pre-wrap',
+              'run/caret-navigation-after-removing-line-break.html',
+              'run/delete-list-items-in-table-cell.html',
+              'run/delete-to-make-editing-host-empty.html',
+              'run/insert-list-items-in-table-cell.html',
+              'run/fontsize.html?1-1000',
+              'run/fontsize.html?1001-2000',
+              'run/fontsize.html?2001-last',
+              'run/insertimage.html',
+              # #65: keep the full formatBlock corpus visible across slices.
+              'run/formatblock.html?1-1000',
+              'run/formatblock.html?1001-2000',
+              'run/formatblock.html?2001-3000',
+              'run/formatblock.html?3001-4000',
+              'run/formatblock.html?4001-5000',
+              'run/formatblock.html?5001-last',
+              'other/exec-command-with-text-editor.tentative.html?type=password',
+              'other/exec-command-with-text-editor.tentative.html?type=text',
+              'other/exec-command-with-text-editor.tentative.html?type=textarea',
+              'run/multitest.html?8001-9000',
+              'run/multitest.html?9001-last',
+          ))
+          assert len(selected) == len(set(selected))
+          path.write_text(json.dumps(selected))
+          PY
+      - &shell_setup
+        name: Install the pinned Chromium shell
+        id: shell_setup
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          node examples/node_modules/playwright-core/cli.js install chromium --only-shell
+          # Locate the installed shell directly rather than allowing a system
+          # Chromium to change the reference browser between runs.
+          shell="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell -print -quit)"
+          test -x "$shell"
+          # Ubuntu 24.04 restricts unprivileged user namespaces. Allow only
+          # this root-owned reference binary to create its own sandbox.
+          sudo install -d -m 0755 /opt/goose-surf-ci-chromium
+          sudo cp -R -- "$(dirname "$shell")"/. /opt/goose-surf-ci-chromium/
+          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
+          profile="$(mktemp "$RUNNER_TEMP/surf-chromium-profile.XXXXXX")"
+          cat >"$profile" <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile goose-surf-ci-chromium /opt/goose-surf-ci-chromium/chrome-headless-shell flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser -r "$profile"
+          "$CHROMIUM" --version | grep -F '159.0.8154.6'
+      - name: Set up pinned Chromium and select reference cases
+        id: chromium_setup
+        if: ${{ !cancelled() && steps.shell_setup.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/surf-browser
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison editingMixedCommandsComparison
+          # Compare only startup on the headless shell; the tab-specific
+          # target-start checks require a full browser.
+          startup_rc=0
+          timeout 25s node test/target-start.mjs --chromium || startup_rc=$?
+          echo "Chromium debugger startup status: $startup_rc"
+          debugger_rc=0
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks || debugger_rc=$?
+          echo "Chromium debugger regression status: $debugger_rc"
+          export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          cases = ['/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
+                   '/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
+                   '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html']
+          selected = json.loads((root / 'tests.json').read_text())
+          wheel = [p for p in selected if '/wheel-event-transactions-' in p and '?include=' in p]
+          assert len(wheel) == 5
+          cases.extend(wheel)
+          decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
+          assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
+          cases.extend(decor)
+          forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
+          assert len(forms) == 6
+          cases.extend(forms)
+          widget_style = [p for p in selected if p.startswith(('/html/rendering/non-replaced-elements/form-controls/',
+                                                             '/html/rendering/widgets/the-select-element/'))]
+          assert len(widget_style) == 2
+          cases.extend(widget_style)
+          cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
+                       or p == '/css/cssom/serialize-values.html')
+          selection = [p for p in selected if p.startswith('/selection/')]
+          assert len(selection) == 8
+          cases.extend(selection)
+          editing = [p for p in selected if p.startswith('/editing/')]
+          assert len(editing) == 25
+          cases.extend(editing)
+          timing = [p for p in selected if p.startswith('/web-animations/')]
+          assert len(timing) == 9
+          cases.extend(timing)
+          canvas = [p for p in selected if p.startswith('/html/canvas/element/text/')]
+          assert len(canvas) == 10
+          cases.extend(canvas)
+          shadow = [p for p in selected if p.startswith('/shadow-dom/')]
+          assert len(shadow) == 7
+          cases.extend(shadow)
+          display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
+          assert len(display_ui) == 12  # #45 adds display-first-line and two quirks cases.
+          cases.extend(display_ui)
+          grid = [p for p in selected if p.startswith('/css/css-grid/')]
+          assert len(grid) == 9
+          cases.extend(grid)
+          form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
+          assert len(form_custom) == 11
+          cases.extend(form_custom)
+          cases.append('/custom-elements/HTMLElement-attachInternals.html')
+          adoption = [p for p in selected if p.startswith('/dom/nodes/') or p.endswith('/custom-attrs.html')]
+          assert len(adoption) == 6
+          cases.extend(adoption)
+          highlight = [p for p in selected if p.startswith('/css/css-pseudo/selection-originating-')]
+          assert len(highlight) == 2
+          cases.extend(highlight)
+          wasm = [p for p in selected if p.startswith('/wasm/')]
+          assert len(wasm) == 34
+          cases.extend(wasm)
+          lists = [row.split('\t')[1]
+                   for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                   if row.startswith('#47\t')]
+          assert len(lists) == len(set(lists)) == 37
+          cases.extend(lists)
+          anchors = [row.split('\t')[1]
+                     for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#43\t')]
+          assert len(anchors) == len(set(anchors)) == 12
+          cases.extend(anchors)
+          text_lines = [row.split('\t')[1]
+                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                        if row.startswith('#45\t')]
+          assert len(text_lines) == len(set(text_lines)) == 24
+          text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
+          enrolled = set(cases)
+          cases.extend(case for case in text_lines if case not in enrolled)
+          font_ruby = [row.split('\t')[1]
+                       for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                       if row.startswith('#46\t')]
+          assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
+              'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
+              'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
+          ))
+          enrolled = set(cases)
+          cases.extend(case for case in font_ruby if case not in enrolled)
+          # #78: deterministic structured clone and message delivery.
+          clone = [
+              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html',
+              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.worker.html',
+              '/html/infrastructure/safe-passing-of-structured-data/window-postmessage.window.html',
+              '/html/webappapis/structured-clone/structured-clone.any.html',
+              '/html/webappapis/structured-clone/structured-clone.any.worker.html',
+              '/webmessaging/broadcastchannel/ordering.html',
+              '/webmessaging/message-channels/cross-document.html',
+              '/workers/semantics/structured-clone/dedicated.html',
+          ]
+          clone.extend('/webmessaging/message-channels/' + name + '.any.worker.html'
+                       for name in ('worker-post-after-close', 'worker'))
+          cases.extend(clone)
+          assert len(cases) == len(set(cases))
+          assert set(cases) <= set(selected)
+          (root / 'chromium-tests.json').write_text(json.dumps(cases))
+          PY
+      - name: Compute the exact Chromium reference key
+        id: chromium_key
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          version="$("$CHROMIUM" --version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ]; then
+            echo "Runner image is unidentified; use live Chromium results."
+            exit 0
+          fi
+          key="$({
+            printf '%s\n' 'chromium-wpt-oracle-v1' "$version" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+              'web-platform.test, workers=2, once=1, timeout=31000, sandbox=on'
+            git -C "$WPT_SRC" rev-parse HEAD
+            git -C "$KITESURF_SRC" rev-parse HEAD
+            node --version
+            dpkg-query -W | LC_ALL=C sort
+            fc-list : file | LC_ALL=C sort -u
+            sha256sum "$CHROMIUM" examples/package-lock.json out/pr-wpt/chromium-tests.json \
+              test/wpt-suite.mjs test/manifest.mjs test/scorecard-manifest.json tools/chromium-oracle-cache.py
+          } | sha256sum | cut -d' ' -f1)"
+          echo "key=surf-chromium-oracle-v1-$key" >> "$GITHUB_OUTPUT"
+      - name: Restore exact Chromium report data
+        id: chromium_cache
+        if: ${{ !cancelled() && steps.chromium_key.outputs.key != '' }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
+      - name: Measure or replay the pinned Chromium WPT comparison
+        id: chromium_oracle
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' && steps.chromium_key.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+          ORACLE_KEY: ${{ steps.chromium_key.outputs.key }}
+          ORACLE_VERSION: ${{ steps.chromium_key.outputs.version }}
+          ORACLE_HIT: ${{ steps.chromium_cache.outputs.cache-hit }}
+          ORACLE_SEED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          # Force only this experiment cold, even when a trusted exact hit exists.
+          ORACLE_HIT=false python3 tools/chromium-oracle-cache.py --root out/pr-wpt --snapshot "$RUNNER_TEMP/surf-oracle/chromium.json"
+      - name: Save Chromium report from the default branch
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
+      - name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-chromium-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 1
+
+  node:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    env:
+      WPT_HOST_KIND: node
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - &download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: browser-${{ github.run_id }}-${{ needs.compile.outputs.attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/browser
+      - &verify
+        name: Check build provenance, digest and executable modes
+        id: build
+        env:
+          EXPECTED: ${{ needs.compile.outputs.digest }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          archive="$RUNNER_TEMP/browser/browser.tar.gz"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED" "$archive" | sha256sum --check --
+          python3 - "$archive" <<'PY'
+          import sys, tarfile
+          from pathlib import Path
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              for item in archive:
+                  path = Path(item.name)
+                  if (not path.is_relative_to('out') or '..' in path.parts or
+                          not (item.isfile() or item.isdir())):
+                      raise ValueError('Unexpected browser archive entry')
+              archive.extractall(filter='data')
+          PY
+          test -x out/ks-engine
+          test -x out/ks-serve
+          mkdir -p out/pr-wpt
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - &host_issues
+        name: Measure pinned issue selections (diagnostic)
+        id: measure_issues
+        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          # The runner can return 1 for known conformance misses. A missing
+          # outcome or a mismatched selection is still a CI failure.
+          run_wpt() {
+            local host="$1" code=0
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" \
+              node test/wpt-suite.mjs --list || code=$?
+            test "$code" -le 1
+            python3 - "$host" <<'PY'
+          import collections
+          import json
+          import sys
+          from pathlib import Path
+          host = sys.argv[1]
+          root = Path('out/pr-wpt')
+          expected = set(json.loads((root / 'tests.json').read_text()))
+          if host == 'native':
+              expected = {p for p in expected if '.https.' not in p}
+          results = json.loads((root / (host + '.json')).read_text())
+          summary = json.loads((root / (host + '-summary.json')).read_text())
+          assert set(results) == expected and summary['coverage']['ok']
+          for name in ('selection-originating-decoration-color', 'selection-originating-underline-order'):
+              row = results['/css/css-pseudo/' + name + '.html']
+              assert row['actual'] == 'PASS', (name, row)
+          capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
+          assert capital['actual'] == 'PASS', capital
+          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances'):
+              row = results['/css/css-fonts/' + name + '.html']
+              assert row['actual'] == 'PASS', (name, row)
+          print(host, dict(collections.Counter(row['actual'] for row in results.values())))
+          scroll_variants = {p: row for p, row in results.items() if '/scrollend-event-fired-for-' in p and '?include=' in p}
+          assert len(scroll_variants) == 21, sorted(scroll_variants)
+          assert all(row['pass'] > 0 for row in scroll_variants.values() if row['actual'] == 'PASS'), 'Empty scrollend variant reported as PASS'
+          print(host, 'scrollend variant passes', sum(row['actual'] == 'PASS' for row in scroll_variants.values()), '/ 21')
+          wheel_variants = {p: row for p, row in results.items() if '/wheel-event-transactions-' in p and '?include=' in p}
+          assert len(wheel_variants) == 5, sorted(wheel_variants)
+          assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
+          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
+          forms = {p: row for p, row in results.items() if p.startswith('/html/semantics/forms/')
+                   and not p.endswith('/the-button-element/button-type.html')}
+          assert len(forms) == 5
+          assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in forms.values()), {
+              p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
+          }
+          custom_base = '/custom-elements/form-associated/ElementInternals-'
+          for name, count in (('NotSupportedError', 1), ('setFormValue', 55),
+                              ('setValidity-normalize-newlines', 2), ('validation', 14)):
+              row = results[custom_base + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          attached = results['/custom-elements/HTMLElement-attachInternals.html']
+          assert attached['actual'] == 'PASS' and attached['pass'] == 4, attached
+          print(host, 'ElementInternals assertions', 76, '/ 76')
+          for name, count in (('other/insert-paragraph-in-void-element.tentative.html', 72),
+                              ('other/keeping-attributes-at-joining-elements.tentative.html?method=backspace', 112),
+                              ('other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete', 112),
+                              ('plaintext-only/insertLineBreak.html?white-space=normal', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre-wrap', 147),
+                              ('run/caret-navigation-after-removing-line-break.html', 2),
+                              ('run/delete-list-items-in-table-cell.html', 36),
+                              ('run/delete-to-make-editing-host-empty.html', 12)):
+              row = results['/editing/' + name]
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          for name, count in (('form-associated-callback-order', 6),
+                              ('form-associated-callback-form-attribute-removal', 3),
+                              ('form-disabled-callback', 10), ('form-disabled-legend', 6),
+                              ('form-upgrade-reactions', 6), ('form-reset-callback', 3)):
+              row = results['/custom-elements/form-associated/' + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          for name, count in (('instantiate', 57), ('multi-value', 3)):
+              for suffix in ('', '.worker'):
+                  row = results['/wasm/jsapi/constructor/' + name + '.any' + suffix + '.html']
+                  assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
+          for name, count in (('table/constructor', 32), ('table/constructor-types.tentative', 3),
+                              ('memory/constructor-types.tentative', 3), ('table/type.tentative', 4),
+                              ('memory/type.tentative', 6), ('tag/type.tentative', 3),
+                              ('jspi/js-promise-integration', 13), ('jspi/notraps', 3), ('jspi/rejects', 5),
+                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13)):
+              for suffix in ('', '.worker'):
+                  row = results['/wasm/jsapi/' + name + '.any' + suffix + '.html']
+                  assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
+          for name, count in (('serialization/module/serialization-via-idb', 2),
+                              ('webapi/historical', 1)):
+              for suffix in ('', '.worker'):
+                  row = results['/wasm/' + name + '.any' + suffix + '.html']
+                  assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
+          nested = results['/wasm/serialization/module/nested-worker-success.any.worker.html']
+          assert nested['actual'] == 'PASS' and nested['pass'] == 1, nested
+          for name in ('worker-post-after-close', 'worker'):
+              row = results['/webmessaging/message-channels/' + name + '.any.worker.html']
+              assert row['actual'] == 'PASS' and row['pass'] == 1, (name, row)
+          association = results['/custom-elements/form-associated/form-associated-callback.html']
+          assert association['actual'] == 'PASS' and association['pass'] == 5, association
+          for case, count in (('/css/css-values/signs-abs-computed.html', 239),
+                              ('/css/css-values/typed_arithmetic.html', 41)):
+              row = results[case]
+              assert row['actual'] == 'PASS' and row['pass'] == count, (case, row)
+          timing_base = '/web-animations/timing-model/animations/'
+          for name, count in (('finishing-an-animation', 21), ('playing-an-animation', 13),
+                              ('reversing-an-animation', 18), ('pausing-an-animation', 6),
+                              ('setting-the-current-time-of-an-animation', 10),
+                              ('setting-the-start-time-of-an-animation', 13),
+                              ('setting-the-playback-rate-of-an-animation', 8), ('canceling-an-animation', 8),
+                              ('seamlessly-updating-the-playback-rate-of-an-animation', 10)):
+              row = results[timing_base + name + '.html']
+              assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          canvas = {p: row for p, row in results.items() if p.startswith('/html/canvas/element/text/')}
+          assert len(canvas) == 10
+          print(host, 'canvas files/total assertions',
+                sum(row['actual'] == 'PASS' for row in canvas.values()), '/ 10,',
+                sum(row['pass'] for row in canvas.values()), '/ 11')
+          stable_canvas = {p:r for p,r in canvas.items() if not p.endswith('/2d.text.draw.fontface.notinpage.html')}
+          assert len(stable_canvas) == 9
+          assert all(row['actual'] == 'PASS' for row in stable_canvas.values()), {
+              p:row['actual'] for p,row in stable_canvas.items() if row['actual'] != 'PASS'
+          }
+          assert sum(row['pass'] for row in stable_canvas.values()) == 10
+          # Keep the upstream selection diagnostic until repeated runs
+          # establish which case varied; the direct font tests still gate CI.
+          decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
+          assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
+          for case, row in sorted(decor.items()):
+              print(host, 'decoration', row['actual'], case)
+          detail = {'/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
+                    '/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
+                    '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html'}
+          for case, row in sorted(results.items()):
+              if row['actual'] != 'PASS':
+                  # Log stable case IDs, not arbitrary text emitted by fixtures.
+                  print(host, row['actual'], case)
+                  if case in scroll_variants or case in wheel_variants or case in detail or case.startswith(('/css/css-values/', '/css/css-typed-om/', '/selection/', '/web-animations/', '/html/canvas/element/text/', '/shadow-dom/', '/custom-elements/form-associated/', '/wasm/')):
+                      for name, status, message in row['failed'][:2]:
+                          print(' ', json.dumps([name[:160], status, message[:240] if message else None]))
+          PY
+          }
+          case "$WPT_HOST_KIND" in
+            node) KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node ;;
+            native) KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native ;;
+            *) exit 2 ;;
+          esac
+      - name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-node-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    env:
+      WPT_HOST_KIND: native
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - *host_issues
+      - name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 1
+
+  contracts:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *shell_setup
+      - name: Verify browser API contracts against pinned Chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
+          checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/browser-contracts-$host.log"
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/browser-contracts-$host.log"; done
+          done
+      - name: Check performance timeline and clock assertions on all three hosts
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: python3 tools/check-timing.py out/pr-wpt/timing
+      - name: Check layout fixes against pinned Chromium and fresh rendering
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection)
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
+          done
+          timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+      - name: Verify DOM receiver, editing and frame contracts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log"
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log"; done
+          done
+      - name: Check module scripts and worker variants against pinned Chromium
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          log=out/pr-wpt/module-traces.log
+          KS_HOST= node test/playwright-features.mjs moduleGraphOrder | tee "$log"
+          KS_HOST=out/ks-serve node test/playwright-features.mjs moduleGraphOrder | tee -a "$log"
+          KS_HOST= node test/playwright-features.mjs --chromium moduleGraphOrder | tee -a "$log"
+          test "$(grep -Ec '^ok +moduleGraphOrder ' "$log")" -eq 3
+          python3 tools/browser-issues.py scripts out/pr-wpt/scripts --run
+          python3 tools/browser-issues.py loopback out/pr-wpt/loopback --run
+      - name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-contracts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 1
+
+  rendering:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      attempt: ${{ steps.publish.outputs.attempt }}
+    steps:
+      - *source
+      - *node_setup
+      - *deps
+      - *download
+      - *verify
+      - *wpt
+      - *upstream
+      - *runner_deps
+      - *select_tests
+      - name: Exercise engine collection and weak references
+        run: timeout 120s python3 test-engine-gc.py
+      - name: Run regressions on the Node host
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+      - name: Run regressions on the native host
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KS_HOST: out/ks-serve
+        run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+
+      - name: Compare debugger target startup on both Goose hosts
+        run: |
+          timeout 25s node test/target-start.mjs --node
+          KS_HOST=out/ks-serve timeout 25s node test/target-start.mjs
+
+      - name: Compare exact Lato and selection references on both Goose hosts
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          rc=0
+          KS_HOST= node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedLatoFirstLine || rc=1
+          KS_HOST= node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
+          KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
+          exit "$rc"
+      - name: Verify the complete original list-counter selection
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '3'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          out="$PWD/out/pr-wpt/list-counters"
+          mkdir -p "$out"
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 47 --tests "$out/tests.json"
+          export TESTS="$out/tests.json"
+          for host in node native; do
+            export KS_HOST= WPT_LOOPBACK_SITES=0
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1; fi
+            RESULTS="$out/$host.json" SUMMARY="$out/$host-summary.json" node test/wpt-suite.mjs --list
+            python3 - "$out" "$host" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root, host = Path(sys.argv[1]), sys.argv[2]
+          expected = set(json.loads((root / 'tests.json').read_text()))
+          results = json.loads((root / f'{host}.json').read_text())
+          summary = json.loads((root / f'{host}-summary.json').read_text())
+          assert len(expected) == 37 and set(results) == expected and summary['coverage']['ok']
+          bad = {name: row['actual'] for name, row in results.items() if row['actual'] != 'PASS'}
+          assert not bad, bad
+          print(host, 'list-counter cases passed:', len(results))
+          PY
+          done
+      - name: Compare the full decoration selection with the recorded baseline
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '5'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          with open('docs/text-decoration.tsv') as f:
+              rows = list(csv.DictReader(f, delimiter='\t'))
+          paths = {r['path'] for r in rows}
+          assert len(paths) == len(rows) == 387
+          assert all(p.startswith('/css/css-text-decor/') for p in paths)
+          Path('out/pr-wpt/full-decoration-tests.json').write_text(json.dumps(sorted(paths)))
+          PY
+          export TESTS="$PWD/out/pr-wpt/full-decoration-tests.json"
+          run_group() {
+            local host="$1" code=0
+            RESULTS="$PWD/out/pr-wpt/full-decoration-$host.json" \
+              SUMMARY="$PWD/out/pr-wpt/full-decoration-$host-summary.json" \
+              node test/wpt-suite.mjs --list || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          python3 - <<'PY'
+          import csv
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          with open('docs/text-decoration.tsv') as f:
+              baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
+          focused = {p for p in json.loads((root / 'tests.json').read_text())
+                     if p.startswith('/css/css-text-decor/')}
+          focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
+          focused = {p for p in focused if '/text-decoration-skip-spaces-' not in p}
+          assert len(focused) == 16 and focused <= baseline.keys()  # Includes #45 vertical-lr emphasis.
+          for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
+              results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
+              summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
+              assert results.keys() == baseline.keys() and summary['coverage']['ok']
+              passes = {p for p, r in results.items() if r['actual'] == 'PASS'}
+              previous = {p for p, r in baseline.items() if r[column] == 'PASS'}
+              print(host, 'decoration passes', len(passes), '/ 387')
+              print(host, 'new passes', json.dumps(sorted(passes - previous)))
+              print(host, 'lost passes', json.dumps(sorted(previous - passes)))
+              assert focused <= passes, sorted(focused - passes)
+          PY
+      - name: Compare retained effects with exact full redraws
+        run: |
+          set -o pipefail
+          PROFILE_COMPOSITED_REPAINT=1 timeout 180s node test/retained.mjs | tee out/pr-wpt/retained-repaint.log
+      - name: Bind report to the producing attempt
+        id: publish
+        run: echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: reports-rendering-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [compile, chromium, node, native, contracts, rendering]
+    if: always()
+    steps:
+      - name: Require every producer to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ['RESULTS'])
+          if set(jobs) != {'compile', 'chromium', 'node', 'native', 'contracts', 'rendering'}:
+              raise SystemExit('Incomplete producer list')
+          for name, job in jobs.items():
+              print(name, job['result'])
+              if job['result'] != 'success' or not job['outputs'].get('attempt', '').isdigit():
+                  raise SystemExit('Missing or unsuccessful producer: ' + name)
+          PY
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: reports-chromium-${{ github.run_id }}-${{ needs.chromium.outputs.attempt }}
+          path: reports/chromium
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: reports-node-${{ github.run_id }}-${{ needs.node.outputs.attempt }}
+          path: reports/node
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: reports-native-${{ github.run_id }}-${{ needs.native.outputs.attempt }}
+          path: reports/native
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: reports-contracts-${{ github.run_id }}-${{ needs.contracts.outputs.attempt }}
+          path: reports/contracts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: reports-rendering-${{ github.run_id }}-${{ needs.rendering.outputs.attempt }}
+          path: reports/rendering
+
+      - name: Require identical selections, commit, executable hashes and complete coverage
+        env:
+          ENGINE: ${{ needs.compile.outputs.engine }}
+          NODE: ${{ needs.compile.outputs.node }}
+          NATIVE: ${{ needs.compile.outputs.native }}
+        run: |
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          root.mkdir(parents=True)
+          for role in ('chromium', 'node', 'native', 'contracts', 'rendering'):
+              folder = Path('reports') / role
+              if role != 'contracts':
+                  selection = (folder / 'tests.json').read_bytes()
+                  if role == 'chromium':
+                      expected = selection
+                  elif selection != expected:
+                      raise ValueError('Different ordered selection: ' + role)
+              for src in folder.rglob('*'):
+                  if not src.is_file():
+                      continue
+                  dest = root / src.relative_to(folder)
+                  if dest.exists() and (dest.name != 'tests.json' or src.read_bytes() != dest.read_bytes()):
+                      raise ValueError('Conflicting report: ' + str(dest))
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(src, dest)
+          tests = json.loads(expected)
+          assert len(tests) == len(set(tests))
+          for host in ('node', 'native'):
+              summary = json.loads((root / (host + '-summary.json')).read_text())
+              build = summary['build']
+              assert build['gitCommit'] == os.environ['GITHUB_SHA']
+              assert build['hostMode'] == host and build['ksEngineSha256'] == os.environ['ENGINE']
+              assert build['hostSha256'] == os.environ[host.upper()]
+              assert summary['manifest']['ok'] and summary['coverage']['ok']
+              measured = json.loads((root / (host + '.json')).read_text())
+              assert set(measured) == {t for t in tests if host != 'native' or '.https.' not in t}
+              print(host, len(measured), 'verified', build['ksEngineSha256'])
+          PY
+      - name: Compare the three complete reports
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('out/pr-wpt')
+          read = lambda name: json.loads((root / (name + '.json')).read_text())
+          chromium = read('chromium')
+          assert set(chromium) == set(read('chromium-tests'))
+          assert read('chromium-summary')['coverage']['ok']
+          goose_results = {host: read(host) for host in ('node', 'native')}
+          for case, reference in sorted(chromium.items()):
+              print(case)
+              print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
+              reference_failed = {(name, status) for name, status, message in reference['failed']}
+              for host in ('node', 'native'):
+                  if host == 'native' and '.https.' in case:
+                      assert case not in goose_results[host]
+                      print(' ', host, 'UNRUN (HTTPS excluded by native fixture setup)')
+                      continue
+                  row = goose_results[host][case]
+                  failed = {(name, status) for name, status, message in row['failed']}
+                  print(' ', host, row['actual'], 'passing assertions:', row['pass'],
+                        'shared:', json.dumps(sorted(failed & reference_failed)),
+                        'only Goose:', json.dumps(sorted(failed - reference_failed)),
+                        'only Chromium:', json.dumps(sorted(reference_failed - failed)))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: issue-wpt-results-${{ github.run_attempt }}
+          path: out/pr-wpt/
+          if-no-files-found: error
+          retention-days: 7
