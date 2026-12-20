@@ -5578,6 +5578,7 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
         }
     }
     let v = sv(es, st, id);
+    if id == X_COLOR && v.current_color { return v_str(W_CURRENTCOLOR), true; }
     if v.k == CV_KW && v.a == 0.0 && !css_aligns(id) { return v_str(v.s), true; }
     if v.k == CV_NUM && id == X_LINE_HEIGHT {
         let u0 = es.units.len;

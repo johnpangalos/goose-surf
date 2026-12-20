@@ -1130,12 +1130,6 @@ const get = (el, name, pe, plain) => {
       if (v !== null) return v;
     }
   }
-  if (plain && p === 'color') {
-    const inl = !pe && $.attr(el, 'style') ? inlineBlock(el)[0]().get('color') : null;
-    if (inl && lc(inl.v.trim()) === 'currentcolor') return 'currentcolor';
-    const cas = $.cascaded(el, 'color', false, pe);
-    if (cas && lc(cas[1].trim()) === 'currentcolor') return 'currentcolor';
-  }
   if (p === 'word-spacing' && $.computed(el, p, pe) === 'normal') return '0px';
   const raw = (plain && !p.endsWith('-color') && p !== 'border-spacing' && $.computed(el, p, pe)) || (plain && p !== 'color' && p.endsWith('color') && $.computed(el, p, pe) === 'currentcolor' ? 'currentcolor' : $.style(el, p, pe));
   // On a time-based timeline an automatic duration resolves to zero.
