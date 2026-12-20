@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import * as shadowMutations from './shadow-mutations.mjs';
@@ -11204,6 +11205,8 @@ T.detachedMessages = async ({page}) => {
   });
   assert.deepEqual(log, ['active']);
 };
+T.frameMoves = options => frameMoves(options,base);
+T.frameReplacement = options => frameReplacement(options,base);
 T.frameNodeAdoption = async ({page,context}) => {
   await page.goto(base + '/');
   const c = await context.newCDPSession(page);
@@ -11231,6 +11234,8 @@ T.frameNodeAdoption = async ({page,context}) => {
   assert.equal(next[0].id, frames[0].id);
   assert.notEqual(next[0].loaderId, frames[0].loaderId);
   assert.equal(next[1].loaderId, frames[1].loaderId);
+  await assert.rejects(c.send('DOM.describeNode', {objectId:result.objectId}),
+    /Protocol error \(DOM.describeNode\): Cannot find context with specified id/);
   await assert.rejects(c.send('DOM.resolveNode', {backendNodeId:node.backendNodeId, executionContextId}));
   await page.evaluate(() => window[0].frameElement.remove());
   assert.deepEqual(await page.evaluate(() => [length, window[0].name]), [1, 'second']);
