@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
@@ -11193,6 +11194,8 @@ T.detachedMessages = async ({page}) => {
   });
   assert.deepEqual(log, ['active']);
 };
+T.frameMoves = options => frameMoves(options,base);
+T.frameReplacement = options => frameReplacement(options,base);
 T.frameNodeAdoption = async ({page,context}) => {
   await page.goto(base + '/');
   const c = await context.newCDPSession(page);
