@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: a4bf4960321e57a88be17f80c71d42b148bbec2d
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -65,6 +66,7 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           set -o pipefail
+          test "$(git rev-parse HEAD)" = a4bf4960321e57a88be17f80c71d42b148bbec2d
           node examples/node_modules/playwright-core/cli.js install chromium --only-shell
           # Locate the installed shell directly rather than allowing a system
           # Chromium to change the reference browser between runs.
@@ -87,6 +89,18 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          cut -f1 docs/text-decoration.tsv | tail -n+2 | python3 -c 'import sys,json; paths=sorted(x.strip() for x in sys.stdin); assert len(paths)==len(set(paths))==387; print(json.dumps(paths))' >"$TESTS"
+          export WORKERS=5
+          run_group() {
+            local host="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
           rc=0
           for host in node native chromium; do
             export KS_HOST=
@@ -95,11 +109,14 @@ jobs:
             if [ "$host" = chromium ]; then args+=(--chromium); fi
             node test/playwright-features.mjs "${args[@]}" pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison >out/pr-wpt/selection-"$host".log 2>&1 || rc=1
             tail -n 6 out/pr-wpt/selection-"$host".log
-            if [ -f test/decoration.mjs ]; then
-              node test/decoration.mjs "$host" >out/pr-wpt/ink-"$host".log 2>&1 || rc=1
+            if [ -f test/decoration-lines.mjs ]; then
+              node test/decoration-lines.mjs "$host" >out/pr-wpt/ink-"$host".log 2>&1 || rc=1
               tail -n 7 out/pr-wpt/ink-"$host".log
             fi
           done
+          if [ -f test/decoration.mjs ]; then
+            node test/decoration.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/stripes.log || rc=1
+          fi
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
