@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
+import * as shadowMutations from './shadow-mutations.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
@@ -334,7 +335,7 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
-Object.assign(T, domAcceptance(base));
+Object.assign(T, domAcceptance(base), shadowMutations);
 Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });

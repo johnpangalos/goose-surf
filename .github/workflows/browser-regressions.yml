@@ -188,6 +188,7 @@ jobs:
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
+          python3 tools/dom-wpt.py --issue 69 --tests out/shadow-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
           python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
@@ -454,6 +455,10 @@ jobs:
           inputs = json.loads(Path('out/input-tests.json').read_text())
           assert len(inputs) == len(set(inputs)) == 10
           selected.extend(p for p in inputs if p not in selected)
+          # Keep the original seven cases in their established positions.
+          shadow = json.loads(Path('out/shadow-tests.json').read_text())
+          assert len(shadow) == len(set(shadow)) == 22 and len(set(shadow) & set(selected)) == 7
+          selected.extend(p for p in shadow if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -763,7 +768,8 @@ jobs:
           assert len(canvas) == 28
           cases.extend(canvas)
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
-          assert len(shadow) == 7
+          assert len(shadow) == 22 and set(shadow) == set(json.loads(Path('out/shadow-tests.json').read_text()))
+          (root / 'shadow-tests.json').write_text(json.dumps(shadow))
           cases.extend(shadow)
           # Only the Chromium comparison publishes this subset. Other jobs
           # publish the identical full selection and their own results.
@@ -896,6 +902,13 @@ jobs:
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
+          shadow = read('shadow-tests')
+          assert len(shadow) == len(set(shadow)) == 22
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
+              for p in shadow:
+                  row = rows[p]
+                  print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
@@ -1091,6 +1104,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
