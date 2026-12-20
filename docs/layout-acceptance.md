@@ -96,6 +96,48 @@ misses also fail Chromium. The selection comparison differs by 4,449
 pixels on both hosts. The [selection control](issue-review.md#selection-decoration-invalidation-124)
 distinguishes a highlight color disagreement from stale pixels.
 
+## Screen and canvas verification at 3aad7e3
+
+[The hosted comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50615174090)
+restored both 100-pixel regressions. Both hosts passed all 294 flex
+and 493 of 526 column files. With 99 files in common the combined
+result is **688/721**, up from 684. Of the 33 remaining misses, 28
+pass Chromium and five fail both. Both hosts passed **36/36** clip
+files, up from 30. There are eight distinct WPT gains across these
+two collections. The full 387-file decoration selection preserved
+exactly the same 367 passes on each host.
+
+* All 40 direct inset cases matched Chromium in rectangles, hit
+  targets and pixels. The six previously failing clip pages matched
+  Chromium's measured div rectangles. The instruction text still
+  accounts for 2,488 differing cross-browser pixels on each page.
+* The 48 existing clip layouts and 6,000 hit tests, 4,260 flex
+  column layouts, 61 experimental Grid Lanes layouts, 114 Grid item
+  layouts and 60 fragmented Grid layouts matched Chromium. The 11
+  offline ruby fixtures also matched in geometry and pixels.
+* Both hosts passed all 34 selected Playwright checks. The explicit
+  selection color control matched exactly. The upper paragraph had
+  no differences, and the lower one had 4,449. Emphasis style 002
+  had the same first-character geometry as its reference. The glyph
+  width for 008 differed by 0.010009765625px.
+* All 113 canvas text files passed in the separate run on each host.
+  Chromium passed 92. The isolated font test still failed on all three
+  engines. With the loading fixture first, all three passed 2/2.
+* The [24 directional samples](canvas-directions.tsv) now agree with
+  Chromium in advance and with the Goose DOM. In both directions
+  `سَلَام` measured 66px, previously 68px. The summed absolute alpha
+  error against Chromium fell from 90,445 to 18,877. Ink placement,
+  including emoji fallback, still differs. Each host retained the
+  vowel marks and source cluster boundaries in 12 marked samples.
+
+This run failed its overall gate. Native timed out before receiving
+the 692 assertions from `/quirks/hashless-hex-color/quirks.html`.
+The original 739410b run passed the file on both hosts. Node passed
+1,003/1,054 and native 1,002/1,054 on this first attempt. Chromium also
+produced unchanged images for the combination of an HTML list value
+edit and a custom marker using `counter(list-item)`. That comparison
+cannot establish whether the mutation was rendered correctly.
+
 ## Hosted runs and tested revisions
 
 All runs used manual dispatch on the isolated layout branch. The
