@@ -187,6 +187,7 @@ let unlisted = 0, unlistedPass = 0;
 for (const r of rows) {
   const id = testId(r);
   seenIds.push(id);
+  if (r.profile) console.log('WPT profile', id, r.actual, r.durationMs, JSON.stringify(r.profile));
   const failed = (r.subtests ?? []).filter(s => s.status !== 'PASS');
   const reason = r.reason ?? r.harness?.message ?? null;
   if (reason && /context|destroyed|target closed|detached/i.test(String(reason))) lostContext++;

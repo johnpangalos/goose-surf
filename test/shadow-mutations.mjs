@@ -254,3 +254,84 @@ export async function shadowTabOrder({page}) {
   console.log('shadow tab order',JSON.stringify(rows));
   assert.deepEqual(rows,['inner','light','after','fallback','inner','before']);
 }
+
+// The pinned testdriver takes the in-view center plus (10, 10). In
+// wheel-event-related-target.html the empty spacer has an id, no style.
+// Record the actual hit at each of the three scroll positions.
+export async function shadowWheelOrigin({page}) {
+  await page.setContent(`<!doctype html><div style="height:100px;overflow:scroll">Scrolling container
+    <div id="height: 20px; background: blue;"></div>
+    <div id="host"><template shadowrootmode="open"><div id="item" style="height:200px"></div></template></div>
+  </div>`);
+  const rows = await page.evaluate(() => {
+    const host = document.getElementById('host'), box = host.parentElement;
+    const rect = box.getBoundingClientRect();
+    const x = Math.floor((rect.left+rect.right)/2)+10, y = Math.floor((rect.top+rect.bottom)/2)+10;
+    return [0,5,15].map(scroll => {
+      box.scrollTop = scroll;
+      return [box.firstElementChild.offsetHeight,box.scrollTop,document.elementFromPoint(x,y).id,
+        host.shadowRoot.elementFromPoint(x,y).id];
+    });
+  });
+  console.log('wheel fixture origin',JSON.stringify(rows));
+  assert.deepEqual(rows,[0,5,15].map(scroll => [0,scroll,'host','item']));
+}
+
+// All source/target pairs from the two property-reflection files. Group
+// getters by element pair so the control measures reflection independently
+// of the upstream harness and the cost of rebuilding a root per property.
+export async function shadowReflection({page,reference}) {
+  for (const declarative of [false,true]) {
+    await page.setContent('<!doctype html><section></section>');
+    const result = await page.evaluate(declarative => {
+      const labelable = ['button','input','meter','output','progress','select','textarea'];
+      const tags = [...labelable,'div','object','label','fieldset','legend','option','datalist','form'];
+      const box = document.querySelector('section');
+      const counts = {}, failures = [];
+      for (const from of tags) for (const to of tags) {
+        const source = document.body.appendChild(document.createElement(from));
+        const content = '<'+to+' id="target">'+(to === 'input' ? '' : '</'+to+'>');
+        if (declarative) {
+          box.setHTMLUnsafe('<div id="host"><template shadowrootmode="open" shadowrootreferencetarget="target">'+content+'</template></div>');
+        } else {
+          box.innerHTML = '<div id="host"></div>';
+          box.firstChild.attachShadow({mode:'open',referenceTarget:'target'}).innerHTML = content;
+        }
+        const host = box.firstChild;
+        const check = (attr, key, expected, array = false) => {
+          if (!(key in source)) return;
+          source.setAttribute(attr,'host');
+          const value = source[key];
+          if (array ? value?.length !== 1 || value[0] !== expected : value !== expected)
+            failures.push([from,to,key]);
+          counts[key] = (counts[key] || 0) + 1;
+          source.removeAttribute(attr);
+        };
+        check('aria-activedescendant','ariaActiveDescendantElement',host);
+        for (const [attr,key] of [['controls','Controls'],['describedby','DescribedBy'],['details','Details'],
+          ['errormessage','ErrorMessage'],['flowto','FlowTo'],['labelledby','LabelledBy'],['owns','Owns']])
+          check('aria-'+attr,'aria'+key+'Elements',host,true);
+        for (const [attr,key] of [['anchor','anchor'],['commandfor','commandFor'],['popovertarget','popoverTarget'],['interestfor','interestFor']])
+          check(attr,key+'Element',host);
+        check('for','htmlFor','host',from === 'output');
+        check('form','form',to === 'form' && !['label','legend','option'].includes(from) ? host : null);
+        check('list','list',to === 'datalist' ? host : null);
+        check('for','control',labelable.includes(to) ? host : null);
+        source.remove();
+        box.replaceChildren();
+      }
+      if (declarative) {
+        const label = document.body.appendChild(document.createElement('label'));
+        label.htmlFor = 'host';
+        box.setHTMLUnsafe('<div id="host"><template shadowrootmode="open" shadowrootreferencetarget="target"><input id="target"></template></div>');
+        const labels = box.firstChild.shadowRoot.firstChild.labels;
+        if (labels.length !== 1 || labels[0] !== label) failures.push(['label','input','labels']);
+        counts.labels = 1;
+      }
+      return {counts,failures:failures.slice(0,5)};
+    },declarative);
+    console.log('shadow reflection',declarative,JSON.stringify(result));
+    assert.deepEqual(result.failures,[]);
+    assert.equal(Object.values(result.counts).reduce((a,b) => a+b,0),(reference ? 1845 : 2070) + Number(declarative));
+  }
+}

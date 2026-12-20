@@ -683,8 +683,14 @@ jobs:
           esac
           # Measure the two large native reflection fixtures in isolation.
           # Keep the five-worker outcomes and the same 31s limit separately.
+          if [ "$WPT_HOST_KIND" != native ]; then
+            KS_HOST= WPT_LOOPBACK_SITES=0 WORKERS=1 WPT_PROFILE=1 \
+              TESTS="$PWD/out/shadow-tests.json" RESULTS="$PWD/out/pr-wpt/shadow-reflection-node.json" \
+              SUMMARY="$PWD/out/pr-wpt/shadow-reflection-node-summary.json" \
+              node test/wpt-suite.mjs --list /shadow-dom/reference-target/
+          fi
           if [ "$WPT_HOST_KIND" != node ]; then
-            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 WORKERS=1 \
+            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 WORKERS=1 WPT_PROFILE=1 \
               TESTS="$PWD/out/shadow-tests.json" RESULTS="$PWD/out/pr-wpt/shadow-reflection-native.json" \
               SUMMARY="$PWD/out/pr-wpt/shadow-reflection-native-summary.json" \
               node test/wpt-suite.mjs --list /shadow-dom/reference-target/
@@ -962,7 +968,15 @@ jobs:
               for p in shadow:
                   row = rows[p]
                   print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
-                  if host == 'chromium' or p.endswith('/wheel-event-related-target.html'):
+                  if p.endswith('/wheel-event-related-target.html') and row['actual'] != 'PASS':
+                      # shadowWheelOrigin proves the initial hit is already the host.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 1, (host, p, row)
+                      _, status, message = row['failed'][0]
+                      assert status == 'FAIL' and 'relatedTarget before mouse is over shadow host' in message, (host, p, row)
+                      hit = 'null' if host == 'chromium' else 'Element node <div id="host">'
+                      assert 'but got ' + hit in message, (host, p, row)
+                      continue
+                  if host == 'chromium':
                       continue
                   if host == 'native' and p in reflection and row['actual'] == 'TIMEOUT':
                       assert not row['failed'], (host, p, row)
@@ -1187,7 +1201,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
-          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadow locators)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
