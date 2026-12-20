@@ -84,6 +84,7 @@ jobs:
           export KITESURF_TEST_DEPS=$PWD/examples
           printf '%s\n' '#!/bin/bash' 'exec node host/ks-serve.mjs "$@"' >out/node-host
           chmod +x out/node-host
+          node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" >out/pr-wpt/restyles.txt 2>&1 || cat out/pr-wpt/restyles.txt
           for host in node native; do
             export KS_HOST=out/node-host
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
@@ -132,6 +133,10 @@ jobs:
             RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
             test "$code" -le 1
           }
+          echo '["/quirks/hashless-hex-color/quirks.html"]' > out/pr-wpt/quirks-tests.json
+          TESTS=$PWD/out/pr-wpt/quirks-tests.json WORKERS=1 KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group quirks-native --fresh-context
+          python3 tools/layout-acceptance.py --tests out/pr-wpt/screen-tests.json
+          TESTS=$PWD/out/pr-wpt/screen-tests.json WORKERS=3 TIMEOUT=60000 KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group screen-native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           python3 - <<'PY'
@@ -157,6 +162,7 @@ jobs:
                   print(host,group,len(data)-len(lost),lost)
                   assert len(lost) <= (3 if group=='all' else 0)
           PY
+          grep -F '8 edits match' out/pr-wpt/restyles.txt
           grep -F '144 vertical positions' out/pr-wpt/vertical-insets.txt
           grep -F 'all passed' out/pr-wpt/node-vertical.txt
           grep -F 'all passed' out/pr-wpt/native-vertical.txt
