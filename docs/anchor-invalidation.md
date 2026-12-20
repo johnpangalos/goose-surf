@@ -108,3 +108,7 @@ expects a shadow child to use the host's anchor. The second subtest in
 expects the child to use 37 px instead. Both Goose hosts pass the former
 and fail the latter. Chromium does the reverse. Both files remain in
 the denominator and neither result counts as a gain.
+
+## Merge review
+
+The CSSWG drafts' loose matching rule permits an ancestor-tree match; it does not permit a document lookup to see a name declared solely in a lower shadow tree. Keep the two contradictory WPT expectations separate. The main-baseline CI run must retain the original 12 cases and the direct invalidation controls before the issue is closed.
