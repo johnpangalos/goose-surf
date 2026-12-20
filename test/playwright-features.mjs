@@ -1059,6 +1059,31 @@ T.styleChanges = async ({ page }) => {
   }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
+// The variables WPT mixes real SVG attributes with defaults on elements
+// built in the HTML namespace. Check inheritance and a live style object
+// independently on SVG, including the fallback after a property is removed.
+T.variablePresentationStroke = async ({page}) => {
+  await page.setContent(`<!doctype html><svg width="120" height="60" style="--stroke:5px">
+    <rect width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)"/>
+    <rect x="40" width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)" style="--stroke:8px"/>
+  </svg>`);
+  const read = () => page.evaluate(() => {
+    const root = document.querySelector('svg');
+    const boxes = root.querySelectorAll('rect');
+    const styles = Array.from(boxes, el => getComputedStyle(el));
+    const widths = () => styles.map(s => s.getPropertyValue('stroke-width'));
+    const changes = [widths()];
+    root.style.setProperty('--stroke', '10px');
+    changes.push(widths());
+    boxes[1].style.removeProperty('--stroke');
+    changes.push(widths());
+    root.style.removeProperty('--stroke');
+    changes.push(widths());
+    return changes;
+  });
+  assert.deepEqual(await read(), [['5px','8px'],['10px','8px'],['10px','10px'],['2px','2px']]);
+};
+
 T.overflowAndListbox = async ({page}) => {
   await page.setContent(`<!doctype html>
     <style>div { overflow:var(--axes, hidden) }</style>
@@ -14309,6 +14334,35 @@ T.requiredRadioValidity = async ({page}) => {
     return [initial, afterUnnamed, afterAll, read()];
   }), [[[false,false,true,true],false], [[false,false,true,true],false],
        [[false,false,false,false],true], [[false,false,true,true],false]]);
+};
+
+// Give each scroll axis an independent size. An auto height grows to
+// fit the content, even when the inline size allows horizontal scrolling.
+T.fractionalScrollExtents = async ({page}) => {
+  await page.setContent(`<!doctype html><div style="overflow:hidden">
+    <div style="width:50px;height:50px"></div></div>`);
+  const rows = await page.evaluate(() => {
+    const box = document.querySelector('div');
+    const results = [];
+    for (const px of [5.1, 5.5, 5.9]) {
+      box.style.width = px + 'px';
+      for (const height of ['auto', px + 'px']) {
+        box.style.height = height;
+        box.scrollTo(box.scrollWidth, box.scrollHeight);
+        const r = box.getBoundingClientRect();
+        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop]);
+      }
+    }
+    return results;
+  });
+  for (const [px, height, w, h, left, top] of rows) {
+    assert(Math.abs(w-px) <= 1/64);
+    assert.equal(h, height === 'auto' ? 50 : w);
+    // Chromium snaps the compositor offset to an integer CSS pixel.
+    const extent = size => real ? Math.round(50-size) : 50-size;
+    assert.equal(left, extent(w));
+    assert.equal(top, extent(h));
+  }
 };
 
 T.scrollNonFiniteOffsets = async ({page}) => {
