@@ -98,6 +98,8 @@ jobs:
           done
           unset RUNTIME
           node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/vertical-control.txt
+          node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/column-control.txt
+          node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/restyle-control.txt
           export TESTS="$PWD/out/pr-wpt/tests.json"
           python3 - <<'PY'
           import csv,json
@@ -124,7 +126,7 @@ jobs:
               assert len(rows)==32 and report['coverage']['ok'] and report['manifest']['ok']
               assert report['once'] and report['retries']==0 and report['lostContext']==0
               if host!='chromium':
-                  assert (root/(host+'-geometry.txt')).stat().st_size
+                  assert (root/(host+'-exit.txt')).read_text().strip()=='0'
                   assert all(r['actual']=='PASS' for p,r in rows.items() if 'subpixel-sizes-and-offsets' not in p)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
