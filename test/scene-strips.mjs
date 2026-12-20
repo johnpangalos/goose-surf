@@ -27,10 +27,19 @@ function pss(pid, seen = new Set()) {
   if (seen.has(pid)) return 0;
   seen.add(pid);
   const dir = '/proc/' + pid;
-  let total = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(dir+'/smaps_rollup','utf8'))[1]);
-  for (const tid of readdirSync(dir+'/task')) {
-    const children = readFileSync(dir+'/task/'+tid+'/children','utf8');
-    for (const n of children.trim().split(/\s+/)) if (n) total += pss(n,seen);
+  let total = 0;
+  const gone = e => e.code === 'ENOENT' || e.code === 'ESRCH';
+  try {
+    total = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(dir+'/smaps_rollup','utf8'))[1]);
+    for (const tid of readdirSync(dir+'/task')) {
+      let children;
+      try { children = readFileSync(dir+'/task/'+tid+'/children','utf8'); }
+      catch (e) { if (gone(e)) continue; throw e; }
+      for (const n of children.trim().split(/\s+/)) if (n) total += pss(Number(n),seen);
+    }
+  } catch (e) {
+    // Navigation retires the old page while /proc is being sampled.
+    if (pid === host.pid || !gone(e)) throw e;
   }
   return total;
 }
