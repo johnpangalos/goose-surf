@@ -1017,7 +1017,7 @@ jobs:
           done
           node test/html-parser.mjs || echo "html5lib comparison reported misses"
           export TESTS="$PWD/out/pr-wpt/dom/tests.json"
-          python3 tools/dom-wpt.py --tests "$TESTS"
+          python3 tools/dom-wpt.py --templates "$WPT_SRC" --tests "$TESTS"
           run_dom_cases() {
             local name="$1" code=0
             shift
@@ -1027,7 +1027,7 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_dom_cases node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_dom_cases native
           KS_HOST= WPT_LOOPBACK_SITES=0 WORKERS=3 run_dom_cases chromium --chromium
-          python3 tools/dom-wpt.py --results out/pr-wpt/dom
+          python3 tools/dom-wpt.py --templates "$WPT_SRC" --results out/pr-wpt/dom
           exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
