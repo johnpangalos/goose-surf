@@ -151,6 +151,38 @@ The first 85 URLs produced the same per-issue counts as before.
   or algorithm was added. These checks do not establish support for
   the other eight optional algorithm files.
 
+## Module evaluation and worker checks for #77
+
+The [local traces](../test/browser-contracts.mjs) use the same graph on
+both Goose hosts and Chromium 159.0.8154.6. The [WPT manifest](../test/scorecard-manifest.json)
+pins revision `ed5a113c628a2fe255aad1861b2b6e6c230b1817`.
+
+| Acceptance check | Reusable evidence |
+| --- | --- |
+| Specifiers, attributes, types and resolution | `moduleAttributeOrder` covers attribute snapshots and BOM handling. `moduleGraphOrder` checks a throwing specifier, a later getter throwing after a non-string value, JSON and text at one URL, a missing type and relative `import.meta.resolve`. The pinned scripts include the JSON and text MIME matrices, repeated imports and all three import metadata files. |
+| Evaluation order and rejection | The graph records the caller job, static dependency and entry, queued jobs and dynamic resolution. Modules that throw `0` or reject with `null` after top-level await each run once and reject twice with the original value. A service worker reads the specifier and options and rejects with `TypeError` between queued jobs before install. The worker WPTs cover `importScripts`, static imports, CSS rejection and the service worker restriction. |
+| Graph identity and helper visibility | The page and dedicated worker must match the same trace, reuse each namespace for repeated imports and keep JSON and text namespaces distinct. `moduleAttributeOrder` checks that `%import`, `%import_source` and `%meta` are absent from public globals. |
+
+The twelve timed-out window URLs have no declared window variant.
+The [26 worker variants](worker-script-checks.tsv) overlap one of the
+19 original runnable URLs. Run the 40 named-host cases and the four
+service worker cases on trustworthy loopback separately. The gate checks
+1,430 and 14 assertions respectively per browser. Each text MIME file
+retains ten shared failures with header values outside the byte range
+and four additional Goose failures with embedded line breaks. The HTTP
+parser and loading policy are unchanged.
+
+With the environment below, run both focused checks and both selections.
+
+```bash
+export KITESURF_TEST_DEPS="$PWD/examples"
+KS_HOST= node test/playwright-features.mjs moduleAttributeOrder moduleGraphOrder
+KS_HOST=out/ks-serve node test/playwright-features.mjs moduleAttributeOrder moduleGraphOrder
+KS_HOST= node test/playwright-features.mjs --chromium moduleAttributeOrder moduleGraphOrder
+python3 tools/browser-issues.py scripts out/scripts --run
+python3 tools/browser-issues.py loopback out/loopback --run
+```
+
 ## Reproduction
 
 Run in a Linux checkout with the [browser dependencies](native.md#checking-the-build)
