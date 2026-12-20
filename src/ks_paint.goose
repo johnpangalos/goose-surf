@@ -833,18 +833,7 @@ fn mark_offset(es: Es&, box: i64, under: bool) -> f64 {
     while b >= 0 {
         let q = es.boxes[b];
         if q.ruby == 3 { break; }
-        if q.ruby == 2 {
-            let host = es.boxes[q.parent].st;
-            var t = q.next;
-            var index: i64 = 0;
-            var prev = false;
-            while t >= 0 {
-                prev = ruby_side(es, host, t, index, prev);
-                if prev == under { offset += s_fs(es, ruby_text_style(es, t)); }
-                index += 1;
-                t = es.boxes[t].next;
-            }
-        }
+        if q.ruby == 2 { offset += ruby_mark_offset(es, b, under); }
         b = q.parent;
     }
     return offset;
@@ -876,16 +865,16 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
     let len = es.ltext.len - mark;
     if len == 0 { return; }
     let ink = emphasis_color(es, st, color);
-    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-    let left = vertical && pos >= 0 && has_word(es, pos, "left");
-    let under = !vertical && emphasis_under(es, st, pos);
+    let side = emphasis_below_or_left(es, st, vertical);
+    let left = vertical && side;
+    let under = !vertical && side;
     let fs = s_fs(es, st);
     let size = fs / 2.0;
     let face = style_face(es, st);
     let width = text_width(es, face, size, 0.0, mark, len);
     let shown_mark, _glyph, _used, _code = next_glyph(es, face, mark, mark + len, false);
     let above = fs * es.faces[face].em;
-    let offset = if lay_has_ruby { mark_offset(es, box, under || left) } else { 0.0 };
+    let offset = if lay_has_ruby { mark_offset(es, box, side) } else { 0.0 };
     let base = if under { floor(y + fs - above + above * 0.5 + 0.45) + offset }
         else { y - ceil(above) - face_desc(es, face, size) - offset };
     let mid = x + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;

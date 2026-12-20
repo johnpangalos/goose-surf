@@ -79,6 +79,13 @@ fn emphasis_under(es: Es&, st: i64, pos: i64) -> bool {
     return lang >= 0 && lang_matches(es, lang, atom(es, "zh"));
 }
 
+// True on the physical bottom or left of the base. Vertical-lr
+// reverses the mapping to logical before/after during layout.
+fn emphasis_below_or_left(es: Es&, st: i64, vertical: bool) -> bool {
+    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+    return if vertical { pos >= 0 && has_word(es, pos, "left") } else { emphasis_under(es, st, pos) };
+}
+
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool {
     if b < 0 || es.boxes[b].anon || es.boxes[b].st < 0 || es.boxes[b].kind == BX_TEXT { return false; }
@@ -799,6 +806,22 @@ fn ruby_side(es: Es&, host: i64, t: i64, idx: i64, prev_under: bool) -> bool {
     }
     return has_under;
 }
+// Paint and overhang use the same annotation stack, including
+// alternating rows. The base box is followed by its annotation rows.
+fn ruby_mark_offset(es: Es&, base: i64, under: bool) -> f64 {
+    let host = es.boxes[es.boxes[base].parent].st;
+    var t = es.boxes[base].next;
+    var offset = 0.0;
+    var idx: i64 = 0;
+    var prev = false;
+    while t >= 0 {
+        prev = ruby_side(es, host, t, idx, prev);
+        if prev == under { offset += s_fs(es, ruby_text_style(es, t)); }
+        idx += 1;
+        t = es.boxes[t].next;
+    }
+    return offset;
+}
 // The measured central baseline already runs from the block start,
 // including in vertical-lr. Do not reverse it again at placement.
 fn ruby_central(es: Es&, b: i64) -> bool {
@@ -1023,7 +1046,7 @@ recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
         let st = es.boxes[b].st;
         let o = kept_of(es, st, "ruby-overhang", "", "", true);
         let spaces = o >= 0 && str_eq_ascii(es, o, "spaces");
-        if !spaces && (measure || o >= 0 && str_eq_ascii(es, o, "none")) { continue; }
+        if !spaces && (measure && !es.has_emphasis || o >= 0 && str_eq_ascii(es, o, "none")) { continue; }
         let t = es.boxes[b].last;
         let _l0, bw = intrinsic(es, es.boxes[b].first);
         let _l1, tw = intrinsic(es, t);
@@ -1050,8 +1073,8 @@ recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
             if is_rtl(es, b) { let tmp = left; left = right; right = tmp; }
         } else {
             let hang = min((tw - reserved) / 2.0, s_fs(es, es.boxes[t].st) / 2.0);
-            left = min(hang, ruby_slack(es, mark, i, -1) / 2.0);
-            right = min(hang, ruby_slack(es, mark, i, 1) / 2.0);
+            left = min(hang, ruby_slack(es, mark, i, -1, measure) / 2.0);
+            right = min(hang, ruby_slack(es, mark, i, 1, measure) / 2.0);
         }
         es.items[i].w -= left + right;
         if measure { es.items[i].m = max(0.0, it.m - left - right); }
@@ -1062,7 +1085,7 @@ recursive fn ruby_hangs(es: Es&, mark: i64, measure: bool) {
     }
 }
 // How much text there is next to item i for what's in it to hang over.
-fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
+fn ruby_slack(es: Es&, mark: i64, i: i64, by: i64, measure: bool) -> f64 {
     var w = 0.0;
     var of: i64 = -1;
     var text = false;
@@ -1072,7 +1095,20 @@ fn ruby_slack(es: const Es&, mark: i64, i: i64, by: i64) -> f64 {
         j += by;
         if it.k == IT_OPEN || it.k == IT_CLOSE { if of >= 0 { break; } continue; }
         if it.k != IT_WORD && it.k != IT_SPACE { break; }
-        if of < 0 && s_fs(es, es.boxes[it.box].st) > s_fs(es, es.boxes[es.items[i].box].st) { return 0.0; }
+        if of < 0 {
+            let b = es.items[i].box;
+            let host = es.boxes[b].st;
+            let st = es.boxes[it.box].st;
+            if s_fs(es, st) > s_fs(es, host) { return 0.0; }
+            // A mark on a neighboring word occupies the same space as
+            // an overhanging annotation on that side. When the mark is
+            // opposite, include the available slack in intrinsic sizing.
+            let vertical = es.axis_box >= 0;
+            if es.has_emphasis && it.k == IT_WORD && has_emphasis_mark(es, st, vertical) {
+                let under = emphasis_below_or_left(es, st, vertical);
+                if ruby_mark_offset(es, es.boxes[b].first, under) > 0.0 { return 0.0; }
+            } else if measure { return 0.0; }
+        }
         if of >= 0 && it.box != of { break; }
         if it.k == IT_WORD { text = true; }
         of = it.box;
@@ -1117,8 +1153,8 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
             var tb = a + shift + wfs - wup;
             let vertical = es.axis_box >= 0;
             if es.has_emphasis && has_emphasis_mark(es, wst, vertical) {
-                let pos, _kind = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-                let after = if vertical { es.axis_lr != (pos >= 0 && has_word(es, pos, "left")) } else { emphasis_under(es, wst, pos) };
+                let side = emphasis_below_or_left(es, wst, vertical);
+                let after = if vertical { es.axis_lr != side } else { side };
                 // Marks on a ruby base sit outside the annotations.
                 // Leave the baseline of the base itself unchanged.
                 if es.boxes[container].ruby == 2 {
