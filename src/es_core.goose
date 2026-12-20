@@ -655,6 +655,8 @@ struct BoxExt {
     flex_before: bool = false, flex_after: bool = false, // item break at an outer flex edge
     col_skip: f32 = 0.0,         // deferred float occupying continuation fragments
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
+    before_clip: i32 = -1,       // box starts and ends before this containing block
+    col_first: i32 = 0,          // first column occupied by a positioned containing block
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
@@ -740,6 +742,7 @@ struct ColUnit {
 struct FlexStack { box: i32, line: i32, forced: bool = false, cut: i32 = 0, count: i32 = 0 }
 // The break point and the start of content after discarding leading margins.
 struct ColCut {
+    before_clip: i32 = -1, // no clipping fragment of this ancestor in this column
     forced: bool = false,
     at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
     head: f64 = 0.0, foot: f64 = 0.0 // repeated sections reserved in this column
@@ -749,7 +752,7 @@ struct ColRun {
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
-struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1 }
+struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1, before_clip: i32 = -1 }
 struct RubyLine {
     f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
     atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,

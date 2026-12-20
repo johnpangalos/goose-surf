@@ -528,10 +528,18 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
         k += 4;
     }
 }
+// A column preceding an overflow clip has no fragment of its owner.
+// Keep all enclosing clips and any clip established inside the subtree.
+fn column_piece_clip(es: const Es&, clip: i64, owner: i64) -> i64 {
+    if owner >= 0 && clip > 0 && es.boxes[owner].iclip == clip { return es.clips[clip].in_; }
+    return clip;
+}
 // Place a box; when its transform does more than move it, its contents keep
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, inherited_clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var clip = inherited_clip;
+    let ext = es.boxes[b].ext;
+    if ext >= 0 && es.b_ext[ext].before_clip >= 0 { clip = column_piece_clip(es, clip, es.b_ext[ext].before_clip); }
     var bottom = 1.0e30;
     let out_ = es.boxes[b].out;
     if out_ == 1 || out_ == 2 {
@@ -2052,13 +2060,17 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
             // Static coordinates already follow the containing block's
             // fragments. Percentages still use its continuous padding box.
-            if split >= 0 || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
+            // A flex span or a grid lane projects its own first fragment
+            // below. Translating here too would apply the offset twice.
+            let from_first = split < 0 && block_column_inset(es, c, cb);
+            if split >= 0 || from_first || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
                     (visible_axis(es, cb, X_OVERFLOW_X) || s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM)) && positioned_column_root(es, cb) >= 0 {
                 let first = es.slices[lb_sl(es, p)];
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
                 // In RTL the first slice is at the right of the union.
                 if p.kind == BX_GRID && columns.count > 1 { x0 += first.x; }
+                if from_first { x0 += first.x; y0 += first.y; }
                 if flex_span {
                     // The padding box includes space left by a break
                     // inside an item. Resolve block-end against that size.
@@ -2196,7 +2208,15 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
     } else if cb >= 0 && !es.paginating && es.col_runs.len > 0 && es.boxes[cb].kind != BX_INLINE {
-        positioned_columns(es, c, cb, ny);
+        var previous: i64 = 0;
+        if !s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM) {
+            let dx, dy, steps = earlier_column(es, cb, ny);
+            nx += dx; ny += dy; previous = steps;
+        }
+        positioned_columns(es, c, cb, ny, previous);
+        if previous > 0 && bx_sl_n(es, c) == 0 && visible_axis(es, cb, X_OVERFLOW_X) {
+            kc = column_piece_clip(es, kc, cb);
+        }
         nx += es.boxes[c].x; ny += es.boxes[c].y;
         es.boxes[c].x = 0.0; es.boxes[c].y = 0.0;
     }
@@ -3446,6 +3466,23 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             if clip_y && (y < by + lb_bt(es, svg) + lb_pt(es, svg) - m[0] ||
                            y >= by + h - lb_bb(es, svg) - lb_pb(es, svg) + m[2]) { continue; }
         }
+        // The bounding box spans the gutters too. Pick the same
+        // fragment and enclosing clip used by the painter.
+        let q = es.boxes[b];
+        if d.k != 2 && lb_sl_n(es, q) > 0 {
+            var hit = false;
+            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let piece = es.slices[j];
+                let left = bx + piece.x;
+                let top = by + piece.y;
+                if x >= left && x < left + piece.w && y >= top && y < top + piece.h {
+                    clip = column_piece_clip(es, clip, piece.before_clip) as i32;
+                    hit = true;
+                    break;
+                }
+            }
+            if !hit { continue; }
+        }
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         // A single piece and its positioned continuation can have
@@ -3464,19 +3501,6 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             mask = part.up;
         }
         if gap { continue; }
-        let q = es.boxes[b];
-        // The bounding box spans the gutters too. Only the painted column
-        // pieces can be targeted. Inline fragments already have their own bounds.
-        if d.k != 2 && lb_sl_n(es, q) > 0 {
-            var inside = false;
-            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
-                let piece = es.slices[j];
-                let left = bx + piece.x;
-                let top = by + piece.y;
-                if x >= left && x < left + piece.w && y >= top && y < top + piece.h { inside = true; break; }
-            }
-            if !inside { continue; }
-        }
         if q.anon && q.kind != BX_TEXT {
             if q.kind != BX_BLOCK || q.node < 0 || es.nodes[q.node].box < 0 ||
                 bx_part(es, es.nodes[q.node].box) < 0 { continue; }
