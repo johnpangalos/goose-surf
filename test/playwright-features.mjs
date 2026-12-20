@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
+import { formattingSteps } from './edit-style.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
 import { variableRestyles } from './variable-restyles.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
@@ -320,7 +321,7 @@ T.scriptExecution = async ({page,context}) => {
 };
 
 Object.assign(T, domAcceptance(base));
-Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange });
+Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 
 T.listBoxArrows = async ({page}) => {
   await page.setContent('<!doctype html><select multiple size=4>' +

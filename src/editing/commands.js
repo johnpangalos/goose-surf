@@ -548,6 +548,11 @@ function myExecCommand(command, showUi, value, range, byKey) {
             return false;
         }
 
+        // A Range orders its boundaries, but inline formatting should leave
+        // the focus at the same end of a backwards selection.
+        var backward = (command == "removeformat" || commands[command].inlineCommandActivatedValues
+            || commands[command].standardInlineValueCommand) && getSelection().direction == "backward";
+
         // "Take the action for command, passing value to the instructions as an
         // argument."
         var ret = commands[command].action(value, byKey);
@@ -560,6 +565,13 @@ function myExecCommand(command, showUi, value, range, byKey) {
         // "If the previous step returned false, return false."
         if (ret === false) {
             return false;
+        }
+        if (backward) {
+            var selection = getSelection();
+            if (!selection.isCollapsed && selection.direction == "forward") {
+                selection.setBaseAndExtent(selection.focusNode, selection.focusOffset,
+                    selection.anchorNode, selection.anchorOffset);
+            }
         }
 
         // "Return true."
@@ -3167,6 +3179,33 @@ function toggleDecoration(command, newValue) {
     return true;
 }
 
+// Both applying and removing formatting isolate partial text runs. An
+// earlier unwrap can leave the Selection with a different live Range.
+// Publish both endpoints even when only the start needed splitting.
+function splitFormattingRange() {
+    var range = getActiveRange();
+    var start = range.startContainer, offset = range.startOffset;
+    var changed = false;
+    if (start.nodeType == Node.TEXT_NODE && offset && offset < start.length && isEditable(start)) {
+        var same = start == range.endContainer, length = range.endOffset - offset;
+        var selected = start.splitText(offset);
+        if (same) range.setEnd(selected, length);
+        range.setStart(selected, 0);
+        changed = true;
+    }
+
+    var end = range.endContainer, limit = range.endOffset;
+    if (end.nodeType == Node.TEXT_NODE && limit && limit < end.length && isEditable(end)) {
+        end.splitText(limit);
+        range.setEnd(end, limit);
+        changed = true;
+    }
+    if (changed) {
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+    }
+}
+
 function setSelectionValue(command, newValue, restoring) {
     // "If there is no formattable node effectively contained in the active
     // range:"
@@ -3205,55 +3244,7 @@ function setSelectionValue(command, newValue, restoring) {
         return;
     }
 
-    // "If the active range's start node is an editable Text node, and its
-    // start offset is neither zero nor its start node's length, call
-    // splitText() on the active range's start node, with argument equal to the
-    // active range's start offset. Then set the active range's start node to
-    // the result, and its start offset to zero."
-    if (isEditable(getActiveRange().startContainer)
-    && getActiveRange().startContainer.nodeType == Node.TEXT_NODE
-    && getActiveRange().startOffset != 0
-    && getActiveRange().startOffset != getNodeLength(getActiveRange().startContainer)) {
-        // Account for browsers not following range mutation rules
-        var newActiveRange = document.createRange();
-        var newNode;
-        if (getActiveRange().startContainer == getActiveRange().endContainer) {
-            var newEndOffset = getActiveRange().endOffset - getActiveRange().startOffset;
-            newNode = getActiveRange().startContainer.splitText(getActiveRange().startOffset);
-            newActiveRange.setEnd(newNode, newEndOffset);
-            getActiveRange().setEnd(newNode, newEndOffset);
-        } else {
-            newNode = getActiveRange().startContainer.splitText(getActiveRange().startOffset);
-        }
-        newActiveRange.setStart(newNode, 0);
-        getSelection().removeAllRanges();
-        getSelection().addRange(newActiveRange);
-
-        getActiveRange().setStart(newNode, 0);
-    }
-
-    // "If the active range's end node is an editable Text node, and its end
-    // offset is neither zero nor its end node's length, call splitText() on
-    // the active range's end node, with argument equal to the active range's
-    // end offset."
-    if (isEditable(getActiveRange().endContainer)
-    && getActiveRange().endContainer.nodeType == Node.TEXT_NODE
-    && getActiveRange().endOffset != 0
-    && getActiveRange().endOffset != getNodeLength(getActiveRange().endContainer)) {
-        // IE seems to mutate the range incorrectly here, so we need correction
-        // here as well.  The active range will be temporarily in orphaned
-        // nodes, so calling getActiveRange() after splitText() but before
-        // fixing the range will throw an exception.
-        var activeRange = getActiveRange();
-        var newStart = [activeRange.startContainer, activeRange.startOffset];
-        var newEnd = [activeRange.endContainer, activeRange.endOffset];
-        activeRange.endContainer.splitText(activeRange.endOffset);
-        activeRange.setStart(newStart[0], newStart[1]);
-        activeRange.setEnd(newEnd[0], newEnd[1]);
-
-        getSelection().removeAllRanges();
-        getSelection().addRange(activeRange);
-    }
+    splitFormattingRange();
 
     // A partially selected run needs siblings for the old and new styles.
     // Isolate only participating children and preserve the original element
@@ -3783,46 +3774,7 @@ commands.removeformat = {
             element.parentNode.removeChild(element);
         });
 
-        // "If the active range's start node is an editable Text node, and its
-        // start offset is neither zero nor its start node's length, call
-        // splitText() on the active range's start node, with argument equal to
-        // the active range's start offset. Then set the active range's start
-        // node to the result, and its start offset to zero."
-        if (isEditable(getActiveRange().startContainer)
-        && getActiveRange().startContainer.nodeType == Node.TEXT_NODE
-        && getActiveRange().startOffset != 0
-        && getActiveRange().startOffset != getNodeLength(getActiveRange().startContainer)) {
-            // Account for browsers not following range mutation rules
-            if (getActiveRange().startContainer == getActiveRange().endContainer) {
-                var newEnd = getActiveRange().endOffset - getActiveRange().startOffset;
-                var newNode = getActiveRange().startContainer.splitText(getActiveRange().startOffset);
-                getActiveRange().setStart(newNode, 0);
-                getActiveRange().setEnd(newNode, newEnd);
-            } else {
-                getActiveRange().setStart(getActiveRange().startContainer.splitText(getActiveRange().startOffset), 0);
-            }
-        }
-
-        // "If the active range's end node is an editable Text node, and its
-        // end offset is neither zero nor its end node's length, call
-        // splitText() on the active range's end node, with argument equal to
-        // the active range's end offset."
-        if (isEditable(getActiveRange().endContainer)
-        && getActiveRange().endContainer.nodeType == Node.TEXT_NODE
-        && getActiveRange().endOffset != 0
-        && getActiveRange().endOffset != getNodeLength(getActiveRange().endContainer)) {
-            // IE seems to mutate the range incorrectly here, so we need
-            // correction here as well.  Have to be careful to set the range to
-            // something not including the text node so that getActiveRange()
-            // doesn't throw an exception due to a temporarily detached
-            // endpoint.
-            var newStart = [getActiveRange().startContainer, getActiveRange().startOffset];
-            var newEnd = [getActiveRange().endContainer, getActiveRange().endOffset];
-            getActiveRange().setEnd(document.documentElement, 0);
-            newEnd[0].splitText(newEnd[1]);
-            getActiveRange().setStart(newStart[0], newStart[1]);
-            getActiveRange().setEnd(newEnd[0], newEnd[1]);
-        }
+        splitFormattingRange();
 
         // "Let node list consist of all editable nodes effectively contained
         // in the active range."
@@ -5914,7 +5866,7 @@ function canonicalizeWhitespace(node, offset, fixCollapsedSpace, editText) {
 ///// Indenting and outdenting /////
 //@{
 
-function indentNodes(nodeList) {
+function indentNodes(nodeList, cssIndent) {
     // "If node list is empty, do nothing and abort these steps."
     if (!nodeList.length) {
         return;
@@ -5946,7 +5898,11 @@ function indentNodes(nodeList) {
     // ownerDocument of first node. Let new parent be the result."
     var newParent = wrap(nodeList,
         function(node) { return isSimpleIndentationElement(node) },
-        function() { return firstNode.ownerDocument.createElement("blockquote") });
+        function() {
+            var block = firstNode.ownerDocument.createElement("blockquote");
+            if (cssIndent) block.setAttribute("style", "margin: 0 0 0 40px; border: none; padding: 0px;");
+            return block;
+        });
 
     // "Fix disallowed ancestors of new parent."
     fixDisallowedAncestors(newParent);
@@ -7893,6 +7849,23 @@ commands.forwarddelete = {
 commands.indent = {
     preservesOverrides: true,
     action: function() {
+        // Text after a nested list still belongs to the enclosing item.
+        // Normalizing first would turn it into a new li and then append
+        // that li to the sublist, changing the numbering and hierarchy.
+        var range = getActiveRange();
+        var selectedLines = cssStylingFlag && !range.collapsed;
+        var text = range.startContainer, item = text.parentNode;
+        if (text.nodeType == Node.TEXT_NODE && range.endContainer == text
+        && isHtmlElement(item, "li") && isHtmlElement(item.parentNode, ["ol", "ul"])
+        && isEditable(item) && isEditable(item.parentNode)) {
+            var previous = text.previousSibling;
+            while (previous && previous.nodeType == Node.TEXT_NODE) previous = previous.previousSibling;
+            if (isHtmlElement(previous, ["ol", "ul"])) {
+                indentNodes([item]);
+                return true;
+            }
+        }
+
         // "Let items be a list of all lis that are ancestor containers of the
         // active range's start and/or end node."
         //
@@ -7971,7 +7944,12 @@ commands.indent = {
             }
 
             // "Indent sublist."
-            indentNodes(sublist);
+            // Offset selected lines at the editing root without adding
+            // blockquote margins on the other sides. Preserve existing
+            // quotes, nested flow, caret typing and outdent reconstruction.
+            var cssIndent = selectedLines && isEditingHost(sublist[0].parentNode)
+                && !sublist.some(isIndentationElement);
+            indentNodes(sublist, cssIndent);
         }
 
         // "Return true."
