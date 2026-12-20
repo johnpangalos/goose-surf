@@ -12,11 +12,13 @@ export function domAcceptance(base) {
           child.addEventListener('message', e => {
             replies.push([e.data, e.source === window ? 'parent' : e.source === child ? 'child' : 'other',
                           e.origin === location.origin]);
-            if (replies.length === 4) resolve();
+            if (replies.length === 5) resolve();
           });
         });
         const listener = child.postMessage.bind(child, 'bound', '*', undefined);
         body.addEventListener('click', listener);
+        const fromChild = child.eval("postMessage.bind(window, 'child-bound', '*', undefined)");
+        body.addEventListener('click', fromChild);
         body.addEventListener('click', () => child.postMessage('script', '*'));
         child.eval(`
           document.body.addEventListener('click', () => postMessage('own', '*'));
@@ -27,7 +29,8 @@ export function domAcceptance(base) {
         return replies;
       });
       console.log('listener incumbent', JSON.stringify(result));
-      assert.deepEqual(result, [['bound','parent',true], ['script','parent',true],
+      assert.deepEqual(result, [['bound','parent',true], ['child-bound','parent',true],
+                                ['script','parent',true],
                                 ['own','child',true], ['after','child',true]]);
     },
 
@@ -55,13 +58,135 @@ export function domAcceptance(base) {
         }
         const before = [item.call(list, 0) === item.call(group, 0), item.call(live, 1) === list[1],
                         named.call(child.forms[0].elements, 'x') === list[0], child.forms[0].lastChild.options.length];
-        document.adoptNode(list[0]);
+        const children = child.forms[0].children;
+        const first = HTMLCollection.prototype.item.call(children, {
+          valueOf() { document.adoptNode(list[0]); return 0; }
+        });
         return {typeErrors, converted, before, after:[list.length, live.length, group.length,
-          item.call(list, 0).ownerDocument === document, item.call(live, 0) === list[1]]};
+          item.call(list, 0).ownerDocument === document, item.call(live, 0) === list[1], first === list[1]]};
       });
       console.log('collection receivers', JSON.stringify(result));
       assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[],
-                                before:[true,true,true,1], after:[2,2,1,true,true]});
+                                before:[true,true,true,1], after:[2,2,1,true,true,true]});
+    },
+
+    async templateChunkAdoption({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const doc = frames[0].document, container = document.body.appendChild(document.createElement('main'));
+        const chunks = ['<!doctype html><body><tem', 'plate><b>A &am', 'p; B</b><template>',
+                        '<i>inside</i></template></tem', 'plate>'];
+        const parse = parts => {
+          doc.open();
+          for (const chunk of parts) doc.write(chunk);
+          doc.close();
+          const template = doc.querySelector('template');
+          const firstOwner = template.content.ownerDocument;
+          const before = [template.innerHTML, firstOwner !== doc, template.content.firstChild.ownerDocument === firstOwner];
+          document.adoptNode(template);
+          const adopted = template.content.ownerDocument;
+          const nested = template.content.lastElementChild;
+          const moved = [template.ownerDocument === document, adopted !== document,
+                         adopted !== firstOwner, nested.content.firstChild.ownerDocument === adopted];
+          container.replaceChildren(template.content);
+          return [before, moved, container.firstChild.textContent, container.firstChild.ownerDocument === document,
+                  container.lastChild.content.firstChild.textContent, template.content.childNodes.length];
+        };
+        return [parse([chunks.join('')]), parse(chunks)];
+      });
+      console.log('template chunk adoption', JSON.stringify(result));
+      const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
+                        [true,true,true,true], 'A & B',true,'inside',0];
+      assert.deepEqual(result, [expected,expected]);
+    },
+
+    async shadowSelectionSnapshot({page}) {
+      await page.goto(base + '/two');
+      const results = await page.evaluate(() => {
+        const selection = getSelection();
+        return ['open','closed'].map(mode => {
+          const parent = document.createElement('section');
+          const host = document.createElement('div');
+          parent.append('left',host,'right');
+          document.body.append(parent);
+          const root = host.attachShadow({mode});
+          root.textContent = 'abcd';
+          const text = root.firstChild;
+          selection.setBaseAndExtent(text,3,text,1);
+          const options = {shadowRoots:[root]};
+          const before = selection.getComposedRanges(options)[0];
+          const direction = selection.direction;
+          const hidden = selection.getComposedRanges()[0];
+          host.remove();
+          const after = selection.getComposedRanges(options)[0];
+          const state = [direction,before.startContainer === text,before.startOffset,before.endOffset,
+                         hidden.startContainer === parent,hidden.startOffset,hidden.endOffset,
+                         after?.startContainer === parent,after?.startOffset,after?.collapsed];
+          selection.removeAllRanges();
+          parent.remove();
+          return state;
+        });
+      });
+      console.log('shadow selection snapshots', JSON.stringify(results));
+      const expected = ['backward',true,1,3,true,1,2,true,1,true];
+      assert.deepEqual(results,[expected,expected]);
+    },
+
+    async replacementValidation({page}) {
+      await page.setContent('<!doctype html><form><input name=q value="seed" required></form>');
+      const result = await page.evaluate(() => {
+        const input = document.querySelector('input');
+        const log = [];
+        for (const type of ['beforeinput','input','change','invalid']) input.addEventListener(type, () => log.push(type));
+        const read = () => [input.value, input.validity.valueMissing, input.matches(':invalid'),
+                            input.matches(':user-invalid'), new FormData(input.form).get('q')];
+        input.setSelectionRange(0,4);
+        input.setRangeText('\r\n');
+        const missing = read();
+        input.setRangeText('ok',0,0,'end');
+        const restored = read();
+        input.form.reset();
+        const reset = read();
+        input.type = 'url';
+        input.value = 'abc   def';
+        input.setRangeText('',0,3,'start');
+        const prefix = input.value;
+        input.value = 'abc   def';
+        input.setRangeText('',6,9,'end');
+        return [missing, restored, reset, prefix, input.value, input.selectionEnd, log];
+      });
+      console.log('replacement validity', JSON.stringify(result));
+      assert.deepEqual(result, [['',true,true,false,''],['ok',false,false,false,'ok'],
+                               ['seed',false,false,false,'seed'],'def','abc',3,[]]);
+    },
+
+    async editingBoundarySelection({page}) {
+      // The historical WPT clicks the midpoint of one italic glyph. Pin
+      // the exact DOM offsets instead to isolate deletion from hit testing.
+      for (const [start,offset] of [[3,2],[1,1]]) {
+        await page.setContent('<!doctype html><div contenteditable><p>wor<i>l</i>d</p></div>');
+        await page.evaluate(start => {
+          const editor = document.querySelector('div'), text = editor.firstChild.firstChild;
+          editor.focus();
+          getSelection().setBaseAndExtent(text,3,text,start);
+          window.trace = [];
+          for (const type of ['beforeinput','input']) editor.addEventListener(type, event => {
+            const [range] = event.getTargetRanges();
+            trace.push([event.type,event.inputType,event.target === editor,
+                        range ? [range.startOffset,range.endOffset] : null]);
+          });
+        },start);
+        await page.keyboard.press('Backspace');
+        const state = await page.evaluate(() => {
+          const selection = getSelection();
+          return [document.querySelector('div').innerHTML, selection.anchorOffset,
+                  selection.focusOffset, selection.direction, trace];
+        });
+        console.log('inline boundary deletion', JSON.stringify(state));
+        assert.deepEqual(state, [offset === 2 ? '<p>wo<i>l</i>d</p>' : '<p>w<i>l</i>d</p>',
+          offset,offset,'none',[['beforeinput','deleteContentBackward',true,[offset,3]],
+                                ['input','deleteContentBackward',true,null]]]);
+      }
     },
 
     async singleLineReplacement({page}) {

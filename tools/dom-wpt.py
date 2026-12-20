@@ -14,15 +14,39 @@ from pathlib import Path
 
 LEDGER = Path(__file__).resolve().parents[1] / 'docs/issue-wpt-6b154a0.tsv'
 COUNTS = {22: 10, 63: 38, 64: 53, 65: 49, 66: 18, 67: 37, 68: 11, 69: 22, 70: 19, 78: 30}
-# Historical URLs which cannot produce automatic assertions on their own.
+# Keep the release rows intact. Helper documents need their parent tests.
+# Two workers and two frame parents already have entries in the selection.
 SKIP = {
     '/selection/dir-manual.html': 'manual',
     '/html/dom/elements/global-attributes/title-manual.html': 'manual',
     '/html/semantics/forms/attributes-common-to-form-controls/dirname-rtl-manual.html': 'manual',
-    '/html/semantics/forms/the-label-element/iframe-label-attributes.html': 'iframe helper',
     '/dom/idlharness.any.html': 'worker only',
+    '/html/dom/idlharness.any.html': 'worker only',
+    '/html/semantics/forms/the-label-element/iframe-label-attributes.html': 'label-attributes.sub.html helper',
+    '/dom/nodes/ParentNode-querySelector-All-content.html': 'Element-webkitMatchesSelector.html helper',
 }
-SELECTION = '/html/semantics/forms/textfieldselection/selection-not-application.html'
+PARENTS = {
+    '/selection/test-iframe.html': ['/selection/deleteFromDocument.html'],
+    '/dom/nodes/Node-parentNode-iframe.html': ['/dom/nodes/Node-parentNode.html'],
+    '/dom/nodes/getElementsByClassNameFrame.htm': ['/dom/nodes/getElementsByClassName-31.htm'],
+    '/html/dom/elements/global-attributes/cdata-iframe.xhtml': ['/html/dom/elements/global-attributes/cdata-dir_auto.html'],
+    '/webmessaging/without-ports/019-1.html': ['/webmessaging/without-ports/019.html'],
+    '/webmessaging/without-ports/020-1.html': ['/webmessaging/without-ports/020.html'],
+    # The standalone reflection debugger has no testharness assertions.
+    '/html/dom/reflection-original.html': [
+        f'/html/dom/reflection-{section}.html' for section in
+        ('metadata', 'sections', 'grouping', 'text', 'embedded', 'tabular', 'forms', 'misc', 'obsolete')
+    ],
+}
+VARIANTS = {
+    '/html/semantics/forms/textfieldselection/selection-not-application.html': ['?default', '?week,month'],
+    '/selection/contenteditable/initial-selection-on-focus.tentative.html': ['?div', '?span'],
+    '/selection/selection-range-in-shadow-after-the-shadow-removed.tentative.html': ['?mode=open', '?mode=closed'],
+    '/selection/shadow-dom/tentative/Selection-getComposedRanges-dom-mutations-removal.html': ['?mode=open', '?mode=closed'],
+    '/dom/idlharness.window.html': ['?include=Node', '?exclude=Node'],
+    '/html/dom/idlharness.https.html': ['?include=(Document|Window)', '?include=HTML.+',
+                                       '?exclude=(Document|Window|HTML.+)'],
+}
 
 
 def cases():
@@ -37,19 +61,27 @@ def cases():
             path = row['path']
             if path in SKIP:
                 continue
-            suffixes = ['?default', '?week,month'] if path == SELECTION else ['']
-            for suffix in suffixes:
-                if path + suffix in groups:
-                    raise ValueError(f'Duplicate WPT case {path + suffix}')
-                groups[path + suffix] = issue
+            targets = PARENTS.get(path) or [path + suffix for suffix in VARIANTS.get(path, [''])]
+            for target in targets:
+                if target in groups:
+                    raise ValueError(f'Duplicate WPT case {target}')
+                groups[target] = issue
     if counts != COUNTS:
         raise ValueError(f'Unexpected issue coverage {counts}')
+    # The second incumbent test obtains the bound function from the child.
+    groups['/dom/events/EventListener-incumbent-global-2.sub.html'] = 68
     return groups
 
 
 def report(root, groups):
     def load(name):
         rows = json.loads((root / (name + '.json')).read_text())
+        summary = json.loads((root / (name + '-summary.json')).read_text())
+        if not (summary['manifest']['ok'] and summary['coverage']['ok'] and summary['once']):
+            raise ValueError(f'{name} needs a complete pinned first attempt')
+        if summary['retries']:
+            raise ValueError(f'{name} contains {summary["retries"]} retries')
+        print(name, json.dumps(summary['build']), json.dumps(summary['actual']))
         expected = {path for path in groups if name != 'native' or '.https.' not in path}
         if rows.keys() != expected:
             raise ValueError(f'{name} coverage differs by {sorted(rows.keys() ^ expected)}')
@@ -71,6 +103,10 @@ def report(root, groups):
             row = results[path]
             print(issue, host, path, row['actual'], f"{row['pass']}/{total(row)}",
                   'Chromium', reference['actual'], f"{reference['pass']}/{total(reference)}")
+            if path.startswith('/dom/idlharness.window.html'):
+                for label, result in [('Goose', row), ('Chromium', reference)]:
+                    counts = Counter(name.split(' ', 1)[0] for name, status, message in result['failed'])
+                    print('  ', label, 'IDL failures by interface', json.dumps(counts, sort_keys=True))
             # Equal counts cannot prove equal assertion sets. Compare failed
             # names only, preserving duplicate counts and different statuses.
             if total(row) and total(row) == total(reference) and all(
@@ -96,5 +132,7 @@ if __name__ == '__main__':
         print(len(selected), 'automatic cases')
         for path, reason in SKIP.items():
             print('excluded', reason, path)
+        for path, targets in PARENTS.items():
+            print('running', ', '.join(targets), 'for', path)
     else:
         report(args.results, selected)
