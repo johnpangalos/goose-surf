@@ -114,6 +114,24 @@ jobs:
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
           python3 tools/layout-acceptance.py --anchors --results out/pr-wpt | tee out/pr-wpt/anchor-summary.txt
+          python3 - <<'PY'
+          import csv,json
+          paths=sorted(r['path'] for r in csv.DictReader(open('docs/anchor-rechecks.tsv'),delimiter='\t'))
+          assert len(set(paths))==len(paths)==200
+          open('out/pr-wpt/motion-tests.json','w').write(json.dumps(paths))
+          PY
+          export TESTS=$PWD/out/pr-wpt/motion-tests.json
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group motion-node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group motion-native
+          python3 - <<'PY'
+          import csv,json
+          for host,col in [('native','776df40 native'),('node','776df40 Node')]:
+              old={r['path'] for r in csv.DictReader(open('docs/anchor-rechecks.tsv'),delimiter='\t') if r[col]=='PASS'}
+              data=json.load(open(f'out/pr-wpt/motion-{host}.json'))
+              new={p for p,r in data.items() if r['actual']=='PASS'}
+              print(host,'motion',len(new),'lost',sorted(old-new))
+              assert len(old)==198 and not old-new and json.load(open(f'out/pr-wpt/motion-{host}-summary.json'))['coverage']['ok']
+          PY
           for host in node native chromium; do
             grep -F 'all passed' out/pr-wpt/$host-features.txt
             for check in anchorMutationGeometry anchorInvalidation anchorWptInvalidation anchorSlottedScope anchorRuleOrder anchorRulePriority; do
