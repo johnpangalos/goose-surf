@@ -1230,8 +1230,7 @@ fn split_inline(es: Es&, b: i64) -> bool {
     if q.anon || q.node < 0 || es.boxes[parent].last != b || q.ruby != 0 ||
         s_kw(es, q.st, X_TRANSFORM) != W_NONE { return false; }
     let position = s_kw(es, q.st, X_POSITION);
-    if position != W_STATIC && (position != W_RELATIVE || !s_auto(es, q.st, X_LEFT) || !s_auto(es, q.st, X_RIGHT) ||
-        !s_auto(es, q.st, X_TOP) || !s_auto(es, q.st, X_BOTTOM)) { return false; }
+    if position != W_STATIC && position != W_RELATIVE { return false; }
     var c = q.first;
     var run = b;
     es.boxes[b].first = -1;
@@ -3419,7 +3418,13 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     let py = bx_bt(es, b) + bx_pt(es, b);
     var y = 0.0;
     var pm = 0.0;          // pending bottom margin
-    let rtl = is_rtl(es, b);
+    // A block interrupting an inline is a sibling of the line boxes.
+    // Its wrapper borrows the inline style for positioning, but the
+    // surrounding block determines which side receives unused space.
+    let outer = if es.boxes[b].anon && split_inline_owner(es, b) >= 0 {
+        flow_cb(es, es.boxes[b].parent)
+    } else { -1 };
+    let rtl = is_rtl(es, if outer >= 0 { outer } else { b });
     var at_top = top_collapses(es, b);
     // Unchanged siblings with inline contents cannot collapse a child's
     // top margin. At the same available size only their vertical position
