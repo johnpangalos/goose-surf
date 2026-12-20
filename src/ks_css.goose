@@ -3979,6 +3979,18 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     var third = 0.0;
     var open = false; // progress() unclamped
     if f == 24 && i < end && es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "no-clamp") { open = true; i += 1; }
+    var basis = base;
+    if f == 24 {
+        // A ratio between percentages is independent of the containing
+        // block. Scaling all three by a zero width would erase the range.
+        // Keep the layout basis for mixed lengths and nested functions.
+        for j in i..end {
+            let arg = es.vt[j];
+            if arg.t == VT_NUM || arg.t == VT_CHAR { continue; }
+            if arg.t != VT_DIM || arg.s != U_PCT { basis = base; break; }
+            basis = 100.0;
+        }
+    }
     if f == 5 && i < end {
         let strategy = css_round_strategy(es, es.vt[i]);
         if strategy >= 0 { how = strategy; i += 2; }
@@ -3986,7 +3998,7 @@ recursive fn css_calc_tok(es: Es&, t: VTok, fs: f64, base: f64) -> f64 {
     while i < end {
         // an end left open
         if f == 4 && es.vt[i].t == VT_IDENT && str_eq_ascii(es, es.vt[i].s, "none") { if n == 0 { lo = -1.0e300; r = lo; } n += 1; i += 2; continue; }
-        let v, k = css_calc_sum(es, i, end, fs, base);
+        let v, k = css_calc_sum(es, i, end, fs, basis);
         if n == 0 { r = v; lo = v; if f == 17 { r = v * v; } }
         else if f == 4 { if n == 1 { r = v; } else { r = css_least_of(r, v); } }
         else if f == 2 { r = css_least_of(r, v); }
