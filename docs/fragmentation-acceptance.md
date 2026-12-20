@@ -65,6 +65,12 @@ Every test and reference must give identical pages through streamed and
 inline CDP delivery. CSS-sized pages must match explicit paper and margins.
 The browser workflow also checks PDF structure with qpdf.
 
+Chromium waits for a paint after font readiness before either transfer.
+An [isolated replay](https://github.com/mewhhaha/goose-surf/actions/runs/50654539523)
+found 19 mismatches in 22 immediate prints of transform 024. Waiting for
+two animation frames gave 22 exact matches. The Goose runs still start at
+font readiness, and every pixel must match across delivery modes.
+
 Chromium matches all 15 counts but differs from four table references
 and transform 024. It also matches the negative reference unexpectedly.
 The wider CSS Page set has three shared mismatches on the baseline.
