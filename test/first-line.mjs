@@ -1,3 +1,4 @@
+import { firstLineEdits } from './first-line-edits.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -40,7 +41,7 @@ try {
   const differences = [];
   const failures = [];
   for (const [name, browser] of [['Chromium', chrome], ['Goose', goose]]) {
-    const before = failures.length;
+    let matched = 0;
     const page = await browser.newPage({viewport:{width:240,height:100}});
     const image = async () => {
       if (controlled) await page.evaluate(async () => {
@@ -51,7 +52,8 @@ try {
     };
     const compare = (label, ink, ref) => {
       assert(ref.some(channel => channel !== 255), label + ' has no ink');
-      if (!ink.equals(ref)) failures.push(name + ' ' + label);
+      if (ink.equals(ref)) matched++;
+      else failures.push(name + ' ' + label);
       if (browser === chrome) {
         chromiumImages.set(label, ink);
         return;
@@ -116,8 +118,12 @@ try {
       }, [width, text]);
       compare('reflow at ' + width + 'ch for ' + text, await image(), refs[i]);
     }
+    if (process.argv.includes('--edits')) {
+      assert(controlled, '--edits requires --ahem');
+      await firstLineEdits({page, face, image, compare, name, failures});
+    }
     const count = chromiumImages.size;
-    console.log(name + ' passed ' + (count - (failures.length - before)) + '/' + count + ' first-line and inline paint references');
+    console.log(name + ' passed ' + matched + '/' + count + ' first-line and inline paint references');
     await page.close();
   }
   console.log(differences.filter(n => n === 0).length + '/' + differences.length + ' direct screenshot pairs matched exactly');
