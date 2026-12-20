@@ -1510,7 +1510,7 @@ fn anchor_match_fn(es: const Es&, pos: i64, hi: i64) -> i64 {
     return 0;
 }
 // Recursively resolve anchor() and anchor-size() inside es.units[lo..hi], appending to out.
-recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, out: u16[>..]&, flip_frac: bool = false, swap: bool = false) -> bool {
+recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, out: u16[>..]&, flip_frac: bool = false, swap: bool = false, explicit_root: i64 = -1) -> bool {
     var i = lo;
     while i < hi {
         let prev_ok = i == lo || !is_css_ident(es.units[i - 1] as i64);
@@ -1553,7 +1553,10 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             else { bad = true; }
         }
         es.vt.resize(mark);
-        var declaration_root: i64 = -1;
+        // Named references in a fallback use the tree of the
+        // @position-try rule, including nested anchor() fallbacks.
+        // An omitted name instead uses the position-anchor declaration.
+        var declaration_root = explicit_root;
         if aname < 0 {
             let def, root = anchor_default_name(es, st);
             aname = def;
@@ -1631,22 +1634,22 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             anchor_append_px(es, out, px);
         } else {
             if comma < 0 { return false; }
-            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, rtl, out, flip_frac, swap) { return false; }
+            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, rtl, out, flip_frac, swap, explicit_root) { return false; }
         }
         i = close + 1;
     }
     return true;
 }
-fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false) -> i64, bool {
+fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false, explicit_root: i64 = -1) -> i64, bool {
     var out: u16[>..] = [];
-    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, rtl, out, flip_frac, swap) { return -1, false; }
+    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, rtl, out, flip_frac, swap, explicit_root) { return -1, false; }
     let u0 = es.units.len;
     for k in out.len { es.units.push(out[k]); }
     return str_from_tail(es, u0), true;
 }
-fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false) -> f64, bool, i64 {
+fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false, explicit_root: i64 = -1) -> f64, bool, i64 {
     let s = es.strs[v.s];
-    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, rtl, flip_frac, swap);
+    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, rtl, flip_frac, swap, explicit_root);
     if !ok || sub < 0 { return 0.0, true, -1; }
     let ss = es.strs[sub];
     let mark = es.vt.len;
@@ -1776,7 +1779,7 @@ fn place_inset(es: Es&, c: i64, cb: i64, st: i64, prop: i64, x0: f64, y0: f64, c
     let side = if horizontal { opt.source[3] } else { opt.source[0] };
     let flip = side == X_RIGHT || side == X_BOTTOM;
     let swap = horizontal != (source == X_LEFT || source == X_RIGHT);
-    let vv, va, _sub = anchor_eval_len(es, c, cb, st, prop, v, base, x0, y0, cw, ch, rtl, flip, swap);
+    let vv, va, _sub = anchor_eval_len(es, c, cb, st, prop, v, base, x0, y0, cw, ch, rtl, flip, swap, if override.k != 0 { opt.scope } else { -1 });
     return vv, va;
 }
 fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64, i64 {
@@ -2328,7 +2331,7 @@ fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f6
         auto[i] = if override { v.k == CV_KW && v.s == W_AUTO } else { margin_auto(es, c, prop) };
         var px = margins[j];
         if v.k == CV_ANCHOR {
-            let mv, bad, _s = anchor_eval_len(es, c, kcb, st, prop, v, cw, x0, y0, cw, ch, rtl);
+            let mv, bad, _s = anchor_eval_len(es, c, kcb, st, prop, v, cw, x0, y0, cw, ch, rtl, false, false, if override { opt.scope } else { -1 });
             px = if bad { 0.0 } else { mv };
         } else if override {
             let mv, _bad = anchor_resolve_cval(es, st, v, cw);
@@ -2465,7 +2468,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
             // Keep the computed anchor size before min/max constraints apply.
             if v.k == CV_ANCHOR {
                 let base = if i % 2 == 0 { cw } else { ch };
-                let px, invalid, _sub = anchor_eval_len(es, c, kcb, st, X_WIDTH + i, v, base, x0, y0, cw, ch, rtl, false, swap);
+                let px, invalid, _sub = anchor_eval_len(es, c, kcb, st, X_WIDTH + i, v, base, x0, y0, cw, ch, rtl, false, swap, if values.sizes[from].k != 0 { opt.scope } else { -1 });
                 v = if invalid { cv_kw(if i >= 4 { W_NONE } else { W_AUTO }) } else { cv_px(px) };
             }
             es.cvals[at + X_WIDTH + i] = v;
