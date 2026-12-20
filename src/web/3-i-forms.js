@@ -346,8 +346,18 @@ const TextEditing = {
     const v = this.value, len = v.length;
     s = Math.min(s, len); e = Math.min(e, len);
     let a = r.start, b = r.end;
-    $.setValue(this, v.slice(0, s) + text + v.slice(e)); hide(this, DIRTY, true);
-    editValueRanges(this, s, e, text.length);
+    // Input sanitization applies to the whole value (URL edge spaces
+    // included). Selection modes use the requested replacement length,
+    // then clamp to the resulting value. Live ranges track actual edits.
+    const next = v.slice(0, s) + text + v.slice(e);
+    const value = $.name(this) === 'input' ? sanitize(this, next) : next;
+    $.setValue(this, value); hide(this, DIRTY, true);
+    // Removing a URL prefix or suffix can expose whitespace that was
+    // previously internal. Include the trimmed edge in the deletion.
+    const prefix = Math.min(s, value.length);
+    const suffix = Math.min(len - e, value.length - prefix);
+    editValueRanges(this, prefix, len - suffix, value.length - prefix - suffix);
+    syncControl(this);
     const end = s + text.length;
     if (mode === 'select') { a = s; b = end; } else if (mode === 'start') a = b = s; else if (mode === 'end') a = b = end;
     else {
