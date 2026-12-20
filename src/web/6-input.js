@@ -993,11 +993,8 @@ const runHistory = (n, redo, fromExec = false) => {
   const h = historyOf(host);
   const from = redo ? h.redo : h.undo, to = redo ? h.undo : h.redo;
   if (fromExec && !from.length) return false;
-  if (!fromExec) {
-    const r = selRange0();
-    const targetRanges = r && $.contains(host, r.startContainer) && $.contains(host, r.endContainer) ? editTargets(r) : [];
-    if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType, targetRanges }))) return false;
-  }
+  // History operations restore a selection but have no target ranges.
+  if (!fromExec && !fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
   h.group = null;
   if (from.length) {
     const entry = from.pop();

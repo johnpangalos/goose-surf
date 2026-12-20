@@ -66,7 +66,7 @@ export async function editEvents({page}) {
 // An update replaces the complete provisional text even when the IME
 // selected only the first of two characters. One undo restores the
 // original selection, including after cancellation with an empty string.
-export async function richComposition({page,context}) {
+export async function richComposition({page,context,reference}) {
   const session = await context.newCDPSession(page);
   const compose = text => session.send('Input.imeSetComposition',{text,selectionStart:0,selectionEnd:text?1:0});
   for (const kind of ['input','textarea','rich','shadow']) for (const cancel of [false,true]) {
@@ -84,10 +84,15 @@ export async function richComposition({page,context}) {
     if (cancel) await compose('');
     else await session.send('Input.insertText',{text});
     await check(final,to,[...update(text,cancel?[1,3]:[1,2],to),['compositionend',text,to]]);
+    // Input Events Level 2 §6.1.3 requires empty ranges for both history
+    // types. Pinned Chromium reports the old selection for beforeinput
+    // in rich editors only. Capture that divergence separately.
+    const history = (type,selection) => ['beforeinput',null,selection,type,false,true,
+      reference && rich ? [selection] : []];
     await page.keyboard.press('Control+z');
-    await check('abcd',[1,3],[before('historyUndo',null,to),input('historyUndo',null,[1,3])]);
+    await check('abcd',[1,3],[history('historyUndo',to),input('historyUndo',null,[1,3])]);
     await page.keyboard.press('Control+Shift+z');
-    await check(final,to,[before('historyRedo',null,[1,3]),input('historyRedo',null,to)]);
+    await check(final,to,[history('historyRedo',[1,3]),input('historyRedo',null,to)]);
   }
   await session.detach();
 }
