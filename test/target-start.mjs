@@ -129,8 +129,28 @@ async function checkStartup(send, events, until) {
 }
 
 async function checkTargetFiltersAndWorkerDebug(send, events, until) {
+  // Give importScripts a same-origin base. The startup and manual
+  // attachment checks also exercise standalone data: workers.
+  const wCode = 'function calc(n) {\n  let bonus = 7;\n  debugger;\n  return n + bonus;\n}\npostMessage(calc(35));\n//# sourceURL=worker-calc.js';
+  const helper = 'self.bonusOf = () => 7;\n//# sourceURL=worker-bonus.js';
+  const server = createServer((req,res) => {
+    const script = req.url === '/calc.js' ? wCode : req.url === '/bonus.js' ? helper : null;
+    res.writeHead(200, {'content-type':script ? 'text/javascript' : 'text/html'});
+    res.end(script ?? '<!doctype html><title>worker-ready</title>');
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  try {
+    const url = 'http://127.0.0.1:' + server.address().port + '/';
+    const {targetId} = await send('Target.createTarget',{url});
+    await until(async () => (await send('Target.getTargetInfo',{targetId})).targetInfo.title === 'worker-ready');
+    await checkWorker(send,events,until,targetId,wCode,helper);
+  } finally { server.close(); }
+  await checkLateAttachment(send,events,until);
+  console.log('Target filters, worker discovery/debugger and early detach checks passed');
+}
+
+async function checkWorker(send, events, until, pageId, wCode, helper) {
   // 1. TargetFilter on getTargets, setDiscoverTargets and setAutoAttach.
-  const {targetId: pageId} = await send('Target.createTarget', {url: 'about:blank'});
   const {sessionId: pageSession} = await send('Target.attachToTarget', {targetId: pageId, flatten: true});
   const call = (method, params = {}) => send(method, params, pageSession);
   const evalPage = async expr => (await call('Runtime.evaluate', {expression: expr, returnByValue: true})).result.value;
@@ -182,8 +202,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   // 2. Worker Debugger: pause on debugger; inspect local scope + evaluateOnCallFrame + resume.
   await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{type: 'worker'}]});
   const mark2 = events.length;
-  const wCode = 'function calc(n) {\n  let bonus = 7;\n  debugger;\n  return n + bonus;\n}\npostMessage(calc(35));\n//# sourceURL=worker-calc.js';
-  await evalPage(`window.wAns = 0; window.w2 = new Worker(${JSON.stringify('data:application/javascript,' + encodeURIComponent(wCode))}); w2.onmessage = e => window.wAns = e.data; 0`);
+  await evalPage('window.wAns = 0; window.w2 = new Worker("/calc.js"); w2.onmessage = e => window.wAns = e.data; 0');
   const wAttached = await until(() => events.slice(mark2).find(e => e.sessionId === pageSession && e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'worker')?.params);
   assert.equal(wAttached.waitingForDebugger, true);
   const wSid = wAttached.sessionId;
@@ -204,14 +223,12 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
 
   // Load the second script after the first result. This separates worker
   // startup from importScripts and keeps the script IDs comparable.
-  const helper = 'self.bonusOf = () => 7;\n//# sourceURL=worker-bonus.js';
-  const helperURL = 'data:application/javascript,' + encodeURIComponent(helper);
   const runWorker = async expression => {
     const {result,exceptionDetails} = await send('Runtime.evaluate',{expression,returnByValue:true},wSid);
     assert.ok(!exceptionDetails,exceptionDetails?.exception?.description ?? exceptionDetails?.text);
     return result.value;
   };
-  await runWorker('importScripts(' + JSON.stringify(helperURL) + ')');
+  await runWorker('importScripts("/bonus.js")');
   assert.equal(await runWorker('self.bonusOf()'),7);
   const entries = events.slice(mark2).filter(e => e.sessionId === wSid && e.method === 'Debugger.scriptParsed').map(e => e.params);
   const workerScripts = entries.filter(e => ['worker-calc.js','worker-bonus.js'].includes(e.url));
@@ -229,7 +246,9 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   await send('Target.setDiscoverTargets', {discover: false}, observer);
   await send('Target.detachFromTarget', {sessionId: observer});
   await send('Target.closeTarget', {targetId: pageId});
+}
 
+async function checkLateAttachment(send, events, until) {
   // 3. Early detach during startup: detaching one waiting client keeps the other holding startup.
   const {sessionId: b1} = await send('Target.attachToBrowserTarget');
   const {sessionId: b2} = await send('Target.attachToBrowserTarget');
@@ -273,7 +292,6 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   await send('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false, flatten: true}, b2);
   await send('Target.detachFromTarget', {sessionId: b2});
   await send('Target.closeTarget', {targetId: heldId});
-  console.log('Target filters, worker discovery/debugger and early detach checks passed');
 }
 
 async function checkTabs(send, until) {

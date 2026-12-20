@@ -416,6 +416,10 @@ multiple standalone `//# sourceURL=` directives, the host uses the last
 label in the final 512 UTF-16 units and reports `hasSourceURL`. These
 labels affect debugger metadata only. A worker and its `importScripts`
 dependency retain their own source text and zero-based positions.
+The import comparison uses a same-origin loopback worker. Standalone
+`data:` workers support startup and manual attachment. Their opaque
+origin is not a usable base for Goose's `importScripts` loader, so a
+helper URL can fail to resolve before any script notification.
 
 Each document or worker keeps up to 128 recent scripts and modules for
 late attachment, up to 1,048,576 UTF-16 units total. While attached, the
