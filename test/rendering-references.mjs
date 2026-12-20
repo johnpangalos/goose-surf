@@ -20,7 +20,8 @@ const lists = process.argv.includes('--lists');
 const lineBreak = process.argv.includes('--line-break');
 const allRuby = process.argv.includes('--ruby-all');
 const ruby = allRuby || process.argv.includes('--ruby');
-assert([lists, lineBreak, ruby].filter(Boolean).length <= 1, 'Choose one test group');
+const gridCheck = process.argv.includes('--check-grid');
+assert([lists, lineBreak, ruby, gridCheck].filter(Boolean).length <= 1, 'Choose one test group');
 const dir = '/css/css-text/line-break/';
 const cases = ruby
   ? (await readFile(new URL('../docs/ruby-comparison.tsv', import.meta.url), 'utf8'))
@@ -33,6 +34,8 @@ const cases = ruby
   .filter(([path, result]) => lists ? path.startsWith('/css/css-lists/') :
     path.startsWith('/css/css-grid/') && result === 'FAIL (reference)');
 assert.equal(cases.length, allRuby ? 164 : ruby ? 38 : lineBreak ? 42 : lists ? 184 : 8, 'Check the pinned selection');
+const gridBaseline = '/css/css-grid/alignment/grid-baseline-001.html';
+if (gridCheck) cases.unshift([gridBaseline]);
 
 const files = new Map();
 async function include(path) {
@@ -72,7 +75,7 @@ for (const [path] of cases) {
   await include(ref);
   pairs.push([path, ref, mismatch ? 'mismatch' : 'match']);
 }
-assert.equal(pairs.length, allRuby ? 141 : ruby ? 37 : lineBreak ? 42 : lists ? 158 : 8, 'Check reference selection');
+assert.equal(pairs.length, allRuby ? 141 : ruby ? 37 : lineBreak ? 42 : lists ? 158 : gridCheck ? 9 : 8, 'Check reference selection');
 // Save the four original screenshots of one pair without filtering the
 // run or taking another frame. Keep the report on stdout reproducible.
 const save = process.argv.find(arg => arg.startsWith('--save='))?.slice(7);
@@ -188,7 +191,9 @@ function matches(a, b) {
 }
 
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port','0'], {stdio:['ignore','pipe','inherit']});
+const node = process.argv.includes('--node');
+const host = spawn(node ? process.execPath : process.env.KS_HOST || 'out/ks-serve',
+  [...(node ? ['host/ks-serve.mjs'] : []), '--port','0'], {stdio:['ignore','pipe','inherit']});
 let goose, chrome;
 try {
   const lines = createInterface({input:host.stdout});
@@ -220,6 +225,13 @@ try {
     const chromeDiff = pixels(b, br).count;
     const comparison = pixels(a, b);
     const direct = comparison.count;
+    if (gridCheck && test === gridBaseline) {
+      assert.ok(a.rgb.equals(ar.rgb) && b.rgb.equals(br.rgb), test);
+    }
+    if (gridCheck && test.endsWith('/grid-abspos-staticpos-align-self-safe-001.html')) {
+      assert.equal(matches(a.boxes,b.boxes), '8/8', test);
+      assert.ok(a.rgb.equals(b.rgb), test);
+    }
     if (save === basename(test)) {
       const output = join('out', 'rendering-examples', basename(test, extname(test)));
       await mkdir(output, {recursive:true});

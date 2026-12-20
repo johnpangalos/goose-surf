@@ -27,6 +27,9 @@ on:
       - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
       - 'tools/check-timing.py'
+      - 'tools/check-grid.py'
+      - 'test-engine-grid*.mjs'
+      - 'docs/grid-alignment.tsv'
       - 'tools/check-scroll.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
@@ -176,6 +179,13 @@ jobs:
         if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
+      - &driver_navigation
+        name: Check pending WPT input before page reuse
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+        run: node test/wpt-driver-navigation.mjs
       - &select_tests
         name: Generate the ordered pinned selection
         id: selection
@@ -193,6 +203,7 @@ jobs:
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 66 --templates "$WPT_SRC" --tests out/parser-tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
+          python3 tools/dom-wpt.py --issue 69 --tests out/shadow-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
           python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
@@ -385,6 +396,15 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # #37: keep the nine original paths above, then add the remaining
+          # 44 and the 36 sizing controls from the same ledger.
+          import csv
+          with Path('docs/grid-alignment.tsv').open() as source:
+              grid = [row['path'] for row in csv.DictReader(source, delimiter='\t')
+                      if row['alpha 1 issue'] in ('#36', '#37')]
+          assert len(grid) == len(set(grid)) == 89
+          assert len(set(grid) & set(selected)) == 9
+          selected.extend(p for p in grid if p not in selected)
           # Keep the original combined wheel resize control too.
           resize = wheel + 'target-resize.html'
           assert resize in selected
@@ -479,6 +499,10 @@ jobs:
                     if row.startswith('#83\t')]
           assert len(crypto) == len(set(crypto)) == 17
           selected.extend(crypto)
+          # Keep the original seven cases in their established positions.
+          shadow = json.loads(Path('out/shadow-tests.json').read_text())
+          assert len(shadow) == len(set(shadow)) == 22 and len(set(shadow) & set(selected)) == 7
+          selected.extend(p for p in shadow if p not in selected)
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
@@ -793,7 +817,8 @@ jobs:
           assert len(canvas) == 28
           cases.extend(canvas)
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
-          assert len(shadow) == 7
+          assert len(shadow) == 22 and set(shadow) == set(json.loads(Path('out/shadow-tests.json').read_text()))
+          (root / 'shadow-tests.json').write_text(json.dumps(shadow))
           cases.extend(shadow)
           # Only the Chromium comparison publishes this subset. Other jobs
           # publish the identical full selection and their own results.
@@ -805,8 +830,8 @@ jobs:
                         (p in display or p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/')))]
           assert len(display_ui) == 46  # 43 #55 tests and three #45 cases.
           cases.extend(display_ui)
-          grid = [p for p in selected if p.startswith('/css/css-grid/')]
-          assert len(grid) == 9
+          grid = [p for p in selected if p.startswith(('/css/css-grid/', '/css/css-gaps/'))]
+          assert len(grid) == 89
           cases.extend(grid)
           form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
           assert len(form_custom) == 11
@@ -960,6 +985,36 @@ jobs:
                   count = sum(rows[p]['pass'] for p in group)
                   total = count + sum(len(rows[p]['failed']) for p in group)
                   print(host, name, f'{passes}/{len(group)} files, {count}/{total} assertions')
+          shadow = read('shadow-tests')
+          assert len(shadow) == len(set(shadow)) == 22
+          reflection = {p for p in shadow if p.startswith('/shadow-dom/reference-target/')}
+          assert len(reflection) == 2
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
+              for p in shadow:
+                  row = rows[p]
+                  print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
+                  if p.endswith('/wheel-event-related-target.html') and row['actual'] != 'PASS':
+                      # shadowWheelOrigin proves the initial hit is already the host.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 1, (host, p, row)
+                      _, status, message = row['failed'][0]
+                      assert status == 'FAIL' and 'relatedTarget before mouse is over shadow host' in message, (host, p, row)
+                      hit = 'null' if host == 'chromium' else 'Element node <div id="host">'
+                      assert 'but got ' + hit in message, (host, p, row)
+                      continue
+                  if p in reflection:
+                      expected = (1845 if host == 'chromium' else 2070) + int('imperative' not in p)
+                      # Keep the native driver timeout visible. The same unmodified
+                      # files must also complete via shadowReflectionPages on all hosts.
+                      if host == 'native' and row['actual'] == 'TIMEOUT':
+                          assert not row['failed'] and row['pass'] in (0, expected), (host, p, row)
+                          continue
+                      assert row['pass'] == expected, (host, p, row)
+                  if host != 'chromium' or p in reflection:
+                      assert row['actual'] == 'PASS', (host, p, row)
+              if host != 'chromium':
+                  regular = [p for p in shadow if p not in reflection and not p.endswith('/wheel-event-related-target.html')]
+                  assert sum(rows[p]['pass'] for p in regular) == 151, host
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
@@ -1105,6 +1160,7 @@ jobs:
                           limits = {'canonical-order-outline-sub-properties-001.html': 15, 'cursor-computed.html': 3}
                           assert 0 < len(row['failed']) <= limits.get(Path(case).name, 0), (host, case, row)
           PY
+          python3 tools/check-grid.py out/pr-wpt
           python3 tools/check-scroll.py out/pr-wpt
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
           python3 tools/dom-wpt.py --edit-results out/pr-wpt
@@ -1172,6 +1228,8 @@ jobs:
         run: |
           set -o pipefail
           checks=(rubyMetrics fontLoadingIdl)
+          checks+=(gridDeclarations gridInterpolation gridCapabilities gridTrackFontUnits gridLines)
+          lanes=(gridLaneReversal gridLaneOpenings gridLaneDistances)
           checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
@@ -1180,13 +1238,21 @@ jobs:
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
-            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
-            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
+            active=("${checks[@]}")
+            if [ "$host" != chromium ]; then active+=("${lanes[@]}"); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${active[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
+            for check in "${active[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
           done
-          # The default shell has no TextMetrics range methods. Compare
-          # their results separately without changing the standard runs.
-          timeout 35s node test/playwright-features.mjs --chromium-experimental canvasMetrics | tee out/pr-wpt/canvas-experimental.log
-          grep -Eq '^ok +canvasMetrics ' out/pr-wpt/canvas-experimental.log
+          # Compare Grid Lanes and TextMetrics separately in the experimental shell.
+          experimental=(canvasMetrics gridCapabilities "${lanes[@]}")
+          timeout 35s node test/playwright-features.mjs --chromium-experimental "${experimental[@]}" | tee out/pr-wpt/canvas-experimental.log
+          for check in "${experimental[@]}"; do grep -Eq "^ok +$check " out/pr-wpt/canvas-experimental.log; done
+          timeout 60s node test/grid-references.mjs --check-grid --node | tee out/pr-wpt/grid-node.tsv
+          KS_HOST=out/ks-serve timeout 60s node test/grid-references.mjs --check-grid | tee out/pr-wpt/grid-native.tsv
+          timeout 100s node test-engine-grid-baselines.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-fractions.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-ratios.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
@@ -1230,6 +1296,7 @@ jobs:
         name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
@@ -1238,6 +1305,8 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(frameMoves frameReplacement frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
@@ -1729,6 +1798,14 @@ jobs:
           npm ci --prefix "$PLAYWRIGHT_SRC" --no-fund --no-audit
           npm run build --prefix "$PLAYWRIGHT_SRC"
           timeout 240s node test/playwright-fill.mjs
+      - &playwright_frames
+        name: Verify all pinned frame-evaluate cases on both hosts and Chromium
+        if: ${{ !cancelled() && steps.playwright_source.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/.playwright-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: timeout 180s node test/playwright-frames.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1917,6 +1994,7 @@ jobs:
       - *wpt
       - *upstream
       - *runner_deps
+      - *driver_navigation
       - *shell_setup
       - *api
       - *timing
@@ -1957,8 +2035,10 @@ jobs:
       - *counters
       - *decorations
       - *retained
+      - *shell_setup
       - *playwright_source
       - *playwright_fill
+      - *playwright_frames
       - *report_attempt
       - *send_report
 
@@ -2000,6 +2080,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dom-wpt.py
+            /tools/check-grid.py
+            /docs/grid-alignment.tsv
             /tools/check-scroll.py
             /docs/issue-wpt-6b154a0.tsv
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

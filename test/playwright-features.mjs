@@ -3,8 +3,10 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
+import * as shadowMutations from './shadow-mutations.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
@@ -27,6 +29,7 @@ import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
+import { gridDeclarations, gridInterpolation, gridCapabilities } from './grid-contracts.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -154,6 +157,11 @@ const server = createServer(async (q, r) => {
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
     '/css/css-font-loading/idlharness.https.html',
+    '/shadow-dom/reference-target/tentative/property-reflection.html',
+    '/shadow-dom/reference-target/tentative/property-reflection-imperative-setup.html',
+    '/shadow-dom/reference-target/tentative/resources/property-reflection-helper.js',
+    '/html/resources/common.js', '/wai-aria/scripts/aria-utils.js',
+    '/resources/testdriver.js', '/resources/testdriver-actions.js', '/resources/testdriver-vendor.js',
     '/resources/testharness.js', '/resources/testharnessreport.js', '/resources/WebIDLParser.js', '/resources/idlharness.js',
     '/interfaces/css-font-loading.idl', '/interfaces/dom.idl', '/interfaces/html.idl', '/interfaces/cssom.idl',
     '/css/css-text-decor/text-emphasis-style-002.html',
@@ -337,7 +345,8 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
-Object.assign(T, domAcceptance(base));
+Object.assign(T, domAcceptance(base), shadowMutations);
+T.shadowReflectionPages = options => shadowMutations.shadowReflectionPages(options,base);
 Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
@@ -6489,6 +6498,9 @@ T.collation = async ({page}) => {
   assert.deepEqual(await page.evaluate(values),values());
 };
 T.numericStages = numericStages;
+T.gridDeclarations = gridDeclarations;
+T.gridInterpolation = gridInterpolation;
+T.gridCapabilities = fixture => gridCapabilities(fixture, experimental);
 T.displayModes = displayModes;
 T.displayReferences = displayReferences;
 T.scrollResnap = scrollResnap;
@@ -11193,6 +11205,8 @@ T.detachedMessages = async ({page}) => {
   });
   assert.deepEqual(log, ['active']);
 };
+T.frameMoves = options => frameMoves(options,base);
+T.frameReplacement = options => frameReplacement(options,base);
 T.frameNodeAdoption = async ({page,context}) => {
   await page.goto(base + '/');
   const c = await context.newCDPSession(page);
@@ -11220,6 +11234,8 @@ T.frameNodeAdoption = async ({page,context}) => {
   assert.equal(next[0].id, frames[0].id);
   assert.notEqual(next[0].loaderId, frames[0].loaderId);
   assert.equal(next[1].loaderId, frames[1].loaderId);
+  await assert.rejects(c.send('DOM.describeNode', {objectId:result.objectId}),
+    /Protocol error \(DOM.describeNode\): Cannot find context with specified id/);
   await assert.rejects(c.send('DOM.resolveNode', {backendNodeId:node.backendNodeId, executionContextId}));
   await page.evaluate(() => window[0].frameElement.remove());
   assert.deepEqual(await page.evaluate(() => [length, window[0].name]), [1, 'second']);

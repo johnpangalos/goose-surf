@@ -514,10 +514,21 @@ const discardFrame = f => {
   $.post('frameGone', JSON.stringify({ key }));
   if (f.loading) K.settle();
 };
-K.framesGone = () => {
+K.framesGone = movingRoot => {
   if (!hiddenObjects.size && !frames.size) return;
   for (const n of hiddenObjects) if (!$.connected(n)) hiddenObjects.delete(n);
-  for (const f of frames.values()) if (!$.connected(f.el) || docOf(f.el) !== document) discardFrame(f);
+  for (const f of frames.values()) {
+    if (docOf(f.el) === document) {
+      if ($.connected(f.el)) continue;
+      // moveBefore temporarily unlinks a subtree in the same document.
+      // Keep the existing entry (including its window index) only for a
+      // settled local iframe with an already accessible document.
+      if (movingRoot && $.name(f.el) === 'iframe' && encloses(movingRoot, f.el) &&
+          f.inner && !f.inner.left && !f.loading && !lazyFrames.has(f.el) &&
+          !sandboxed(f.el) && !f.inner.sandbox && frameView(f.el, false)) continue;
+    }
+    discardFrame(f);
+  }
 };
 hide(Document.prototype, FRAMES_GONE, K.framesGone);
 K.stopFrameLoads = () => {
