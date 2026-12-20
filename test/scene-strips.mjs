@@ -126,8 +126,8 @@ async function check(ws) {
     'e161ff9282f88b15b2f510776557f054c67a3a094bb38389a5429f7c32225c02');
   const report = {host:native?'native':'node',commit:process.env.GITHUB_SHA,manifest,
     referenceBytes:ref?.length, runs:[]};
-  const start = async (opt,profile=false,h=height) => {
-    const r = await scene('startSceneStream',{width,height:h,fps:60,allowPartial:true,
+  const start = async (opt,profile=false,h=height,w=width) => {
+    const r = await scene('startSceneStream',{width:w,height:h,fps:60,allowPartial:true,
       ...(opt ? {verticalScrollStrips:1} : {}),...(profile ? {profileStages:true} : {})});
     assert.deepEqual(r,opt ? {heartbeatMs:1000,verticalScrollStrips:1} : {heartbeatMs:1000});
   };
@@ -308,6 +308,18 @@ async function check(ws) {
   await ack(frame.seq);
   frame = await receive(3);
   replay(play,frame,null,await screenshot(width,240));
+  await scene('stopSceneStream');
+  // Negotiation is opportunistic. A 1080p RGB base exceeds 4 MiB.
+  await viewport(1920,1080);
+  await reset();
+  const large = await screenshot(1920,1080);
+  await start(true,false,1080,1920);
+  frame = await receive(3);
+  replay(play,frame,null,large);
+  await scroll(9);
+  await ack(frame.seq);
+  frame = await receive(3);
+  replay(play,frame,null,await screenshot(1920,1080));
   await scene('stopSceneStream');
   await send('Target.closeTarget',{targetId});
   report.recovery = 'passed';
