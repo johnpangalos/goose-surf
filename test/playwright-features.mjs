@@ -3,11 +3,16 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { domAcceptance } from './dom-acceptance.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
+import {
+  browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
+  liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, navigationPage, webglBufferTransfer,
+} from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -27,6 +32,27 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/navigation-entry': navigationPage,
+  '/malformed-table-form': `<!doctype html><script>
+    customElements.define('test-table-control', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+    });
+  </script>
+  <table><form id="parser-owner"><tr><td id="cell">
+    <input id="a"><select id="b"></select><test-table-control id="custom"></test-table-control>
+  </td></tr></table>`,
+  '/custom-form-parser': `<!doctype html><script>
+    customElements.define('test-form-parser', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.history = []; }
+      connectedCallback() { this.history.push('connected'); }
+      formAssociatedCallback(form) { this.history.push(form?.id ?? null); }
+    });
+  </script>
+  <form id="inside"><test-form-parser id="a"></test-form-parser></form>
+  <test-form-parser id="b" form="later"></test-form-parser><form id="later"></form>
+  <test-form-parser id="c" form="renamed"></test-form-parser><form id="rename-me"></form>`,
   '/fixed-button': `<!doctype html><button style="position:fixed;top:15px;left:25px;width:50px;height:30px">Hit</button>
     <script>
       window.received = [];
@@ -56,6 +82,8 @@ const PAGES = {
 <nav aria-label=Main><a href=/two>Nav link</a></nav><button id=count onclick="this.textContent=++n">0</button><button id=dis disabled>Disabled</button><button id=late onclick="setTimeout(()=>{const p=document.createElement('p');p.id='arrived';p.textContent='Arrived';document.body.append(p)},200)">Later</button>
 <div id=menu>Menu</div><div id=tip>Tooltip</div><div class=box data-testid=box></div><ul><li>Alpha</li><li>Beta</li><li>Gamma</li></ul><img alt="Logo" width=10 height=10><input placeholder="Search here" title="Search title"><p>Text with <b>bold</b> inside</p><div contenteditable id=ed>edit me</div><table><tr><th>K</th><th>V</th></tr><tr><td>a</td><td>1</td></tr></table>
 <dialog id=dlg>Modal <button onclick="dlg.close()">Close</button></dialog><button id=open onclick="dlg.showModal()">Open dialog</button><details><summary>More</summary><p id=more>Hidden details</p></details><script>let n=0</script>`,
+  '/wheel-frame-parent': '<!doctype html><body style="margin:0;height:1000px"><iframe src="/wheel-frame-child" style="border:0;width:300px;height:220px"></iframe>',
+  '/wheel-frame-child': '<!doctype html><body style="margin:0;height:1000px"><div id="box" style="width:120px;height:100px;overflow:auto"><div style="background:lime;height:500px"></div></div>',
   '/tall': `<!doctype html><title>Tall</title><body style="margin:0"><div style="height:3000px">top</div><button id=b onclick="this.textContent='hit'">bottom</button><div id=s style="height:100px;overflow:auto"><div style="height:500px">in</div><span id=deep>deep</span></div>`,
   '/fetch': `<!doctype html><title>Fetch</title><pre id=o></pre><script>fetch('/api',{headers:{'x-a':'1'}}).then(r=>r.json()).then(j=>o.textContent=JSON.stringify(j)).catch(e=>o.textContent='ERR '+e.message)</script>`,
   '/module': `<!doctype html><title>Module</title><p id=o></p><script type=module>import { hi } from '/m.js'; o.textContent = hi('module');</script>`,
@@ -86,6 +114,7 @@ log.push('end'); window.done = true</script>
   </script><iframe src="/slow?ms=1200" onload="events.push('child')"></iframe>`,
 };
 const MODULES = {
+  ...contractModules,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
   '/mod/even.js': `import { odd } from './odd.js'; export function even(n) { return n === 0 || odd(n - 1); }`,
@@ -102,6 +131,39 @@ const server = createServer(async (q, r) => {
   const { pathname, searchParams } = new URL(q.url, 'http://x');
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
+  if (process.env.WPT_SRC && [
+    '/css/css-text-decor/text-emphasis-style-002.html',
+    '/css/css-text-decor/text-emphasis-style-008.html',
+    '/css/css-text-decor/reference/text-emphasis-style-002-ref.html',
+    '/css/css-text-decor/reference/text-emphasis-style-008-ref.html',
+    '/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html',
+    '/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html',
+    '/common/reftest-wait.js', '/common/rendering-utils.js',
+  ].includes(pathname)) {
+    return send(pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
+      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+  }
+  if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
+      pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
+      pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
+    return send(pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
+      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+  }
+  if (pathname === '/local-worker/nested-child.js') return send('text/javascript',
+    'onmessage = () => {' + (searchParams.has('close') ? 'self.close();' : '') +
+    'self.postMessage("ack"); }; self.postMessage("ready");');
+  if (pathname === '/local-worker/nested-parent.js') {
+    const suffix = searchParams.has('close') ? '?close' : '';
+    const inner = 'onmessage = () => {' + (suffix ? 'self.close();' : '') +
+      'self.postMessage("ack"); }; self.postMessage("ready");';
+    const target = searchParams.has('blob')
+      ? 'URL.createObjectURL(new Blob([' + JSON.stringify(inner) + '], {type:"text/javascript"}))'
+      : JSON.stringify('/local-worker/nested-child.js' + suffix);
+    return send('text/javascript',
+      'self.postMessage("outer-ready"); const child = new Worker(' + target + ');' +
+      'child.onmessage = ({data}) => { self.postMessage(data); if (data === "ready") child.postMessage("ping"); };' +
+      'child.onerror = event => self.postMessage("child-error:" + (event.message || ""));');
+  }
   if (pathname === '/local-worker/shared.js') return send('text/javascript',`
     let clients = 0;
     onconnect = e => {
@@ -146,6 +208,7 @@ const server = createServer(async (q, r) => {
     Buffer.from('<!doctype html><title>\x93\x8c\x8b\x9e</title><a href="?q=\x93\x8c">Search</a>' +
       '<form method=post action=/echo><input name=q value="\x93\x8c\x8b\x9e&#129311;"><button>Send</button></form>', 'latin1'));
   if (pathname === '/canvas-face') {
+    if (searchParams.has('delayed')) await new Promise(resolve => setTimeout(resolve,250));
     const policy = searchParams.has('fresh') ? 'public, max-age=3600' : 'no-store';
     return send('font/ttf', await readFile(new URL('../fonts/LiberationMono-Regular.ttf', import.meta.url)),
       200, { 'cache-control': policy });
@@ -206,6 +269,13 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
+T.webglBufferTransfer = webglBufferTransfer;
+T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
+T.browserCapabilities = fixture => browserCapabilities(fixture, base);
+T.inspectorDetachedSubtree = inspectorDetachedSubtree;
+T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
+T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);
   const html = '<!doctype html><body><noscript><b>hello</b></noscript>' +
@@ -226,6 +296,8 @@ T.scriptExecution = async ({page,context}) => {
   }
   await session.detach();
 };
+
+Object.assign(T, domAcceptance(base));
 
 T.listBoxArrows = async ({page}) => {
   await page.setContent('<!doctype html><select multiple size=4>' +
@@ -1003,6 +1075,31 @@ T.styleChanges = async ({ page }) => {
   }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
+// The variables WPT mixes real SVG attributes with defaults on elements
+// built in the HTML namespace. Check inheritance and a live style object
+// independently on SVG, including the fallback after a property is removed.
+T.variablePresentationStroke = async ({page}) => {
+  await page.setContent(`<!doctype html><svg width="120" height="60" style="--stroke:5px">
+    <rect width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)"/>
+    <rect x="40" width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)" style="--stroke:8px"/>
+  </svg>`);
+  const read = () => page.evaluate(() => {
+    const root = document.querySelector('svg');
+    const boxes = root.querySelectorAll('rect');
+    const styles = Array.from(boxes, el => getComputedStyle(el));
+    const widths = () => styles.map(s => s.getPropertyValue('stroke-width'));
+    const changes = [widths()];
+    root.style.setProperty('--stroke', '10px');
+    changes.push(widths());
+    boxes[1].style.removeProperty('--stroke');
+    changes.push(widths());
+    root.style.removeProperty('--stroke');
+    changes.push(widths());
+    return changes;
+  });
+  assert.deepEqual(await read(), [['5px','8px'],['10px','8px'],['10px','10px'],['2px','2px']]);
+};
+
 T.overflowAndListbox = async ({page}) => {
   await page.setContent(`<!doctype html>
     <style>div { overflow:var(--axes, hidden) }</style>
@@ -1455,6 +1552,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0,32,96,32);
       gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);
+      gl.flush();
+      gl.finish();
+      const vertices = new Float32Array(6).fill(99);
+      gl.getBufferSubData(gl.ARRAY_BUFFER,8,vertices,1,4);
       const pixels = new Uint8Array(10).fill(7);
       gl.readPixels(20,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels,1);
       gl.readPixels(20,8,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels.subarray(5,9));
@@ -1464,9 +1565,10 @@ if (process.env.KS_WEBGL2 === '1' || only.some(n => n === 'webgl2' || n === 'web
       const bad = other.getError();
       return [gl instanceof WebGL2RenderingContext,gl===canvas.getContext('webgl2'),canvas.getContext('webgl')===null,
         gl.getParameter(gl.ARRAY_BUFFER_BINDING)===buffer,gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS),
-        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels)];
+        gl.getActiveAttrib(program,0).name,status,bad===gl.INVALID_OPERATION,Array.from(pixels),Array.from(vertices)];
     });
-    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,[7,19,110,230,255,255,0,0,255,7]]);
+    assert.deepEqual(actual,[true,true,true,true,2,'pos',0,true,
+      [7,19,110,230,255,255,0,0,255,7],[99,1,-1,1,1,99]]);
     const pixels = colors(await page.screenshot(),96,64);
     assert.equal(pixels.readUIntBE(3*(20+96*10),3),0x136ee6);
     assert.equal(pixels.readUIntBE(3*(20+96*40),3),0xff0000);
@@ -2284,7 +2386,7 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 T.canvasTextDirection = async ({page}) => {
   await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
     <span></span><canvas width="320" height="60"></canvas>`);
-  const { widths, sameInk } = await page.evaluate(() => {
+  const { widths, sameInk, joined } = await page.evaluate(() => {
     const span = document.querySelector('span'), canvas = document.querySelector('canvas');
     const ctx = canvas.getContext('2d');
     ctx.font = '32px Arial';
@@ -2307,11 +2409,36 @@ T.canvasTextDirection = async ({page}) => {
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     };
     const a = draw('ltr', 'ABC אבג'), b = draw('rtl', 'אבג ABC');
-    return { widths, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
+    const joined = [];
+    for (const dir of ['ltr', 'rtl']) {
+      span.dir = dir;
+      for (const [plain, marked] of [['سلام', 'سَلَام'], ['لا', 'لَا'], ['بلا', 'بلَّا'], ['لأ', 'لَأ'], ['لإ', 'لِإ'], ['لآ', 'لُآ']]) {
+        span.textContent = marked;
+        const unmarked = draw(dir, plain);
+        const ink = draw(dir, marked);
+        const metrics = ctx.measureText(marked);
+        const clusters = metrics.getTextClusters?.().sort((a,b) => a.start - b.start);
+        joined.push({dir, marked, plain:ctx.measureText(plain).width, canvas:metrics.width,
+          dom:span.getBoundingClientRect().width, markPainted:ink.some((v,i) => v !== unmarked[i]),
+          clusters:clusters?.map(c => [c.start,c.end,c.text])});
+      }
+    }
+    return { widths, joined, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
   });
   for (const [dir, text, dom, canvas] of widths)
     assert.ok(Math.abs(dom - canvas) <= 1 / 64, `${dir} ${text}: DOM ${dom}, canvas ${canvas}`);
   assert.ok(sameInk);
+  console.log('Arabic vowel marks', JSON.stringify(joined));
+  for (const {dir, marked, plain, canvas, dom, markPainted, clusters} of joined) {
+    const label = dir + ' ' + marked;
+    assert.ok(Math.abs(dom - canvas) <= 1 / 64, label);
+    assert.ok(Math.abs(plain - canvas) <= 1 / 64, label);
+    assert.ok(markPainted, label);
+    if (!real) {
+      const runs = [...new Intl.Segmenter('ar').segment(marked)];
+      assert.deepEqual(clusters, runs.map(({index,segment}) => [index, index+segment.length, segment]), label);
+    }
+  }
 };
 
 T.fontFamilyOverrides = async ({page,context}) => {
@@ -2383,6 +2510,33 @@ T.canvasFontCache = async ({page}) => {
       assert.equal(first === final, hit);
     }
   }
+};
+T.canvasFontDrawAfterLoad = async ({page}) => {
+  await page.goto(base + '/fixture.html?canvas-font-draw');
+  const result = await page.evaluate(async () => {
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = '@font-face{font-family:CanvasDelayed;src:url(/canvas-face?delayed)}';
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    const ctx = canvas.getContext('2d');
+    const ink = () => ctx.getImageData(0,0,120,40).data;
+    const draw = font => {
+      ctx.clearRect(0,0,120,40);
+      ctx.font = font;
+      ctx.fillText('iiii', 2, 32);
+      return ink();
+    };
+    const equals = (a,b) => a.every((byte,i) => byte === b[i]);
+    const fallback = draw('32px serif');
+    const first = draw('32px CanvasDelayed, serif');
+    const loaded = await document.fonts.load('32px CanvasDelayed', 'iiii');
+    await document.fonts.ready;
+    const beforeRedraw = ink();
+    const final = draw('32px CanvasDelayed, serif');
+    return [equals(fallback, first), equals(first,beforeRedraw), !equals(beforeRedraw,final),
+      final.some(Boolean), loaded.length, loaded[0]?.status, ctx.measureText('iiii').width];
+  });
+  assert.deepEqual(result.slice(0,6), [true,true,true,true,1,'loaded']);
+  assert(result[6] > 70 && result[6] < 80, 'downloaded monospace text width');
 };
 T.fontRanges = async ({page}) => {
   await page.goto(base);
@@ -7604,6 +7758,39 @@ T.anchorFallback = async ({page}) => {
   assert.deepEqual(states, [[90,120,60,160],[90,15,60,160],[90,140,60,160],[90,15,60,160],[60,15,120,160]]);
 };
 
+T.anchorMutationGeometry = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    section { position: relative; width: 300px; height: 150px; }
+    #source { position: absolute; anchor-name: --source; left: 40px; top: 20px; width: 30px; height: 20px; }
+    #probe { position: absolute; left: anchor(--source right, 13px); top: 0; width: 12px; height: 12px; }
+  </style><section><div id="source"></div><div id="probe"></div></section>`);
+  const states = await page.evaluate(() => {
+    const source = document.querySelector('#source'), probe = document.querySelector('#probe');
+    const read = () => [probe.offsetLeft, getComputedStyle(probe).left];
+    const seen = [read()];
+    source.style.left = '60px';
+    seen.push(read());
+    source.style.display = 'none';
+    seen.push(read());
+    source.style.left = '80px';
+    seen.push(read());
+    source.style.display = '';
+    seen.push(read());
+    source.style.anchorName = '--other';
+    seen.push(read());
+    source.style.anchorName = '';
+    seen.push(read());
+    source.remove();
+    seen.push(read());
+    probe.before(source);
+    seen.push(read());
+    return seen;
+  });
+  const expected = [70,90,13,13,110,13,110,13,110].map(x => [x, x+'px']);
+  console.log('anchor mutation geometry', JSON.stringify(states));
+  if (!real) assert.deepEqual(states, expected);
+};
+
 T.anchorInvalidation = async ({page}) => {
   // A shadow stylesheet positions both its host and the light DOM child.
   // Compare CSSOM edits to the same rules in a newly parsed document.
@@ -9910,6 +10097,52 @@ T.screencast = async ({ page, context }) => {
   await pause(100);
   assert.equal(frames.length, count);
   await cdp.detach();
+};
+if (!real) T.castLifecycle = async ({page, context, browser}) => {
+  await page.setViewportSize({width:160,height:100});
+  await page.goto(base + '/two');
+  const paint = color => page.evaluate(c => { document.documentElement.style.background = c; }, color);
+  await paint('red');
+  const cdp = await context.newCDPSession(page), root = await browser.newBrowserCDPSession();
+  const {targetInfo:{targetId}} = await cdp.send('Target.getTargetInfo');
+  const frames = [];
+  cdp.on('Page.screencastFrame', frame => frames.push(frame));
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const next = async index => {
+    const end = Date.now() + 4000;
+    while (!frames[index] && Date.now() < end) await delay(15);
+    assert.ok(frames[index], 'expected frame ' + index);
+    return frames[index];
+  };
+  const ack = frame => cdp.send('Page.screencastFrameAck', {sessionId:frame.sessionId});
+  const pixel = frame => colors(Buffer.from(frame.data,'base64'),160,100).readUIntBE(3*(90*160+150),3);
+  try {
+    await cdp.send('Page.startScreencast', {format:'png',maxWidth:160,maxHeight:100});
+    const first = await next(0);
+    assert.equal(pixel(first), 0xff0000);
+    await ack(first);
+    await delay(300);
+    assert.equal(frames.length, 1, 'a static page must not send duplicate pictures');
+
+    await paint('lime');
+    const beforeNav = await next(1);
+    assert.equal(pixel(beforeNav), 0x00ff00);
+    await page.goto(base + '/fixture.html');
+    await paint('blue');
+    await ack(first);
+    await delay(100);
+    assert.equal(frames.length, 2, 'a stale acknowledgment must not unlock capture after navigation');
+
+    await ack(beforeNav);
+    const afterNav = await next(2);
+    assert.equal(pixel(afterNav), 0x0000ff);
+    assert(afterNav.sessionId > beforeNav.sessionId);
+    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).active, true);
+    await page.close();
+    const {targetInfos} = await root.send('Target.getTargets');
+    assert(!targetInfos.some(info => info.targetId === targetId), 'closed page must leave the target list');
+    assert.equal((await root.send('Kitesurf.getScreencastStatus', {targetId})).active, undefined);
+  } finally { await root.detach(); }
 };
 T.castViewport = async ({page, context}) => {
   await page.setViewportSize({width:320,height:200});
@@ -12387,6 +12620,722 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.rubyAnnotationGeometry = async ({page}) => {
+  await page.setContent(`<!doctype html><style>
+    body { margin: 0; font: 16px/normal "Liberation Serif", serif; }
+    p { margin: 0 0 12px; }
+    .note { display: inline-block; width: 42px; height: 20px; background: green; }
+    .zero { font-size: 0; }
+    .rtc { display: ruby-text-container; }
+    .tall { line-height: 48px; }
+    .baseline { display: inline-block; width: 1px; height: 0; }
+  </style>
+  <p id="base"><ruby>x</ruby><i class="baseline"></i></p>
+  <p id="rtc"><ruby>x<rtc><span class="note"></span></rtc></ruby><i class="baseline"></i></p>
+  <p id="explicit"><ruby>x<span class="rtc"><rt><span class="note"></span></rt></span></ruby><i class="baseline"></i></p>
+  <p id="zero"><ruby>x<rt class="zero"><span class="note"></span></rt></ruby><i class="baseline"></i></p>
+  <p id="rt"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>
+  <p id="tall" class="tall"><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i>
+    <br><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i>
+    <br><ruby>x<rt><span class="note"></span></rt></ruby><i class="baseline"></i></p>`);
+  const result = await page.evaluate(() => {
+    const row = id => {
+      const p = document.getElementById(id);
+      const full = p.getBoundingClientRect();
+      const bounds = node => {
+        const r = node.getBoundingClientRect();
+        return [r.x - full.x, r.y - full.y, r.width, r.height];
+      };
+      const ann = p.querySelector('rtc,.rtc,rt');
+      return {height:full.height, ruby:bounds(p.querySelector('ruby')),
+        display:ann && getComputedStyle(ann).display,
+        annotation:ann && bounds(ann),
+        inner:id === 'explicit' ? bounds(p.querySelector('rt')) : null,
+        children:[...p.querySelectorAll('.note')].map(bounds),
+        baselines:[...p.querySelectorAll('.baseline')].map(b => bounds(b)[1])};
+    };
+    return Object.fromEntries(['base','rtc','explicit','zero','rt','tall'].map(id => [id,row(id)]));
+  });
+  console.log('ruby annotation geometry', JSON.stringify(result));
+  for (const id of ['rtc','explicit','zero','rt','tall']) {
+    assert(result[id].children.every(([, , width, height]) => width === 42 && height === 20),
+      id + ' keeps the intrinsic inline-block box');
+  }
+  assert.equal(result.zero.annotation[2],42,'the zero-height annotation keeps its inline width');
+  assert.equal(result.zero.annotation[3],0,'the child can overflow the zero-size annotation');
+  assert(result.rt.annotation[3] > 0 && result.rt.annotation[3] < 20,
+    'the regular annotation bounds use the font, not the child height');
+  assert.deepEqual(result.tall.baselines,[29,77,125],'explicit leading keeps repeated baselines 48px apart');
+};
+
+T.pinnedSelectionDecoration = async ({page}) => {
+  const width = 800, height = 600;
+  await page.setViewportSize({width,height});
+  const capture = async (pathname, explicitColor = false) => {
+    await page.goto(base + pathname);
+    await page.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'));
+    if (explicitColor) await page.addStyleTag({content:'::selection { color: black !important; }'});
+    const state = await page.evaluate(() => {
+      const selection = getSelection(), bottom = document.getElementById('bottom-decorated-div');
+      const style = getComputedStyle(bottom, '::selection');
+      const top = document.querySelector('div').getBoundingClientRect();
+      const bounds = bottom.getBoundingClientRect();
+      const selected = selection.getRangeAt(0).getBoundingClientRect();
+      return {bounds:[bounds.x,bounds.y,bounds.width,bounds.height],
+        selected:[selected.x,selected.y,selected.width,selected.height],
+        selection:[style.textDecorationColor,style.textDecorationStyle,style.color],
+        split:(top.bottom + bounds.top) / 2,
+        selectionIsBottom:bottom.contains(selection.anchorNode) && bottom.contains(selection.focusNode)};
+    });
+    assert(state.selectionIsBottom, 'the pinned fixture finished with the bottom paragraph selected');
+    const rgb = colors(await page.screenshot(),width,height);
+    const bands = [{black:0,green:0,yellow:0},{black:0,green:0,yellow:0}];
+    for (let i=0; i<rgb.length; i+=3) {
+      const stats = bands[Math.floor(i/(3*width)) < state.split ? 0 : 1];
+      const r=rgb[i], g=rgb[i+1], b=rgb[i+2];
+      if (r<35 && g<35 && b<35) stats.black++;
+      if (r<35 && g>80 && g<165 && b<35) stats.green++;
+      if (r>230 && g>230 && b<35) stats.yellow++;
+    }
+    return {state,bands,rgb};
+  };
+  const actual = await capture('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html');
+  const reference = await capture('/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html');
+  const differing = [0,0];
+  for (let i=0; i<actual.rgb.length; i+=3) {
+    if (actual.rgb[i] === reference.rgb[i] && actual.rgb[i+1] === reference.rgb[i+1] &&
+        actual.rgb[i+2] === reference.rgb[i+2]) continue;
+    differing[Math.floor(i/(3*width)) < actual.state.split ? 0 : 1]++;
+  }
+  const explicit = await capture('/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html', true);
+  console.log('pinned selection decoration', JSON.stringify({
+    actual:actual.state, reference:reference.state, actualBands:actual.bands, referenceBands:reference.bands, differing,
+    explicitBands:explicit.bands, explicitMatches:explicit.rgb.equals(actual.rgb),
+  }));
+  assert.equal(differing[0],0,'the moved selection leaves no stale decoration pixels in the first paragraph');
+  assert.deepEqual(actual.state.selected,reference.state.selected,'the final selection has the same bounds');
+  assert(explicit.rgb.equals(actual.rgb), 'explicit highlight color recolors the full originating wave, including the end');
+  await page.evaluate(() => {
+    const bottom = document.getElementById('bottom-decorated-div');
+    const text = bottom.firstChild;
+    const r = document.createRange(), selection = getSelection();
+    r.setStart(text, 0); r.setEnd(text, Math.floor(text.length / 2));
+    selection.removeAllRanges(); selection.addRange(r);
+  });
+  const partly = colors(await page.screenshot(),width,height);
+  let green = 0;
+  for (let i=0; i<partly.length; i+=3)
+    if (partly[i]<35 && partly[i+1]>80 && partly[i+1]<165 && partly[i+2]<35) green++;
+  assert(green > 100 && green < 3500, 'a partial selection retains the original wave color only outside its range');
+};
+
+T.decorationSkipSpacesModes = async ({page}) => {
+  const width = 300, height = 120;
+  await page.setViewportSize({width,height});
+  const result = {};
+  for (const mode of ['none','start','end','start end','all']) {
+    await page.setContent(`<!doctype html><style>
+      body {margin:20px; background:white;}
+      #line {font:24px/2 monospace; white-space:pre-wrap;
+        text-decoration:underline 3px blue; text-decoration-skip-ink:none;
+        text-decoration-skip-spaces:${mode};}
+    </style><div id="line">  AAA   BBB  </div>`);
+    const data = await page.evaluate(() => {
+      const line = document.querySelector('#line'), node = line.firstChild, r = document.createRange();
+      const bounds = [1,3,6,9,11].map(i => {
+        r.setStart(node,i); r.setEnd(node,i+1);
+        const box = r.getBoundingClientRect();
+        return Math.round(box.x + box.width/2);
+      });
+      return {bounds,computed:getComputedStyle(line).getPropertyValue('text-decoration-skip-spaces')};
+    });
+    const rgb = colors(await page.screenshot(),width,height);
+    const ink = data.bounds.map(x => {
+      let count=0;
+      for (let y=0;y<height;y++) {
+        const i=(y*width+x)*3;
+        if (rgb[i]<60 && rgb[i+1]<60 && rgb[i+2]>190) count++;
+      }
+      return count;
+    });
+    assert(ink[1] > 0 && ink[3] > 0, 'both word centers are underlined');
+    result[mode] = {computed:data.computed, ink};
+  }
+  console.log('decoration skip spaces modes', JSON.stringify(result));
+  if (!real) {
+    for (const [mode, expected] of [['none',[1,1,1]],['start',[0,1,1]],['end',[1,1,0]],['start end',[0,1,0]],['all',[0,0,0]]]) {
+      assert.deepEqual([0,2,4].map(i => Number(result[mode].ink[i] > 0)), expected, mode);
+    }
+  }
+};
+
+T.editingListCommandValues = async ({page}) => {
+  await page.setContent('<!doctype html><div contenteditable id="host"><table><tr><td id="first">alpha</td><td>keep</td></tr></table></div>');
+  const data = await page.evaluate(() => {
+    const host = document.querySelector('#host'), cell = document.querySelector('#first');
+    host.focus();
+    const range = document.createRange(), selection = getSelection();
+    range.selectNodeContents(cell);
+    selection.removeAllRanges(); selection.addRange(range);
+    const commands = ['insertOrderedList','insertUnorderedList'];
+    const read = () => ({
+      values:commands.map(cmd => [document.queryCommandState(cmd),document.queryCommandValue(cmd)]),
+      list:cell.firstElementChild?.localName ?? null,
+      neighbor:cell.nextElementSibling.textContent,
+      selected:selection.getRangeAt(0).cloneContents().textContent,
+      renderedSelection:selection.toString()
+    });
+    const steps = [read()];
+    for (const command of ['insertOrderedList','insertUnorderedList','insertUnorderedList']) {
+      if (!document.execCommand(command)) throw new Error('Editing command refused ' + command);
+      steps.push(read());
+    }
+    return steps;
+  });
+  console.log('editing list command values',JSON.stringify(data));
+  assert.deepEqual(data.map(x => x.values),[
+    [[false,'false'],[false,'false']], [[true,'true'],[false,'false']],
+    [[false,'false'],[true,'true']], [[false,'false'],[false,'false']],
+  ]);
+  assert.deepEqual(data.map(x => x.list),[null,'ol','ul',null]);
+  assert(data.every(x => x.neighbor === 'keep' && x.selected === 'alpha' && x.renderedSelection === 'alpha'),
+    'the adjacent cell and selected text survive without stray table separators');
+  const cellRanges = await page.evaluate(() => {
+    const [first,second] = document.querySelectorAll('td');
+    second.closest = () => { throw new Error('Selection consulted page-defined closest'); };
+    const range = document.createRange(), selection = getSelection();
+    const read = () => {
+      selection.removeAllRanges(); selection.addRange(range);
+      return selection.toString();
+    };
+    range.selectNodeContents(second);
+    const single = read();
+    range.setStart(first.lastChild,0);
+    range.setEnd(second.firstChild,second.firstChild.length);
+    return [single,read()];
+  });
+  assert.equal(cellRanges[0],'keep','a non-first cell does not gain a leading tab');
+  assert.equal(cellRanges[1],'alpha\tkeep','a cross-cell selection still separates cell text');
+};
+
+T.editingCommandArgumentComparison = async ({page}) => {
+  const cases = [
+    ['fontSize','15px'], ['fontSize','7'], ['fontSize','invalid'],
+    ['fontSize',' +2px'], ['fontSize','-1px'], ['fontSize','2em'],
+    ['fontSize','2.75'], ['fontSize','1e2'], ['fontSize','.5'],
+    ['fontSize','6px',true], ['fontSize','6',true],
+    ['formatBlock','quasit'], ['formatBlock','<h2>'],
+    ['insertImage',''], ['insertImage','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7']
+  ];
+  for (const [command,value,css = false] of cases) {
+    await page.setContent('<!doctype html><div contenteditable id="host"><p>sample</p></div>');
+    const result = await page.evaluate(([cmd,arg,css]) => {
+      const host = document.querySelector('#host');
+      host.focus();
+      const range = document.createRange(), selection = getSelection();
+      range.selectNodeContents(host.firstElementChild);
+      selection.removeAllRanges(); selection.addRange(range);
+      if (css) document.execCommand('styleWithCSS',false,'true');
+      const events = [];
+      for (const name of ['beforeinput','input']) host.addEventListener(name, e => {
+        events.push([name,e.inputType,e.data,e.isTrusted,e.cancelable,e.target === host]);
+      });
+      const before = host.innerHTML;
+      const returned = document.execCommand(cmd,false,arg);
+      return {returned,before,after:host.innerHTML,selected:selection.toString(),events};
+    },[command,value,css]);
+    console.log('editing command argument',JSON.stringify({command,value,css,...result}));
+    if (command === 'fontSize' && value === 'invalid') {
+      assert.equal(result.returned,false);
+      assert.equal(result.after,result.before);
+      assert.equal(result.selected,'sample');
+      assert.deepEqual(result.events,[]);
+    }
+    const expected = ({
+      'fontSize:7':'<p><font size="7">sample</font></p>',
+      'formatBlock:<h2>':'<h2>sample</h2>',
+    })[command + ':' + value];
+    if (expected || command === 'insertImage' && value) {
+      assert.equal(result.returned,true);
+      assert.equal(result.after,expected ?? '<p><img src="' + value + '"></p>');
+      assert.equal(result.selected,expected ? 'sample' : '');
+      assert.equal(result.events.length,1);
+      const [[type,,data,trusted,cancelable,targetIsHost]] = result.events;
+      assert.deepEqual([type,data,trusted,cancelable,targetIsHost],['input',null,true,false,true]);
+    }
+  }
+};
+
+T.editingBlockFormatStateComparison = async ({page}) => {
+  for (const [label,html] of [
+    ['definition term and description','<dl><dt>foo<dd>bar</dl>'],
+    ['same paragraphs','<p>foo<p>bar'],
+    ['same paragraphs beside unselected paragraph','<p>foo<p>bar<p>baz'],
+    ['different blocks','<p>foo<h1>bar</h1>'],
+  ]) {
+    await page.setContent('<!doctype html><div contenteditable id="host">' + html + '</div>');
+    const result = await page.evaluate(() => {
+      const host = document.querySelector('#host');
+      host.focus();
+      const walker = document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
+      const start = walker.nextNode(), end = walker.nextNode();
+      const range = document.createRange(), selection = getSelection();
+      range.setStart(start,0); range.setEnd(end,end.length);
+      selection.removeAllRanges(); selection.addRange(range);
+      const read = () => ({
+        html:host.innerHTML,
+        raw:selection.getRangeAt(0).cloneContents().textContent,
+        value:document.queryCommandValue('formatBlock'),
+        indeterminate:document.queryCommandIndeterm('formatBlock'),
+      });
+      const before = read();
+      const returned = document.execCommand('formatBlock',false,'blockquote');
+      return {before,returned,after:read()};
+    });
+    console.log('editing block format state',JSON.stringify({label,...result}));
+    assert.equal(result.before.raw,'foobar');
+  }
+};
+
+T.textControlCommandHistory = async ({page}) => {
+  for (const [markup,nested] of [
+    ['<input>',false], ['<input type="password">',true], ['<textarea></textarea>',true],
+  ]) {
+    await page.setContent('<!doctype html><div' + (nested ? ' contenteditable' : '') + '>' + markup + '</div>');
+    const result = await page.evaluate(() => {
+      const field = document.querySelector('input,textarea');
+      field.focus();
+      field.value = 'abc';
+      field.setSelectionRange(1,2);
+      const events = [];
+      field.addEventListener('input',e => events.push(e.inputType));
+      const read = () => [
+        field.value,field.selectionStart,field.selectionEnd,
+        document.queryCommandEnabled('undo'),document.queryCommandEnabled('redo'),
+      ];
+      const steps = [read()], returns = [];
+      for (const name of ['delete','undo','redo']) {
+        returns.push(document.execCommand(name));
+        steps.push(read());
+      }
+      field.value = 'replacement';
+      steps.push(read().slice(-2));
+      return {steps,returns,events};
+    });
+    assert.deepEqual(result,{
+      steps:[
+        ['abc',1,2,false,false], ['ac',1,1,true,false],
+        ['abc',1,2,false,true], ['ac',1,1,true,false], [false,false],
+      ],
+      returns:[true,true,true],
+      events:['deleteContentBackward','historyUndo','historyRedo'],
+    });
+  }
+};
+
+T.editingMixedCommandsComparison = async ({page}) => {
+  const cases = [
+    ['delete all bold', '<div><b>abc</b></div>', ['b',0,0], ['b',0,3],
+      [['delete'],['insertText','a']]],
+    ['delete all bold then paragraph', '<div><b>abc</b></div>', ['b',0,0], ['b',0,3],
+      [['delete'],['insertParagraph'],['insertText','a']]],
+    ['switch bold and italic at an inline boundary', 'a<i>c</i>', ['#host',0,1], ['#host',0,1],
+      [['bold'],['italic'],['insertText','b']]],
+    ['type into an empty CSS-bold inline', '<span style="font-weight:bold"><br></span>',
+      ['span',null,0], ['span',null,0], [['styleWithCSS','true'],['italic'],['insertText','a']]],
+    ['replace text within a smaller subscript', 'foo<sub><font size=2>bar</font></sub>baz',
+      ['font',0,0], ['font',0,3], [['delete'],['insertText','a']]],
+    ['replace smaller subscript through plain suffix', 'foo<sub><font size=2>bar</font></sub>baz',
+      ['font',0,0], ['#host',2,3], [['delete'],['insertText','a']]],
+    ['forward delete on a trailing break', '<p>abc<br> </p> <p><br></p>',
+      ['p',0,3], ['p',0,3], [['forwardDelete'],['insertText','d']]],
+  ];
+  for (const [label,html,start,end,commands] of cases) {
+    await page.setContent('<!doctype html><div contenteditable id="host">' + html + '</div>');
+    const result = await page.evaluate(([start,end,commands]) => {
+      const host = document.querySelector('#host');
+      host.focus();
+      document.execCommand('styleWithCSS',false,'false');
+      const point = ([selector,index,offset]) => {
+        const node = document.querySelector(selector);
+        return [index === null ? node : node.childNodes[index],offset];
+      };
+      const range = document.createRange(), selection = getSelection();
+      range.setStart(...point(start)); range.setEnd(...point(end));
+      selection.removeAllRanges(); selection.addRange(range);
+      const read = () => ({
+        html:host.innerHTML, text:host.textContent,
+        anchor:[selection.anchorNode?.nodeName,selection.anchorNode?.parentNode?.nodeName,selection.anchorOffset],
+        focus:[selection.focusNode?.nodeName,selection.focusNode?.parentNode?.nodeName,selection.focusOffset],
+        styles:['bold','italic','subscript'].map(name => document.queryCommandState(name)),
+        size:document.queryCommandValue('fontSize'),
+      });
+      const states = [read()], returns = [];
+      for (const [command,value = ''] of commands) {
+        returns.push(document.execCommand(command,false,value));
+        states.push(read());
+      }
+      const walker = document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
+      const rendered = [];
+      for (let text; (text = walker.nextNode());) {
+        const font = getComputedStyle(text.parentElement);
+        const box = document.createRange();
+        box.selectNodeContents(text);
+        const r = box.getBoundingClientRect();
+        rendered.push({
+          text:text.data, size:font.fontSize, weight:font.fontWeight, style:font.fontStyle,
+          width:r.width, top:r.top, height:r.height,
+        });
+      }
+      return {states,returns,rendered};
+    },[start,end,commands]);
+    console.log('editing mixed command steps',JSON.stringify({label,...result}));
+    assert.equal(result.states.length,commands.length+1,label);
+    if (label.startsWith('delete all bold')) {
+      assert(result.returns.every(Boolean),label);
+      assert.equal(result.states[1].html,'<br>',label);
+      assert.deepEqual(result.states[1].styles,[true,false,false],label);
+      assert.equal(result.states.at(-1).html,
+        label === 'delete all bold' ? '<b>a</b>' : '<br><div><b>a</b></div>',label);
+      assert.deepEqual(result.states.at(-1).anchor,['#text','B',1],label);
+    }
+    if (label === 'forward delete on a trailing break') {
+      assert.deepEqual(result.returns,[true,true]);
+      assert.deepEqual(result.states.slice(1).map(s => s.html),['<p>abc</p>','<p>abcd</p>']);
+      assert.deepEqual(result.states.slice(1).map(s => s.anchor),[['#text','P',3],['#text','P',4]]);
+    }
+  }
+};
+
+T.pinnedEmphasisRuby = async ({page}) => {
+  const width = 800, height = 220;
+  await page.setViewportSize({width,height});
+  const capture = async path => {
+    await page.goto(base + '/css/css-text-decor/' + path);
+    const geometry = await page.evaluate(() => {
+      const row = document.querySelector('div');
+      const base = row.querySelector('span,ruby');
+      const range = document.createRange();
+      range.setStart(base.firstChild,0); range.setEnd(base.firstChild,1);
+      const rect = r => [r.x,r.y,r.width,r.height];
+      return {row:rect(row.getBoundingClientRect()),first:rect(range.getBoundingClientRect())};
+    });
+    const rgb = colors(await page.screenshot(),width,height);
+    const bands = {};
+    const [x0,y0,,h] = geometry.first;
+    for (let y=Math.max(0,Math.floor(y0-16));y<Math.min(height,Math.ceil(y0+h+2));y++) {
+      let count=0,xmin=width,xmax=-1;
+      for (let x=Math.max(0,Math.floor(x0));x<Math.min(width,x0+220);x++) {
+        const i=(y*width+x)*3;
+        if (rgb[i]>245 || rgb[i+1]>245 || rgb[i+2]>245) continue;
+        count++; xmin=Math.min(xmin,x); xmax=Math.max(xmax,x);
+      }
+      if (count) bands[y]=[count,xmin,xmax];
+    }
+    return {geometry,bands,rgb};
+  };
+  for (const id of ['002','008']) {
+    const actual = await capture('text-emphasis-style-'+id+'.html');
+    const reference = await capture('reference/text-emphasis-style-'+id+'-ref.html');
+    const diff = {};
+    for (let i=0;i<actual.rgb.length;i+=3) {
+      if (actual.rgb[i] === reference.rgb[i] && actual.rgb[i+1] === reference.rgb[i+1] &&
+          actual.rgb[i+2] === reference.rgb[i+2]) continue;
+      const y=Math.floor(i/(3*width)); diff[y]=(diff[y] || 0)+1;
+    }
+    console.log('pinned emphasis ruby',JSON.stringify({id,actual:actual.geometry,reference:reference.geometry,
+      actualBands:actual.bands,referenceBands:reference.bands,diff}));
+    assert(Object.keys(actual.bands).length && Object.keys(reference.bands).length, 'both fixtures paint ink');
+  }
+};
+
+T.pinnedLatoFirstLine = async ({page}) => {
+  const width = 800, height = 600;
+  await page.setViewportSize({width,height});
+  const capture = async suffix => {
+    await page.goto(base + '/css/css-fonts/font-synthesis-style-first-line' + suffix + '.html');
+    const data = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const section = document.querySelector('.test'), paragraph = section.querySelector('p');
+      const first = getComputedStyle(paragraph, '::first-line');
+      const rect = n => {
+        const r = document.createRange();
+        r.selectNodeContents(n);
+        const b = r.getBoundingClientRect();
+        return [b.x,b.y,b.width,b.height];
+      };
+      const chars = [];
+      const node = paragraph.firstChild, range = document.createRange();
+      for (let i=0; i<node.length; i++) {
+        range.setStart(node,i);
+        range.setEnd(node,i+1);
+        const b = range.getBoundingClientRect();
+        chars.push([b.x,b.width]);
+      }
+      return {color:getComputedStyle(section).color, text:node.data,
+        first:[first.fontStyle,first.fontSynthesisStyle],
+        faces:[...document.fonts].map(f => f.status),
+        lines:[rect(paragraph.firstChild),rect(paragraph.lastChild)], chars};
+    });
+    assert.deepEqual(data.faces,['loaded']);
+    return {data, pix:colors(await page.screenshot(),width,height)};
+  };
+  const pageA = await capture(''), pageB = await capture('-ref');
+  let diff = 0, top = height, bottom = -1;
+  for (let i=0; i<pageA.pix.length; i+=3) {
+    if (pageA.pix[i] === pageB.pix[i] && pageA.pix[i+1] === pageB.pix[i+1] && pageA.pix[i+2] === pageB.pix[i+2]) continue;
+    diff++;
+    const y = Math.floor(i / (3*width));
+    top = Math.min(top,y);
+    bottom = y;
+  }
+  console.log('pinned Lato first line', JSON.stringify({
+    test:pageA.data, ref:pageB.data, diff, rows:diff ? [top,bottom] : [],
+  }));
+  assert.deepEqual(pageA.data.chars,pageB.data.chars,'the first line keeps each reference character advance');
+  assert.equal(diff,0,'suppressed italic synthesis matches the pinned Lato reference');
+};
+
+T.fontSynthesisRendering = async ({page}) => {
+  const size = 320;
+  await page.setViewportSize({width:size,height:size});
+  await page.goto(base + '/local-worker/font-synthesis');
+  await page.setContent(`<!doctype html><style>
+    @font-face { font-family: ReviewFace; src: url(/canvas-face) format('truetype'); font-weight: 400; font-style: normal; }
+    body { margin: 20px; background: white; }
+    #probe { font: 28px/1.5 ReviewFace, monospace; }
+  </style><div id="probe">Wavy bold text</div>`);
+  const faces = await page.evaluate(async () => (await document.fonts.load('28px ReviewFace')).map(f => f.status));
+  assert.deepEqual(faces,['loaded']);
+  const measures = [];
+  const draw = async (weight, style, synthesis) => {
+    measures.push(await page.evaluate(({weight, style, synthesis}) => {
+      const probe = document.getElementById('probe');
+      Object.assign(probe.style, {fontWeight:weight, fontStyle:style, fontSynthesis:synthesis});
+      const cs = getComputedStyle(probe), range = document.createRange();
+      range.selectNodeContents(probe);
+      return [cs.fontSynthesisWeight, cs.fontSynthesisStyle, range.getBoundingClientRect().width];
+    }, {weight, style, synthesis}));
+    return colors(await page.screenshot(), size, size);
+  };
+  const regular = await draw('400','normal','none');
+  const boldOff = await draw('700','normal','none');
+  const boldOn = await draw('700','normal','weight');
+  const italicOff = await draw('400','italic','none');
+  const italicOn = await draw('400','italic','style');
+  console.log('font synthesis pixels', JSON.stringify({
+    boldOffMatches:boldOff.equals(regular), boldOnMatches:boldOn.equals(regular),
+    italicOffMatches:italicOff.equals(regular), italicOnMatches:italicOn.equals(regular),
+    boldToggleIdentical:boldOn.equals(boldOff), italicToggleIdentical:italicOn.equals(italicOff), measures,
+  }));
+  assert(regular.equals(boldOff) && regular.equals(italicOff), 'suppression keeps the regular face ink');
+  assert(!regular.equals(boldOn) && !regular.equals(italicOn), 'enabled synthesis paints distinct ink');
+  assert(measures.every(m => m[2] === measures[0][2]), 'synthetic ink never widens the run advance');
+
+  const firstLine = async css => {
+    await page.setContent(`<!doctype html><style>
+      @font-face { font-family: ReviewFace; src: url(/canvas-face) format('truetype'); }
+      body { margin: 20px; font: 28px/1.5 ReviewFace, monospace; }
+      ${css}
+    </style><div id="probe">Wavy text<br>Wavy text</div>`);
+    await page.evaluate(() => document.fonts.load('28px ReviewFace').then(() => undefined));
+    const cs = await page.evaluate(() => {
+      const first = getComputedStyle(document.getElementById('probe'), '::first-line');
+      return [first.fontStyle, first.fontSynthesisStyle];
+    });
+    return {cs, pix:colors(await page.screenshot(), size, size)};
+  };
+  const unstyled = await firstLine('');
+  const stopped = await firstLine('#probe::first-line { font-style: italic; font-synthesis-style: none; }');
+  const enabled = await firstLine('#probe::first-line { font-style: italic; font-synthesis-style: auto; }');
+  console.log('first line synthesis pixels', JSON.stringify({
+    stoppedMatches:stopped.pix.equals(unstyled.pix), enabledMatches:enabled.pix.equals(unstyled.pix),
+    stoppedStyle:stopped.cs, enabledStyle:enabled.cs,
+  }));
+  assert(stopped.pix.equals(unstyled.pix), 'first-line suppression preserves the upright face');
+  assert(!enabled.pix.equals(unstyled.pix), 'enabled first-line synthesis changes the ink');
+
+  await page.setContent(`<!doctype html><style>
+    #probe { color: black; }
+    @supports not (font-synthesis-style: none) { #probe { color: red; } }
+  </style><div id="probe">Font synthesis support</div>`);
+  const support = await page.evaluate(() => ({
+    js:CSS.supports('font-synthesis-style', 'none'),
+    css:getComputedStyle(document.getElementById('probe')).color,
+  }));
+  console.log('font synthesis supports condition', JSON.stringify(support));
+};
+
+T.firstLineAfterReflow = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width:size,height:size});
+  const html = (width, content, reference = false) => `<!doctype html><style>
+    body { margin: 8px; background: white; }
+    #line { width: ${width}ch; font: 24px/1.5 monospace; color: black; }
+    ${reference ? 'span' : '#line::first-line'} { color: red; }
+  </style><div id="line">${content}</div>`;
+  const image = async () => colors(await page.screenshot(), size, size);
+  await page.setContent(html(6, 'alpha beta gamma'));
+  const narrow = await image();
+  await page.evaluate(() => { document.getElementById('line').style.width = '11ch'; });
+  const wide = await image();
+  await page.evaluate(() => { document.getElementById('line').textContent = 'one two three'; });
+  const replaced = await image();
+  await page.setContent(html(6, '<span>alpha</span> beta gamma', true));
+  const narrowRef = await image();
+  await page.setContent(html(11, '<span>alpha beta</span> gamma', true));
+  const wideRef = await image();
+  await page.setContent(html(11, '<span>one two</span> three', true));
+  const replacedRef = await image();
+  const matched = [narrow.equals(narrowRef),wide.equals(wideRef),replaced.equals(replacedRef)];
+  console.log('first line after reflow', JSON.stringify(matched));
+  if (!real) assert.deepEqual(matched, [true,true,true]);
+
+  // Compare rendered glyphs, not the DOM text or resolved color.
+  const transformHTML = (first, transform) => `<!doctype html><style>
+    body { margin: 8px; background: white; font: 24px/1.5 monospace; }
+    ${transform ? 'div::first-line { text-transform: uppercase; }' : ''}
+  </style><div>${first}<br>gamma delta</div>`;
+  await page.setContent(transformHTML('alpha beta', true));
+  const upper = await image();
+  await page.setContent(transformHTML('ALPHA BETA', false));
+  const upperRef = await image();
+  await page.setContent(transformHTML('alpha beta', false));
+  const lowerRef = await image();
+  assert(!upperRef.equals(lowerRef), 'static uppercase and lowercase references differ');
+  console.log('first line glyph transform', JSON.stringify({
+    uppercase: upper.equals(upperRef), unchanged: upper.equals(lowerRef),
+  }));
+  assert(upper.equals(upperRef), 'only the first forced line paints uppercase');
+
+  const widthScene = (content, extra = '') => `<!doctype html><style>
+    body { margin: 8px; background: white; font: 28px/1.5 "Liberation Serif", serif; }
+    ${extra}
+  </style>${content}`;
+  await page.setContent(widthScene('<span>iiii iiii</span><br><span>IIII IIII</span><br><span>IIII</span>'));
+  const [normalWidth, uppercaseWidth, firstWordWidth] = await page.evaluate(() =>
+    [...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width));
+  const width = Math.ceil(Math.max(normalWidth, firstWordWidth) + 1);
+  assert(width < uppercaseWidth, 'the chosen width fits lowercase text but not two uppercase words');
+  const box = 'div { width: ' + width + 'px; }';
+  await page.setContent(widthScene('<div>iiii iiii</div>', box + 'div::first-line { text-transform: uppercase; }'));
+  const reflowed = await image();
+  await page.setContent(widthScene('<div>IIII<br>iiii</div>', box));
+  const brokenRef = await image();
+  await page.setContent(widthScene('<div>iiii iiii</div>', box));
+  const unbrokenRef = await image();
+  assert(!brokenRef.equals(unbrokenRef), 'static wrap references differ');
+  console.log('first line glyph reflow', JSON.stringify({
+    width, normalWidth, uppercaseWidth, firstWordWidth,
+    broke: reflowed.equals(brokenRef), unbroken: reflowed.equals(unbrokenRef),
+  }));
+  assert(reflowed.equals(brokenRef), 'uppercase advances determine the break without transforming the second line');
+
+  const modes = [
+    ['lowerOverride','div { text-transform: uppercase; } div::first-line { text-transform: lowercase; }',
+      'ALPHA BETA<br>gamma delta','alpha beta<br>GAMMA DELTA'],
+    ['nestedOverride','div::first-line { text-transform: uppercase; } span { text-transform: none; }',
+      '<span>beta</span><br>gamma delta','<span>beta</span><br>gamma delta'],
+    ['capitalize','div::first-line { text-transform: capitalize; }',
+      'alpha beta<br>gamma delta','Alpha Beta<br>gamma delta'],
+    ['firstLineJoined','div::first-line { text-transform: capitalize; }',
+      'al<span>pha</span> beta<br>gamma','Al<span>pha</span> Beta<br>gamma'],
+    ['firstLineSpace','div::first-line { text-transform: capitalize; }',
+      'al <span>pha</span> beta<br>gamma','Al <span>Pha</span> Beta<br>gamma'],
+    ['ordinaryJoined','div { text-transform: capitalize; }',
+      'al<span>pha</span> beta<br>gamma','Al<span>pha</span> Beta<br>Gamma'],
+  ];
+  const compared = {};
+  for (const [name,css,source,literal] of modes) {
+    await page.setContent(widthScene('<div>' + source + '</div>', css));
+    const actual = await image();
+    const text = await page.evaluate(() => {
+      const div = document.querySelector('div'), range = document.createRange();
+      range.selectNodeContents(div);
+      return [div.textContent, range.toString()];
+    });
+    const sourceText = source.replace(/<[^>]+>/g, '');
+    assert.deepEqual(text, [sourceText,sourceText], 'painting leaves DOM and range text unchanged');
+    await page.setContent(widthScene('<div>' + literal + '</div>'));
+    const expected = await image();
+    compared[name] = actual.equals(expected);
+  }
+  console.log('first line transform modes', JSON.stringify(compared));
+  assert(compared.lowerOverride, 'a first-line lowercase rule overrides ordinary uppercase');
+  assert(compared.capitalize, 'titlecase applies only to first-line word starts');
+  assert(compared.firstLineJoined, 'a transparent inline edge does not split a first-line word');
+  assert(compared.firstLineSpace, 'an actual space still begins a new first-line word');
+  assert(compared.ordinaryJoined, 'ordinary titlecase also treats joined inline text as one word');
+};
+
+T.inspectorLiveCascadeComparison = async ({ page, context }) => {
+  await page.setContent(`<!doctype html><style>.box { opacity: .8; } .box.hot { opacity: .4; }</style>
+    <div id="probe" class="box">probe</div>`);
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('DOM.enable');
+    await client.send('CSS.enable');
+    const {root} = await client.send('DOM.getDocument', {depth:-1});
+    const {nodeId} = await client.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#probe'});
+    const values = [];
+    const read = async () => {
+      const {computedStyle} = await client.send('CSS.getComputedStyleForNode', {nodeId});
+      values.push(computedStyle.find(prop => prop.name === 'opacity')?.value ?? null);
+    };
+    const seen = [];
+    client.on('DOM.attributeModified', e => {
+      if (e.nodeId === nodeId && e.name === 'class') seen.push(['set', e.value]);
+    });
+    client.on('DOM.attributeRemoved', e => {
+      if (e.nodeId === nodeId && e.name === 'class') seen.push(['remove']);
+    });
+    await read();
+    await page.evaluate(() => document.getElementById('probe').classList.add('hot'));
+    await read();
+    await page.evaluate(() => document.getElementById('probe').removeAttribute('class'));
+    await read();
+    console.log('inspector live cascade', JSON.stringify({values, seen}));
+    assert.deepEqual(values, ['0.8','0.4','1']);
+    assert.deepEqual(seen, [['set','box hot'],['remove']]);
+  } finally { await client.detach(); }
+};
+
+T.inspectorSourceRanges = async ({page, context}) => {
+  await page.setContent(`<!doctype html><style>
+#probe {
+  --payload: { a: 1; b: 2 };
+  margin: 3px 4px;
+  &:hover { opacity: .5; }
+}
+</style><div id="probe">probe</div>`);
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('DOM.enable');
+    await client.send('CSS.enable');
+    const {root} = await client.send('DOM.getDocument', {depth:-1});
+    const {nodeId} = await client.send('DOM.querySelector', {nodeId:root.nodeId, selector:'#probe'});
+    const {matchedCSSRules} = await client.send('CSS.getMatchedStylesForNode', {nodeId});
+    const rule = matchedCSSRules.map(m => m.rule).find(r => r.selectorList.text === '#probe');
+    const {text} = await client.send('CSS.getStyleSheetText', {styleSheetId:rule.styleSheetId ?? rule.style.styleSheetId});
+    const lineStarts = [0];
+    for (let i=0; i<text.length; i++) if (text[i] === '\n') lineStarts.push(i+1);
+    const authored = rule.style.cssProperties.filter(p => p.range).map(({name,range:r}) =>
+      [name, text.slice(lineStarts[r.startLine]+r.startColumn,lineStarts[r.endLine]+r.endColumn).trim()]);
+    const computed = await page.evaluate(() => {
+      const s = getComputedStyle(document.getElementById('probe'));
+      return [s.getPropertyValue('--payload').trim(), s.marginTop, s.marginRight];
+    });
+    const nested = await client.send('CSS.forcePseudoState', {nodeId, forcedPseudoClasses:['hover']})
+      .then(() => client.send('CSS.getMatchedStylesForNode', {nodeId}))
+      .then(r => r.matchedCSSRules.flatMap(m => m.rule.style.cssProperties
+        .filter(p => p.name === 'opacity').map(p => [m.rule.selectorList.text,p.value])));
+    console.log('inspector source ranges', JSON.stringify({authored,computed,nested}));
+    assert.deepEqual(computed, ['{ a: 1; b: 2 }','3px','4px']);
+    assert.deepEqual(authored, [['--payload','--payload: { a: 1; b: 2 };'],['margin','margin: 3px 4px;']]);
+    assert.ok(nested.some(([selector,value]) => selector === '&:hover' && Number(value) === .5));
+  } finally { await client.detach(); }
+};
+
 T.inspectorDomMutations = async ({ page, context }) => {
   await page.setContent(`<!doctype html>
     <div id="root"><p id="p1" data-a="1">hi</p></div>
@@ -12990,6 +13939,1062 @@ T.debuggerSourcesAndAsyncStacks = async ({ page, context }) => {
     if (!real) assert.ok(traceAll.includes('startFetchChain'),
       `expected Goose fetch->microtask->postMessage->await stack, got ${JSON.stringify(traceAll)}`);
   } finally { await c.detach(); }
+};
+
+T.messageEventPorts = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(async () => {
+    const channel = new MessageChannel();
+    const input = [channel.port1];
+    const ev = new MessageEvent('before', {data: 7, origin: '\uD800', ports: input});
+    input.length = 0;
+    const valid = ev.ports.length === 1 && ev.ports[0] === channel.port1 &&
+      ev.ports === ev.ports && Object.isFrozen(ev.ports) && ev.origin === '\uFFFD';
+    const rejects = fn => { try { fn(); } catch (e) { return e instanceof TypeError; } return false; };
+    const bad = [null, '', [{}], [Object.create(MessagePort.prototype)]]
+      .every(ports => rejects(() => new MessageEvent('bad', {ports})));
+    const atomic = rejects(() => ev.initMessageEvent('bad', true, true, 9, '', '', null, [{}])) &&
+      ev.type === 'before' && !ev.bubbles && ev.data === 7 && ev.ports[0] === channel.port1;
+    const old = ev.ports;
+    ev.initMessageEvent('after', true, false, 8, '', '', null, old);
+    const reinit = ev.type === 'after' && ev.bubbles && ev.data === 8 &&
+      ev.ports !== old && ev.ports[0] === channel.port1;
+    const payload = await new Promise(resolve => {
+      channel.port1.onmessage = event => resolve(event.data);
+      channel.port2.postMessage('ok');
+    });
+    channel.port1.close(); channel.port2.close();
+    return [valid, bad, atomic, reinit, payload];
+  }), [true, true, true, true, 'ok']);
+};
+
+
+T.xmlGeneratedPrefixes = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const parser = new DOMParser(), serializer = new XMLSerializer();
+    const xmlns = 'http://www.w3.org/2000/xmlns/';
+    function check(markup, add) {
+      const doc = parser.parseFromString(markup, 'application/xml');
+      add(doc, doc.documentElement);
+      const output = serializer.serializeToString(doc);
+      const copy = parser.parseFromString(output, 'application/xml');
+      const root = copy.documentElement;
+      return [root.localName, root.lookupNamespaceURI('ns1'),
+        (root.firstElementChild || root).getAttributeNS('urn:new', 'val')];
+    }
+    const local = check('<root xmlns:ns1="urn:old"/>', (doc, root) =>
+      root.setAttributeNS('urn:new', 'ns1:val', 'local'));
+    const inherited = check('<root xmlns:ns1="urn:old"><child/></root>', (doc, root) =>
+      root.firstElementChild.setAttributeNS('urn:new', 'ns1:val', 'inherited'));
+    const doc = parser.parseFromString('<root/>', 'application/xml');
+    const child = doc.createElementNS('urn:new', 'p:item');
+    child.setAttributeNS(xmlns, 'xmlns:p', 'urn:other');
+    child.setAttributeNS(xmlns, 'xmlns:ns1', 'urn:old');
+    doc.documentElement.append(child);
+    const copy = parser.parseFromString(serializer.serializeToString(doc), 'application/xml');
+    const item = copy.documentElement.firstElementChild;
+    const scoped = parser.parseFromString('<root xmlns:q="urn:old"><child xmlns:q="urn:new"/><sibling/></root>', 'application/xml');
+    scoped.documentElement.firstElementChild.setAttributeNS('urn:old', 'q:val', 'child');
+    scoped.documentElement.lastElementChild.setAttributeNS('urn:old', 'q:val', 'sibling');
+    const roundtrip = parser.parseFromString(serializer.serializeToString(scoped), 'application/xml').documentElement;
+    const shadowed = [roundtrip.firstElementChild.getAttributeNS('urn:old', 'val'),
+      roundtrip.firstElementChild.lookupNamespaceURI('q'), roundtrip.lastElementChild.getAttributeNS('urn:old', 'val'),
+      roundtrip.lastElementChild.lookupNamespaceURI('q')];
+    return [local, inherited, [item?.localName, item?.namespaceURI, item?.lookupNamespaceURI('ns1')], shadowed];
+  }), [['root', 'urn:old', 'local'], ['root', 'urn:old', 'inherited'], ['item', 'urn:new', 'urn:old'],
+    ['child', 'urn:new', 'sibling', 'urn:old']]);
+};
+
+T.scrollEndReentrant = async ({page}) => {
+  await page.goto(base + '/tall');
+  const actual = await page.evaluate(async () => {
+    const box = document.querySelector('#s');
+    const run = (scroller, target) => new Promise(resolve => {
+      const events = [];
+      let moved = false;
+      const scroll = e => {
+        events.push(['scroll', scroller.scrollTop, e.target === target, e.bubbles]);
+        if (!moved) { moved = true; scroller.scrollTop = 40; }
+      };
+      const end = e => {
+        events.push(['scrollend', scroller.scrollTop, e.target === target, e.bubbles]);
+        if (events.filter(x => x[0] === 'scrollend').length !== 1) return;
+        setTimeout(() => {
+          target.removeEventListener('scroll', scroll);
+          target.removeEventListener('scrollend', end);
+          resolve(events);
+        }, 60);
+      };
+      target.addEventListener('scroll', scroll);
+      target.addEventListener('scrollend', end);
+      scroller.scrollTop = 20;
+    });
+    return [await run(box, box), await run(document.scrollingElement, document)];
+  });
+  const expected = bubbles => [
+    ['scroll', 20, true, bubbles], ['scroll', 40, true, bubbles], ['scrollend', 40, true, bubbles],
+  ];
+  assert.deepEqual(actual, [expected(false), expected(true)]);
+};
+
+T.scrollEndInLocalFrame = async ({page}) => {
+  await page.goto(base + '/two');
+  const actual = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:300px;height:220px';
+    const loaded = new Promise((resolve, reject) => {
+      frame.onload = resolve;
+      frame.onerror = reject;
+    });
+    frame.srcdoc = '<!doctype html><body style="height:1000px"><div id="box" style="height:100px;overflow:auto"><div style="height:400px"></div></div>';
+    document.body.append(frame);
+    await loaded;
+    const doc = frame.contentDocument, box = doc.querySelector('#box');
+    const events = [];
+    document.addEventListener('scrollend', () => events.push(['outer']));
+    doc.addEventListener('scrollend', e => events.push(['document', e.target === doc, doc.scrollingElement.scrollTop]));
+    box.addEventListener('scrollend', e => events.push(['element', e.target === box, box.scrollTop]));
+    const move = (scroller, target, offset) => new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), 2000);
+      target.addEventListener('scrollend', () => { clearTimeout(timer); resolve(true); }, {once: true});
+      scroller.scrollTop = offset;
+    });
+    const movedBox = await move(box, box, 24);
+    const movedViewport = await move(doc.scrollingElement, doc, 48);
+    return { events, movedBox, movedViewport };
+  });
+  assert.deepEqual(actual, {
+    events: [['element', true, 24], ['document', true, 48]], movedBox: true, movedViewport: true,
+  });
+};
+
+T.scrollEndWheelInExternalFrame = async ({page}) => {
+  await page.goto(base + '/wheel-frame-parent');
+  await page.frameLocator('iframe').locator('#box').waitFor();
+  await page.evaluate(() => {
+    const doc = document.querySelector('iframe').contentDocument;
+    const box = doc.querySelector('#box');
+    window.scrollLog = [];
+    box.addEventListener('scrollend', e => scrollLog.push(['element', e.target === box, box.scrollTop]));
+    doc.addEventListener('scrollend', e => scrollLog.push(['frame', e.target === doc, doc.scrollingElement.scrollTop]));
+    document.addEventListener('scrollend', () => scrollLog.push(['outer']));
+  });
+  await page.mouse.move(30, 30);
+  await page.mouse.wheel(0, 40);
+  await page.waitForFunction(() => window.scrollLog.length > 0, null, {timeout: 3000});
+  await page.mouse.move(220, 30);
+  await page.mouse.wheel(0, 60);
+  await page.waitForFunction(() => window.scrollLog.length > 1, null, {timeout: 3000});
+  assert.deepEqual(await page.evaluate(() => [window.scrollLog, window.scrollY]),
+    [[['element', true, 40], ['frame', true, 60]], 0]);
+};
+
+T.textareaReplacementNewlines = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.value = 'abc';
+    field.setRangeText('X\r\nY\rZ', 1, 2, 'select');
+    const before = [field.value, field.selectionStart, field.selectionEnd,
+      field.value.slice(field.selectionStart, field.selectionEnd)];
+    field.setRangeText('q\rz');
+    return [before, field.value];
+  }), [['aX\nY\nZc', 1, 6, 'X\nY\nZ'], 'aq\nzc']);
+};
+
+T.selectionDecorationMoves = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:black;margin:0';
+    document.body.innerHTML = '<style>div{height:60px;font:24px/2 serif;will-change:transform}' +
+      'div + div{margin-top:30px}' +
+      '::selection{background:yellow;text-decoration:underline overline wavy red;text-decoration-thickness:4px}</style>' +
+      '<div id="top">Select this text</div><div id="bottom">Select this text</div>';
+    window.selectLine = id => {
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(document.getElementById(id));
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+    selectLine('top');
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [0,0], yellow = [0,0];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      // Split the space between the boxes: their overlines can extend
+      // beyond the top edge of the box they belong to.
+      const band = Math.floor(i / 3 / size) < 75 ? 0 : 1;
+      if (r > 200 && g < 95 && b < 95) red[band]++;
+      if (r > 200 && g > 200 && b < 30) yellow[band]++;
+    }
+    return {red, yellow};
+  };
+  const top = await ink();
+  await page.evaluate(() => selectLine('bottom'));
+  const bottom = await ink();
+  const moved = colors(await page.screenshot(), size, size);
+  console.log('selection decoration bands', JSON.stringify({top, bottom}));
+  assert(top.red[0] > 30 && top.red[1] === 0 && top.yellow[0] > 50 && top.yellow[1] === 0);
+  assert(bottom.red[1] > 30 && bottom.red[0] === 0 && bottom.yellow[1] > 50 && bottom.yellow[0] === 0);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  assert.deepEqual(await ink(), {red:[0,0], yellow:[0,0]});
+  await page.evaluate(() => selectLine('bottom'));
+  assert(moved.equals(colors(await page.screenshot(), size, size)),
+    'the same bottom selection paints identically without a preceding selection');
+
+};
+
+T.decorationInsetBoxEdges = async ({page}) => {
+  const size = 240;
+  await page.setViewportSize({width: size, height: size});
+  await page.setContent(`<!doctype html><style>
+    body { margin: 20px; background: white; }
+    #line { font: 24px/2 monospace; color: transparent; }
+    #decor { margin-inline: 5px 13px; padding-inline: 11px 17px;
+      border-inline: solid transparent; border-inline-width: 3px 7px;
+      text-decoration: underline blue 4px; text-decoration-skip-ink: none;
+      text-decoration-inset: 20% 10%; }
+  </style><div id="line"><span id="decor">AA<b>BB</b>CC</span></div>`);
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'sideways-lr']) {
+    const inlineSize = await page.evaluate(mode => {
+      document.querySelector('#line').style.writingMode = mode;
+      const inline = document.querySelector('#decor');
+      inline.style.textDecorationInset = '20% 10%';
+      const box = inline.getBoundingClientRect();
+      return mode === 'horizontal-tb' ? box.width : box.height;
+    }, mode);
+    assert(inlineSize > 80, mode + ' has a nonempty inline border box');
+    const ink = async () => {
+      const px = colors(await page.screenshot(), size, size);
+      const positions = [];
+      for (let i = 0; i < px.length; i += 3)
+        if (px[i] < 95 && px[i+1] < 95 && px[i+2] > 170) positions.push(i / 3);
+      return positions;
+    };
+    const relative = await ink();
+    await page.evaluate(n => { document.querySelector('#decor').style.textDecorationInset = n; },
+      (inlineSize / 5) + 'px ' + (inlineSize / 10) + 'px');
+    const absolute = await ink();
+    await page.evaluate(() => { document.querySelector('#decor').style.textDecorationInset = '0px'; });
+    const full = await ink();
+    assert(relative.length > 30 && full.length > relative.length, mode + ' paints a trimmed underline');
+    assert.deepEqual(relative, absolute, mode + ' uses the inline border-box size, excluding margins');
+  }
+};
+
+T.nestedDecorationOrder = async ({page}) => {
+  const size = 200;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div style="font:30px/2 monospace;text-decoration:underline blue;' +
+      'text-decoration-thickness:4px;text-decoration-skip-ink:none">AA' +
+      '<span style="text-decoration:underline green;text-decoration-thickness:4px">BB</span>CC</div>';
+  });
+  const image = colors(await page.screenshot(), size, size);
+  const green = [], blue = [];
+  for (let i = 0; i < image.length; i += 3) {
+    const [r,g,b] = [image[i],image[i+1],image[i+2]];
+    const target = g > 95 && b < 50 && r < 50 ? green : b > 200 && g < 95 && r < 95 ? blue : null;
+    if (target) target.push(i / 3 % size);
+  }
+  assert(green.length > 30 && blue.length > 60, 'both underlines are visible');
+  assert(Math.min(...blue) < Math.min(...green) && Math.max(...blue) > Math.max(...green),
+    'the inner green line is on top only beneath its own text');
+};
+
+T.blurredDecorationShadow = async ({page}) => {
+  const size = 180;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div id="shadow" style="font:30px/2 serif;text-shadow:0 20px 6px red;' +
+      'text-decoration:underline green;text-decoration-skip-ink:none;text-decoration-thickness:4px">TEST</div>';
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    let red = 0, green = 0;
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      if (r > g + 25 && r > b + 25) red++;
+      if (g > r + 25 && g > b + 25) green++;
+    }
+    return {red, green};
+  };
+  const lined = await ink();
+  await page.evaluate(() => { document.querySelector('#shadow').style.textDecoration = 'none'; });
+  const bare = await ink();
+  console.log('blurred decoration shadow ink', JSON.stringify({lined, bare}));
+  assert(lined.green > 40 && bare.green === 0, 'only the first rendering paints the green underline');
+  assert(lined.red > bare.red + 60 && bare.red > 40, 'the underline contributes to the blurred red shadow');
+};
+
+T.rubyBaseDecoration = async ({page}) => {
+  const size = 160;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.style.cssText = 'background:white;color:transparent;margin:20px';
+    document.body.innerHTML = '<div id="decor" style="font:30px/2 serif;text-decoration:underline red;' +
+      'text-decoration-skip-ink:none"><ruby>A<rt style="text-decoration:underline green;' +
+      'text-decoration-skip-ink:none">a</rt></ruby></div>';
+  });
+  const ink = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [], green = [];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r,g,b] = [png[i],png[i+1],png[i+2]];
+      const target = r > 210 && g < 95 && b < 95 ? red : g > 95 && r < 50 && b < 50 ? green : null;
+      if (target) target.push(Math.floor(i / 3 / size));
+    }
+    return [red, green];
+  };
+  const [red, green] = await ink();
+  assert(red.length > 10 && green.length > 2, 'both distinct decorations paint');
+  assert(Math.min(...red) > Math.max(...green), 'the inherited line stays under the ruby base');
+  await page.evaluate(() => { document.querySelector('#decor').style.textDecoration = 'none'; });
+  const [removed, unchanged] = await ink();
+  assert.equal(removed.length, 0);
+  assert.deepEqual(unchanged, green, 'the annotation keeps its own decoration');
+};
+
+T.combinedUprightEmphasisPixels = async ({page}) => {
+  const size = 200;
+  await page.setViewportSize({width: size, height: size});
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div id="mark">X</div>';
+    document.body.style.cssText = 'margin:0;background:white';
+    document.querySelector('#mark').style.cssText =
+      'position:absolute;left:40px;top:20px;writing-mode:vertical-lr;' +
+      'text-combine-upright:all;font:64px/1.5 serif;color:blue;' +
+      'text-emphasis-style:filled;text-emphasis-color:red';
+  });
+  const boxes = async () => {
+    const png = colors(await page.screenshot(), size, size);
+    const red = [], blue = [];
+    for (let i = 0; i < png.length; i += 3) {
+      const [r, g, b] = [png[i], png[i + 1], png[i + 2]];
+      const target = r > 210 && g < 95 && b < 95 ? red : b > 210 && g < 95 && r < 95 ? blue : null;
+      if (target) target.push([i / 3 % size, Math.floor(i / 3 / size)]);
+    }
+    return [red, blue];
+  };
+  const [red, blue] = await boxes();
+  assert(red.length > 10 && blue.length > 10, 'the emphasis and the base each visibly paint');
+  const redMinX = Math.min(...red.map(([x]) => x)), blueMaxX = Math.max(...blue.map(([x]) => x));
+  const belowTop = Math.max(...red.map(([,y]) => y)) >= Math.min(...blue.map(([,y]) => y));
+  const aboveBottom = Math.min(...red.map(([,y]) => y)) <= Math.max(...blue.map(([,y]) => y));
+  assert(redMinX > blueMaxX && belowTop && aboveBottom, 'the mark is to the right of, and aligned with, the base');
+  await page.evaluate(() => { document.querySelector('#mark').style.textEmphasisStyle = 'none'; });
+  const [removed, unchanged] = await boxes();
+  assert.equal(removed.length, 0);
+  assert.deepEqual(unchanged, blue, 'turning off emphasis must not move or repaint the base glyph');
+};
+
+T.radioValidityBrowserComparison = async ({page}) => {
+  await page.goto(base + '/two');
+  const results = await page.evaluate(() => {
+    const read = radio => [radio.validity.valueMissing, radio.matches(':invalid'), radio.checkValidity()];
+    const out = {};
+    for (const [label, name] of [['absent', null], ['empty', ''], ['named', 'solo']]) {
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.required = true;
+      if (name !== null) radio.name = name;
+      const detached = read(radio);
+      document.body.append(radio);
+      const connected = read(radio);
+      const form = document.createElement('form');
+      document.body.append(form);
+      form.append(radio);
+      const inForm = read(radio);
+      const formValid = form.checkValidity();
+      radio.checked = true;
+      const checked = read(radio);
+      out[label] = {detached, connected, inForm, formValid, checked};
+      form.remove();
+    }
+    return out;
+  });
+  assert.deepEqual(Object.keys(results), ['absent', 'empty', 'named']);
+  console.log('radio validity comparison', JSON.stringify(results));
+  for (const [label, row] of Object.entries(results)) {
+    const required = label === 'named';
+    for (const state of ['detached', 'connected', 'inForm']) {
+      assert.deepEqual(row[state], [required, required, !required], label + ' ' + state);
+    }
+    assert.equal(row.formValid, !required, label);
+    assert.deepEqual(row.checked, [false,false,true], label);
+  }
+};
+
+T.requiredRadioValidity = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.innerHTML = '<input type="radio" required><input type="radio" required name=""><input type="radio" name="group" required><input type="radio" name="group">';
+    document.body.append(form);
+    const [unnamed, empty, first, second] = form.querySelectorAll('input');
+    const read = () => [[...form.querySelectorAll('input')].map(r => r.validity.valueMissing), form.checkValidity()];
+    const initial = read();
+    unnamed.checked = true;
+    const afterUnnamed = read();
+    empty.checked = true;
+    second.checked = true;
+    const afterAll = read();
+    form.reset();
+    return [initial, afterUnnamed, afterAll, read()];
+  }), [[[false,false,true,true],false], [[false,false,true,true],false],
+       [[false,false,false,false],true], [[false,false,true,true],false]]);
+};
+
+// Give each scroll axis an independent size. An auto height grows to
+// fit the content, even when the inline size allows horizontal scrolling.
+T.fractionalScrollExtents = async ({page}) => {
+  await page.setContent(`<!doctype html><div style="overflow:hidden">
+    <div style="width:50px;height:50px"></div></div>`);
+  const rows = await page.evaluate(() => {
+    const box = document.querySelector('div');
+    const results = [];
+    for (const px of [5.1, 5.5, 5.9]) {
+      box.style.width = px + 'px';
+      for (const height of ['auto', px + 'px']) {
+        box.style.height = height;
+        box.scrollTo(box.scrollWidth, box.scrollHeight);
+        const r = box.getBoundingClientRect();
+        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop,
+          box.scrollWidth - box.clientWidth, box.scrollHeight - box.clientHeight]);
+      }
+    }
+    return results;
+  });
+  for (const [px, height, w, h, left, top, integerX, integerY] of rows) {
+    assert(Math.abs(w-px) <= 1/64);
+    assert.equal(h, height === 'auto' ? 50 : w);
+    // Chromium's clamped offsets follow its integer client and scroll
+    // metrics, which are rounded separately (including on half pixels).
+    assert.equal(left, real ? integerX : 50 - w);
+    assert.equal(top, real ? integerY : 50 - h);
+    if (height === 'auto') assert.equal(top,0);
+    else assert(left > 0 && top > 0);
+
+  }
+};
+
+T.scrollNonFiniteOffsets = async ({page}) => {
+  await page.goto(base + '/two');
+  assert.deepEqual(await page.evaluate(() => {
+    document.body.style.width = '2000px';
+    document.body.style.height = '2000px';
+    const box = document.createElement('div'), content = document.createElement('div');
+    box.style.cssText = 'width:100px;height:100px;overflow:scroll';
+    content.style.cssText = 'width:300px;height:300px';
+    box.append(content);
+    document.body.append(box);
+    return [box, document.scrollingElement].map(e => {
+      const pairs = [];
+      e.scrollLeft = 18; e.scrollTop = 24;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = Infinity;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = 24; e.scrollLeft = -Infinity;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      e.scrollTop = NaN;
+      pairs.push([e.scrollLeft, e.scrollTop]);
+      return pairs;
+    });
+  }), [[[18,24],[18,0],[0,24],[0,0]], [[18,24],[18,0],[0,24],[0,0]]]);
+};
+
+T.autoButtonValiditySelectors = async ({page}) => {
+  await page.setContent('<!doctype html><form><button id="a">Auto</button><button id="b">Other</button><select></select></form>');
+  const results = await page.evaluate(() => {
+    const form = document.querySelector('form'), a = document.querySelector('#a'), b = document.querySelector('#b');
+    const select = form.querySelector('select');
+    a.setCustomValidity('invalid when a submit button');
+    const state = () => [a.type, a.willValidate, a.matches(':invalid'), a.matches(':default'),
+                         b.matches(':default'), form.matches(':invalid')];
+    const out = [state()];
+    a.setAttribute('command','--custom');
+    out.push(state());
+    a.removeAttribute('command');
+    a.setAttribute('commandfor','');
+    out.push(state());
+    a.type = 'SUBMIT';
+    out.push(state());
+    a.type = 'unknown';
+    out.push(state());
+    a.removeAttribute('commandfor');
+    select.append(a);
+    out.push(state());
+    form.prepend(a);
+    out.push(state());
+    return out;
+  });
+  const submit = ['submit',true,true,true,false,true];
+  const notSubmit = ['button',false,false,false,true,false];
+  assert.deepEqual(results,[submit,notSubmit,notSubmit,submit,notSubmit,notSubmit,submit]);
+};
+
+T.defaultButtonFormOwner = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <button id="outside" form="one">Outside</button>
+    <form id="one"><button id="inside">Inside</button></form>
+    <form id="two"><button id="foreign" form="one">Foreign</button><button id="second">Second</button></form>
+    <form><button id="anonymous">Anonymous</button></form>`);
+  const result = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const defaults = () => [...document.querySelectorAll('button:default')].map(button => button.id);
+    const observed = [defaults()];
+    byId('outside').disabled = true;
+    observed.push(defaults());
+    byId('outside').removeAttribute('form');
+    observed.push(defaults());
+    byId('inside').setAttribute('form','two');
+    observed.push(defaults());
+    byId('foreign').remove();
+    observed.push(defaults());
+    byId('inside').removeAttribute('form');
+    observed.push(defaults());
+    return observed;
+  });
+  assert.deepEqual(result, [
+    ['outside','second','anonymous'], ['outside','second','anonymous'],
+    ['inside','second','anonymous'], ['inside','foreign','anonymous'],
+    ['inside','anonymous'], ['inside','second','anonymous'],
+  ]);
+};
+
+T.implicitSubmitRealButton = async ({page}) => {
+  await page.setContent(`<!doctype html>
+    <button id="outside" form="owner">Outside</button>
+    <form id="owner">
+      <test-submit-like></test-submit-like>
+      <input id="field" name="query">
+      <button id="inside">Inside</button>
+    </form>`);
+  await page.evaluate(() => {
+    customElements.define('test-submit-like', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.attachInternals(); }
+      get type() { return 'submit'; }
+    });
+    const trace = [], form = document.getElementById('owner');
+    window.formTrace = trace;
+    for (const id of ['outside','inside']) {
+      document.getElementById(id).addEventListener('click', () => trace.push('click:' + id));
+    }
+    form.querySelector('test-submit-like').addEventListener('click', () => trace.push('click:custom'));
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      trace.push('submit:' + (event.submitter?.id || 'none'));
+    });
+  });
+  const pressEnter = async () => {
+    await page.locator('#field').press('Enter');
+    return await page.evaluate(() => window.formTrace.splice(0));
+  };
+  assert.deepEqual(await pressEnter(), ['click:outside','submit:outside']);
+  await page.evaluate(() => { document.getElementById('outside').disabled = true; });
+  assert.deepEqual(await pressEnter(), []);
+  await page.evaluate(() => { document.getElementById('outside').removeAttribute('form'); });
+  assert.deepEqual(await pressEnter(), ['click:inside','submit:inside']);
+  await page.evaluate(() => { document.getElementById('inside').remove(); });
+  assert.deepEqual(await pressEnter(), ['submit:none']);
+};
+
+T.imageSubmitCoordinates = async ({page}) => {
+  await page.goto(base + '/two');
+  await page.evaluate(() => {
+    document.body.innerHTML = `<form action="/two" target="sink">
+      <input type="image" id="image" name="where" alt="submit" width="80" height="60"
+        style="display:block;border:0;padding:0;width:80px;height:60px">
+      </form><iframe name="sink"></iframe>`;
+    const form = document.querySelector('form'), image = document.querySelector('#image');
+    image.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="green"/></svg>';
+    window.initialImageEntries = [...new FormData(form, image)];
+    window.imageSubmissions = [];
+    form.addEventListener('formdata', e => window.imageSubmissions.push([...e.formData]));
+  });
+  assert.deepEqual(await page.evaluate(() => window.initialImageEntries), [['where.x','0'],['where.y','0']]);
+  await page.locator('#image').click({position:{x:13,y:17}});
+  await page.waitForFunction(() => window.imageSubmissions.length === 1);
+  await page.evaluate(() => { document.querySelector('#image').removeAttribute('name'); });
+  await page.locator('#image').click({position:{x:29,y:31}});
+  await page.waitForFunction(() => window.imageSubmissions.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.imageSubmissions), [
+    [['where.x','13'],['where.y','17']], [['x','29'],['y','31']],
+  ]);
+};
+
+T.customControlFormEntries = async ({page}) => {
+  await page.setContent(`<!doctype html><form>
+    <input name="ordinary" value="native">
+    <test-custom-entry name="scalar"></test-custom-entry>
+    <test-custom-entry></test-custom-entry>
+    <test-custom-entry name="empty"></test-custom-entry>
+    <test-custom-entry name="disabled" disabled></test-custom-entry>
+  </form>`);
+  const result = await page.evaluate(() => {
+    customElements.define('test-custom-entry', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+      get type() { throw new Error('ordinary JS property, not an input type'); }
+    });
+    const form = document.querySelector('form');
+    const [scalar, entries, empty, disabled] = form.querySelectorAll('test-custom-entry');
+    scalar.internals.setFormValue('first');
+    const pair = new FormData();
+    pair.append('multi','one');
+    pair.append('multi','two');
+    entries.internals.setFormValue(pair);
+    pair.append('multi','not in the snapshot');
+    empty.internals.setFormValue(null);
+    disabled.internals.setFormValue('not submitted');
+    const before = [...new FormData(form)];
+    scalar.internals.setFormValue('updated');
+    return [before, [...new FormData(form)]];
+  });
+  const expected = (s) => [['ordinary','native'],['scalar',s],['multi','one'],['multi','two']];
+  assert.deepEqual(result, [expected('first'), expected('updated')]);
+};
+
+T.customControlParserAndId = async ({page}) => {
+  await page.goto(base + '/custom-form-parser');
+  const actual = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const input = byId('c'), form = byId('rename-me');
+    form.setAttribute('id', 'renamed');
+    form.id = 'gone';
+    form.id = 'renamed';
+    form.removeAttribute('id');
+    return [byId('a').history, byId('b').history, input.history];
+  });
+  assert.deepEqual(actual, [
+    ['connected', 'inside'],
+    ['connected', 'later'],
+    ['connected', 'renamed', null, 'renamed', null],
+  ]);
+};
+
+T.malformedTableFormOwner = async ({page}) => {
+  await page.goto(base + '/malformed-table-form');
+  const actual = await page.evaluate(() => {
+    const byId = id => document.getElementById(id);
+    const owner = byId('parser-owner'), a = byId('a'), b = byId('b'), custom = byId('custom');
+    const before = [owner.contains(a), a.form?.id ?? null, b.form?.id ?? null,
+      custom.internals.form?.id ?? null, [...owner.elements].map(el => el.id)];
+    // The malformed parser can keep its form pointer open across the
+    // table end, so create the destination form via the DOM.
+    const other = document.createElement('form');
+    other.id = 'other';
+    document.body.append(other);
+    other.append(a);
+    const moved = [a.form?.id ?? null, [...owner.elements].map(el => el.id)];
+    owner.remove();
+    const afterRemoval = b.form?.id ?? null;
+    document.body.append(owner);
+    return {before,moved,afterRemoval,afterReinsert:b.form?.id ?? null};
+  });
+  assert.equal(actual.before[0], false, 'the parser form is not an ancestor');
+  assert.deepEqual(actual, {
+    before:[false,'parser-owner','parser-owner',null,['a','b']],
+    moved:['other',['b']], afterRemoval:null, afterReinsert:null,
+  });
+  console.log('malformed table form owners', JSON.stringify(actual));
+};
+
+T.customControlResetOrder = async ({page}) => {
+  await page.setContent('<!doctype html><form><test-form-reset></test-form-reset>' +
+    '<input value="initial"><button type="reset">Reset</button></form>');
+  const actual = await page.evaluate(async () => {
+    const form = document.querySelector('form'), input = form.querySelector('input');
+    const history = [];
+    class CustomReset extends HTMLElement {
+      static formAssociated = true;
+      formResetCallback() { history.push(input.value); }
+    }
+    customElements.define('test-form-reset', CustomReset);
+    CustomReset.prototype.formResetCallback = () => history.push('wrong callback');
+    let canceled = true, events = 0;
+    form.addEventListener('reset', e => {
+      events++;
+      if (events === 1) form.reset();
+      if (canceled) e.preventDefault();
+    });
+    input.value = 'edited';
+    form.reset();
+    const before = [input.value, [...history]];
+    canceled = false;
+    form.reset();
+    const direct = [input.value, [...history]];
+    input.value = 'edited again';
+    form.querySelector('button').click();
+    const click = [input.value, [...history]];
+    await Promise.resolve();
+    return {before,direct,click,after:[...history],events};
+  });
+  assert.deepEqual(actual, {
+    before:['edited',[]], direct:['initial',['initial']],
+    click:['initial',['initial']], after:['initial','initial'], events:3,
+  });
+};
+
+T.customControlValidity = async ({page}) => {
+  await page.setContent('<!doctype html><form><test-required-value></test-required-value></form>');
+  const states = await page.evaluate(() => {
+    customElements.define('test-required-value', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.internals = this.attachInternals(); }
+      get type() { throw new Error('not a built-in input'); }
+    });
+    const form = document.querySelector('form'), control = form.firstElementChild, i = control.internals;
+    const validity = i.validity;
+    let invalidEvents = 0;
+    control.addEventListener('invalid', () => { invalidEvents++; });
+    const state = () => [
+      i.willValidate, validity.valid, validity.valueMissing, i.validationMessage,
+      i.checkValidity(), form.checkValidity(), control.matches(':invalid'), form.matches(':invalid')
+    ];
+    const initial = state();
+    let missingMessage;
+    try { i.setValidity({valueMissing:true}); } catch (e) { missingMessage = e.name; }
+    i.setValidity({valueMissing:true}, 'A value is needed.');
+    const invalid = state();
+    control.setAttribute('disabled','');
+    const disabled = state();
+    control.removeAttribute('disabled');
+    i.setValidity({});
+    return [initial, missingMessage, invalid, disabled, state(), invalidEvents];
+  });
+  const clean = [true,true,false,'',true,true,false,false];
+  assert.deepEqual(states, [clean, 'TypeError',
+    [true,false,true,'A value is needed.',false,false,true,true],
+    [false,false,true,'A value is needed.',true,true,false,false],
+    clean, 2]);
+};
+
+T.transformCacheTargetGeometry = async ({page}) => {
+  await page.setContent('<!doctype html><body></body>');
+  const results = await page.evaluate(() => {
+    const sample = reverse => {
+      const row = document.createElement('div');
+      row.innerHTML = '<div style="position:absolute;left:10px;width:80px;height:20px"></div>' +
+        '<div style="position:absolute;left:10px;width:160px;height:20px"></div>';
+      document.body.append(row);
+      const targets = [...row.children];
+      const starts = targets.map(target => target.getBoundingClientRect().x);
+      const animations = (reverse ? [...targets].reverse() : targets).map(target => {
+        const a = target.animate({transform:['translateX(100%)','rotate(0deg)']}, {duration:1000,fill:'both'});
+        a.pause();
+        a.currentTime = 0;
+        // Bring each track into composition before both share a progress.
+        target.getBoundingClientRect();
+        return a;
+      });
+      const at = time => {
+        animations.forEach(a => { a.currentTime = time; });
+        return targets.map((target, i) => Math.round(target.getBoundingClientRect().x - starts[i]));
+      };
+      const measured = [at(500), at(750)];
+      animations.forEach(a => a.cancel());
+      row.remove();
+      return measured;
+    };
+    return [sample(false), sample(true)];
+  });
+  const expected = [[40,80],[20,40]];
+  assert.deepEqual(results, [expected, expected]);
+};
+
+T.staticSelectionDecoration = async ({page, browser}) => {
+  const size = 240;
+  await page.setViewportSize({width: size, height: size});
+  const setup = async mode => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 20px; background: white; }
+      #target { font: 20px/3 monospace; color: blue; white-space: pre;
+        text-decoration-skip-ink: none; text-decoration-skip-spaces: none; }
+      #target::selection { color: blue; background: transparent; }
+      #target.pseudo::selection, #target.origin {
+        text-decoration-line: underline overline;
+        text-decoration-style: wavy;
+        text-decoration-color: blue;
+        text-decoration-thickness: 4px;
+      }
+    </style><div class="${mode}" id="target">AAAA BBBB</div>`);
+    await page.evaluate(() => {
+      const t = document.querySelector('#target'), sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+  };
+  const capture = async () => {
+    const pixels = colors(await page.screenshot(), size, size);
+    const blue = new Set();
+    for (let i = 0; i < pixels.length; i += 3)
+      if (pixels[i] < 100 && pixels[i+1] < 100 && pixels[i+2] > 170) blue.add(i / 3);
+    return blue;
+  };
+  const style = () => page.evaluate(() => {
+    const s = getComputedStyle(document.querySelector('#target'), '::selection');
+    return [s.textDecorationLine, s.textDecorationStyle, s.textDecorationThickness, s.textDecorationColor];
+  });
+  // Replay from a fresh page for each raster mode, so a normal screenshot
+  // cannot consume the invalidation before the full-raster observation.
+  const session = real ? null : await browser.newBrowserCDPSession();
+  try {
+    for (const partial of real ? [null] : [true, false]) {
+      if (session) {
+        const {enabled} = await session.send('Kitesurf.setPartialRaster', {enabled: partial});
+        assert.equal(enabled, partial);
+      }
+      await setup('');
+      const bare = await capture();
+      await page.evaluate(() => { document.querySelector('#target').className = 'pseudo'; });
+      const changed = await capture(), changedStyle = await style();
+      await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const settled = await capture(), repeated = await capture();
+      const rangeText = await page.evaluate(() => getSelection().toString());
+      // Detect a stale paint path separately from a lost DOM range: make a
+      // new selection with the same endpoints without rebuilding any nodes.
+      await page.evaluate(() => {
+        const sel = getSelection(), range = sel.getRangeAt(0).cloneRange();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      });
+      const renewed = await capture();
+      await setup('pseudo');
+      const pseudo = await capture(), freshStyle = await style();
+      await setup('origin');
+      const origin = await capture();
+      const added = set => new Set([...set].filter(pixel => !bare.has(pixel)));
+      const p = added(pseudo), o = added(origin), c = added(changed);
+      const delta = (a,b) => [...a].filter(pixel => !b.has(pixel)).length;
+      assert(o.size > 100, 'ordinary styling paints both decoration lines');
+      assert.equal(rangeText, 'AAAA BBBB');
+      if (!real) {
+        assert(p.size > 100, 'the selected pseudo paints both lines on a fresh page');
+        assert.deepEqual(changed, pseudo, 'a class change repaints without changing the selection');
+        assert.deepEqual(settled, pseudo, 'the changed decoration is stable across frames');
+        assert.deepEqual(repeated, pseudo, 'a second screenshot preserves the updated decoration');
+        assert.deepEqual(renewed, pseudo, 'reselecting the same text does not change the result');
+      }
+      console.log('static selection decoration', JSON.stringify({
+        partial, changed: c.size, changedStyle, afterFrames: added(settled).size,
+        repeatPixelDelta: delta(settled,repeated) + delta(repeated,settled), rangeText,
+        renewed: added(renewed).size,
+        pseudo: p.size, freshStyle, origin: o.size,
+        pseudoOnly: delta(p,o), originOnly: delta(o,p),
+      }));
+    }
+  } finally {
+    if (session) {
+      await session.send('Kitesurf.setPartialRaster', {enabled: true});
+      await session.detach();
+    }
+  }
+};
+
+// Compare the moved selection with both a fresh selection using the same
+// CSS and a fresh selection whose wave is from the originating element.
+// Keep color and per-row coverage separate from the pinned WPT result.
+T.selectionWaveOriginComparison = async ({page}) => {
+  const width = 480, height = 190;
+  await page.setViewportSize({width, height});
+  const setup = async origin => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 0; background: white; }
+      div { margin: 24px 12px; font: 20px/2 monospace; will-change: transform; }
+      ::selection { background: yellow; color: currentColor; }
+      ${origin ? '#bottom' : '::selection'} {
+        text-decoration-line: underline overline;
+        text-decoration-style: wavy;
+        text-decoration-color: green;
+        text-decoration-thickness: 5px;
+      }
+      #bottom { text-decoration-skip-spaces: none; }
+    </style><div id="top">Another line here</div><div id="bottom">Select this text</div>`);
+  };
+  const select = id => page.evaluate(id => {
+    const target = document.getElementById(id);
+    const selection = getSelection(), range = document.createRange();
+    range.selectNodeContents(target);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, id);
+  const shot = async () => colors(await page.screenshot(), width, height);
+  const bands = pixels => {
+    const green = Array(height).fill(0);
+    for (let i=0; i<pixels.length; i+=3)
+      if (pixels[i] < 55 && pixels[i+1] > 65 && pixels[i+1] < 180 && pixels[i+2] < 55)
+        green[Math.floor(i/3/width)]++;
+    return green.flatMap((n,y) => n ? [[y,n]] : []);
+  };
+  await setup(false);
+  await select('top');
+  const top = await shot();
+  await select('bottom');
+  const moved = await shot();
+  await setup(false);
+  await select('bottom');
+  const fresh = await shot();
+  await setup(true);
+  await select('bottom');
+  const ordinary = await shot();
+  assert(moved.equals(fresh), 'moving selection does not retain previous wave pixels');
+  const originMatches = moved.equals(ordinary);
+  // Chromium is a diagnostic here: its currentColor handling may paint
+  // the originating wave in black, which the green-only mask excludes.
+  if (!real) {
+    assert(bands(ordinary).length > 2, 'the originating element paints both green waves');
+    assert(originMatches, 'equal-color pseudo and ordinary waves match in this fixture');
+  }
+  console.log('selection wave origin bands', JSON.stringify({
+    top: bands(top), moved: bands(moved), ordinary: bands(ordinary), originMatches,
+  }));
+};
+
+T.structuredCloneErrorGraph = async ({page}) => {
+  await page.setContent('<!doctype html><title>Error clone</title>');
+  const states = await page.evaluate(async () => {
+    const cause = { reason: 'inner' };
+    const error = new TypeError('outer', {cause});
+    const graph = {error, duplicate:error, cause};
+    graph.self = graph;
+    const inspect = ({error, duplicate, cause, self}) => ({
+      type: Object.getPrototypeOf(error) === TypeError.prototype,
+      message:error.message,
+      cause:error.cause?.reason ?? null,
+      causeAlias:error.cause === cause,
+      errorAlias:duplicate === error,
+      cycle:self.self === self && self.error === error,
+      enumerable:Object.prototype.propertyIsEnumerable.call(error, 'cause'),
+    });
+    const once = (target, send) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('message timeout')), 2500);
+      target.onmessage = event => { clearTimeout(timer); resolve(event.data); };
+      target.onmessageerror = () => { clearTimeout(timer); reject(new Error('messageerror')); };
+      try { send(); } catch (error) { clearTimeout(timer); reject(error); }
+    });
+    const record = async action => {
+      try { return inspect(await action()); }
+      catch (error) { return {error: error.name, message:error.message}; }
+    };
+    const local = await record(() => structuredClone(graph));
+    const {port1, port2} = new MessageChannel();
+    const port = await record(() => once(port1, () => port2.postMessage(graph)));
+    port1.close();
+    port2.close();
+    const url = URL.createObjectURL(new Blob(['onmessage = event => postMessage(event.data)'], {type:'text/javascript'}));
+    let worker;
+    const echo = await record(() => {
+      worker = new Worker(url);
+      return once(worker, () => worker.postMessage(graph));
+    });
+    worker?.terminate();
+    URL.revokeObjectURL(url);
+    return { inputCause: error.cause?.reason ?? null, local, port, echo };
+  });
+  console.log('structured clone error graph', JSON.stringify(states));
+  if (!real) {
+    const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
+      errorAlias:true, cycle:true, enumerable:false};
+    assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
+  }
+};
+
+T.nestedWorkerReply = async ({page}) => {
+  await page.goto(base + '/local-worker/nested');
+  const states = await page.evaluate(async () => {
+    const run = (closeFirst, blob) => new Promise(resolve => {
+      const query = [closeFirst && 'close', blob && 'blob'].filter(Boolean).join('&');
+      const worker = new Worker('/local-worker/nested-parent.js?' + query), seen = [];
+      const finish = () => { clearTimeout(timer); worker.terminate(); resolve(seen); };
+      const timer = setTimeout(finish, 2500);
+      worker.onmessage = ({data}) => {
+        seen.push(data);
+        if (data === 'ack' || data.startsWith('child-error:')) finish();
+      };
+      worker.onerror = event => { seen.push('outer-error:' + (event.message || '')); finish(); };
+    });
+    const [http, httpClose, blob, blobClose] = await Promise.all([
+      run(false,false), run(true,false), run(false,true), run(true,true),
+    ]);
+    return {http, httpClose, blob, blobClose};
+  });
+  console.log('nested worker reply', JSON.stringify(states));
+  const ack = ['outer-ready','ready','ack'];
+  assert.deepEqual(states, {http:ack, httpClose:ack, blob:ack, blobClose:ack});
+};
+
+T.reversedCounterMath = async ({page}) => {
+  const size = 160;
+  await page.setViewportSize({width: size, height: size});
+  const capture = async (reset, labels, extra = '') => {
+    await page.setContent(`<!doctype html><style>
+      body { margin: 12px; background: white; font: 28px/1.3 monospace; }
+      ${extra}
+      #list { counter-reset: ${reset}; }
+      #list > div { counter-increment: step -1; }
+      #list > div::before { content: counter(step); }
+      ${labels ? '#list > div::before { content: attr(data-label); }' : ''}
+    </style><section id="list"><div data-label="${labels?.[0] ?? ''}"></div><div data-label="${labels?.[1] ?? ''}"></div></section>`);
+    const value = await page.evaluate(() => getComputedStyle(document.querySelector('#list')).counterReset);
+    return {value, pix:colors(await page.screenshot(), size, size)};
+  };
+  const expected = await capture('none', ['6','5']);
+  const implicitExpected = await capture('none', ['2','1']);
+  const literal = await capture('reversed(step) 7');
+  const math = await capture('reversed(step) calc(4 + 3)');
+  const implicit = await capture('reversed(step)');
+  const zeroExpected = await capture('none', ['-1','-2']);
+  const zero = await capture('reversed(step) calc(1 - 1)');
+  const pseudo = (side, display, increment = -9) => `#list::${side} {
+    content: ''; position: absolute; display: ${display}; counter-increment: step ${increment};
+  }`;
+  const hiddenBefore = await capture('reversed(step)', null, pseudo('before', 'none'));
+  const hiddenAfter = await capture('reversed(step)', null, pseudo('after', 'none'));
+  const contentsAfter = await capture('reversed(step)', null,
+    "#list::after { content: ''; display: contents; counter-increment: step -9; }");
+  const visibleAfter = await capture('reversed(step)', null, pseudo('after', 'inline', -1));
+  const visibleAfterExpected = await capture('none', ['3','2']);
+  assert(!expected.pix.equals(implicitExpected.pix), 'the two static references differ');
+  if (!real) {
+    assert(literal.pix.equals(expected.pix), 'explicit literal paints 6 and 5');
+    assert.equal(math.value, literal.value, 'calculated reset computes to the same explicit seed');
+    assert(math.pix.equals(expected.pix), 'explicit calculation paints 6 and 5');
+    assert(implicit.pix.equals(implicitExpected.pix), 'omitted reset paints 2 and 1');
+    assert(zero.pix.equals(zeroExpected.pix), 'explicit calculated zero is not omitted');
+    assert(hiddenBefore.pix.equals(implicitExpected.pix), 'display:none ::before does not affect the tally');
+    assert(hiddenAfter.pix.equals(implicitExpected.pix), 'display:none ::after does not affect the tally');
+    assert(contentsAfter.pix.equals(implicitExpected.pix), 'boxless display:contents ::after does not affect the tally');
+    assert(visibleAfter.pix.equals(visibleAfterExpected.pix), 'a generated ::after box still contributes');
+  }
+  console.log('reversed counter math', JSON.stringify({
+    literal:literal.value, math:math.value, implicit:implicit.value,
+    literalMatches:literal.pix.equals(expected.pix),
+    mathMatches:math.pix.equals(expected.pix),
+    mathLooksImplicit:math.pix.equals(implicitExpected.pix),
+    implicitMatches:implicit.pix.equals(implicitExpected.pix),
+    zeroMatches:zero.pix.equals(zeroExpected.pix),
+    hiddenBeforeMatches:hiddenBefore.pix.equals(implicitExpected.pix),
+    hiddenAfterMatches:hiddenAfter.pix.equals(implicitExpected.pix),
+    contentsAfterMatches:contentsAfter.pix.equals(implicitExpected.pix),
+    visibleAfterMatches:visibleAfter.pix.equals(visibleAfterExpected.pix),
+  }));
 };
 
 // ---------------------------------------------------------------- runner

@@ -409,6 +409,12 @@ and decode-order samples. Conversion assumes limited-range BT.601 for
 Playback is silent. The media element does not implement audio
 decoding, streaming, reordered frames or visible caption layout.
 
+`navigator.mediaCapabilities.decodingInfo()` checks file video against
+the same installed decoders, codec labels and axis limits. Audio playback,
+encrypted media, recording, Media Source and WebRTC remain unavailable.
+Malformed configurations reject with `TypeError`. The smoothness indicator
+is a support estimate. It does not measure playback speed or power use.
+
 With the pinned WPT checkout and the test dependencies installed, run
 `node test/video-playback.mjs`. Add `--webm` to check VP8 and VP9 clips
 when libvpx is available. Set `CHROMIUM` to repeat the checks
@@ -527,7 +533,10 @@ clips in homogeneous coordinates, interpolates color with perspective
 correction and renders into the canvas bitmap. Its shader compiler
 accepts straight-line float and vector assignments, arithmetic,
 swizzles and uniforms. Fragment expressions must be affine in the
-varyings. This fallback lacks textures, depth testing and blending.
+varyings. Both full and partial vertex and index buffer uploads copy
+the requested byte range. The fallback tracks buffer size, usage and
+bindings with a 64 MiB limit per buffer. It lacks textures, depth
+testing and blending.
 
 The graphics module runs in a separate process using Mesa's
 llvmpipe CPU renderer. Install `libegl-dev libgles-dev libegl-mesa0
@@ -649,28 +658,39 @@ Unused regular expression wrappers can be collected separately from
 cached pattern programs. CDP clients can [inspect the heap](../CDP.md)
 or explicitly collect between commands.
 
+A document exposes one navigation timing entry. Its DOM and load fields
+update as the document loads. Observers registered during parsing can
+receive that same entry after load completes. Same-document history
+updates preserve its original name. Workers have no navigation entry.
+
 The performance timeline reports completion of brokered HTTP resources
 including linked stylesheets and streamed fetch responses. Up to 250
 entries are buffered by default. Local, unredirected responses include
 status and decoded body size. DNS, connection, transferred bytes and
-other unavailable transport measurements remain zero. The timing buffer
-does not queue overflow entries for later recovery.
+other unavailable transport measurements remain zero. When the timing buffer fills,
+up to 250 overflow entries wait for `resourcetimingbufferfull`. A handler
+can clear or expand the primary buffer to recover entries in arrival
+order. Unrecoverable entries are dropped from the timeline; live
+observers can still receive them.
 
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).
 A single long script runs to completion before this collector can reclaim memory.
 
-### Unexposed optional web APIs
+### Optional web APIs
 
-Goose intentionally leaves hardware-backed, payment, identity and tentative
-permission-element APIs unexposed rather than shipping non-functional stubs
-that break feature detection. Specifically, `<geolocation>`, `<usermedia>`,
-`<install>` (PEPC), Payment Request (`PaymentRequest`), Web Authentication
-(`PublicKeyCredential`), and WebNN (`navigator.ml` / `ML`) are absent so
-scripts probing for support take their fallback paths cleanly. Geolocation
-remains exposed on `Window` with its standard WebIDL surface and denies
-requests with a `GeolocationPositionError` (`PERMISSION_DENIED`), while workers
-expose `WorkerNavigator` without window-only properties.
+| Family | Window | Dedicated worker |
+| --- | --- | --- |
+| Geolocation | `navigator.geolocation` reports `PERMISSION_DENIED` to the error callback. | Absent |
+| Permission elements | `<geolocation>`, `<usermedia>` and `<install>` provide layout, accessible labels and validation events. They do not grant permissions or open devices. | Absent |
+| Permissions | `navigator.permissions.query()` reports fixture state. | Available |
+| Payment Request | `PaymentRequest` is absent. | Absent |
+| Web Authentication | `PublicKeyCredential` is absent. The separate `navigator.credentials` container returns null from `get()` and `create()` in a secure context. | Absent |
+| WebNN | `navigator.ml` and `ML` are absent. | Absent |
+| Automation | `navigator.webdriver` is true. | Absent |
+
+The [browser checks](browser-contracts.md) compare descriptors in both
+globals without initiating a transaction or requesting a device.
 
 ## Checking the build
 

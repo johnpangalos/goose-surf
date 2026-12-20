@@ -528,10 +528,18 @@ fn rects_out(es: Es&, b: i64, mark: i64) {
         k += 4;
     }
 }
+// A column preceding an overflow clip has no fragment of its owner.
+// Keep all enclosing clips and any clip established inside the subtree.
+fn column_piece_clip(es: const Es&, clip: i64, owner: i64) -> i64 {
+    if owner >= 0 && clip > 0 && es.boxes[owner].iclip == clip { return es.clips[clip].in_; }
+    return clip;
+}
 // Place a box; when its transform does more than move it, its contents keep
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, inherited_clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     var clip = inherited_clip;
+    let ext = es.boxes[b].ext;
+    if ext >= 0 && es.b_ext[ext].before_clip >= 0 { clip = column_piece_clip(es, clip, es.b_ext[ext].before_clip); }
     var bottom = 1.0e30;
     let out_ = es.boxes[b].out;
     if out_ == 1 || out_ == 2 {
@@ -2052,13 +2060,17 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
             // Static coordinates already follow the containing block's
             // fragments. Percentages still use its continuous padding box.
-            if split >= 0 || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
+            // A flex span or a grid lane projects its own first fragment
+            // below. Translating here too would apply the offset twice.
+            let from_first = split < 0 && block_column_inset(es, c, cb);
+            if split >= 0 || from_first || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
                     (visible_axis(es, cb, X_OVERFLOW_X) || s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM)) && positioned_column_root(es, cb) >= 0 {
                 let first = es.slices[lb_sl(es, p)];
                 cw = max(0.0, cw - p.w + (if p.vertical_stack { first.all } else { first.w }));
                 ch = max(0.0, ch - p.h + (if p.vertical_stack { first.h } else { first.all }));
                 // In RTL the first slice is at the right of the union.
                 if p.kind == BX_GRID && columns.count > 1 { x0 += first.x; }
+                if from_first { x0 += first.x; y0 += first.y; }
                 if flex_span {
                     // The padding box includes space left by a break
                     // inside an item. Resolve block-end against that size.
@@ -2196,7 +2208,15 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
     } else if cb >= 0 && !es.paginating && es.col_runs.len > 0 && es.boxes[cb].kind != BX_INLINE {
-        positioned_columns(es, c, cb, ny);
+        var previous: i64 = 0;
+        if !s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM) {
+            let dx, dy, steps = earlier_column(es, cb, ny);
+            nx += dx; ny += dy; previous = steps;
+        }
+        positioned_columns(es, c, cb, ny, previous);
+        if previous > 0 && bx_sl_n(es, c) == 0 && visible_axis(es, cb, X_OVERFLOW_X) {
+            kc = column_piece_clip(es, kc, cb);
+        }
         nx += es.boxes[c].x; ny += es.boxes[c].y;
         es.boxes[c].x = 0.0; es.boxes[c].y = 0.0;
     }
@@ -3446,6 +3466,23 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             if clip_y && (y < by + lb_bt(es, svg) + lb_pt(es, svg) - m[0] ||
                            y >= by + h - lb_bb(es, svg) - lb_pb(es, svg) + m[2]) { continue; }
         }
+        // The bounding box spans the gutters too. Pick the same
+        // fragment and enclosing clip used by the painter.
+        let q = es.boxes[b];
+        if d.k != 2 && lb_sl_n(es, q) > 0 {
+            var hit = false;
+            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let piece = es.slices[j];
+                let left = bx + piece.x;
+                let top = by + piece.y;
+                if x >= left && x < left + piece.w && y >= top && y < top + piece.h {
+                    clip = column_piece_clip(es, clip, piece.before_clip) as i32;
+                    hit = true;
+                    break;
+                }
+            }
+            if !hit { continue; }
+        }
         let c = es.clips[max(clip, 0)];
         if x < c.x0 || y < c.y0 || x >= c.x1 || y >= c.y1 { continue; }
         // A single piece and its positioned continuation can have
@@ -3464,19 +3501,6 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             mask = part.up;
         }
         if gap { continue; }
-        let q = es.boxes[b];
-        // The bounding box spans the gutters too. Only the painted column
-        // pieces can be targeted. Inline fragments already have their own bounds.
-        if d.k != 2 && lb_sl_n(es, q) > 0 {
-            var inside = false;
-            for j in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
-                let piece = es.slices[j];
-                let left = bx + piece.x;
-                let top = by + piece.y;
-                if x >= left && x < left + piece.w && y >= top && y < top + piece.h { inside = true; break; }
-            }
-            if !inside { continue; }
-        }
         if q.anon && q.kind != BX_TEXT {
             if q.kind != BX_BLOCK || q.node < 0 || es.nodes[q.node].box < 0 ||
                 bx_part(es, es.nodes[q.node].box) < 0 { continue; }
@@ -3622,8 +3646,25 @@ fn placed_rects_opt(es: Es&, n: i64, stroke: bool) {
                 es.rect_out.push(s.w); es.rect_out.push(s.h);
             }
         } else {
-            es.rect_out.push(q.ax - es.doc_sx); es.rect_out.push(q.ay - es.doc_sy);
-            es.rect_out.push(q.w); es.rect_out.push(q.h);
+            var y = q.ay;
+            var h = q.h;
+            // A horizontal ruby annotation's inline border box is measured
+            // from its own font and baseline, not its overflowing atomic
+            // child. Keep the larger internal box for layout and paint.
+            if !q.vertical_stack && !q.anon && q.st >= 0 &&
+                s_kw(es, q.st, X_DISPLAY) == W_RUBY_TEXT && ruby_empty_atom(es, piece) >= 0 {
+                let base = bx_b0(es, piece);
+                if base >= 0.0 {
+                    let face = style_face(es, q.st);
+                    let size = s_fs(es, q.st);
+                    let up = face_asc(es, face, size);
+                    let down = face_desc(es, face, size);
+                    y += base - up - lb_bt(es, q) - lb_pt(es, q);
+                    h = up + down + lb_bt(es, q) + lb_pt(es, q) + lb_bb(es, q) + lb_pb(es, q);
+                }
+            }
+            es.rect_out.push(q.ax - es.doc_sx); es.rect_out.push(y - es.doc_sy);
+            es.rect_out.push(q.w); es.rect_out.push(h);
         }
         rects_out(es, piece, mark);
         piece = bx_part(es, piece);
@@ -4740,7 +4781,7 @@ fn measure_area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, 
 }
 
 // ---------------------------------------------------------------- innerText
-struct InnerT { nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
+struct InnerT { selection_root: i64 = -1, nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
 fn inner_block(t: InnerT&, n: i64) { t.nl = max(t.nl, n); t.space = false; }
 fn inner_flush(es: Es&, t: InnerT&) {
     if es.units.len > t.u0 { for i in t.nl { es.units.push(10); } }
@@ -4948,7 +4989,9 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         }
         let is_ruby = disp == W_RUBY || disp == W_RUBY_TEXT || disp == W_RUBY_BASE || disp == W_RUBY_BASE_CONTAINER || disp == W_RUBY_TEXT_CONTAINER;
         if brk == 0 && !is_ruby && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP && disp != W_TABLE_HEADER_GROUP && disp != W_TABLE_FOOTER_GROUP { brk = 1; }
-        if disp == W_TABLE_CELL && has_prev_cell(es, n) { inner_flush(es, t); es.units.push(9); t.space = false; }
+        if disp == W_TABLE_CELL && n != t.selection_root && has_prev_cell(es, n) {
+            inner_flush(es, t); es.units.push(9); t.space = false;
+        }
         if disp == W_TABLE_ROW {
             if es.inner_sel { brk = 1; }
             else if s_kw(es, kst, X_VISIBILITY) == W_VISIBLE {
@@ -6337,7 +6380,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1573 { // selectedText(): what of this is selected, as it reads
         style_now(es);
         let u0 = es.units.len;
-        var t = InnerT { u0: u0 };
+        var t = InnerT { u0: u0, selection_root: n };
         es.inner_sel = true;
         inner_walk(es, n, -1, t);
         es.inner_sel = false;

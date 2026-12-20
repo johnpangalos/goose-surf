@@ -5186,6 +5186,17 @@ function deleteSelection(flags) {
             getSelection().collapse(editText.parentNode, lineStart);
             getActiveRange().setStart(editText.parentNode, lineStart);
             getActiveRange().collapse(true);
+        } else if (flags.clearSoleParagraph && startBlock == endBlock
+        && isHtmlElement(startBlock, "div") && !startBlock.attributes.length
+        && isEditingHost(startBlock.parentNode) && !startBlock.previousSibling && !startBlock.nextSibling
+        && isHtmlElement(startBlock.firstChild, "br") && startBlock.firstChild == startBlock.lastChild
+        && isEditable(startBlock.firstChild)) {
+            // Deleting all content of the host's only anonymous paragraph
+            // leaves its placeholder at the host level. Keep the saved
+            // typing overrides for the deleted inline formatting below.
+            var host = startBlock.parentNode;
+            host.replaceChild(startBlock.firstChild, startBlock);
+            placeParagraphCaret(host);
         } else if (startBlock && startBlock == endBlock && upstream) {
             var edge = getFirstEquivalentPoint(getActiveRange().startContainer, getActiveRange().startOffset);
             if (inSameEditingHost(startBlock, edge[0])) {
@@ -6812,17 +6823,43 @@ function deleteAfterWidget(range) {
 // collapsed whitespace on either side of the closing tag. Clear that
 // gap before looking for the next visible line.
 function trimParagraphGap(range) {
-    var block = range.startContainer;
-    if (block.nodeType != Node.ELEMENT_NODE) return;
-    var br = block.childNodes[range.startOffset];
+    var block = range.startContainer, offset = range.startOffset, text = null;
+    // The end of the last text run and the point before its trailing
+    // placeholder are equivalent when no visible content lies between.
+    if (block.nodeType == Node.TEXT_NODE && offset == block.length && offset) {
+        text = block;
+        offset = getNodeIndex(text) + 1;
+        block = text.parentNode;
+    }
+    if (block.nodeType != Node.ELEMENT_NODE) return false;
+    var br = block.childNodes[offset];
     if (!isHtmlElement(br, "br") || !isEditable(br) || !isEditable(block) || !isBlockNode(block)) return;
     var tail = br.nextSibling, gap = block.nextSibling;
     if (tail && (!isCollapsedWhitespaceNode(tail) || tail.nextSibling)) return;
     if (!isCollapsedWhitespaceNode(gap)) gap = null;
     var next = gap ? gap.nextSibling : block.nextSibling;
-    if (!isBlockNode(next) || !isEditable(next)) return;
-    if (tail) tail.remove();
-    if (gap) gap.remove();
+    if (!isBlockNode(next) || !isEditable(next)) return false;
+    var placeholder = next.firstChild;
+    if ((tail || gap) && isHtmlElement(block, ["p", "div"]) && isHtmlElement(next, ["p", "div"])
+    && /^(normal|nowrap|pre-line)$/.test(getComputedStyle(block).whiteSpace)
+    && block.parentNode == next.parentNode && inSameEditingHost(block, next)
+    && !next.attributes.length && placeholder == next.lastChild
+    && isHtmlElement(placeholder, "br") && isEditable(placeholder)
+    && (text || (br.previousSibling && br.previousSibling.nodeType == Node.TEXT_NODE))) {
+        var before = text || br.previousSibling;
+        if (tail) tail.remove();
+        if (gap) gap.remove();
+        br.remove();
+        next.remove();
+        placeParagraphCaret(before, before.length);
+        return true;
+    }
+    // Preserve the established element-boundary cleanup in other cases.
+    if (!text) {
+        if (tail) tail.remove();
+        if (gap) gap.remove();
+    }
+    return false;
 }
 
 function deleteAcrossBlocks(back) {
@@ -6830,7 +6867,7 @@ function deleteAcrossBlocks(back) {
     if (deleteLineBreakAt(range, back) || deletePlaceholder(range, back)) return true;
     if (back && deleteAfterWidget(range)) return true;
     if (atCollapsedEdge(range, back)) return true;
-    if (!back) trimParagraphGap(range);
+    if (!back && trimParagraphGap(range)) return true;
     var points = blockDeleteRange(range, back);
     if (!points) return false;
     if (points.startContainer != points.endContainer) {
@@ -6968,7 +7005,7 @@ function deleteCommandSelection(forward) {
             return;
         }
     }
-    if (!deleteToList(range, forward)) deleteSelection();
+    if (!deleteToList(range, forward)) deleteSelection({clearSoleParagraph: !forward});
 }
 
 commands["delete"] = {
@@ -8360,6 +8397,8 @@ commands.insertorderedlist = {
     indeterm: function() { return /^mixed( ol)?$/.test(getSelectionListState()) },
     // "True if the selection's list state is "ol", false otherwise."
     state: function() { return getSelectionListState() == "ol" },
+    // The legacy value query exposes the same state as a boolean string.
+    value: function() { return getSelectionListState() == "ol" ? "true" : "false" },
 };
 
 //@}
@@ -8530,6 +8569,19 @@ commands.insertparagraph = {
         && (!isEditable(container) || !inSameEditingHost(container, node)
             || !isParagraphContainer(container) || !isBlockNode(container))) {
             return commands.insertlinebreak.action();
+        }
+
+        // Preserve the bare first line of an emptied editor when moving
+        // pending typing styles into a new paragraph.
+        if (node == editHost && !offset && isBlockNode(editHost) && hasOverrides()
+        && editHost.firstChild == editHost.lastChild && isHtmlElement(editHost.firstChild, "br")
+        && !editHost.firstChild.attributes.length && isEditable(editHost.firstChild)
+        && isAllowedChild(defaultSingleLineContainerName, editHost)) {
+            var nextLine = document.createElement(defaultSingleLineContainerName);
+            nextLine.appendChild(document.createElement("br"));
+            editHost.appendChild(nextLine);
+            placeParagraphCaret(nextLine);
+            return true;
         }
 
         // "If container is not editable or not in the same editing host as
@@ -9093,6 +9145,8 @@ commands.insertunorderedlist = {
     indeterm: function() { return /^mixed( ul)?$/.test(getSelectionListState()) },
     // "True if the selection's list state is "ul", false otherwise."
     state: function() { return getSelectionListState() == "ul" },
+    // The legacy value query exposes the same state as a boolean string.
+    value: function() { return getSelectionListState() == "ul" ? "true" : "false" },
 };
 
 //@}

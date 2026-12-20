@@ -1281,6 +1281,8 @@ fn sel_form_owner(es: Es&, n: i64) -> i64 {
         }
         return -1;
     }
+    let parsed = parsed_form_get(es, n);
+    if parsed >= 0 { return parsed; }
     var p = es.nodes[n].parent;
     while p >= 0 && !is_el(es, p, A_FORM) { p = es.nodes[p].parent; }
     return p;
@@ -1291,7 +1293,7 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
     if (es.nodes[n].state & NS_CHECKED) != 0 { return false; }
     let name = attr_get(es, n, A_NAME_ATTR);
     var required = attr_has(es, n, A_REQUIRED);
-    if name < 0 || es.strs[name].len == 0 { return required; }
+    if name < 0 || es.strs[name].len == 0 { return false; }
     let root = node_root(es, n);
     let form = sel_form_owner(es, n);
     var c = node_next(es, root, root);
@@ -1311,8 +1313,9 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
 // 0 barred from validation, 1 valid, 2 invalid.
 fn sel_control_validity(es: Es&, n: i64) -> i64 {
     let nm = es.nodes[n].name;
-    if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON { return 0; }
-    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG) && attr_has(es, n, A_READONLY) { return 0; }
+    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
+    if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON && !custom { return 0; }
+    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return 0; }
     if nm == A_BUTTON && !is_submit(es, n) { return 0; }
     if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return 0; }
     var p = es.nodes[n].parent;
@@ -1329,7 +1332,7 @@ fn sel_control_validity(es: Es&, n: i64) -> i64 {
         if (bits & NS_INVALID) != 0 { return 2; }
         return 1;
     }
-    if is_submit(es, n) { return 1; }
+    if custom || is_submit(es, n) { return 1; }
     if attr_has(es, n, A_REQUIRED) {
         if nm == A_INPUT_TAG && input_type_is(es, n, "checkbox") {
             if (bits & NS_CHECKED) == 0 { return 2; }
@@ -1447,15 +1450,31 @@ fn sel_default(es: Es&, n: i64) -> bool {
     if is_el(es, n, A_OPTION) { return attr_has(es, n, A_SELECTED); }
     if is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "checkbox") || input_type_is(es, n, "radio")) { return attr_has(es, n, A_CHECKED); }
     if !is_submit(es, n) { return false; }
-    var f = es.nodes[n].parent;
-    while f >= 0 && !is_el(es, f, A_FORM) { f = es.nodes[f].parent; }
+    let f = sel_form_owner(es, n);
     if f < 0 { return false; }
-    var c = node_next(es, f, f);
-    while c >= 0 { if is_submit(es, c) { return c == n; } c = node_next(es, c, f); }
+    // A named form can own submitters elsewhere in its tree, including
+    // controls inside a different form whose form attribute overrides it.
+    let id = attr_get(es, f, A_ID);
+    let root = if id >= 0 && es.strs[id].len > 0 && node_connected(es, f) { node_root(es, f) } else { f };
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if is_submit(es, c) && sel_form_owner(es, c) == f { return c == n; }
+        c = node_next(es, c, root);
+    }
     return false;
 }
-fn is_submit(es: const Es&, n: i64) -> bool {
-    if is_el(es, n, A_BUTTON) { return !input_type_is(es, n, "button") && !input_type_is(es, n, "reset"); }
+fn is_submit(es: Es&, n: i64) -> bool {
+    if is_el(es, n, A_BUTTON) {
+        if input_type_is(es, n, "submit") { return true; }
+        if input_type_is(es, n, "button") || input_type_is(es, n, "reset") { return false; }
+        // Missing and invalid type values are Auto. Match the reflected
+        // HTMLButtonElement.type and form activation for this state.
+        let parent = es.nodes[n].parent;
+        if parent >= 0 && is_el(es, parent, A_SELECT) { return false; }
+        let command = atom(es, "command");
+        let command_for = atom(es, "commandfor");
+        return !attr_has(es, n, command) && !attr_has(es, n, command_for);
+    }
     return is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "submit") || input_type_is(es, n, "image"));
 }
 fn str_number(es: Es&, id: i64) -> f64, bool {

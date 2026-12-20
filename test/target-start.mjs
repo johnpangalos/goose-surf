@@ -130,6 +130,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   const call = (method, params = {}) => send(method, params, pageSession);
   const evalPage = async expr => (await call('Runtime.evaluate', {expression: expr, returnByValue: true})).result.value;
 
+  assert.deepEqual((await send('Target.getTargets', {filter: []})).targetInfos, []);
   const noPages = (await send('Target.getTargets', {filter: [{type: 'page', exclude: true}, {}]})).targetInfos;
   assert.ok(!noPages.some(t => t.type === 'page'));
   const onlyPages = (await send('Target.getTargets', {filter: [{type: 'page'}]})).targetInfos;
@@ -140,6 +141,11 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   const mark0 = events.length;
   await send('Target.setDiscoverTargets', {discover: true, filter: [{type: 'worker'}]}, observer);
   assert.ok(!events.slice(mark0).some(e => e.sessionId === observer && e.method === 'Target.targetCreated' && e.params.targetInfo.type === 'page'));
+
+  assert.ok(!(await send('Target.getTargets', {}, observer)).targetInfos.some(t => t.type === 'page'));
+  assert.ok((await send('Target.getTargets', {filter:[{type:'page'}]}, observer)).targetInfos.some(t => t.targetId === pageId));
+  assert.ok((await send('Target.getTargets')).targetInfos.some(t => t.targetId === pageId));
+  await assert.rejects(send('Target.setDiscoverTargets', {discover:false, filter:[{type:'page'}]}, observer));
 
   // Auto-attach excluding workers must NOT attach a new dedicated worker.
   await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{type: 'worker', exclude: true}]});
@@ -157,7 +163,16 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   const evalW = (await send('Runtime.evaluate', {expression: '21 + 21', returnByValue: true}, manualW)).result.value;
   assert.equal(evalW, 42);
   await send('Target.detachFromTarget', {sessionId: manualW});
+  const workerEvents = method => events.slice(mark0).filter(e => e.sessionId === observer &&
+    e.method === method && (e.params.targetInfo?.targetId ?? e.params.targetId) === wInfo.targetId);
+  await send('Target.setDiscoverTargets', {discover:true, filter:[]}, observer);
+  assert.deepEqual((await send('Target.getTargets', {}, observer)).targetInfos, []);
+  await send('Target.setDiscoverTargets', {discover:true, filter:[{type:'worker'}]}, observer);
+  assert.equal(workerEvents('Target.targetCreated').length, 1);
+  await send('Target.setDiscoverTargets', {discover:true, filter:[]}, observer);
   await evalPage('w1.terminate(); 0');
+  await until(() => workerEvents('Target.targetDestroyed').length === 1);
+  await send('Target.setDiscoverTargets', {discover:true, filter:[{type:'worker'}]}, observer);
 
   // 2. Worker Debugger: pause on debugger; inspect local scope + evaluateOnCallFrame + resume.
   await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{type: 'worker'}]});
@@ -168,6 +183,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   assert.equal(wAttached.waitingForDebugger, true);
   const wSid = wAttached.sessionId;
   await send('Debugger.enable', {}, wSid);
+  await assert.rejects(send('Debugger.setBreakpointByUrl', {lineNumber: 1}, wSid));
   const pauseMark = events.length;
   await send('Runtime.runIfWaitingForDebugger', {}, wSid);
   const wPaused = await until(() => events.slice(pauseMark).find(e => e.sessionId === wSid && e.method === 'Debugger.paused')?.params);

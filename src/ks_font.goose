@@ -86,9 +86,27 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         let e = dir + 12 + k * 16;
         let tag = fu32(es, e);
         let off = at + fu32(es, e + 8);
-        if tag == 0x68656164 { f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64; f.upem = fu16(es, off + 18) as f64; f.long_loca = fu16(es, off + 50) != 0; }      // head
+        if tag == 0x68656164 { // head
+            f.span = (fi16(es, off + 40) - fi16(es, off + 36)) as f64;
+            f.upem = fu16(es, off + 18) as f64;
+            f.long_loca = fu16(es, off + 50) != 0;
+            if fu32(es, e + 12) >= 46 && off + 46 <= es.fdata.len && (fu16(es, off + 44) & 1) != 0 {
+                f.intrinsic_bold = true;
+            }
+        }
         else if tag == 0x68686561 { f.asc = fi16(es, off + 4) as f64; f.desc = -(fi16(es, off + 6) as f64); f.gap = fi16(es, off + 8) as f64; f.nhm = fu16(es, off + 34); } // hhea
         else if tag == 0x6e616d65 { f.names = off; f.names_len = fu32(es, e + 12); }
+        else if tag == 0x706f7374 {  // post
+            let tlen = fu32(es, e + 12);
+            if tlen >= 32 && off + tlen <= es.fdata.len {
+                let ver = fu32(es, off);
+                if ver == 0x00010000 || ver == 0x00020000 || ver == 0x00025000 || ver == 0x00030000 {
+                    f.underline_pos = fi16(es, off + 8);
+                    f.underline_th = fi16(es, off + 10);
+                    f.has_underline_pos = true;
+                }
+            }
+        }
         else if tag == 0x6d617870 { f.nglyphs = fu16(es, off + 4); }   // maxp
         else if tag == 0x686d7478 { f.hmtx = off; }
         else if tag == 0x76686561 && fu32(es, e + 12) >= 36 { f.nvm = fu16(es, off + 34); } // vhea
@@ -105,7 +123,8 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x43464620 { f.cff = off; }
-        else if tag == 0x66766172 { f.fvar = off; }
+        else if tag == 0x66766172 { f.fvar = off; f.fvar_len = fu32(es, e + 12); }
+        else if tag == 0x4d564152 { f.mvar = off; f.mvar_len = fu32(es, e + 12); }
         else if tag == 0x43424c43 { f.cblc = off; }
         else if tag == 0x43424454 { f.cbdt = off; }
         else if tag == 0x61766172 { f.avar = off; }
@@ -121,6 +140,14 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
             }
         }
         else if tag == 0x4f532f32 {  // OS/2
+            let tlen = fu32(es, e + 12);
+            if tlen >= 6 && off + 6 <= es.fdata.len {
+                let weight_class = fu16(es, off + 4);
+                if weight_class >= 700 && weight_class <= 1000 { f.intrinsic_bold = true; }
+            }
+            if tlen >= 64 && off + 64 <= es.fdata.len && (fu16(es, off + 62) & 32) != 0 {
+                f.intrinsic_bold = true;
+            }
             f.avg = fi16(es, off + 2) as f64;
             let up = fi16(es, off + 68) as f64;
             let down = -(fi16(es, off + 70) as f64);
@@ -313,7 +340,7 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
 }
 // Puts the page's fonts of a family that are nearest to a weight and style on
 // es.links. Prefer stronger layers, then the last declaration within each.
-fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
+fn web_faces(es: Es&, family: i64, weight: f64, italic: bool, synthesis: i64) {
     var cost = 1.0e9;
     for i in es.web_fonts.len {
         let w = es.web_fonts[i];
@@ -324,7 +351,7 @@ fn web_faces(es: Es&, family: i64, weight: f64, italic: bool) {
         let w = es.web_fonts[es.web_fonts.len - 1 - k];
         if !w.live || w.priority < 0 || w.family != family || w.realm != es.shown || web_cost(w, weight, italic) > cost { continue; }
         var face = -2 - (es.web_fonts.len - 1 - k); // one that's yet to be loaded
-        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic); }
+        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, italic, w.italic, synthesis); }
         let link = FaceLink { face: face, at: w.ranges_at, n: w.ranges_n, priority: w.priority };
         var at = es.links.len;
         es.links.push(link);
@@ -378,11 +405,13 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
     else if v.a == 1.0 { f = configured_face(es, es.generic_standard, kind); face_load(es, f); }
     else if v.s < 0 { face_load(es, 4 + kind); f = 4 + kind; }
     else {
-        let key = (v.s * 4 + kind) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
+        let synthesis = (if s_kw(es, st, X_FONT_SYNTHESIS_WEIGHT) == W_NONE { 0 } else { 1 }) +
+            (if s_kw(es, st, X_FONT_SYNTHESIS_STYLE) == W_NONE { 0 } else { 2 });
+        let key = (v.s * 16 + kind * 4 + synthesis) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
         let hit = es.face_of.get(key);
         if hit { f = hit; }
         else {
-            f = face_of_list(es, v.s, weight, italic, kind);
+            f = face_of_list(es, v.s, weight, italic, kind, synthesis);
             es.face_of.insert(key, f);
         }
     }
@@ -417,7 +446,7 @@ fn configured_face(es: Es&, family: i64, kind: i64) -> i64 {
     }
     return 8 + kind;
 }
-fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64 {
+fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64, synthesis: i64 = 3) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
     for i in text.len { if text[i] >= 'A' && text[i] <= 'Z' { text[i] = text[i] + 32; } }
@@ -441,7 +470,7 @@ fn face_of_list(es: Es&, list: i64, weight: f64, italic: bool, kind: i64) -> i64
         if z > i {
             let is_gen = is_generic_family(text[i..z]);
             let generic = !quoted && is_gen;
-            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic); }
+            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, italic, synthesis); }
             if !(quoted && is_gen) {
                 r = family_word(text[i..z]);
                 if generic {

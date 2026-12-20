@@ -23,7 +23,11 @@ const extract = (ns, qn, element) => {
 };
 // The nodes in a same-origin frame can be edited, cloned and observed
 // through the DOM methods of any other window sharing its tree.
-const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: [], editLog: null};
+// Keep the cross-realm brands on the existing treeState link. Additional
+// direct references to parent objects would prevent frame seed reuse.
+const treeState = K.treeState = embedder?.treeState || {
+  ranges: [], iterators: [], editLog: null, liveBrands: new WeakMap(), implementations: new WeakMap(),
+};
 const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
@@ -171,7 +175,11 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
-  else if (batch) ceFlush(batch);
+  else if (batch) {
+    if (faceReactions) for (const c of list) for (const el of customTree(c)) ceFormState(batch, el);
+    if (faceReactions && list.some(isFormLegend)) ceFieldset(batch, parent);
+    ceFlush(batch);
+  }
   return node;
 };
 const removeNode = (node, quiet, batch, moving = false) => {
@@ -209,7 +217,16 @@ const removeNode = (node, quiet, batch, moving = false) => {
   }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
-  if (wasConnected && watchCustom()) disconnectCustom(node, batch, moving);
+  if ((wasConnected && watchCustom()) || (faceReactions && nk === 1)) {
+    const reactions = batch || [];
+    if (wasConnected) disconnectCustom(node, reactions, moving);
+    else if (!moving) for (const el of customTree(node)) ceFormState(reactions, el);
+    if (faceReactions) {
+      if (!moving && isFormLegend(node)) ceFieldset(reactions, parent);
+      ceRetargetSubtree(reactions, $.root(parent), node);
+    }
+    if (!batch) ceFlush(reactions);
+  }
 };
 const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', true)] : []);
 const guarded = f => { try { f(); } catch (e) { report(e); } };
@@ -227,10 +244,18 @@ const inserted = (list,batch,moving) => {
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
-        if (el[UP]) ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
-        else if (el[UP] === undefined && (n.includes('-') || $.attr(el,'is'))) ceQueue(batch, el, null);
+        if (el[UP]) {
+          ceQueue(batch, el, moving && el[UP].connectedMoveCallback ? 'connectedMoveCallback' : 'connectedCallback');
+          if (faceReactions) ceFormState(batch, el);
+        } else if (el[UP] === undefined && (n.includes('-') || $.attr(el,'is'))) ceQueue(batch, el, null);
       }
     }
+  }
+  if (batch && faceReactions) for (const node of list) {
+    const parent = $.parent(node);
+    if (!parent) continue;
+    if (isFormLegend(node)) ceFieldset(batch, parent);
+    ceRetargetSubtree(batch, $.root(parent), node);
   }
   if (last) for (const el of last) if ($.connected(el)) { if ($.name(el) === 'script') K.script(el); else K.frameChanged(el); }
   if (batch) ceFlush(batch);
@@ -744,7 +769,11 @@ const htmlWith = (node, options) => {
 };
 const setHTML = (target, ctxEl, html) => {
   html = html === null ? '' : str(html);
-  const f = html === '' ? null : fragmentFrom(ctxEl, html);
+  // In the HTML root context even EOF inserts a head and body. Other
+  // contexts, including an XHTML document, can still skip an empty parse.
+  const parseRoot = html === '' && $.kind(ctxEl) === 1 && $.ns(ctxEl) === 0 &&
+    $.name(ctxEl) === 'html' && !isXML(docOf(ctxEl));
+  const f = html !== '' || parseRoot ? fragmentFrom(ctxEl, html) : null;
   if ($.kind(target) === 1 && $.name(target) === 'template' && $.ns(target) === 0) target = target.content;
   replaceAll(target, f);
   if (f && watchCustom() && !$.connected(target)) {
@@ -941,7 +970,9 @@ const setStringAttribute = (el, n, v) => {
   v = str(v);
   // These names have no element-specific insertion steps. Preserve
   // attribute node identity, observer records and upgrade callbacks.
-  if ((n === 'class' || n === 'id' || n === 'style') && !treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
+  const watchedId = faceReactions && n === 'id' && $.root(el)[CE_FORM_IDS]?.size;
+  if ((n === 'class' || n === 'id' || n === 'style') && !watchedId &&
+      !treeState.editLog && !observers.length && !el[ATTRS] && !el[UP]) {
     $.setAttr(el, n, v);
     return;
   }
@@ -1081,9 +1112,9 @@ class Element extends Node {
   get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4] / $.zoom(this)); }
   get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5] / $.zoom(this)); }
   get scrollTop() { return $.metrics(this)[6] / $.zoom(this); }
-  set scrollTop(v) { const z = $.zoom(this); K.scroll(this, this.scrollLeft * z, (+v || 0) * z, null, 'auto'); }
+  set scrollTop(v) { const y = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, this.scrollLeft * z, y * z, null, 'auto'); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
-  set scrollLeft(v) { const z = $.zoom(this); K.scroll(this, (+v || 0) * z, this.scrollTop * z, null, 'auto'); }
+  set scrollLeft(v) { const x = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, x * z, this.scrollTop * z, null, 'auto'); }
   scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
@@ -1217,7 +1248,20 @@ const attrChanged = (el, n, old, v, ns) => {
     }
   }
   const def = el[UP];
-  if (def && def.observed.includes(n)) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
+  const observed = def && def.observed.includes(n);
+  const recalc = faceReactions && !ns && old !== v && (n === 'form' || n === 'disabled' || n === 'id');
+  if (recalc) {
+    const batch = [];
+    if (observed) ceQueue(batch, el, 'attributeChangedCallback', [n, old, v, null]);
+    ceFormState(batch, el);
+    if (n === 'disabled') ceFieldset(batch, el);
+    if (n === 'id') {
+      const root = $.root(el);
+      ceRetarget(batch, root, old);
+      ceRetarget(batch, root, v);
+    }
+    ceFlush(batch);
+  } else if (observed) ceCallback(el, 'attributeChangedCallback', n, old, v, ns === undefined ? null : ns);
 };
 
 // --------------------------------------------------------------- shadows
@@ -1330,7 +1374,7 @@ const registryFor = el => {
 // A DOM operation enqueues all of its reactions before invoking them.
 // Reentering on a different element drains that element's older callbacks
 // first. The queue stays on the element even across same-origin documents.
-const CE_QUEUE = $.symbol('pending element reactions');
+const CE_QUEUE = $.symbol('pending element reactions'), CE_UPGRADING = $.symbol('current upgrade definition');
 const ceQueue = (batch, el, method, args = []) => {
   const cb = method && el[UP]?.[method];
   if (method && !cb) return;
@@ -1355,10 +1399,77 @@ const ceCallback = (el,method,...args) => {
   ceQueue(batch,el,method,args);
   ceFlush(batch);
 };
+// Cache only states with a registered reaction. A detached component
+// starts with no owner and enabled; its disabled state can still change
+// under a detached fieldset. Compare before flushing so reentry sees the
+// new state, and append to the same per-element queue as connection events.
+const CE_FORM = $.symbol('last custom element form owner');
+const CE_DISABLED = $.symbol('last custom element disabled state');
+// Index only connected custom elements that observe an explicit form ID.
+// Mutating an ID can then recheck its subscribers, not the whole document.
+const CE_FORM_REG = $.symbol('custom element explicit form subscription');
+const CE_FORM_IDS = $.symbol('custom element explicit form IDs in tree');
+let faceReactions = false;
+const ceTrackFormId = el => {
+  const id = $.connected(el) ? $.attr(el, 'form') : null;
+  const root = id ? $.root(el) : null, old = el[CE_FORM_REG];
+  if (old && old.root === root && old.id === id) return;
+  if (old) {
+    const ids = old.root[CE_FORM_IDS], set = ids.get(old.id);
+    set.delete(el);
+    if (!set.size) ids.delete(old.id);
+    delete el[CE_FORM_REG];
+  }
+  if (root) {
+    const ids = root[CE_FORM_IDS] || hide(root, CE_FORM_IDS, new Map());
+    let set = ids.get(id);
+    if (!set) ids.set(id, set = new Set());
+    set.add(el);
+    hide(el, CE_FORM_REG, {root,id});
+  }
+};
+const ceRetarget = (batch, root, id) => {
+  if (!id) return;
+  const set = root[CE_FORM_IDS]?.get(id);
+  if (set) for (const el of [...set]) ceFormState(batch, el);
+};
+const ceRetargetSubtree = (batch, root, node) => {
+  if (!root[CE_FORM_IDS]?.size || $.kind(node) !== 1) return;
+  const ids = new Set(), own = $.attr(node, 'id');
+  if (own) ids.add(own);
+  if ($.first(node)) for (const child of $.query(node, '[id]', true)) ids.add($.attr(child, 'id'));
+  for (const id of ids) ceRetarget(batch, root, id);
+};
+const ceFormState = (batch, el) => {
+  const d = el[UP];
+  if (!d?.formAssociated) return;
+  if (d.formAssociatedCallback) {
+    ceTrackFormId(el);
+    const owner = formOf(el) ?? null;
+    if (owner !== (el[CE_FORM] ?? null)) {
+      hide(el, CE_FORM, owner);
+      ceQueue(batch, el, 'formAssociatedCallback', [owner]);
+    }
+  }
+  if (d.formDisabledCallback) {
+    const disabled = !!$.disabled(el);
+    if (disabled !== !!el[CE_DISABLED]) {
+      hide(el, CE_DISABLED, disabled);
+      ceQueue(batch, el, 'formDisabledCallback', [disabled]);
+    }
+  }
+};
+const isFormLegend = el => $.kind(el) === 1 && $.ns(el) === 0 && $.name(el) === 'legend';
+const ceFieldset = (batch, el) => {
+  if (!el || $.kind(el) !== 1 || $.ns(el) !== 0 || $.name(el) !== 'fieldset') return;
+  // Disabled fieldsets do not cross shadow roots.
+  for (const child of $.query(el, '*', true)) ceFormState(batch, child);
+};
 const disconnectCustom = (node, batch, moving) => {
   const reactions = batch || [];
   for (const el of customTree(node)) {
     if (!moving || !el[UP]?.connectedMoveCallback) ceQueue(reactions, el, 'disconnectedCallback');
+    if (!moving && faceReactions) ceFormState(reactions, el);
   }
   if (!batch) ceFlush(reactions);
 };
@@ -1374,21 +1485,28 @@ const upgrade = (el, connected, registry = registryFor(el)) => {
       if (def.observed.includes(n)) attrs.push([n, null, $.attr(el,n), null]);
     }
     hide(el, UP, false);
+    hide(el, CE_UPGRADING, def);
     def.stack.push(el);
     try {
       if (new def.ctor() !== el) throw new TypeError('A custom element upgrade must return the original element');
     } catch (e) {
       def.report(e);
       return;
-    } finally { def.stack.pop(); }
+    } finally { def.stack.pop(); delete el[CE_UPGRADING]; }
     hide(el, UP, def);
     if (def.formAssociated) $.setState(el, $.state(el) | 64);
     if (registry !== defaultRegistry) setRegistry(el, registry);
     const batch = [];
     for (const args of attrs) ceQueue(batch, el, 'attributeChangedCallback', args);
     if (connected) ceQueue(batch, el, 'connectedCallback');
+    if (faceReactions) ceFormState(batch, el);
     ceFlush(batch);
-  } else if (connected) ceCallback(el, 'connectedCallback');
+  } else if (connected) {
+    const batch = [];
+    ceQueue(batch, el, 'connectedCallback');
+    if (faceReactions) ceFormState(batch, el);
+    ceFlush(batch);
+  }
 };
 const upgradeTree = (root, registry = defaultRegistry) => {
   for (const el of customTree(root)) if (el[UP] === undefined && registryFor(el) === registry) upgrade(el, $.connected(el), registry);
@@ -1424,10 +1542,13 @@ class CustomElementRegistry {
       def.observed = def.attributeChangedCallback ? ceStrings(ctor.observedAttributes) : [];
       const disabled = ceStrings(ctor.disabledFeatures);
       def.noShadow = disabled.includes('shadow');
+      def.noInternals = disabled.includes('internals');
       def.formAssociated = !!ctor.formAssociated;
       if (def.formAssociated) for (const key of ['formAssociatedCallback','formResetCallback','formDisabledCallback','formStateRestoreCallback']) callback(key);
     } finally { data.running = false; }
     data.defs.set(name, def);
+    if (def.formAssociatedCallback || def.formDisabledCallback) faceReactions = true;
+    if (def.formAssociatedCallback) domWatch[5] = true;
     ctorNames.set(ctor, def);
     if (this === defaultRegistry) {
       // Only a successful constructor installs the custom prototype.
@@ -1474,6 +1595,8 @@ class CustomElementRegistry {
 const defaultRegistry = new CustomElementRegistry(), customs = defaultRegistry[CE_DATA].defs;
 tag(CustomElementRegistry, 'CustomElementRegistry');
 
+// CSSOM View normalizes NaN and both infinities before scrolling.
+const finiteScrollOffset = v => { v = +v; return Number.isFinite(v) ? v : 0; };
 // The scroll methods, of an element or (without one) the window.
 K.scrolls = (a, by, n) => {
   let o = { left: a[0], top: a[1] }, behavior = 'auto';
@@ -1484,9 +1607,8 @@ K.scrolls = (a, by, n) => {
     if (b !== undefined) behavior = str(b);
     if (!['auto', 'instant', 'smooth'].includes(behavior)) return Promise.reject(new TypeError(`'${behavior}' is not a valid scroll behavior`));
   }
-  const px = v => { v = +v; return Number.isFinite(v) ? v : 0; };
-  const leftArg = o.left, x = leftArg === undefined ? undefined : px(leftArg);
-  const topArg = o.top, y = topArg === undefined ? undefined : px(topArg);
+  const leftArg = o.left, x = leftArg === undefined ? undefined : finiteScrollOffset(leftArg);
+  const topArg = o.top, y = topArg === undefined ? undefined : finiteScrollOffset(topArg);
   // Reading the viewport forces layout. A no-op at the origin must not
   // commit transient styles between two writes. An active scroll still
   // needs to be interrupted even if it has not moved a pixel yet.
@@ -1632,9 +1754,83 @@ class HTMLElement extends Element {
   click() { if (!$.disabled(this)) K.click(this, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: 0, pointerId: -1 }), false); }
   focus(opts) { focusNode(this, opts); }
   blur() { blurNode(this); }
-  attachInternals() { return { setFormValue() {}, setValidity() {}, states: new Set(), shadowRoot: $.shadow(this, false), form: null, checkValidity() { return true; } }; }
+  attachInternals() {
+    if (!(this instanceof HTMLElement)) throw new TypeError('Illegal invocation');
+    const def = this[UP] || this[CE_UPGRADING];
+    if (!def || def.is || def.noInternals || this[ATTACHED_INTERNALS]) {
+      fail('NotSupportedError', 'Element internals cannot be attached to this element');
+    }
+    const internals = Object.create(ElementInternals.prototype);
+    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false) });
+    hide(this, ATTACHED_INTERNALS, internals);
+    if (def.formAssociated) hide(this, INTERNALS, { flags: {}, message: '', anchor: this });
+    return internals;
+  }
 }
 tag(HTMLElement, 'HTMLElement');
+const ATTACHED_INTERNALS = $.symbol('attached internals'), INTERNALS_TARGET = $.symbol('internals target');
+const internalsData = i => {
+  const d = i?.[INTERNALS_TARGET];
+  if (!d) throw new TypeError('Illegal invocation');
+  return d;
+};
+const internalsControl = i => {
+  const { element } = internalsData(i);
+  if (!formAssociated(element)) fail('NotSupportedError', 'The target is not a form-associated custom element');
+  return element;
+};
+class ElementInternals {
+  constructor() { throw new TypeError('Illegal constructor'); }
+  setFormValue(value) {
+    need(1, arguments, "'setFormValue' on 'ElementInternals'");
+    const element = internalsControl(this);
+    if (value instanceof FormData) {
+      const snapshot = new FormData();
+      snapshot._l = value._l.map(([name, entry]) => [name, entry]);
+      hide(element, FORMVALUE, snapshot);
+    } else {
+      hide(element, FORMVALUE, value === null || isWebFile(value) ? value : str(value).toWellFormed());
+    }
+  }
+  setValidity(flags, message = '', anchor) {
+    const element = internalsControl(this);
+    const values = dictionary(flags, "'setValidity' on 'ElementInternals'"), next = {};
+    for (const flag of FLAWS) next[flag] = Boolean(values[flag]);
+    message = str(message).replace(/\r\n?/g, '\n');
+    const invalid = Object.values(next).some(Boolean);
+    if (invalid && !message) throw new TypeError('An invalid control needs a validation message');
+    if (anchor !== undefined && (!(anchor instanceof HTMLElement) || $.ns(anchor) !== 0)) throw new TypeError('The validation anchor must be an HTML element');
+    const state = element[INTERNALS];
+    state.flags = next;
+    state.message = invalid ? message : '';
+    syncControl(element);
+    if (anchor !== undefined) {
+      let current = anchor;
+      while (current && current !== element && !$.contains(element, current)) {
+        const root = $.root(current);
+        current = $.kind(root) === 11 ? $.hostOf(root) : null;
+      }
+      if (!current) fail('NotFoundError', 'The validation anchor must be within the control');
+    }
+    state.anchor = anchor ?? element;
+  }
+  get states() { return internalsData(this).states; }
+  get shadowRoot() { return internalsData(this).shadowRoot; }
+  get form() { return formOf(internalsControl(this)); }
+  get labels() { return labelsOf(internalsControl(this)); }
+  get willValidate() { return validates(internalsControl(this)); }
+  get validity() { return validityOf(internalsControl(this)); }
+  // Candidacy does not hide a disabled custom control's stored message.
+  get validationMessage() { return internalsControl(this)[INTERNALS].message; }
+  checkValidity() { return checkValid(internalsControl(this)); }
+  reportValidity() {
+    const element = internalsControl(this);
+    if (!validates(element) || isValid(element)) return true;
+    if (fireSimple(element, 'invalid', false, true) && $.connected(element)) K.focus(element[INTERNALS].anchor);
+    return false;
+  }
+}
+tag(ElementInternals, 'ElementInternals');
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
 // HTML Sanitizer API (setHTML / Sanitizer)

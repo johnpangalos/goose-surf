@@ -1569,6 +1569,15 @@ fn gc_dom(es: Es&) {
             for part in 0..MOTION_PARTS { es.try_last.remove(motion_key(i, part)); }
         }
         if d.ext >= 0 { nd_ext_free(es, d.ext); }
+        if es.parser_form_pairs.len > 0 && d.kind == NK_ELEMENT {
+            parsed_form_remove(es, i);
+            // Do not keep a raw index that can later denote a different form.
+            var f: i64 = 0;
+            while f < es.parser_form_pairs.len {
+                if es.parser_form_pairs[f].owner == i { parsed_form_remove_at(es, f); }
+                else { f += 1; }
+            }
+        }
         es.nodes[i] = DNode { kind: 0, next: es.free_node as i32 };
         es.free_node = i;
         if d.sdirty != 0 { es.sd_full = true; }

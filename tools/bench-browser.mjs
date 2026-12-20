@@ -57,7 +57,7 @@ const treeKiB = pid => treeSample(pid, null);
 // With a CPU snapshot, total the runtime deltas of surviving threads.
 // A prior page may exit during this iteration. Subtracting tree totals
 // would incorrectly subtract all the work done by that earlier page.
-function treeSample(pid, cpu, seen = new Set()) {
+function treeSample(pid, cpu, seen = new Set(), breakdown) {
   if (seen.has(pid)) return 0;
   seen.add(pid);
   const dir = '/proc/' + pid;
@@ -70,13 +70,15 @@ function treeSample(pid, cpu, seen = new Set()) {
         const task = dir + '/task/' + tid;
         if (cpu) {
           const ms = Number(readFileSync(task + '/schedstat', 'utf8').split(' ')[0]) / 1e6;
-          sum += ms - (cpu.get(tid) ?? 0);
+          const delta = ms - (cpu.get(tid) ?? 0);
+          sum += delta;
+          if (breakdown?.root === pid) breakdown.hostMs += delta;
           cpu.set(tid, ms);
         }
         children = readFileSync(task + '/children', 'utf8');
       }
       catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') continue; throw e; }
-      for (const child of children.trim().split(/\s+/)) if (child) sum += treeSample(Number(child), cpu, seen);
+      for (const child of children.trim().split(/\s+/)) if (child) sum += treeSample(Number(child), cpu, seen, breakdown);
     }
   } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e; }
   return sum;
@@ -117,7 +119,7 @@ async function launch(kind) {
     }
   });
   if (kind === 'chromium' && workload !== 'startup') {
-    server = await chromium.launch({executablePath: env.CHROMIUM, args: ['--remote-debugging-port=0', '--enable-automation']});
+    server = await chromium.launch({executablePath: env.CHROMIUM, chromiumSandbox: env.CHROMIUM_SANDBOX === '1', args: ['--remote-debugging-port=0', '--enable-automation']});
     const session = await server.newBrowserCDPSession();
     const info = await session.send('SystemInfo.getProcessInfo');
     pid = info.processInfo.find(p => p.type === 'browser').id;
@@ -273,7 +275,13 @@ async function streamClient(endpoint) {
 async function measureStream(cdp) {
   const count = Number(env.CAST_FRAMES ?? 180);
   assert(Number.isInteger(count) && count >= 32 && count <= 1023);
-  const samples = [], acks = [];
+  const samples = [], acks = [], stages = [], ackMs = [];
+  const profileStages = env.CAST_STAGE_PROFILE === '1';
+  const clockOnly = env.CAST_CLOCK_ONLY === '1';
+  assert(!(clockOnly && profileStages));
+  const variant = env.CAST_CLOCK_VARIANT ?? 'full';
+  assert(['full','no-animation','no-flush','translate-only','opacity-only'].includes(variant));
+  assert(clockOnly || variant === 'full');
   let ackError;
   await cdp.evaluate(html => { document.open(); document.write(html); document.close(); }, `<!doctype html><style>
     body{margin:0;overflow:hidden;background:#fff}
@@ -282,23 +290,32 @@ async function measureStream(cdp) {
     section{height:8px;background:#ff6500}
     b{position:absolute;width:50px;height:30px;background:#3a40ed}
   </style><header>${'<i></i>'.repeat(10)}</header><section></section>`);
-  const onFrame = ({data, sessionId}) => {
-    samples.push([performance.now(), data]);
-    acks.push(cdp.send('Page.screencastFrameAck', {sessionId}).catch(e => { ackError = e; }));
+  const onFrame = ({data, sessionId, metadata}) => {
+    const at = performance.now();
+    samples.push([at, data]);
+    let ack = cdp.send('Page.screencastFrameAck', {sessionId});
+    if (profileStages) {
+      stages.push(metadata?.captureStages);
+      ack = ack.then(() => { ackMs.push(performance.now() - at); });
+    }
+    acks.push(ack.catch(e => { ackError = e; }));
   };
-  cdp.events.on('Page.screencastFrame', onFrame);
+  if (!clockOnly) cdp.events.on('Page.screencastFrame', onFrame);
   let timeline;
   try {
-    await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16});
-    timeline = await cdp.evaluate(async count => {
+    if (!clockOnly) await cdp.send('Page.startScreencast', {format:'png', maxWidth:640, maxHeight:360, minFrameIntervalMs:16, ...(profileStages ? {profileStages} : {})});
+    timeline = await cdp.evaluate(async ([count, variant]) => {
       const bits = [...document.querySelectorAll('i')], bar = document.querySelector('section');
       const cards = Array.from({length:48}, (_, i) => {
         const card = document.createElement('b');
         card.style.left = (8 + i % 8 * 80) + 'px';
         card.style.top = (44 + Math.floor(i / 8) * 52) + 'px';
         document.body.append(card);
-        const anim = card.animate({transform:['translateX(0px)', 'translateX(20px)'],
-          opacity:[0.3,1]}, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
+        const keyframes = {};
+        if (variant !== 'opacity-only') keyframes.transform = ['translateX(0px)', 'translateX(20px)'];
+        if (variant !== 'translate-only') keyframes.opacity = [0.3,1];
+        const anim = variant === 'no-animation' ? null :
+          card.animate(keyframes, {duration:1000, iterations:Infinity, direction:'alternate', delay:-31*i});
         return {card, anim};
       });
       const times = [];
@@ -307,26 +324,56 @@ async function measureStream(cdp) {
           for (let bit = 0; bit < bits.length; bit++)
             bits[bit].style.background = frame & (1 << bit) ? '#000' : '#fff';
           bar.style.width = (40 + frame % 500) + 'px';
-          times.push([time, document.timeline.currentTime, bar.offsetWidth, cards[0].card.getBoundingClientRect().x]);
+          const width = variant === 'no-flush' ? Number.parseInt(bar.style.width, 10) : bar.offsetWidth;
+          const x = variant === 'no-flush' ? null : cards[0].card.getBoundingClientRect().x;
+          times.push([time, document.timeline.currentTime, width, x]);
           resolve();
         }));
       }
-      for (const {anim} of cards) anim.pause();
+      for (const {anim} of cards) anim?.pause();
       return times;
-    }, count);
+    }, [count, variant]);
   } finally {
-    cdp.events.off('Page.screencastFrame', onFrame);
-    await cdp.send('Page.stopScreencast');
+    if (!clockOnly) {
+      cdp.events.off('Page.screencastFrame', onFrame);
+      await cdp.send('Page.stopScreencast');
+    }
     await Promise.all(acks);
     if (ackError) throw ackError;
   }
-  return () => verifyStream(samples, timeline, count);
+  return () => {
+    if (clockOnly) {
+      verifyStreamTimeline(timeline, count, variant);
+      return {callbacks:count, callbackFps:(count-1)*1000/(timeline.at(-1)[0]-timeline[0][0])};
+    }
+    const result = verifyStream(samples, timeline, count);
+    if (!profileStages) return result;
+    assert.equal(stages.length, ackMs.length);
+    const fields = ['timerLateMs', 'captureMs', 'paintMs', 'encodeMs'];
+    const values = Object.fromEntries(fields.map(key => [key, stages.map(stage => stage?.[key])]));
+    values.ackRoundTripMs = ackMs;
+    for (const [key, numbers] of Object.entries(values)) {
+      assert(numbers.every(n => Number.isFinite(n) && n >= 0), 'Missing or invalid ' + key);
+      numbers.sort((a,b) => a-b);
+      result[key + 'P50'] = numbers[Math.floor(numbers.length / 2)];
+      result[key + 'P95'] = numbers[Math.ceil(numbers.length * .95) - 1];
+    }
+    return result;
+  };
+}
+
+function verifyStreamTimeline(timeline, count, variant = 'full') {
+  assert.equal(timeline.length, count);
+  assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
+  if (variant === 'no-flush') assert(timeline.every(row => row[3] === null), 'Unexpected geometry read');
+  else if (variant === 'no-animation' || variant === 'opacity-only')
+    assert(timeline.every(row => row[3] === 8), 'A control without translation moved');
+  else assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
+  assert(timeline.at(-1)[0] > timeline[0][0]);
 }
 
 function verifyStream(samples, timeline, count) {
-  assert.equal(timeline.length, count);
-  assert(timeline.every(([t, clock, width], i) => t === clock && width === 40 + (i+1) % 500));
-  assert(new Set(timeline.map(row => row[3])).size > 10, 'Animation did not advance');
+  verifyStreamTimeline(timeline, count);
   const arrivals = [];
   let last = 0;
   for (const [at, data] of samples) {
@@ -436,7 +483,7 @@ async function measurePaint(page) {
       };
     });
   } else await animatedCards(page);
-  const times = [], seeks = [], screenshots = [];
+  const times = [], seeks = [], screenshots = [], pngBytes = [];
   let first, last;
   for (let frame = 0; frame < 14; frame++) {
     const start = performance.now();
@@ -459,6 +506,7 @@ async function measurePaint(page) {
       times.push(end - start);
       seeks.push(sought - start);
       screenshots.push(end - sought);
+      pngBytes.push(last.length);
     }
     if (!frame) first = last;
   }
@@ -493,10 +541,10 @@ async function measurePaint(page) {
     const from = 3 * 1280 * 400;
     assert(before.subarray(from).equals(after.subarray(from)), 'Stationary effects changed');
   }
-  for (const samples of [times, seeks, screenshots]) samples.sort((a,b) => a-b);
+  for (const samples of [times, seeks, screenshots, pngBytes]) samples.sort((a,b) => a-b);
   const mid = samples => (samples[5] + samples[6]) / 2;
   return {medianCaptureMs:mid(times), p90CaptureMs:times[10],
-          medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots)};
+          medianSeekMs:mid(seeks), medianScreenshotMs:mid(screenshots), medianPngBytes:mid(pngBytes)};
 }
 
 async function measureRows(page, i, spawned) {
@@ -872,9 +920,11 @@ async function measure(lane, i) {
     const measured = workload === 'startup'
       ? await measureRows(page, i, lane.spawned)
       : await run(page, i, session, targets);
-    const cost = cpu && treeSample(pid, cpu);
+    const breakdown = cpu && lane.stream ? {root:pid, hostMs:0} : undefined;
+    const cost = cpu && treeSample(pid, cpu, new Set(), breakdown);
     const times = lane.stream ? measured() : measured;
     if (cpu) times.cpuMs = cost;
+    if (breakdown) times.hostCpuMs = breakdown.hostMs;
     assert.deepEqual(errors, []);
     const pss = sample();
     if (pid) assert(pss > 0, 'No browser memory sample available');
@@ -890,14 +940,15 @@ async function measure(lane, i) {
 // process-tree memory after each batch, without forcing a collection.
 // Record process memory first, then collect and inspect the page VM in
 // diagnostic runs. Keep normal measurements free of extra CDP traffic.
-async function heapSampler(context, page) {
-  if (env.HEAP_STATS !== '1') return null;
+async function heapSampler(context, page, mode = env.HEAP_STATS === '1' ? 'forced' : 'off') {
+  assert(['off', 'normal', 'forced'].includes(mode));
+  if (mode === 'off') return null;
   assert.equal(target, 'goose', 'Heap profiling requires the Goose target');
   const session = await context.newCDPSession(page);
   const {targetInfo:{targetId}} = await session.send('Target.getTargetInfo');
   return {
     async read() {
-      await session.send('Kitesurf.boaForceCollect',{targetId});
+      if (mode === 'forced') await session.send('Kitesurf.boaForceCollect',{targetId});
       return session.send('Kitesurf.getMemoryStats',{targetId});
     },
     close: () => session.detach()
@@ -1019,13 +1070,16 @@ async function measureFrames({kind, context, pid}) {
     }
     response.end('<!doctype html><meta charset="utf-8"><style>iframe{display:none}</style><body></body>');
   });
+  const beforeOpenPss = treeKiB(pid);
   const page = await context.newPage(), data = [];
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
-    const heap = await heapSampler(context, page);
-    if (heap) data.push({removed:0,pss:treeKiB(pid),heap:await heap.read()});
+    const heap = await heapSampler(context, page, env.FRAME_HEAP_MODE);
+    const heapEvery = Number(env.FRAME_HEAP_EVERY ?? 1);
+    assert(Number.isSafeInteger(heapEvery) && heapEvery > 0);
+    if (heap) data.push({removed:0,pss:treeKiB(pid),host:processKiB('/proc/' + pid),heap:await heap.read()});
     for (let batch=0;batch<batches;batch++) {
       const start = performance.now();
       const names = await page.evaluate(([batch, varied]) => Promise.all(Array.from({length:6},(_,i) =>
@@ -1047,14 +1101,20 @@ async function measureFrames({kind, context, pid}) {
       const pss = treeKiB(pid);
       assert(pss > 0);
       const sample = {removed:(batch+1)*6,ms,pss,host:processKiB('/proc/' + pid)};
-      if (heap) sample.heap = await heap.read();
+      if (heap && ((batch + 1) % heapEvery === 0 || batch + 1 === batches))
+        sample.heap = await heap.read();
       data.push(sample);
     }
     if (heap) await heap.close();
-    console.log(JSON.stringify({kind,workload:varied?'variedFrames':'frames',unit:'KiB',data}));
+    await page.close();
+    // Give tab/process teardown time to settle without forcing collection.
+    await new Promise(resolve => setTimeout(resolve,250));
+    const afterClosePss = treeKiB(pid);
+    assert(beforeOpenPss > 0 && afterClosePss > 0);
+    console.log(JSON.stringify({kind,workload:varied?'variedFrames':'frames',unit:'KiB',beforeOpenPss,afterClosePss,data}));
   } finally {
     server.close();
-    await page.close();
+    if (!page.isClosed()) await page.close();
   }
 }
 
@@ -1305,6 +1365,8 @@ function report({kind, data, peak}) {
 
 try {
   const kinds = target === 'compare' ? ['goose', 'chromium', 'kitesurf']
+    : target === 'stock-paired' ? ['baseline', 'goose', 'chromium']
+    : target === 'stock' ? ['goose', 'chromium']
     : target === 'paired' ? ['baseline', 'goose'] : [target];
   if (target === 'compare' && env.BASE_ENGINE) kinds.unshift('baseline');
   if (workload === 'scene' && kinds.includes('chromium')) {

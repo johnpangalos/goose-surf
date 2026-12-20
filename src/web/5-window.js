@@ -22,7 +22,8 @@ onHandlers(G.HTMLBodyElement.prototype, WINDOW_EVENTS);
 // The VM checks these private live collections before entering a native
 // DOM method. The collector compacts ranges and iterators in place
 // after tracing their owning wrappers and any current selection.
-const domWatch = [observers, ranges, iterators, customs, false];
+// The last flag says an ID write may retarget a custom form control.
+const domWatch = [observers, ranges, iterators, customs, false, false];
 let document = $.document();
 K.document = document;
 const roGetter = (n, get) => {
@@ -247,7 +248,7 @@ const postArgs = (args, what) => {
   return [target === '/' ? K.originHere() : target, transfer];
 };
 expose('postMessage', function postMessage(message, options) {
-  const [target, transfer] = postArgs(arguments), source = $.incumbent(), record = serialize(message, transfer), origin = K.originHere();
+  const [target, transfer] = postArgs(arguments), source = $.incumbent(K.invokeListener), record = serialize(message, transfer), origin = K.originHere();
   // A saved window can outlive its document. Transfer the payload at
   // send time, but only a fully active target can receive the event.
   if (K.left) return;
@@ -1801,6 +1802,15 @@ const settleParsed = () => {
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
   }
+  // The parser links native nodes without going through insertInto.
+  // Refresh only IDs with observers, before the next parser script,
+  // without requesting mutation records for every ordinary element.
+  const ids = faceReactions && document[CE_FORM_IDS];
+  if (ids?.size) {
+    const batch = [];
+    for (const id of ids.keys()) ceRetarget(batch, document, id);
+    ceFlush(batch);
+  }
 };
 // A script element the parser came to: run it, or note what it waits for.
 const parsedScript = n => {
@@ -2072,6 +2082,7 @@ const finishLoad = () => {
   if (svgTracks.size) svgSample();
   K.times.domComplete = K.now(); setReady('complete');
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
+  K.finishNavigationTiming();
   if (K.svgObject && K.contentType === 'image/svg+xml') K.sendIntrinsic();
   $.lifecycle('load');
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
@@ -2169,6 +2180,7 @@ K.start = (url, html, o) => {
     delete G.ImageTrackList;
   }
   K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.times.url = K.url;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;
   if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);

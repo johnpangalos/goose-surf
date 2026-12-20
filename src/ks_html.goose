@@ -302,6 +302,18 @@ fn h_place(es: Es&, target: i64) -> i64, i64 {
 }
 fn h_put(es: Es&, n: i64) {
     let p, b = h_place(es, h_top(es));
+    let f = es.h.form;
+    if f >= 0 && !es.h.frag && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 &&
+       !attr_has(es, n, A_FORM) {
+        let name = es.nodes[n].name;
+        if (str_eq_ascii(es, name, "input") || str_eq_ascii(es, name, "select") ||
+            str_eq_ascii(es, name, "textarea") || str_eq_ascii(es, name, "button") ||
+            str_eq_ascii(es, name, "fieldset") || str_eq_ascii(es, name, "output") ||
+            str_eq_ascii(es, name, "object")) && !node_contains(es, f, p) &&
+           !h_in_template(es) && node_root(es, f) == node_root(es, p) {
+            parsed_form_insert(es, n, f);
+        }
+    }
     node_insert(es, p, n, b);
 }
 // Move a node to the place for `target`.

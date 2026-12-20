@@ -30,18 +30,15 @@ const isDatalistEl = d => $.name(d) === 'datalist' && $.ns(d) === 0;
 const formOf = n => {
   const id = $.connected(n) ? $.attr(n, 'form') : null;
   if (id !== null) { const f = id && $.query($.root(n), '#' + CSS.escape(id), false); return resolveRefTarget(f, isFormEl); }
-  const o = n[OWNER_FORM];
-  if (o && $.connected(o) && $.root(o) === $.root(n)) return o;
-  return $.closest(n, 'form');
+  return $.parserForm(n) || $.closest(n, 'form');
 };
-const OWNER_FORM = $.symbol('form owner');
 const labelControl = l => {
   const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*';
   if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return resolveRefTarget(c, labelable); }
   return $.query(l, any, true).find(labelable) || null;
 };
 const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(c) !== 'input' || c.type !== 'hidden' : !!(customs.size && formAssociated(c)));
-const formAssociated = c => { const d = customs.get(customName(c)); return !!(d && d.formAssociated); };
+const formAssociated = c => !!(c[UP] || c[CE_UPGRADING])?.formAssociated;
 const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeList.prototype, () => {
   if (!labelable(n)) return [];
   const root = $.root(n);
@@ -190,8 +187,8 @@ const EMAIL = /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,6
 const FLAWS = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch', 'badInput', 'customError'];
 // Is a control's validity looked at?
 const validates = n => {
+  if (n[INTERNALS]) return !$.disabled(n) && $.attr(n, 'readonly') === null && !$.closest(n, 'datalist');
   const k = $.name(n), t = n.type;
-  if (customs.size && n[INTERNALS]) return !$.disabled(n) && !n.hasAttribute('readonly') && !$.closest(n, 'datalist');
   if (k === 'input') { if (t === 'hidden' || t === 'button' || t === 'reset') return false; } else if (k === 'button') { if (t !== 'submit') return false; } else if (k !== 'select' && k !== 'textarea') return false;
   if ((k === 'input' || k === 'textarea') && $.attr(n, 'readonly') !== null) return false;
   return !$.disabled(n) && !$.closest(n, 'datalist');
@@ -210,6 +207,7 @@ const flawsOf = n => {
     else if (t === 'file') s.valueMissing = !(n[FILES] && n[FILES].length);
     else if (TYPED.includes(t)) { if (on) s.valueMissing = v === ''; }
   }
+  // Radios with no non-empty name do not participate in group validation.
   if (k === 'input' && t === 'radio' && $.attr(n, 'name')) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
   if (k === 'select' || v === '') return s;
   if (k === 'textarea' || TEXTY.includes(t) || t === 'email') {
@@ -250,8 +248,8 @@ const syncControl = (n, interacted = false) => {
 K.constraintChanged = syncControl;
 const messageOf = n => {
   if (!validates(n)) return '';
+  if (n[INTERNALS]) return n[INTERNALS].message;
   const s = flawsOf(n), k = $.name(n), t = n.type, v = n.value;
-  if (n[INTERNALS]) return n[INTERNALS].message || '';
   if (s.customError) return n[VALID];
   if (s.valueMissing) return t === 'checkbox' ? 'Please check this box if you want to proceed.' : t === 'radio' ? 'Please select one of these options.' : k === 'select' ? 'Please select an item in the list.' : t === 'file' ? 'Please select a file.' : 'Please fill out this field.';
   if (s.typeMismatch) return t === 'url' ? 'Please enter a URL.' : !v.includes('@') ? `Please include an '@' in the email address. '${v}' is missing an '@'.` : 'Please enter an email address.';
@@ -269,6 +267,11 @@ class ValidityState {
 }
 for (const f of FLAWS) Object.defineProperty(ValidityState.prototype, f, { configurable: true, enumerable: true, get() { return flawsOf(this[CONTROL])[f]; } });
 tag(ValidityState, 'ValidityState');
+const validityOf = n => cached(n, 'validity', () => {
+  const v = Object.create(ValidityState.prototype);
+  hide(v, CONTROL, n);
+  return v;
+});
 const checkValid = n => { if (!validates(n) || isValid(n)) return true; fireSimple(n, 'invalid', false, true); return false; };
 const Control = {
   get form() { return formOf(this); },
@@ -276,7 +279,7 @@ const Control = {
   get name() { return $.attr(this, 'name') || ''; }, set name(v) { this.setAttribute('name', v); },
   get disabled() { return $.attr(this, 'disabled') !== null; }, set disabled(v) { this.toggleAttribute('disabled', !!v); },
   get willValidate() { return validates(this); },
-  get validity() { return cached(this, 'validity', () => { const v = Object.create(ValidityState.prototype); hide(v, CONTROL, this); return v; }); },
+  get validity() { return validityOf(this); },
   get validationMessage() { return messageOf(this); },
   setCustomValidity(m) { need(1, arguments, `'setCustomValidity' on '${this.constructor.name}'`); hide(this, VALID, str(m).replace(/\r\n?/g, '\n')); syncControl(this); },
   checkValidity() { return checkValid(this); },
@@ -307,9 +310,14 @@ const setSelRange = (n, s, e, dir) => {
 };
 const selectLater = n => { if (n[SELECTING]) return; hide(n, SELECTING, true); queueTask(() => { hide(n, SELECTING, false); fireSimple(n, 'select', true); fire(n, new Event('selectionchange', { bubbles: true, composed: true })); }); };
 const mustSelect = (n, what) => { if (!selects(n)) fail('InvalidStateError', `Failed to ${what} on '${n.constructor.name}': The input element's type ('${n.type}') does not support selection.`); };
-const TextEditing = {
+const checkTextReceiver = (el, tag) => {
+  checkElementReceiver(el);
+  if ($.ns(el) !== 0 || $.name(el) !== tag) throw new TypeError('Illegal invocation');
+};
+const textEditing = (tag, iface) => ({
   createValueRange(start, end) {
-    need(2, arguments, "'createValueRange' on '" + this.constructor.name + "'");
+    checkTextReceiver(this, tag);
+    need(2, arguments, "'createValueRange' on '" + iface + "'");
     start = toULong(start);
     end = toULong(end);
     if (!selects(this)) fail('NotSupportedError', 'This control does not support value ranges.');
@@ -321,28 +329,52 @@ const TextEditing = {
     ranges.push(record);
     return range;
   },
-  get selectionStart() { return selects(this) ? selRange(this).start : null; },
-  set selectionStart(v) { mustSelect(this, "set the 'selectionStart' property"); const r = selRange(this); v = toULong(v); setSelRange(this, v, Math.max(v, r.end), r.dir); },
-  get selectionEnd() { return selects(this) ? selRange(this).end : null; },
-  set selectionEnd(v) { mustSelect(this, "set the 'selectionEnd' property"); const r = selRange(this); v = toULong(v); setSelRange(this, r.start, v, r.dir); },
-  get selectionDirection() { return selects(this) ? selRange(this).dir : null; },
-  set selectionDirection(v) { mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, str(v)); },
-  setSelectionRange(s, e, dir) { need(2, arguments, `'setSelectionRange' on '${this.constructor.name}'`); mustSelect(this, "execute 'setSelectionRange'"); selRange(this); setSelRange(this, toULong(s), toULong(e), dir === undefined ? 'none' : str(dir)); },
-  select() { if (!isEditable(this)) return; if ($.connected(this)) K.focus(this, { preventScroll: true }); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
-  setRangeText(text, s, e, mode = 'preserve') {
-    need(1, arguments, `'setRangeText' on '${this.constructor.name}'`);
-    if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': 2 arguments required, but only 1 present.`);
+  get selectionStart() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).start : null; },
+  set selectionStart(v) { checkTextReceiver(this, tag); v = toULong(v); mustSelect(this, "set the 'selectionStart' property"); const r = selRange(this); setSelRange(this, v, Math.max(v, r.end), r.dir); },
+  get selectionEnd() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).end : null; },
+  set selectionEnd(v) { checkTextReceiver(this, tag); v = toULong(v); mustSelect(this, "set the 'selectionEnd' property"); const r = selRange(this); setSelRange(this, r.start, v, r.dir); },
+  get selectionDirection() { checkTextReceiver(this, tag); return selects(this) ? selRange(this).dir : null; },
+  set selectionDirection(v) { checkTextReceiver(this, tag); v = str(v); mustSelect(this, "set the 'selectionDirection' property"); const r = selRange(this); setSelRange(this, r.start, r.end, v); },
+  setSelectionRange(s, e, dir = 'none') {
+    checkTextReceiver(this, tag);
+    need(2, arguments, "'setSelectionRange' on '" + iface + "'");
+    s = toULong(s); e = toULong(e); dir = str(dir);
+    mustSelect(this, "execute 'setSelectionRange'");
+    selRange(this);
+    setSelRange(this, s, e, dir);
+  },
+  select() { checkTextReceiver(this, tag); if (!isEditable(this)) return; if ($.connected(this)) K.focus(this, { preventScroll: true }); if (selects(this)) selRange(this); setSelRange(this, 0, rawValue(this).length, 'none'); },
+  setRangeText(text, s = undefined, e, mode = 'preserve') {
+    checkTextReceiver(this, tag);
+    need(1, arguments, "'setRangeText' on '" + iface + "'");
+    if (arguments.length === 2) throw new TypeError(`Failed to execute 'setRangeText' on '${iface}': 2 arguments required, but only 1 present.`);
+    // Web IDL conversion can change the type, selection or value. Inspect
+    // the control only after converting every supplied argument in order.
+    text = str(text);
+    if (arguments.length >= 3) { s = toULong(s); e = toULong(e); }
+    mode = str(mode);
+    if (!['select', 'start', 'end', 'preserve'].includes(mode)) throw new TypeError(`Failed to execute 'setRangeText' on '${iface}': The provided value '${mode}' is not a valid enum value of type SelectionMode.`);
     mustSelect(this, "execute 'setRangeText'");
-    text = str(text); mode = str(mode);
-    if (!['select', 'start', 'end', 'preserve'].includes(mode)) throw new TypeError(`Failed to execute 'setRangeText' on '${this.constructor.name}': The provided value '${mode}' is not a valid enum value of type SelectionMode.`);
+    // Textarea offsets and exposed values use newline-normalized API text.
+    if (tag === 'textarea') text = text.replace(/\r\n?/g, '\n');
     const r = { ...selRange(this) };
-    if (arguments.length < 2) { s = r.start; e = r.end; } else { s = toULong(s); e = toULong(e); }
-    if (s > e) fail('IndexSizeError', `Failed to execute 'setRangeText' on '${this.constructor.name}': The provided start value (${s}) is larger than the provided end value (${e}).`);
+    if (arguments.length === 1) { s = r.start; e = r.end; }
+    if (s > e) fail('IndexSizeError', `Failed to execute 'setRangeText' on '${iface}': The provided start value (${s}) is larger than the provided end value (${e}).`);
     const v = this.value, len = v.length;
     s = Math.min(s, len); e = Math.min(e, len);
     let a = r.start, b = r.end;
-    $.setValue(this, v.slice(0, s) + text + v.slice(e)); hide(this, DIRTY, true);
-    editValueRanges(this, s, e, text.length);
+    // Input sanitization applies to the whole value (URL edge spaces
+    // included). Selection modes use the requested replacement length,
+    // then clamp to the resulting value. Live ranges track actual edits.
+    const next = v.slice(0, s) + text + v.slice(e);
+    const value = tag === 'input' ? sanitize(this, next, inputType($.attr(this, 'type'))) : next;
+    $.setValue(this, value); hide(this, DIRTY, true);
+    // Removing a URL prefix or suffix can expose whitespace that was
+    // previously internal. Include the trimmed edge in the deletion.
+    const prefix = Math.min(s, value.length);
+    const suffix = Math.min(len - e, value.length - prefix);
+    editValueRanges(this, prefix, len - suffix, value.length - prefix - suffix);
+    syncControl(this);
     const end = s + text.length;
     if (mode === 'select') { a = s; b = end; } else if (mode === 'start') a = b = s; else if (mode === 'end') a = b = end;
     else {
@@ -352,7 +384,7 @@ const TextEditing = {
     }
     setSelRange(this, a, b, mode === 'preserve' ? r.dir : 'none');
   },
-};
+});
 // A new value, set by script or the form's data: the caret goes to its end.
 const setValue = (n, v) => { editValueRanges(n, 0, Infinity, 0); $.setValue(n, v); const r = n[SELR]; hide(n, SELR, { start: v.length, end: v.length, dir: 'none' }); if (r && (r.start !== v.length || r.end !== v.length)) selectLater(n); };
 // An input's type has become another.
@@ -383,10 +415,7 @@ K.textareaChildrenChanged = n => {
 };
 
 // ------------------------------------------------------------- elements
-const checkInputReceiver = el => {
-  checkElementReceiver(el);
-  if ($.ns(el) !== 0 || $.name(el) !== 'input') throw new TypeError('Illegal invocation');
-};
+const checkInputReceiver = el => checkTextReceiver(el, 'input');
 el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget formNoValidate:b max min step pattern placeholder readOnly:b required:b multiple:b src:u dirName defaultChecked:b:checked capture align useMap:s:usemap alpha:b webkitdirectory:b', {
   get type() { return inputType($.attr(this, 'type')); }, set type(v) { this.setAttribute('type', v); },
   get value() {
@@ -561,7 +590,8 @@ for (const c of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement',
     if (!Object.hasOwn(G[c].prototype, k)) mixMember(G[c], k, d);
   }
 }
-for (const c of ['HTMLInputElement', 'HTMLTextAreaElement']) mixin(G[c], TextEditing);
+mixin(G.HTMLInputElement, textEditing('input', 'HTMLInputElement'));
+mixin(G.HTMLTextAreaElement, textEditing('textarea', 'HTMLTextAreaElement'));
 
 // A form's controls, in tree order.
 const formControls = f => listedIn($.root(f)).concat().filter(c => formOf(c) === f);
@@ -586,7 +616,6 @@ const resetControl = c => {
   }
   else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
-  else if (customs.size && typeof c.formResetCallback === 'function' && formAssociated(c)) guarded(() => c.formResetCallback());
   if (n === 'input' && c.type === 'radio' && c.checked) c.checked = true, $.setState(c, 1);
   if (n === 'input' || n === 'textarea' || n === 'select') {
     $.setState(c, $.state(c) & ~USER_VALIDITY);
@@ -594,6 +623,27 @@ const resetControl = c => {
   }
 };
 const RESETTING = $.symbol('resetting');
+const resetForm = (form, activation) => {
+  if (form[RESETTING]) return;
+  const custom = [];
+  hide(form, RESETTING, true);
+  try {
+    if (!fireSimple(form, 'reset', true, true)) return;
+    for (const control of formControls(form)) {
+      if (control[UP]?.formAssociated) {
+        if (control[UP].formResetCallback) custom.push(control);
+      } else resetControl(control);
+    }
+  } finally { hide(form, RESETTING, false); }
+  if (!custom.length) return;
+  const react = () => {
+    const batch = [];
+    for (const control of custom) ceQueue(batch, control, 'formResetCallback');
+    ceFlush(batch);
+  };
+  if (activation) queueMicrotask(react);
+  else react();
+};
 el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noValidate:b rel', {
   get elements() {
     return cached(this, 'elements', () => {
@@ -612,7 +662,7 @@ el('HTMLFormElement', 'form', 'name target acceptCharset:s:accept-charset noVali
     }
     K.requestSubmit(this, b || null);
   },
-  reset() { if (this[RESETTING]) return; hide(this, RESETTING, true); try { if (fireSimple(this, 'reset', true, true)) formControls(this).forEach(resetControl); } finally { hide(this, RESETTING, false); } },
+  reset() { resetForm(this, false); },
   checkValidity() { return formControls(this).filter(c => c.checkValidity || c[INTERNALS]).map(checkValid).every(Boolean); },
   reportValidity() { const bad = formControls(this).filter(c => c.checkValidity || c[INTERNALS]).filter(c => !checkValid(c)); if (bad[0]) K.focus(bad[0]); return !bad.length; },
   [Symbol.iterator]() { return this.elements[Symbol.iterator](); },

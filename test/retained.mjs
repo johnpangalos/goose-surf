@@ -202,14 +202,17 @@ console.log('10 text edits and element rectangles match fresh layout');
 function captureFrames(engine, commands) {
   const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
     timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
-  const images=[], modes=[];
+  const images=[], modes=[], rasters=[];
   for(const line of lines){
     assert(!line.error && !line.result?.exceptionDetails && line.event!=='Runtime.exceptionThrown',JSON.stringify(line).slice(0,200));
-    if(line.raster) modes.push(line.partial);
+    if(line.raster) {
+      modes.push(line.partial);
+      rasters.push(line);
+    }
     if(!line.result?.data)continue;
     images.push(frameDigest(line.result.data));
   }
-  return {images, modes};
+  return {images, modes, rasters};
 }
 
 // Some transformed layers stand still while others move across them.
@@ -511,17 +514,25 @@ console.log('96 frames match full redraws under gradient masks and isolated back
 // A transformed canvas can have an opaque interior and translucent edges.
 // The backdrop must still show through those edges. Separately, moving
 // pixels behind a stationary blurred backdrop can change adjacent tiles.
-function compositedFrames(engine, scale, fresh) {
+function compositedFrames(engine, scale, fresh, profile = false, effect = 'combined', canvas = 'transform') {
+  assert(['transform','axis','unchanged','tiny','twice','moved','resized','letterboxed'].includes(canvas));
+  const styles = {
+    combined:'backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;',
+    backdrop:'backdrop-filter:blur(3px) contrast(160%);',
+    blend:'mix-blend-mode:screen;',
+    flat:'',
+  };
+  assert(Object.hasOwn(styles,effect));
   const commands = [{t:'commit', url:'https://fixture.invalid/',
     metrics:{width:519,height:307,deviceScaleFactor:scale},
     html:`<!doctype html><style>
       body{margin:0;background:#f6eeef}
       div,aside,b,canvas{position:absolute}
       div{left:10px;top:15px;width:255px;height:230px;background:linear-gradient(32deg,#639,#eb5)}
-      canvas{left:18px;top:16px;transform:translate(.25px,0) scale(.99)}
+      canvas{left:18px;top:16px;${canvas === 'axis' ? '' : 'transform:translate(.25px,0) scale(.99)'};${canvas === 'letterboxed' ? 'width:242px;height:220px;object-fit:contain;object-position:bottom right' : ''}}
       b{top:43px;left:2px;width:62px;height:53px;border-radius:33%;background:#c72799}
       aside{left:104px;top:45px;width:110px;height:84px;border-radius:26px;
-            backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;background:#0876}
+            ${styles[effect]}background:#0876}
     </style>
     <div></div><canvas width="242" height="180"></canvas><b></b><aside></aside>
     <script>
@@ -537,20 +548,69 @@ function compositedFrames(engine, scale, fresh) {
     </script>`}];
   const positions = [0,70,130,177,240,240,390,410,820,830,830,850,14,66,1000,0];
   const edits = {
-    5:'ctx.clearRect(130,20,36,49);',
-    10:'document.querySelector("aside").style.backdropFilter="blur(1.5px)";'
+    5:canvas === 'unchanged' ? '' : canvas === 'tiny' ? 'ctx.clearRect(145,25,1,1);'
+      : canvas === 'letterboxed' ? 'ctx.fillStyle="#ff2060";ctx.fillRect(28,85,18,14);'
+      : canvas === 'twice' ? 'ctx.clearRect(145,25,1,1);ctx.clearRect(154,133,1,1);'
+      : canvas === 'moved' ? 'ctx.clearRect(145,25,1,1);canvas.style.transform="translate(22px,6px) scale(.99)";'
+      : canvas === 'resized' ? 'canvas.width=239;ctx.fillStyle="#336688";ctx.fillRect(0,0,180,156);'
+      : 'ctx.clearRect(130,20,36,49);',
   };
+  if (effect === 'combined') {
+    edits[10] = 'document.querySelector("aside").style.backdropFilter="blur(1.5px)";';
+  }
+  if (profile && effect === 'combined') {
+    positions.push(610, 160, 0);
+    edits[16] = 'document.querySelector("aside").style.backdropFilter="none";';
+    edits[18] = 'document.querySelector("aside").style.backdropFilter="blur(3px) contrast(160%)";';
+  }
   for (const [i,t] of positions.entries()) {
     commands.push({t:'cdp', id:2*i+1, method:'Runtime.evaluate', params:{expression:
       'moving.currentTime='+t+';'+(edits[i]||'')+
       (fresh?'document.documentElement.toggleAttribute("data-force");':'')}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot',
-      params:{format:'png',skipPartial:fresh,reportRaster:true}});
+      params:{format:'png',skipPartial:fresh,reportRaster:true,
+        ...(profile ? {profileCast:true,profileRepaint:true,castViewport:{}} : {})}});
   }
-  const {images,modes}=captureFrames(engine,commands);
+  const {images,modes,rasters}=captureFrames(engine,commands);
   assert.equal(images.length,positions.length);
-  assert.ok(new Set(images).size>=14);
-  if (!fresh) assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
+  assert.ok(new Set(images).size >= (effect === 'combined' ? 14 : 8), effect + ' must animate');
+  if (!fresh && effect === 'combined') assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
+  if (profile) {
+    assert.equal(rasters.length,positions.length);
+    assert(rasters.every(r => Number.isInteger(r.paintTicks) && r.paintTicks >= 0
+      && Number.isInteger(r.encodeTicks) && r.encodeTicks >= 0));
+    const data = rasters.map((r,i) => ({
+      index:i, time:positions[i], partial:r.partial, paintPartial:r.paintPartial,
+      paintMs:r.paintTicks/10, encodeMs:r.encodeTicks/10,
+      damageBoundsPixels:r.damageBoundsPixels, viewportPixels:r.viewportPixels,
+      rasterPayloadBytes:r.rasterPayloadBytes, pngSavedBytes:r.pngSavedBytes,
+      // Older opt-in A/B baselines do not publish canvas stage counters.
+      ...(r.canvasParts ? {canvasScratchMs:r.canvasParts[0]/10, canvasScratchPixels:r.canvasParts[1],
+        canvasStoreMs:r.canvasParts[2]/10, canvasStorePixels:r.canvasParts[3],
+        canvasProjectMs:r.canvasParts[4]/10, canvasProjectBoundsPixels:r.canvasParts[5]} : {}),
+    }));
+    assert(data.some(row => row.paintMs > 0) && data.some(row => row.encodeMs > 0));
+    assert(data.every(r => typeof r.paintPartial === 'boolean' &&
+      ['damageBoundsPixels','viewportPixels','rasterPayloadBytes','pngSavedBytes'].every(k => Number.isInteger(r[k]) && r[k] >= 0)
+      && r.viewportPixels > 0 && r.damageBoundsPixels <= r.viewportPixels));
+    if (engine === 'out/ks-engine') {
+      assert(rasters.every(r => r.canvasParts?.length === 6 &&
+        r.canvasParts.every(v => Number.isInteger(v) && v >= 0)));
+    }
+    if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
+    else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
+    if (!fresh && effect === 'flat' && engine === 'out/ks-engine') {
+      const edit = data[5];
+      if (canvas === 'tiny') {
+        assert(edit.paintPartial && edit.damageBoundsPixels < edit.viewportPixels / 8,
+          'a single pixel edit should not invalidate the entire transformed canvas');
+      }
+      if (['twice','moved','resized','letterboxed'].includes(canvas)) assert(edit.damageBoundsPixels >= edit.viewportPixels / 8,
+        canvas + ': changes outside a single localized write must keep conservative repaint bounds');
+    }
+    const lane = engine === process.env.BASE_ENGINE ? 'baseline' : 'goose';
+    console.log(JSON.stringify({profile:'composited-repaint',lane,effect,canvas,scale,fresh,data}));
+  }
   return images;
 }
 for (const scale of [1,1.25,1.5]) {
@@ -558,3 +618,98 @@ for (const scale of [1,1.25,1.5]) {
   assert.deepEqual(compositedFrames('out/ks-engine',scale,false),full);
 }
 console.log('48 moving frames match full redraws across translucent canvases and overlapping effects');
+
+// Pair the ordinary and transformed image paths with the exact predecessor.
+function scaledImageReplay(engine, dpr) {
+  const layouts = [
+    [9,7,'auto','0','none'], [23,17,'auto','0','none'],
+    [23,7,'auto','0','none'], [9,17,'auto','0','none'],
+    [23,5,'auto','0','none'], [23,17,'pixelated','0','none'],
+    [23,17,'auto','5px','rotate(13deg)'], [23,17,'auto','0','scale(.91)'],
+    [23,17,'auto','0','translate(.25px,.5px)']
+  ];
+  const cmds = [{t:'commit',url:'https://fixture.invalid/',
+    metrics:{width:54,height:39,deviceScaleFactor:dpr},
+    html:`<!doctype html><style>
+      html{background:linear-gradient(37deg,#173861,#efbf21)}body{margin:0}
+      canvas{position:absolute;left:8px;top:7px;opacity:.81}
+    </style><canvas width=9 height=7></canvas><script>
+      const c=document.querySelector('canvas'),x=c.getContext('2d'),im=x.createImageData(9,7);
+      const alpha=[0,12,127,254,255];
+      for(let i=0;i<63;i++) im.data.set([(i*79)%256,(i*131)%256,(i*5)%256,alpha[(i*3)%5]],i*4);
+      x.putImageData(im,0,0);
+      function layout(w,h,rendering,radius,transform){
+        c.style.cssText='width:'+w+'px;height:'+h+'px;image-rendering:'+rendering+
+          ';border-radius:'+radius+';transform:'+transform;
+      }
+    </script>`}];
+  for (const [i,args] of layouts.entries()) {
+    cmds.push({t:'cdp',id:i*2+1,method:'Runtime.evaluate',params:{expression:'layout(...'+JSON.stringify(args)+')'}});
+    cmds.push({t:'cdp',id:i*2+2,method:'Page.captureScreenshot',params:{format:'png',skipPartial:true}});
+  }
+  const {images}=captureFrames(engine,cmds);
+  assert.equal(images.length,layouts.length);
+  assert(new Set(images).size>=6,'scaling and sampling controls must produce visibly distinct frames');
+  return images;
+}
+
+for (const dpr of [1,1.25,1.5]) {
+  const frames = scaledImageReplay('out/ks-engine',dpr);
+  if (process.env.BASE_ENGINE) {
+    assert.deepEqual(frames,scaledImageReplay(process.env.BASE_ENGINE,dpr),'scaled image pixel change at device scale '+dpr);
+  }
+}
+if (process.env.BASE_ENGINE) console.log('27 scaled-image captures match the exact pre-sampler build');
+
+if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
+  const scale = 1.25;
+  const engine = 'out/ks-engine';
+  const original = compositedFrames(engine,scale,true);
+  const full = compositedFrames(engine,scale,true,true);
+  const partial = compositedFrames(engine,scale,false,true);
+  assert.deepEqual(full.slice(0,original.length),original,'profiling must preserve reference pixels');
+  assert.deepEqual(partial,full,'effect removal, reversal and restoration must match full redraw');
+  console.log('19 profiled captures match full redraws including effect removal and reversal');
+  if (process.env.BASE_ENGINE) {
+    for (let trial = 0; trial < 5; trial++) {
+      const first = trial % 2 ? engine : process.env.BASE_ENGINE;
+      const second = trial % 2 ? process.env.BASE_ENGINE : engine;
+      assert.deepEqual(compositedFrames(first,scale,false,true),full);
+      assert.deepEqual(compositedFrames(second,scale,false,true),full);
+    }
+    console.log('Five paired retained runs match the same 19 full-redraw frames');
+    for (const canvas of ['tiny','transform','twice']) {
+      const expected = compositedFrames(engine,scale,true,true,'flat',canvas);
+      for (let trial = 0; trial < 5; trial++) {
+        const first = trial % 2 ? engine : process.env.BASE_ENGINE;
+        const second = trial % 2 ? process.env.BASE_ENGINE : engine;
+        assert.deepEqual(compositedFrames(first,scale,false,true,'flat',canvas),expected);
+        assert.deepEqual(compositedFrames(second,scale,false,true,'flat',canvas),expected);
+      }
+      console.log('Five paired canvas trials match full redraw:',canvas);
+    }
+  }
+  // Keep the sequence and geometry fixed while isolating the two
+  // backdrop-dependent effects. Compare each lane to its own pixels,
+  // not to a visually different fixture from another lane.
+  for (const effect of ['blend','backdrop','flat']) {
+    const before = compositedFrames(engine,scale,false,true,effect);
+    const fresh = compositedFrames(engine,scale,true,true,effect);
+    assert.deepEqual(before,fresh,effect + ': partial pixels differ from full redraw');
+    console.log(fresh.length,'profiled',effect,'captures match full redraws');
+  }
+  // With the effect off, frame 5 keeps the same animation time as
+  // frame 4. Change only the canvas mutation or projection to isolate
+  // the spike from the animated sibling's movement.
+  for (const canvas of ['axis','unchanged','tiny','twice','moved','resized','letterboxed']) {
+    const retained = compositedFrames(engine,scale,false,true,'flat',canvas);
+    const fresh = compositedFrames(engine,scale,true,true,'flat',canvas);
+    assert.deepEqual(retained,fresh,canvas + ': partial pixels differ from full redraw');
+    if (canvas === 'unchanged') assert.equal(fresh[5],fresh[4]);
+    else assert.notEqual(fresh[5],fresh[4],canvas + ': canvas edit must change pixels');
+  }
+  for (const dpr of [1,1.5]) for (const canvas of ['tiny','twice','moved','resized','letterboxed']) {
+    assert.deepEqual(compositedFrames(engine,dpr,false,true,'flat',canvas),
+      compositedFrames(engine,dpr,true,true,'flat',canvas),canvas + ' at scale ' + dpr);
+  }
+}

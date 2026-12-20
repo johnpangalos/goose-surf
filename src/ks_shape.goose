@@ -413,13 +413,15 @@ fn ligature(es: Es&, shown: i64, g: i64, face: i64, at: i64, end: i64) -> i64, i
 // ------------------------------------------------------------ weights in between
 // A face as a style has it: at a weight, when it's one that varies, and made
 // heavier or leaning when it's not what was asked for.
-fn face_styled(es: Es&, face: i64, lo: f64, hi: f64, weight: f64, italic: bool, leans: bool) -> i64 {
+fn face_styled(es: Es&, face: i64, lo: f64, hi: f64, weight: f64, italic: bool, leans: bool, synthesis: i64 = 3) -> i64 {
     var f = es.faces[face];
     let w = max(lo, min(hi, weight));
     var z = 0.0;
     if f.fvar > 0 { z = var_place(es, face, w); }
-    let bold = weight >= 600.0 && hi < 600.0;
-    let slant = italic && !leans;
+    // CSS descriptors order matching, but a static face can already be
+    // physically bold even when its @font-face omits a weight descriptor.
+    let bold = synthesis & 1 != 0 && weight >= 600.0 && hi < 600.0 && !(f.fvar <= 0 && f.intrinsic_bold);
+    let slant = synthesis & 2 != 0 && italic && !leans;
     if z == 0.0 && !bold && !slant { return face; }
     let key = ((face << 24) | (((z + 2.0) * 16384.0) as! i64) << 2) | (bold as i64 * 2) | (slant as i64);
     let hit = es.insts.get(key);

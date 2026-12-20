@@ -1220,7 +1220,21 @@ const scanBodyOffsets = (text, start, end, onDecl, onRule) => {
       if (x === '(' || x === '[') d++;
       else if (x === ')' || x === ']') { if (d) d--; }
       else if (x === ':' && !d && !at && colon < 0) colon = i;
-      else if (x === '{' && !d) { sep = i; break; }
+      else if (x === '{' && !d) {
+        // A custom declaration may contain a simple block, even with
+        // semicolons. Do not turn the value into a nested selector.
+        if (onDecl && colon > s) {
+          const name = DECLS.strip(text.slice(s, colon));
+          if (name.startsWith('--') || name.includes('\\')) {
+            const tokens = CSSV.tokenize(name);
+            if (tokens.length === 1 && tokens[0].t === 'i' && tokens[0].v.startsWith('--')) {
+              i = Math.min(end, DECLS.blockEnd(text, i));
+              continue;
+            }
+          }
+        }
+        sep = i; break;
+      }
       else if (x === ';' && !d) { sep = i; break; }
     }
     if (sep >= 0 && text[sep] === '{') {

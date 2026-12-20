@@ -3115,6 +3115,9 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         es.b_ext[ex].visible_frags = -1;
         es.b_ext[ex].sl_n = 0;
         es.b_ext[ex].col_skip = 0.0;
+        // An absolute box gets its static column before its own layout.
+        if out_ < 3 { es.b_ext[ex].col_first = 0; }
+        es.b_ext[ex].before_clip = -1;
         es.b_ext[ex].copies_n = 0;
         es.b_ext[ex].parallel_columns = false;
         es.b_ext[ex].column_tail = false;
@@ -4038,6 +4041,27 @@ fn collapsed_opportunity(es: Es&, mark: i64) {
         break;
     }
 }
+// Preserve the same word across transparent inline boundaries. Whitespace,
+// a real break, or an in-flow atomic box can still separate words.
+fn text_word_head(es: const Es&, b: i64, pos: i64, start: i64, mark: i64) -> bool {
+    if pos != bx_t0(es, b) { return true; }
+    if pos > 0 { return is_text_space(es.units[start + pos - 1] as i64); }
+    if es.il_ws { return true; }
+    var j = es.items.len;
+    while j > mark {
+        j -= 1;
+        let prior = es.items[j];
+        if trim_boundary(prior) || prior.k == IT_WBR || prior.hyphen { continue; }
+        if prior.k != IT_WORD || prior.n <= 0 { return true; }
+        let last = es.ltext[prior.s + prior.n - 1] as i64;
+        if is_text_space(last) || other_separator(last) { return true; }
+        if prior.n > 1 && (last == '-' || last == 0x2010 || last == 0x2013 || last == 0x2014) {
+            return !is_digit_unit(es.units[start] as i64);
+        }
+        return false;
+    }
+    return true;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     let st = es.boxes[b].st;
@@ -4144,7 +4168,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                 break;
             }
             let n = i - st0;
-            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: true });
+            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: true,
+                word_head: text_word_head(es, b, st0, s.start, mark) });
             es.il_ws = false;
         }
         if !fell { return; }
@@ -4201,7 +4226,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // a word: up to a space, after a hyphen, or one CJK character
         let st0 = i;
         let at = es.ltext.len;
-        var cap = tt == W_CAPITALIZE && !(i > 0 && i == bx_t0(es, b) && !is_text_space(es.units[s.start + i - 1] as i64));
+        let word_head = text_word_head(es, b, i, s.start, mark);
+        var cap = tt == W_CAPITALIZE && word_head;
         var brk = false;
         var any_arab = false;
         var shy = false;
@@ -4268,7 +4294,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                 if es.ltext[at + j] != 0xAD { continue; }
                 if j > start {
                     let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
-                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0 };
+                        w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0,
+                        word_head: word_head && start == 0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
@@ -4280,7 +4307,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             let len = n - start;
             let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
-                brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0 };
+                brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
         }
@@ -4316,7 +4343,7 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         if break_all && k + m < it.n {
             brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
         }
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break) });
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
         k += m;
     }
 }
@@ -4700,9 +4727,76 @@ fn first_line_width(es: Es&, it: LItem, st: i64, line: i64) -> f64 {
     let fs = s_fs(es, line);
     let ls = s_len(es, line, X_LETTER_SPACING, 0.0);
     if it.k == IT_SPACE {
-        return metric_advance(es, face, 32, font_size(fs)) + ls + s_len(es, line, X_WORD_SPACING, 0.0);
+        let ws = s_len(es, line, X_WORD_SPACING, 0.0);
+        let ordinary_face = style_face(es, own);
+        if face != ordinary_face && es.axis_box < 0 && fs == s_fs(es, own) &&
+            s_kw(es, line, X_TEXT_TRANSFORM) == s_kw(es, own, X_TEXT_TRANSFORM) &&
+            ls == s_len(es, own, X_LETTER_SPACING, 0.0) && ws == s_len(es, own, X_WORD_SPACING, 0.0) {
+            // Different fallback lists can select the same space. Retain the
+            // original inline advance, not a second rounding of that width.
+            let before, bg, bn, bc = next_glyph(es, ordinary_face, it.s, it.s + 1, false);
+            let after, ag, an, ac = next_glyph(es, face, it.s, it.s + 1, false);
+            if before == after && bg == ag && bn == an && bc == ac { return it.w; }
+        }
+        return metric_advance(es, face, 32, font_size(fs)) + ls + ws;
     }
     return text_width(es, face, fs, ls, it.s, it.n);
+}
+// Use the original code units so the first line can override an ordinary
+// case transform. Items retain their source offsets for caret placement.
+// Only accepted items retain the alternative glyphs in the layout buffer.
+fn first_line_item(es: Es&, it: LItem, st: i64, line: i64, transform: bool, commit: bool) -> LItem {
+    var out = it;
+    if transform && it.k == IT_WORD && it.tab == 0.0 && !it.hyphen && it.n > 0 && it.n == it.dn {
+        let q = es.boxes[it.box];
+        if q.txt >= 0 {
+            let text = es.strs[q.txt];
+            if it.d0 >= 0 && it.d0 + it.dn <= text.len {
+                var sty = line;
+                var parent = q.parent;
+                while parent >= 0 && es.boxes[parent].kind == BX_INLINE {
+                    let ix = es.boxes[parent].ext;
+                    if ix >= 0 && es.b_ext[ix].fl_st >= 0 {
+                        sty = es.b_ext[ix].fl_st;
+                        break;
+                    }
+                    parent = es.boxes[parent].parent;
+                }
+                let tt = s_kw(es, sty, X_TEXT_TRANSFORM);
+                let old = s_kw(es, q.st, X_TEXT_TRANSFORM);
+                if tt != old && (tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE || tt == W_NONE || tt < 0) {
+                    let at = es.ltext.len;
+                    var changed = false;
+                    for k in it.n {
+                        let raw = es.units[text.start + it.d0 + k] as i64;
+                        let upper = upper_unit(raw);
+                        let lower = lower_unit(raw);
+                        let prev = es.ltext[it.s + k] as i64;
+                        // Preserve prepared non-cased glyphs, such as Arabic joining.
+                        var next = prev;
+                        if upper != lower {
+                            next = if tt == W_UPPERCASE || (tt == W_CAPITALIZE && it.word_head && k == 0) { upper }
+                                else if tt == W_LOWERCASE { lower } else { raw };
+                        }
+                        if next != prev { changed = true; }
+                        es.ltext.push(next as u16);
+                    }
+                    if changed {
+                        let f = style_face(es, sty);
+                        let fs = s_fs(es, sty);
+                        let ls = s_len(es, sty, X_LETTER_SPACING, 0.0);
+                        let orient = if es.axis_box >= 0 && !es.axis_sideways { text_orientation(es, sty) } else { -1 };
+                        out.w = line_width(es, orient, f, fs, ls, at, it.n);
+                        if commit { out.s = at; }
+                    }
+                    if !changed || !commit { es.ltext.resize(at); }
+                    if changed { return out; }
+                }
+            }
+        }
+    }
+    out.w = first_line_width(es, it, st, line);
+    return out;
 }
 // A block splitting an inline creates continuations on either side.
 // An empty continuation with no edges contributes no formatted line.
@@ -5082,7 +5176,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var prior_under = -1.0e9;
     let fl_st = first_line_style(es, b);
     var fl_done = fl_st < 0;
-    let fl_measure = fl_st >= 0 && (style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
+    let fl_transform = fl_st >= 0 && s_kw(es, fl_st, X_TEXT_TRANSFORM) != s_kw(es, st, X_TEXT_TRANSFORM);
+    let fl_measure = fl_st >= 0 && (fl_transform || style_face(es, fl_st) != face || s_fs(es, fl_st) != fs ||
         s_len(es, fl_st, X_LETTER_SPACING, 0.0) != s_len(es, st, X_LETTER_SPACING, 0.0));
     let st_vals = if st >= 0 { es.styles[st].values } else { -1 };
     let balance = s_kw(es, st, X_WRAP_STYLE) == W_BALANCE;
@@ -5146,7 +5241,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 it.w += spacing;
             }
             if measure && (it.k == IT_OPEN || it.k == IT_CLOSE) { it.w = first_line_edge(es, it, cw); }
-            if measure && (it.k == IT_WORD || it.k == IT_SPACE) { it.w = first_line_width(es, it, st, fl_st); }
+            if measure && (it.k == IT_WORD || it.k == IT_SPACE) { it = first_line_item(es, it, st, fl_st, fl_transform, false); }
             if it.k == IT_FLOAT {
                 has_float = true;
                 let fw = es.boxes[it.box].w + bx_ml(es, it.box) + bx_mr(es, it.box);
@@ -5307,7 +5402,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e {
                 let t = es.items[j];
                 if t.k == IT_OPEN || t.k == IT_CLOSE { let width = first_line_edge(es, t, cw); es.items[j].w = width; }
-                if t.k == IT_WORD || t.k == IT_SPACE && t.w != 0.0 { let width = first_line_width(es, t, st, fl_st); es.items[j].w = width; }
+                if t.k == IT_WORD || t.k == IT_SPACE && t.w != 0.0 {
+                    let updated = first_line_item(es, t, st, fl_st, fl_transform, true);
+                    es.items[j] = updated;
+                }
             }
         } else if spacing != 0.0 && has_space {
             var seen = false;

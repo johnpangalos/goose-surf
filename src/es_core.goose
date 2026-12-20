@@ -380,6 +380,7 @@ struct RememberedSize {
     offscreen: bool = false, placed: bool = false,
     selected: bool = false, next_selected: bool = false,
 }
+struct ParserForm { control: i64, owner: i64 }
 struct DNodeExt {
     remembered: i32 = -1,
     creation_trace: i32 = -1,
@@ -582,6 +583,8 @@ struct BaseAxis {
 }
 struct Face {
     names: i64 = 0, names_len: i64 = 0,  // OpenType name table, including collection faces
+    underline_pos: i64 = 0, underline_th: i64 = 0, has_underline_pos: bool = false,
+    mvar: i64 = 0, mvar_len: i64 = 0, fvar_len: i64 = 0,
     em: f64 = 0.0,                    // how much of an em is above the baseline
     ok: bool = false, at: i64 = 0, upem: f64 = 2048.0, asc: f64 = 0.0, desc: f64 = 0.0, gap: f64 = 0.0,
     cmap: i64 = -1, loca: i64 = 0, glyf: i64 = 0, hmtx: i64 = 0, nhm: i64 = 0, vmtx: i64 = 0, nvm: i64 = 0, vert_at: i64 = 0, vert_n: i64 = 0, nglyphs: i64 = 0, long_loca: bool = false, xh: f64 = 0.0, cap: f64 = 0.0,
@@ -590,7 +593,8 @@ struct Face {
     chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
-    wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // a font's other weights
+    wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
+    intrinsic_bold: bool = false,
     cblc: i64 = 0, cbdt: i64 = 0,     // pictures
     whole: bool = false,              // takes the text on by whole pixels
     nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
@@ -651,6 +655,8 @@ struct BoxExt {
     flex_before: bool = false, flex_after: bool = false, // item break at an outer flex edge
     col_skip: f32 = 0.0,         // deferred float occupying continuation fragments
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
+    before_clip: i32 = -1,       // box starts and ends before this containing block
+    col_first: i32 = 0,          // first column occupied by a positioned containing block
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
@@ -705,7 +711,7 @@ struct LBox {
 }
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
-struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false }
+struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false, recolor: bool = false }
 // A hanging end contributes ink and selection geometry but no scroll
 // range. Negative for a left overhang. Fits before the aligned coordinates.
 struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false, cut: i32 = -1 }
@@ -736,6 +742,7 @@ struct ColUnit {
 struct FlexStack { box: i32, line: i32, forced: bool = false, cut: i32 = 0, count: i32 = 0 }
 // The break point and the start of content after discarding leading margins.
 struct ColCut {
+    before_clip: i32 = -1, // no clipping fragment of this ancestor in this column
     forced: bool = false,
     at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
     head: f64 = 0.0, foot: f64 = 0.0 // repeated sections reserved in this column
@@ -745,12 +752,12 @@ struct ColRun {
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
-struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1 }
+struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1, before_clip: i32 = -1 }
 struct RubyLine {
     f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
     atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,
 }
-struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false, rline: i32 = -1 }
+struct LItem { k: i64, box: i64, tab: f64 = 0.0, s: i64 = 0, n: i64 = 0, d0: i64 = 0, dn: i64 = 0, w: f64 = 0.0, m: f64 = 0.0, brk: bool = false, hyphen: bool = false, wrap: bool = true, emergency: bool = false, fallback_break: bool = false, word_head: bool = false, stuck: i64 = 0, lv: i64 = 0, pl: i64 = 0, rev: bool = false, trim_start: bool = false, rline: i32 = -1 }
 struct LineClamp {
     left: i64 = -1, root: i64 = -1, box: i64 = -1, over: bool = false,
     f0: i64 = 0, f1: i64 = 0, x: f64 = 0.0,
@@ -876,6 +883,7 @@ struct Img {
     orientation: i64 = 1, raw: i64 = -1,
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
     serial: i64 = 0, written: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
+    previous_write: i64 = 0, write_y0: i64 = 0, write_y1: i64 = 0,
 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64, color: i64 = -1, power: f64 = 1.0 }
@@ -1175,6 +1183,9 @@ root struct Es {
     hp_fmt: i64[>..] = [],
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
+    // Only the exceptional non-ancestor associations from full HTML parses.
+    parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
+    parser_form_pairs: ParserForm[>..] = [],
     hp_observe: bool = false,
     hp_slots: bool = false,
     hp_custom: bool = false, // registered elements may run constructors during this feed
@@ -1418,7 +1429,7 @@ root struct Es {
     // the lines left before a box is cut short, and the last of those
     clamp: LineClamp = LineClamp {},
     hi_at: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_spans: HighlightSpan[>..] = [],
-    hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false,
+    hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false, hi_recolor: bool = false,
     hi_cached: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_styles: HighlightStyle[>..] = [],
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],
@@ -1505,6 +1516,7 @@ root struct Es {
     frame_direct: bool = false, frame_item_clip: bool = false,
     frame_bounds_item: i64 = -1, frame_lb: f64[4] = [0.0; 4],
     frame_layer_idx: i64 = -1, frame_rev: i64 = -1, frame_rslot: i64 = -1,
+    profile_canvas_paint: bool = false, profile_canvas_parts: i64[6] = [0; 6],
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
@@ -4086,4 +4098,33 @@ fn bytes_grow_zero(es: Es&, n: i64) {
         rem -= chunk;
     }
     if rem > 0 { es.bytes.append(es.zero_chunk[0..rem]); }
+}
+
+fn parsed_form_get(es: const Es&, control: i64) -> i64 {
+    if es.parser_form_pairs.len == 0 { return -1; }
+    let at = dict_or(es.parser_form, control, -1);
+    if at < 0 { return -1; }
+    return es.parser_form_pairs[at].owner;
+}
+fn parsed_form_remove_at(es: Es&, at: i64) {
+    let end = es.parser_form_pairs.len - 1;
+    es.parser_form.remove(es.parser_form_pairs[at].control);
+    if at < end {
+        let moved = es.parser_form_pairs[end];
+        es.parser_form_pairs[at] = moved;
+        es.parser_form.insert(moved.control, at);
+    }
+    es.parser_form_pairs.resize(end);
+}
+fn parsed_form_remove(es: Es&, control: i64) {
+    let at = dict_or(es.parser_form, control, -1);
+    if at >= 0 { parsed_form_remove_at(es, at); }
+}
+fn parsed_form_insert(es: Es&, control: i64, owner: i64) {
+    let at = dict_or(es.parser_form, control, -1);
+    if at >= 0 { es.parser_form_pairs[at].owner = owner; }
+    else {
+        es.parser_form.insert(control, es.parser_form_pairs.len);
+        es.parser_form_pairs.push(ParserForm { control: control, owner: owner });
+    }
 }

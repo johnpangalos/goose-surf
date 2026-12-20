@@ -77,7 +77,7 @@ export class Page {
   #compiled = new Map(); // Runtime session -> one-shot scripts
   #domInspectors = new Map();
   #domClients = new Set();
-  #domNodes = new Map(); // sessionId -> Map<frame, Set<localId>>
+  #domNodes = new Map(); // session -> frame -> local id -> exposed children
   #domExpanded = new Map(); // sessionId -> Map<frame, Set<localId>>
   #axClients = new Set();
   #highlights = new Map();
@@ -423,22 +423,30 @@ export class Page {
     if (!expByFrame) this.#domExpanded.set(sessionId, expByFrame = new Map());
     const walk = (f, list) => {
       let known = byFrame.get(f);
-      if (!known) byFrame.set(f, known = new Set());
+      if (!known) byFrame.set(f, known = new Map());
       let expanded = expByFrame.get(f);
       if (!expanded) expByFrame.set(f, expanded = new Set());
       const stack = list.slice();
       while (stack.length) {
         const cur = stack.pop();
         if (!cur) continue;
-        if (typeof cur === 'number') { if (cur > 0) known.add(cur % NODE_STEP); continue; }
-        const id = cur.nodeId;
-        if (id > 0) known.add(id % NODE_STEP);
+        const id = typeof cur === 'number' ? cur : cur.nodeId;
+        const local = id % NODE_STEP;
+        if (id > 0 && !known.has(local)) known.set(local, null);
+        if (typeof cur === 'number') continue;
+        const push = child => {
+          if (id > 0 && child.nodeId > 0) {
+            if (!known.get(local)) known.set(local, new Set());
+            known.get(local).add(child.nodeId % NODE_STEP);
+          }
+          stack.push(child);
+        };
         if (Array.isArray(cur.children)) {
           if (id > 0) expanded.add(id % NODE_STEP);
-          for (const ch of cur.children) stack.push(ch);
+          for (const ch of cur.children) push(ch);
         }
-        if (Array.isArray(cur.shadowRoots)) for (const sr of cur.shadowRoots) stack.push(sr);
-        if (cur.templateContent) stack.push(cur.templateContent);
+        if (Array.isArray(cur.shadowRoots)) for (const sr of cur.shadowRoots) push(sr);
+        if (cur.templateContent) push(cur.templateContent);
         if (cur.contentDocument && cur.frameId) {
           const cf = [...this.#frames.values()].find(x => x.id === cur.frameId);
           if (cf) walk(cf, [cur.contentDocument]);
@@ -485,6 +493,11 @@ export class Page {
       const known = this.#domNodes.get(sessionId)?.get(frame);
       if (!known || !known.size) continue;
       const expanded = this.#domExpanded.get(sessionId)?.get(frame);
+      const exposeChild = (parent, id) => {
+        if (!known.get(parent)) known.set(parent, new Set());
+        known.get(parent).add(id);
+        if (!known.has(id)) known.set(id, null);
+      };
       let overflow = false;
       for (const m of muts) {
         if (m.k === 7) { overflow = true; break; }
@@ -493,7 +506,7 @@ export class Page {
           if (expanded?.has(m.p)) {
             const node = JSON.parse(JSON.stringify(m.node));
             if (at) this.#shiftNodes(node, at);
-            known.add(m.node.nodeId);
+            exposeChild(m.p, m.node.nodeId);
             this.browser.send({ sessionId, method: 'DOM.childNodeInserted', params: {
               parentNodeId: m.p + at, previousNodeId: m.prev ? m.prev + at : 0, node
             }});
@@ -505,8 +518,18 @@ export class Page {
           }
         } else if (m.k === 2) {
           if (!known.has(m.p)) continue;
-          known.delete(m.id);
-          expanded?.delete(m.id);
+          // Removing an exposed ancestor also releases its descendants.
+          // They can still be mutated through script references, but the
+          // client no longer has that subtree in its document.
+          known.get(m.p)?.delete(m.id);
+          const removed = [m.id];
+          while (removed.length) {
+            const id = removed.pop();
+            const children = known.get(id);
+            if (children) for (const child of children) removed.push(child);
+            known.delete(id);
+            expanded?.delete(id);
+          }
           if (expanded?.has(m.p)) {
             this.browser.send({ sessionId, method: 'DOM.childNodeRemoved', params: {
               parentNodeId: m.p + at, nodeId: m.id + at
@@ -541,7 +564,7 @@ export class Page {
           if (!known.has(m.p)) continue;
           const root = JSON.parse(JSON.stringify(m.node));
           if (at) this.#shiftNodes(root, at);
-          known.add(m.node.nodeId);
+          exposeChild(m.p, m.node.nodeId);
           this.browser.send({ sessionId, method: 'DOM.shadowRootPushed', params: {
             hostId: m.p + at, root
           }});
@@ -736,7 +759,7 @@ export class Page {
       if (bpIds) {
         for (const id of bpIds) {
           const bp = this.#breakpoints.get(id);
-          if (!bp) continue;
+          if (!bp || !(this.#stopMask(bp.sessionId) & 1)) continue;
           if (bp.condition) {
             const r = await engine.callWhilePaused('Debugger.evaluateOnCallFrame', {
               frameIndex: message.frames[0]?.frameIndex ?? 0, expression: bp.condition, returnByValue: true,
@@ -770,7 +793,7 @@ export class Page {
     if (data) params.data = data;
     if (message.asyncStackTrace) params.asyncStackTrace = message.asyncStackTrace;
     this.#paused.set(owner, {frame, engine, owner, owners, token, rawFrames: message.frames, params, kind, top});
-    for (const session of owners) this.#sendEvent(session, 'Debugger.paused', params);
+    for (const session of owners) this.#sendEvent(session, 'Debugger.paused', DebugSupport.pauseFor(params, this.#breakpoints, session));
   }
   #resumeDebugger(stop, cmd = 'resume') {
     if (!stop) return;
@@ -1421,15 +1444,19 @@ export class Page {
   #scheduleCast(cast, delay) {
     clearTimeout(cast.timer);
     cast.timer = null;
+    const profileCast = cast.options.profileStages === true;
+    const due = profileCast ? performance.now() + Math.max(0, delay) : 0;
     const run = async () => {
       if (cast !== this.#cast) return;
       try {
         const { format, quality, maxWidth, maxHeight, includeOverlay } = cast.options;
         const v = this.#visual || {x:0, y:0, scale:1};
         const start = Date.now();
-        const { data, raster } = await this.#capture({format, quality, includeOverlay}, cast.owner,
+        const began = profileCast ? performance.now() : 0;
+        const { data, raster } = await this.#capture({format, quality, includeOverlay, ...(profileCast ? {profileCast} : {})}, cast.owner,
           {maxWidth, maxHeight, x:v.x, y:v.y, scale:v.scale, since:cast.frame});
         if (cast !== this.#cast) return;
+        const captureMs = profileCast ? performance.now() - began : 0;
         const [x,y,width,height,dpr] = raster.viewport;
         const viewport = [x, y, width, height, dpr, v.scale].join(',');
         if (data === cast.data && viewport === cast.viewport) {
@@ -1445,6 +1472,10 @@ export class Page {
         cast.pending = ++this.#castSequence;
         const metadata = { offsetTop: 0, pageScaleFactor: v.scale, deviceWidth: width*v.scale,
           deviceHeight: height*v.scale, scrollOffsetX: x, scrollOffsetY: y, timestamp: Date.now() / 1000 };
+        if (profileCast) metadata.captureStages = {
+          timerLateMs: Math.max(0, began - due), captureMs,
+          paintMs:raster.paintTicks / 10, encodeMs:raster.encodeTicks / 10
+        };
         this.browser.send({ sessionId: cast.owner, method: 'Page.screencastFrame',
           params: { data, metadata, sessionId: cast.pending } });
       } catch (e) {
@@ -1512,7 +1543,7 @@ export class Page {
           for (const stop of this.#paused.values()) {
             if (stop.top && (this.#stopMask(sessionId) & stop.kind) && !this.#ignored(sessionId, stop.top, stop.rawFrames[0])) {
               stop.owners.add(sessionId);
-              this.#sendEvent(sessionId, 'Debugger.paused', stop.params);
+              this.#sendEvent(sessionId, 'Debugger.paused', DebugSupport.pauseFor(stop.params, this.#breakpoints, sessionId));
             }
           }
         }
@@ -1766,14 +1797,8 @@ export class Page {
       }
       case 'Debugger.setBreakpointByUrl': {
         if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
-        if (!Number.isInteger(p.lineNumber) || p.lineNumber < 0) throw new Error('Invalid parameters');
-        let urlRegex;
-        if (p.urlRegex !== undefined) {
-          try { urlRegex = new RegExp(p.urlRegex); }
-          catch (err) { throw new Error('Invalid urlRegex: ' + err.message); }
-        }
         const id = 'bp:' + (this.#nextBp++);
-        const bp = { id, sessionId, url: p.url, urlRegex, scriptHash: p.scriptHash, lineNumber: p.lineNumber, columnNumber: p.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p);
         this.#breakpoints.set(id, bp);
         const locations = [];
         for (const [sid, entry] of this.#sources) {
@@ -1788,14 +1813,14 @@ export class Page {
         const entry = this.#sources.get(loc?.scriptId);
         if (!entry) throw new Error('No script with passed id.');
         const id = 'bp:' + (this.#nextBp++);
-        const bp = { id, sessionId, scriptId: loc.scriptId, lineNumber: loc.lineNumber || 0, columnNumber: loc.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p, loc);
         this.#breakpoints.set(id, bp);
         const actualLocation = await this.#resolveBreakpointOn(bp, loc.scriptId, entry);
         if (!actualLocation) { this.#breakpoints.delete(id); throw new Error('Could not resolve breakpoint'); }
         return { breakpointId: id, actualLocation };
       }
       case 'Debugger.removeBreakpoint':
-        await this.#removeBreakpoint(p.breakpointId);
+        if (this.#breakpoints.get(p.breakpointId)?.sessionId === sessionId) await this.#removeBreakpoint(p.breakpointId);
         return {};
       case 'Debugger.getPossibleBreakpoints': {
         if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');

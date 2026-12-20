@@ -123,7 +123,10 @@ const scrollNotice = ev => {
     scrollPending.delete(ev);
     const isDoc = ev === document;
     fireSimple(ev,'scroll',isDoc);
-    if (!scrollMotions.has(ev) && !K.touching?.scrolled.has(ev)) fireSimple(ev,'scrollend',isDoc);
+    // A scroll listener can move the same box again. That movement
+    // has its own pending scroll event and must finish before scrollend.
+    if (!scrollPending.has(ev) && !scrollMotions.has(ev) && !K.touching?.scrolled.has(ev))
+      fireSimple(ev,'scrollend',isDoc);
     K.frame();
   },0);
 };
@@ -611,8 +614,23 @@ K.click = (target, ev, trusted) => {
     case 'input': case 'button':
       if ($.disabled(a)) return true;
       if ($.name(a) === 'button' && $.attr(a, 'commandfor') !== null && !(formOf(a) && lc($.attr(a, 'type') || '') !== 'button')) { K.buttonWorks(a, target); return true; }
-      if ((t === 'submit' || t === 'image') && formOf(a)) { const f = formOf(a); if ($.connected(f)) K.requestSubmit(f, a, trusted); return true; }
-      if (t === 'reset' && formOf(a)) { formOf(a).reset(); return true; }
+      if (t === 'submit' || t === 'image') {
+        const f = formOf(a);
+        if (f) {
+          if ($.connected(f)) {
+            // Only a direct pointing-device activation chooses a coordinate.
+            if (t === 'image' && trusted && a === target && ev.pointerId >= 0 && ev.detail > 0) {
+              hide(a, CLICKED, [Math.max(0, Math.trunc(ev.offsetX)), Math.max(0, Math.trunc(ev.offsetY))]);
+            }
+            K.requestSubmit(f, a, trusted);
+          }
+          return true;
+        }
+      }
+      if (t === 'reset') {
+        const form = formOf(a);
+        if (form) { resetForm(form, true); return true; }
+      }
       if (t === 'file' && $.name(a) === 'input') $.fileChooser(a, $.attr(a, 'multiple') !== null);
       if ($.attr(a, 'popovertarget') !== null) K.buttonWorks(a, target);
       return true;
@@ -631,35 +649,42 @@ K.click = (target, ev, trusted) => {
 };
 
 // ------------------------------------------------------------------ forms
-const isSubmitButton = n => { const t = $.name(n), type = n.type; return $.ns(n) === 0 && ((t === 'input' && (type === 'submit' || type === 'image')) || (t === 'button' && type === 'submit')); };
+const isSubmitButton = n => {
+  if ($.ns(n) !== 0) return false;
+  const tag = $.name(n);
+  if (tag === 'button') return n.type === 'submit';
+  if (tag === 'input') { const type = n.type; return type === 'submit' || type === 'image'; }
+  return false;
+};
 const BUILDING = $.symbol('building'), CLICKED = $.symbol('clicked');
 // The names and values a form sends; null while it is already at it.
 K.formEntries = (form, submitter, encoding = 'UTF-8') => {
   if (form[BUILDING]) return null;
   hide(form, BUILDING, true);
-  const list = [], add = (n, v) => list.push([n.toWellFormed(), typeof v === 'string' ? v.toWellFormed() : v]);
-  for (const c of formControls(form)) {
-    const t = $.name(c), type = c.type;
-    if ($.disabled(c) || $.closest(c, 'datalist') || ((t === 'button' || (t === 'input' && /^(submit|image|reset|button)$/.test(type))) && c !== submitter)) continue;
-    if (t === 'input' && (type === 'checkbox' || type === 'radio') && !c.checked) continue;
-    const name = $.attr(c, 'name') || '';
-    if (t === 'input' && type === 'image') { const at = c[CLICKED] || [0, 0], p = name ? name + '.' : ''; add(p + 'x', String(at[0])); add(p + 'y', String(at[1])); continue; }
-    const state = c[FORMVALUE];
-    if (state !== undefined) { if (state instanceof FormData) for (const [k, v] of state._l) add(k, v); else if (state !== null && name) add(name, state); continue; }
-    if (!name || t === 'fieldset' || t === 'output' || t === 'object' || t === 'img' || customs.has(t)) continue;
-    if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) add(name, o.value); }
-    else if (type === 'checkbox' || type === 'radio') add(name, $.attr(c, 'value') ?? 'on');
-    else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) add(name, makeFile('', '', 'application/octet-stream')); for (const f of fs) add(name, f); }
-    else if (type === 'hidden' && lc(name) === '_charset_') add(name, encoding);
-    else add(name, c.value);
-    const dir = $.attr(c, 'dirname');
-    if (dir && (t === 'textarea' || /^(hidden|text|search|tel|url|email|password|submit|reset|button)$/.test(type))) add(dir, $.matches(c, ':dir(rtl)') ? 'rtl' : 'ltr');
-  }
-  const data = new FormData();
-  data._l = list;
-  fire(form, new G.FormDataEvent('formdata', { bubbles: true, formData: data }));
-  hide(form, BUILDING, false);
-  return data._l.slice();
+  try {
+    const list = [], add = (n, v) => list.push([n.toWellFormed(), typeof v === 'string' ? v.toWellFormed() : v]);
+    for (const c of formControls(form)) {
+      const t = $.name(c), type = t === 'input' || t === 'button' ? c.type : '';
+      if ($.disabled(c) || $.closest(c, 'datalist') || ((t === 'button' || (t === 'input' && /^(submit|image|reset|button)$/.test(type))) && c !== submitter)) continue;
+      if (t === 'input' && (type === 'checkbox' || type === 'radio') && !c.checked) continue;
+      const name = $.attr(c, 'name') || '';
+      if (t === 'input' && type === 'image') { const at = c[CLICKED] || [0, 0], p = name ? name + '.' : ''; add(p + 'x', String(at[0])); add(p + 'y', String(at[1])); continue; }
+      const state = c[FORMVALUE];
+      if (state !== undefined) { if (state instanceof FormData) for (const [k, v] of state._l) add(k, v); else if (state !== null && name) add(name, state); continue; }
+      if (!name || t === 'fieldset' || t === 'output' || t === 'object' || t === 'img' || customs.has(t)) continue;
+      if (t === 'select') { for (const o of selectedOptions(c)) if (!$.disabled(o)) add(name, o.value); }
+      else if (type === 'checkbox' || type === 'radio') add(name, $.attr(c, 'value') ?? 'on');
+      else if (type === 'file') { const fs = c[FILES] || []; if (!fs.length) add(name, makeFile('', '', 'application/octet-stream')); for (const f of fs) add(name, f); }
+      else if (type === 'hidden' && lc(name) === '_charset_') add(name, encoding);
+      else add(name, c.value);
+      const dir = $.attr(c, 'dirname');
+      if (dir && (t === 'textarea' || /^(hidden|text|search|tel|url|email|password|submit|reset|button)$/.test(type))) add(dir, $.matches(c, ':dir(rtl)') ? 'rtl' : 'ltr');
+    }
+    const data = new FormData();
+    data._l = list;
+    fire(form, new G.FormDataEvent('formdata', { bubbles: true, formData: data }));
+    return data._l.slice();
+  } finally { hide(form, BUILDING, false); }
 };
 const FORMVALUE = $.symbol('form value');
 // Names and values as application/x-www-form-urlencoded, in an encoding.
@@ -739,7 +764,7 @@ const implicitSubmit = n => {
   const f = formOf(n);
   if (!f) return;
   const all = formControls(f);
-  const b = all.find(c => c.type === 'submit' || c.type === 'image');
+  const b = all.find(isSubmitButton);
   if (b) { if (!$.disabled(b)) K.click(b, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true); return; }
   if (all.filter(c => $.name(c) === 'input' && TYPED.includes(c.type)).length <= 1) K.requestSubmit(f, null);
 };
