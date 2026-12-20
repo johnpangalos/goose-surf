@@ -5,6 +5,8 @@ python3 tools/dom-wpt.py --tests out/dom/tests.json
 # Run test/wpt-suite.mjs as in browser-regressions.yml for all three hosts,
 # using TESTS and RESULTS under out/dom, with VERIFY_MANIFEST=1 and ONCE=1.
 python3 tools/dom-wpt.py --results out/dom
+# Add --templates "$WPT_SRC" to both commands to include the historical
+# 76-case sample. Its reflect-html-for.html also appears in issue 66.
 """
 import argparse
 import csv
@@ -73,7 +75,18 @@ def cases():
     return groups
 
 
-def report(root, groups):
+def template_cases(checkout):
+    if not checkout:
+        return []
+    folder = checkout / 'html/semantics/scripting-1/the-template-element'
+    paths = ['/' + p.relative_to(checkout).as_posix() for p in sorted(folder.rglob('*.html'))
+             if b'/resources/testharness.js' in p.read_bytes().lower()]
+    if len(paths) != 76:
+        raise ValueError(f'Expected 76 pinned template testharness files, found {len(paths)}')
+    return paths
+
+
+def report(root, groups, templates=()):
     def load(name):
         rows = json.loads((root / (name + '.json')).read_text())
         summary = json.loads((root / (name + '-summary.json')).read_text())
@@ -94,6 +107,10 @@ def report(root, groups):
         return row['pass'] + len(row['failed'])
 
     native, node, chrome = map(load, ('native', 'node', 'chromium'))
+    if templates:
+        for host, rows in [('node', node), ('native', native), ('chromium', chrome)]:
+            outcomes = Counter(rows[path]['actual'] for path in templates)
+            print(host, 'separate template sample', len(templates), json.dumps(outcomes))
     for path, issue in groups.items():
         reference = chrome[path]
         for host, results in [('node', node), ('native', native)]:
@@ -124,8 +141,12 @@ if __name__ == '__main__':
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--tests', type=Path)
     action.add_argument('--results', type=Path)
+    parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
     args = parser.parse_args()
     selected = cases()
+    templates = template_cases(args.templates)
+    for path in templates:
+        selected.setdefault(path, 'template')
     if args.tests:
         args.tests.parent.mkdir(parents=True, exist_ok=True)
         args.tests.write_text(json.dumps(list(selected), indent=2) + '\n')
@@ -135,4 +156,4 @@ if __name__ == '__main__':
         for path, targets in PARENTS.items():
             print('running', ', '.join(targets), 'for', path)
     else:
-        report(args.results, selected)
+        report(args.results, selected, templates)
