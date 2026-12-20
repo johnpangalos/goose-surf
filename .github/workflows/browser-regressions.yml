@@ -24,6 +24,10 @@ on:
         description: Compare the isolated Canvas font fixture in fresh contexts
         type: boolean
         default: false
+      animation_ab:
+        description: Build the pinned animation baseline and run matched A/B trials
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -338,6 +342,20 @@ jobs:
           enrolled = set(selected)
           selected.extend(case for case in font_ruby if case not in enrolled)
           assert set(font_ruby) <= set(selected)
+          # #64: isolate tree changes, caret endpoints, and input events.
+          selected.extend('/editing/' + case for case in (
+              'event.html',
+              'other/insert-paragraph-in-void-element.tentative.html',
+              'other/keeping-attributes-at-joining-elements.tentative.html?method=backspace',
+              'other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete',
+              'plaintext-only/insertLineBreak.html?white-space=normal',
+              'plaintext-only/insertLineBreak.html?white-space=pre-wrap',
+              'run/caret-navigation-after-removing-line-break.html',
+              'run/delete-list-items-in-table-cell.html',
+              'run/delete-to-make-editing-host-empty.html',
+              'run/insert-list-items-in-table-cell.html',
+          ))
+          assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
           PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
@@ -533,6 +551,9 @@ jobs:
           selection = [p for p in selected if p.startswith('/selection/')]
           assert len(selection) == 8
           cases.extend(selection)
+          editing = [p for p in selected if p.startswith('/editing/')]
+          assert len(editing) == 10
+          cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
           cases.extend(timing)
@@ -836,15 +857,18 @@ jobs:
                     row['beforeOpenPss'], row['afterClosePss'])
           PY
       - name: Check out animation A/B baseline
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.animation_ab }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: c57a3b2ae7e6c27047e537023d8a5af5172a0c52
           path: .anim-baseline
           persist-credentials: false
       - name: Build animation A/B baseline from source
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.animation_ab }}
         working-directory: .anim-baseline
         run: bash build.sh --browser
       - name: Compare both Goose animation builds on the same runner
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.animation_ab }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
