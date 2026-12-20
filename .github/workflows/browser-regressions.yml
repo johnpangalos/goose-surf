@@ -24,6 +24,7 @@ on:
       - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
       - 'tools/check-timing.py'
+      - 'tools/check-scroll.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
       - 'tools/probe-browser-aot.sh'
@@ -948,11 +949,6 @@ jobs:
           assert len(display) == 43
           for host, rows in goose_results.items():
               assert sum(rows[p]['pass'] for p in display) >= 3587, host
-          for host, rows in {**goose_results, 'chromium':chromium}.items():
-              for case in sorted(chromium):
-                  if '/events/scrolling/' in case or 'add-background-attachment-fixed' in case:
-                      row = rows[case]
-                      print('#42', host, case, row['actual'], row['pass'], str(row['reason'])[:140], str(row['failed'][:1])[:180])
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -976,6 +972,7 @@ jobs:
                           limits = {'canonical-order-outline-sub-properties-001.html': 15, 'cursor-computed.html': 3}
                           assert 0 < len(row['failed']) <= limits.get(Path(case).name, 0), (host, case, row)
           PY
+          python3 tools/check-scroll.py out/pr-wpt
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
           python3 tools/dom-wpt.py --edit-results out/pr-wpt
           python3 tools/dom-wpt.py --style-results out/pr-wpt
@@ -1028,7 +1025,8 @@ jobs:
         run: |
           set -o pipefail
           checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
-          checks+=(touchScroll smoothScrolling scrollEndInLocalFrame scrollEndWheelInExternalFrame scrollResnap)
+          checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
+          checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
           for host in node native chromium; do
             export KS_HOST=
             args=()

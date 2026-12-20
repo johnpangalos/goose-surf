@@ -23,7 +23,7 @@ import { messageOwnership, channelDelivery, messageNavigation } from './messagin
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
-import { scrollResnap } from './scroll-events.mjs';
+import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -6481,6 +6481,11 @@ T.numericStages = numericStages;
 T.displayModes = displayModes;
 T.displayReferences = displayReferences;
 T.scrollResnap = scrollResnap;
+T.scrollDispatch = scrollDispatch;
+T.scrollWheelRetarget = scrollWheelRetarget;
+T.scrollViewport = scrollViewport;
+T.scrollGestures = scrollGestures;
+T.scrollPinch = scrollPinch;
 T.numericFormats = async ({page}) => {
   const values = () => {
     const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',
