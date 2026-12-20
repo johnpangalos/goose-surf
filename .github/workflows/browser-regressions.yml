@@ -101,12 +101,7 @@ jobs:
           node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/column-control.txt
           node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/restyle-control.txt
           export TESTS="$PWD/out/pr-wpt/tests.json"
-          python3 - <<'PY'
-          import csv,json
-          paths=[r['path'] for r in csv.DictReader(open('docs/issue-wpt-6b154a0.tsv'),delimiter='\t') if r['issue']=='#40']
-          assert len(paths)==32
-          open('out/pr-wpt/tests.json','w').write(json.dumps(paths))
-          PY
+          node test-engine-inline-continuations.mjs --list > "$TESTS"
           export WORKERS=5
           run_group() {
             local host="$1" code=0
@@ -123,7 +118,7 @@ jobs:
           for host in ('node','native','chromium'):
               rows=json.loads((root/(host+'.json')).read_text())
               report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==32 and report['coverage']['ok'] and report['manifest']['ok']
+              assert len(rows)==76 and report['coverage']['ok'] and report['manifest']['ok']
               assert report['once'] and report['retries']==0 and report['lostContext']==0
               if host!='chromium':
                   assert (root/(host+'-exit.txt')).read_text().strip()=='0'

@@ -7,6 +7,25 @@ import {join} from 'node:path';
 import {capturePairs, pixelDiff} from './tools/compare-layout.mjs';
 import {gitRev, loadManifest} from './test/manifest.mjs';
 
+const paths = async file => (await readFile(new URL('./docs/'+file,import.meta.url),'utf8'))
+  .trim().split('\n').slice(1).map(line => line.split('\t'));
+const original = (await paths('issue-wpt-6b154a0.tsv')).filter(([id]) => id === '#40');
+const historical = (await paths('rendering-comparison.tsv')).map(([path]) => path);
+const isVertical = path => /^\/css\/css-position\/(multicol\/)?static-position\/v(lr|rl)-/.test(path);
+assert.equal(original.length,32);
+if (process.argv[2] === '--list') {
+  const tests = new Set(original.map(([,path]) => path));
+  for (const path of historical) {
+    if (path.startsWith('/css/CSS2/normal-flow/block-in-inline-') || isVertical(path) ||
+        /^\/css\/css-position\/(static-position\/)?[^/]*(inline|dynamic-relayout-)/.test(path)) {
+      tests.add(path);
+    }
+  }
+  assert.equal(tests.size,76);
+  console.log(JSON.stringify([...tests]));
+  process.exit(0);
+}
+
 const root = process.env.WPT_SRC;
 assert.equal(gitRev(root), loadManifest().revisions.wpt);
 const ahem = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
@@ -27,10 +46,7 @@ async function sceneFor(path) {
 // These are the original 16 files. Each page has either six or twelve
 // absolute descendants. Count individual boxes, separately from pixels.
 const vertical = [];
-const table = await readFile(new URL('./docs/rendering-comparison.tsv',import.meta.url),'utf8');
-for (const row of table.split('\n')) {
-  const path = row.split('\t')[0];
-  if (!/^\/css\/css-position\/(multicol\/)?static-position\/v(lr|rl)-/.test(path)) continue;
+for (const path of historical.filter(isVertical)) {
   vertical.push([path,await sceneFor(path)]);
 }
 assert.equal(vertical.length,16);
@@ -54,20 +70,21 @@ for await (const {label,got,want,actual,expected} of pairs(vertical, {width:800,
   if (index >= 0 || got.length !== want.length) mismatches.push(label);
 }
 console.log(count,'of 144 historical absolute boxes match');
+assert.equal(count,144);
 
 // The original #40 pages also contain Chromium reftest failures. Compare
 // the test pages directly, recording a fragment/offset mismatch separately
 // from a pixel mismatch. WPT still judges each page against its own reference.
-const issue = await readFile(new URL('./docs/issue-wpt-6b154a0.tsv',import.meta.url),'utf8');
 const others = [];
-for (const row of issue.trim().split('\n')) {
-  const [id,path,,,chromium] = row.split('\t');
-  if (id !== '#40' || chromium !== 'FAIL' || !path.startsWith('/css/css-position/')) continue;
+for (const [,path,,,chromium] of original) {
+  if (chromium !== 'FAIL' || !path.startsWith('/css/css-position/')) continue;
   others.push([path,await sceneFor(path)]);
 }
 assert.equal(others.length,18);
+let covered = 0;
 for await (const {label,got,want,actual,expected} of pairs(others,{width:800,height:600},geometry)) {
   assert(want.length > 0 && got.length === want.length,label);
+  covered += want.length;
   if (!equal(got,want)) {
     console.log('mismatch',label,JSON.stringify({got,want}));
     mismatches.push(label);
@@ -77,6 +94,8 @@ for await (const {label,got,want,actual,expected} of pairs(others,{width:800,hei
     parent:differing('containing'),fragments:differing('parts'),offset:differing('offset'),
     pixels:pixelDiff(actual,expected,800).differentPixels}));
 }
+
+assert.equal(covered,116);
 
 // The one shared tentative miss gives the scroller a width but no height.
 // Check its actual size against a deliberately constrained second axis.
