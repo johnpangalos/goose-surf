@@ -5,7 +5,7 @@ const nsIndex = u => { let i = NS.indexOf(u); if (i < 0) NS[i = $.nsIndex(u)] = 
 // An attribute's namespace is numbered apart: none is 0, XHTML 3.
 const attrNs = u => (u === null ? 0 : u === NS[0] ? 3 : nsIndex(u));
 const attrNsURI = i => (i === 0 ? null : i === 3 ? NS[0] : NS[i]);
-const nsArg = u => (u === null || u === undefined || u === '' ? null : str(u));
+const nsArg = u => (u === null || u === undefined ? null : str(u) || null);
 const badChar = what => fail('InvalidCharacterError', what);
 const okAttrName = $.validAttrName;
 const okElementName = n => (/^[A-Za-z]/.test(n) ? !/[\t\n\f\r \0\/>]/.test(n) : /^[:_\u0080-￿][A-Za-z0-9\-.:_\u0080-￿]*$/.test(n));
@@ -940,7 +940,12 @@ const byTag = (root, qn) => {
 const qualified = e => { const p = treeState.prefixes ? e[PREFIX] : undefined; return p ? p + ':' + $.name(e) : $.name(e); };
 const byTagNS = (root, ns, local) => {
   ns = nsArg(ns); local = str(local);
-  return cached(root, 'ns ' + ns + '|' + local, () => collection(() => $.query(root, '*', true).filter(e => (ns === '*' || NS[$.ns(e)] === ns) && (local === '*' || $.name(e) === local))));
+  // Use the tree's namespace number for both caching and matching. The
+  // string "null" is distinct from no namespace, and URIs can contain '|'.
+  const index = ns === '*' ? -1 : nsIndex(ns);
+  return cached(root, 'ns ' + index + '|' + local, () => collection(() =>
+    $.query(root, '*', true).filter(e => (index < 0 || $.ns(e) === index) &&
+                                        (local === '*' || $.name(e) === local))));
 };
 const byClass = (root, names) => {
   names = str(names);
@@ -1067,9 +1072,9 @@ class Element extends Node {
   closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
   matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
   webkitMatchesSelector(s) { need(1, arguments, "'webkitMatchesSelector' on 'Element'"); return this.matches(s); }
-  getElementsByTagName(n) { need(1, arguments, "'getElementsByTagName' on 'Element'"); return byTag(this, n); }
-  getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Element'"); return byTagNS(this, ns, n); }
-  getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Element'"); return byClass(this, n); }
+  getElementsByTagName(n) { checkElementReceiver(this); need(1, arguments, "'getElementsByTagName' on 'Element'"); return byTag(this, n); }
+  getElementsByTagNameNS(ns, n) { checkElementReceiver(this); need(2, arguments, "'getElementsByTagNameNS' on 'Element'"); return byTagNS(this, ns, n); }
+  getElementsByClassName(n) { checkElementReceiver(this); need(1, arguments, "'getElementsByClassName' on 'Element'"); return byClass(this, n); }
   insertAdjacentElement(where, el) { need(2, arguments, "'insertAdjacentElement' on 'Element'"); if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'insertAdjacentElement' on 'Element': parameter 2 is not of type 'Element'."); return adjacent(this, where, el, 'insertAdjacentElement'); }
   insertAdjacentText(where, t) { need(2, arguments, "'insertAdjacentText' on 'Element'"); adjacent(this, where, textIn(docOf(this), str(t)), 'insertAdjacentText'); }
   insertAdjacentHTML(where, html) {

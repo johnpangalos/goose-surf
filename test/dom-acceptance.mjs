@@ -127,13 +127,13 @@ export function domAcceptance(base) {
         const at = query.call(root,{toString(){ conversions.push('namespace'); return 'urn:child'; }},arg);
         const values = [];
         root.setAttributeNS({toString:() => ''},'data-part',{toString(){ values.push('set'); return 'value'; }});
-        const attr = root.getAttributeNodeNS(null,'data-part');
+        const attr = root.getAttributeNodeNS({toString(){ values.push('get'); return ''; }},'data-part');
         return {errors,conversions,found:at.item(0) === child,prefix:child.prefix,
                 values,attribute:[root.dataset.part,attr?.value,attr?.namespaceURI === null]};
       });
       console.log('namespace receivers', JSON.stringify(result));
       assert.deepEqual(result,{errors:[true,true,true],conversions:['namespace','converted'],
-        found:true,prefix:'p',values:['set'],attribute:['value','value',true]});
+        found:true,prefix:'p',values:['set','get'],attribute:['value','value',true]});
     },
 
     async adoptedTagQueries({page}) {

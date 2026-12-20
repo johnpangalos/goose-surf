@@ -105,6 +105,7 @@ def idl_ledger(root):
     rows = [['path', 'host', 'interface', 'failed', 'also_failed_in_chromium']]
     reports = {h: json.loads((root / f'{h}.json').read_text()) for h in ('chromium', 'node', 'native')}
     for path in paths:
+        reference = Counter((name, status) for name, status, _ in reports['chromium'][path]['failed'])
         for host, report in reports.items():
             if host == 'native' and '.https.' in path:
                 rows.append([path, host, 'UNRUN_HTTPS', '-', '-'])
@@ -113,12 +114,15 @@ def idl_ledger(root):
             if row['actual'] not in ('PASS', 'FAIL') or not (row['pass'] or row['failed']):
                 raise ValueError(f'{host} incomplete IDL run for {path}')
             failures = Counter((name, status) for name, status, _ in row['failed'])
-            if host == 'chromium':
-                reference = failures
+            # Object stringification labels omit the interface. Pair them
+            # with the primary interface check from the same harness.
+            primary = {f'Stringification of {obj}': interface
+                       for name, _ in failures
+                       for interface, sep, obj in [name.partition(' must be primary interface of ')] if sep}
             counts = Counter()
             shared = Counter()
             for key, count in failures.items():
-                interface = idl_interface(key[0])
+                interface = primary.get(key[0]) or idl_interface(key[0])
                 counts[interface] += count
                 shared[interface] += min(count, reference[key])
             for interface in sorted(counts) or ['-']:
