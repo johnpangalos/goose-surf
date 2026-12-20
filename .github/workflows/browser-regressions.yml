@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: 6d4b7ce40de35f539f90fd50481e65e2f4174d39
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -24,8 +25,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 poppler-utils qpdf
           npm ci --prefix examples
+      - name: Build from source
+        id: build
+        env:
+          KS_BUILD_TIMINGS: '1'
+          KS_SPLIT_BROWSER: '1'
+        run: bash build.sh --browser
       - name: Check out pinned Web Platform Tests
         id: wpt
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         env:
           # Large shallow packs can get canceled on the HTTP/2 transport.
@@ -37,6 +45,16 @@ jobs:
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
           path: .wpt-ci
           persist-credentials: false
+      - name: Check out the pinned WPT runner
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: cloudflare/kitesurf
+          ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
+          path: .kitesurf-wpt-ci
+          persist-credentials: false
+      - name: Install pinned WPT runner dependencies
+        working-directory: .kitesurf-wpt-ci
+        run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
       - name: Compare selected WPT failures with Chromium (diagnostic)
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -48,6 +66,7 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           set -o pipefail
+          test "$(git rev-parse HEAD)" = 6d4b7ce40de35f539f90fd50481e65e2f4174d39
           node examples/node_modules/playwright-core/cli.js install chromium --only-shell
           # Locate the installed shell directly rather than allowing a system
           # Chromium to change the reference browser between runs.
@@ -70,7 +89,55 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
-          node test/print-settle.mjs | tee out/pr-wpt/modes.txt
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 44 --tests "$TESTS"
+          export WORKERS=5
+          run_group() {
+            local host="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          export TESTS="$PWD/out/pr-wpt/columns.json"
+          cut -f1 docs/column-fragmentation.tsv | tail -n+2 | python3 -c 'import sys,json; print(json.dumps([r.strip() for r in sys.stdin]))' >"$TESTS"
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group columns-node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group columns-native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group columns-chromium --chromium
+          printf '%s\n' '#!/bin/bash' 'exec node host/ks-serve.mjs "$@"' >out/node-host
+          chmod +x out/node-host
+          rc=0
+          shell=$CHROMIUM
+          for host in node native; do
+            export KS_HOST=out/node-host CHROMIUM=
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve CHROMIUM="$shell"; fi
+            node test/print-checks.mjs >out/pr-wpt/"$host"-paper.txt 2>&1 || rc=1
+            tail -n 8 out/pr-wpt/"$host"-paper.txt
+            root=$(awk 'NR==1 {print $NF}' out/pr-wpt/"$host"-paper.txt)
+            mkdir -p out/pr-wpt/"$host"-pdf
+            cp "$root"/*.pdf out/pr-wpt/"$host"-pdf/
+            for group in breaks all; do
+              name=$host-$group
+              code=0
+              node test/page-rules.mjs --$group >out/pr-wpt/"$name".txt 2>&1 || code=$?
+              if [ "$group" = breaks ]; then test "$code" -eq 0 || rc=1; fi
+              root=$(awk 'NR==1 {print $NF}' out/pr-wpt/"$name".txt)
+              cp "$root/goose.json" out/pr-wpt/"$name".json
+              if [ "$host" = native ]; then cp "$root/chromium.json" out/pr-wpt/chromium-"$group".json; fi
+              node test/print-content.mjs "$root" --$group >>out/pr-wpt/"$name".txt 2>&1 || rc=1
+              tail -n 6 out/pr-wpt/"$name".txt
+            done
+          done
+          find out/print-checks-* out/page-rules-* -name '*.pdf' -print0 | xargs -0 -n 1 qpdf --check >out/pr-wpt/structure.txt 2>&1 || rc=1
+          unset KS_HOST
+          export CHROMIUM="$shell"
+          for name in column-sections column-keeps flex-columns column-insets; do
+            node "test-engine-$name.mjs" examples/node_modules/playwright-core "$CHROMIUM" >out/pr-wpt/"$name".txt 2>&1 || rc=1
+            tail -n 2 out/pr-wpt/"$name".txt
+          done
+          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
