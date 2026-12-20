@@ -149,7 +149,8 @@ jobs:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           ONCE: '1'
-          WORKERS: '5'
+          # Match the harness default for the two Goose runs only.
+          WORKERS: '10'
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
