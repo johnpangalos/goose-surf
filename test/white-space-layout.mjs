@@ -179,6 +179,47 @@ function differentPixels(image,reference) {
   return pixels;
 }
 
+// Keep exactly the same text nodes while changing only color and the font.
+// The leading range must equal a standalone digit even in proportional
+// fallback, where the WPT's (digit + space + digit)/3 need not equal it.
+async function checkRangeFont(page,name) {
+  await page.setContent(`<!doctype html><style>
+    @font-face {font-family:RangeAhem;src:url(data:font/ttf;base64,${font})}
+    body {margin:0;font:20px/20px serif}
+    .styled>div::first-line {color:red}
+    .ready {font-family:RangeAhem,serif}
+  </style>
+  <div contenteditable>1 <span><div>2</div></span>2</div>
+  <div contenteditable>1 <div>2</div>2</div>
+  <div contenteditable>1 2</div>
+  <div>1</div><div>12</div>`);
+  const states = await page.evaluate(async () => {
+    const r = document.createRange();
+    const read = cls => {
+      document.body.className = cls;
+      return Array.from(document.querySelectorAll('body>div'), div => {
+        r.selectNodeContents(div.firstChild);
+        return r.getBoundingClientRect().width;
+      });
+    };
+    const fallback = read('');
+    const styled = read('styled');
+    if (!(await document.fonts.load('20px RangeAhem')).length) throw Error('RangeAhem missing');
+    await document.fonts.ready;
+    return {fallback,styled,loaded:read('styled ready'),plain:read('ready'),again:read('')};
+  });
+  console.log(name, 'font states', JSON.stringify(states));
+  const [nested,sibling,midline,digit,pair] = states.fallback;
+  assert(digit > 0 && midline > pair && midline < 3*digit);
+  assert.equal(nested,digit);
+  assert.equal(sibling,digit);
+  assert.deepEqual(states.styled,states.fallback);
+  assert.deepEqual(states.again,states.fallback);
+  assert.deepEqual(states.loaded,[20,20,60,20,40]);
+  assert.deepEqual(states.plain,states.loaded);
+  console.log(name, 'WPT normalization before / after', nested/(midline/3), states.loaded[0]/(states.loaded[2]/3));
+}
+
 // Load the original tests and reference over HTTP. Record direct observations
 // separately from the WPT run, which uses a different browser launcher.
 async function inspectFixtures(goose,chrome) {
@@ -219,9 +260,13 @@ async function inspectFixtures(goose,chrome) {
             r.selectNodeContents(document.getElementById(id).firstChild);
             return r.getBoundingClientRect().width;
           });
-          return {widths,results:document.querySelector('#log')?.innerText.match(/\d+ (?:pass|fail)\b/gi)};
+          // The original script stores this denominator synchronously.
+          const denominator = typeof characterWidth === 'number' ? characterWidth : null;
+          return {widths,denominator,results:document.querySelector('#log')?.innerText.match(/\d+ (?:pass|fail)\b/gi)};
         });
         console.log(name, 'text ranges after font loading',JSON.stringify(info));
+        assert.deepEqual(info.widths,[20,20,60]);
+        await checkRangeFont(p,name);
         await visit(page);
         const scroll = await p.evaluate(() => {
           const box = document.getElementById('test');
