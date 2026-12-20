@@ -248,7 +248,7 @@ const postArgs = (args, what) => {
   return [target === '/' ? K.originHere() : target, transfer];
 };
 expose('postMessage', function postMessage(message, options) {
-  const [target, transfer] = postArgs(arguments), source = $.incumbent(), record = serialize(message, transfer), origin = K.originHere();
+  const [target, transfer] = postArgs(arguments), source = $.incumbent(K.invokeListener), record = serialize(message, transfer), origin = K.originHere();
   // A saved window can outlive its document. Transfer the payload at
   // send time, but only a fully active target can receive the event.
   if (K.left) return;

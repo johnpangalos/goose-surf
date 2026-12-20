@@ -520,7 +520,9 @@ const callHandler = (t, ev, fn) => {
     else if (r === false) ev.preventDefault();
   } catch (x) { report(x); }
 };
-K.invokeListener = (t, ev, cb, isHandler, inShadow) => {
+// The first argument gives incumbent() a fallback at this callback
+// boundary. It is independent of the realm used for exception reporting.
+K.invokeListener = (registrant, t, ev, cb, isHandler, inShadow) => {
   const before = K.currentEvent;
   if (!inShadow) K.currentEvent = ev;
   try {
@@ -562,7 +564,7 @@ const runListeners = (ev, t, capture, type, inShadow) => {
       const cb = l.handler ? handlerOf(t, type) : l.cb;
       if (!l.handler || typeof cb === 'function') {
         const invoke = $.eventListenerHook(cb);
-        if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
+        if (invoke) invoke(l.handler ? null : l.registrant, t, ev, cb, !!l.handler, inShadow);
       }
       if (timed) {
         const duration = K.now() - begin;
@@ -750,7 +752,7 @@ class EventTarget {
     } else capture = !!opts;
     if (cb === null || cb === undefined || (signal && signal.aborted) || inactiveTarget(t) || (K.left && t === G)) return;
     if (passive === null) passive = SCROLLS.has(key) && (t === G || (!!G.document && (t === G.document || t === G.document.body || t === G.document.documentElement)));
-    const l = { cb, capture, once, passive, gone: false };
+    const l = { cb, capture, once, passive, gone: false, registrant: K.realms ? $.incumbent() : G };
     addListener(t, key, l);
     if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }
@@ -977,6 +979,8 @@ const liveHandler = Object.assign(Object.create(null), {
   },
   preventExtensions() { return false; },
 });
+// Same-origin frames can borrow one another's methods. A proxy or an
+// object inheriting from a real collection must not inherit its brand.
 const liveList = (proto, compute, names, owner) => {
   let seen = -1, items = null;
   const t = Object.create(proto);
@@ -991,19 +995,42 @@ const liveList = (proto, compute, names, owner) => {
     return items;
   });
   hide(t, NAMES, names || null);
-  return hide(t, SELF_LIST, new Proxy(t, liveHandler));
+  const list = hide(t, SELF_LIST, new Proxy(t, liveHandler));
+  if (proto === NodeList.prototype || proto === RadioNodeList.prototype) treeState.liveBrands.set(list, 'NodeList');
+  if (proto === HTMLCollection.prototype || proto === HTMLFormControlsCollection.prototype ||
+      proto === HTMLOptionsCollection.prototype) treeState.liveBrands.set(list, 'HTMLCollection');
+  return list;
 };
 const itemsOf = t => { const f = t[ITEMS]; return f ? f() : null; };
 class NodeList {
   constructor() { illegal(); }
-  get length() { const l = itemsOf(this); return l ? l.length : $.count(this); }
-  item(i) { need(1, arguments, "'item' on 'NodeList'"); i = toULong(i); const l = itemsOf(this); return (l ? l[i] : this[i]) || null; }
+  get length() { return treeState.liveBrands.get(this) === 'NodeList' ? itemsOf(this).length : $.count(this, true); }
+  item(i) {
+    const live = treeState.liveBrands.get(this) === 'NodeList';
+    if (!live) $.count(this, true);
+    need(1, arguments, "'item' on 'NodeList'");
+    i = toULong(i);
+    return (live ? itemsOf(this)[i] : this[i]) || null;
+  }
 }
+const checkCollection = t => {
+  if (treeState.liveBrands.get(t) !== 'HTMLCollection') throw new TypeError('Illegal invocation');
+};
 class HTMLCollection {
   constructor() { illegal(); }
-  get length() { return itemsOf(this).length; }
-  item(i) { need(1, arguments, "'item' on 'HTMLCollection'"); return itemsOf(this)[toULong(i)] || null; }
-  namedItem(n) { need(1, arguments, "'namedItem' on 'HTMLCollection'"); return this[NAMES] ? this[NAMES].get(str(n)) : null; }
+  get length() { checkCollection(this); return itemsOf(this).length; }
+  item(i) {
+    checkCollection(this);
+    need(1, arguments, "'item' on 'HTMLCollection'");
+    i = toULong(i);
+    return itemsOf(this)[i] || null;
+  }
+  namedItem(n) {
+    checkCollection(this);
+    need(1, arguments, "'namedItem' on 'HTMLCollection'");
+    n = str(n);
+    return byName(itemsOf(this), n);
+  }
 }
 class HTMLAllCollection {
   constructor() { illegal(); }
@@ -1024,7 +1051,7 @@ tag(NodeList, 'NodeList');
 tag(HTMLCollection, 'HTMLCollection');
 tag(HTMLAllCollection, 'HTMLAllCollection');
 // A list that stays as it is.
-const nodeList = a => $.list(a, NodeList.prototype);
+const nodeList = a => $.list(a, NodeList.prototype, true);
 const liveNodes = (compute, owner) => liveList(NodeList.prototype, compute, null, owner);
 const byName = (items, k) => { if (k === '') return null; for (const e of items) if ($.attr(e, 'id') === k || ($.ns(e) === 0 && $.attr(e, 'name') === k)) return e; return null; };
 const namesIn = items => { const out = []; for (const e of items) for (const n of [$.attr(e, 'id'), $.ns(e) === 0 ? $.attr(e, 'name') : null]) if (n && !out.includes(n)) out.push(n); return out; };
