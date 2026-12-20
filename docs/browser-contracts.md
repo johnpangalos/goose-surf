@@ -67,6 +67,15 @@ module BOM, graphics validation, flush and finish, and the runtime
 and optional WPT selections. The shared workflow was restored to
 `739410b` after dispatch. The commands below reproduce the focused checks.
 
+For the canonical workflow, retain `node test/performance-timeline.mjs`
+and the existing startup commands. Add these seven checks to the Node,
+native and pinned Chromium invocations of `test/playwright-features.mjs`.
+Run the module checks separately on builds with those dependencies.
+
+```text
+liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer
+```
+
 The following file counts are from the first run. A successful diagnostic
 means reports were complete, including failed assertions. Skipped native
 HTTPS URLs are omitted from run denominators.
