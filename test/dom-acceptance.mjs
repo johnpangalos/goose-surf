@@ -70,6 +70,27 @@ export function domAcceptance(base) {
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
     },
 
+    async emptyHtmlContext({page}) {
+      const result = await page.evaluate(() => {
+        const root = document.createElement('html');
+        const reset = value => {
+          root.innerHTML = '<title>old</title><p>old</p>';
+          const old = root.lastChild;
+          root.innerHTML = value;
+          return [root.innerHTML,old.parentNode === null,root.firstChild?.ownerDocument === document];
+        };
+        const div = document.createElement('div');
+        div.innerHTML = '<p>old</p>';
+        div.innerHTML = '';
+        const xml = new DOMParser().parseFromString('<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>', 'application/xhtml+xml');
+        xml.documentElement.innerHTML = '';
+        return [reset(''),reset(null),div.childNodes.length,xml.documentElement.childNodes.length];
+      });
+      console.log('empty html contexts',JSON.stringify(result));
+      const expected = ['<head></head><body></body>',true,true];
+      assert.deepEqual(result,[expected,expected,0,0]);
+    },
+
     async templateChunkAdoption({page}) {
       await page.goto(base + '/frames');
       const result = await page.evaluate(() => {
