@@ -4,6 +4,13 @@ const V = $.symbol('style value');
 const { tokenize, UNITS, numText, splitComma } = CSSV;
 const make = (C, d) => { const o = Object.create(C.prototype); hide(o, V, d); return o; };
 const ofKind = (o, C) => o instanceof C && o[V];
+// Keyword and unit values both store a scalar in v. Check the interface
+// before converting a setter argument or reading the shared slot.
+const valueData = (o, C) => {
+  const data = ofKind(o, C);
+  if (!data) throw new TypeError('Illegal invocation');
+  return data;
+};
 const PRINT = {}; // how each kind of value is written
 class CSSStyleValue {
   constructor() { illegal(); }
@@ -26,8 +33,8 @@ K.cssImageURL = value => {
 };
 class CSSKeywordValue extends CSSStyleValue {
   constructor(v) { need(1, arguments, "'CSSKeywordValue'"); v = str(v); if (v === '') throw new TypeError("Failed to construct 'CSSKeywordValue': The input must not be empty."); return make(new.target, { v }); }
-  get value() { return this[V].v; }
-  set value(v) { v = str(v); if (v === '') throw new TypeError("Failed to set the 'value' property on 'CSSKeywordValue': The input must not be empty."); this[V].v = v; }
+  get value() { return valueData(this, CSSKeywordValue).v; }
+  set value(v) { const data = valueData(this, CSSKeywordValue); v = str(v); if (v === '') throw new TypeError("Failed to set the 'value' property on 'CSSKeywordValue': The input must not be empty."); data.v = v; }
 }
 tag(CSSKeywordValue, 'CSSKeywordValue');
 printer(CSSKeywordValue, (o, d) => CSSV.idText(d.v));
@@ -185,9 +192,9 @@ const fromSum = (p, u) => {
 tag(CSSNumericValue, 'CSSNumericValue');
 class CSSUnitValue extends CSSNumericValue {
   constructor(v, u) { need(2, arguments, "'CSSUnitValue'"); v = Number(v); if (!Number.isFinite(v)) throw new TypeError("Failed to construct 'CSSUnitValue': The provided double value is non-finite."); const n = unitName(str(u)); if (!n) throw new TypeError(`Failed to construct 'CSSUnitValue': Invalid unit: ${u}`); return make(new.target, { v, u: n, type: unitType(n) }); }
-  get value() { return this[V].v; }
-  set value(v) { v = Number(v); if (!Number.isFinite(v)) throw new TypeError("Failed to set the 'value' property on 'CSSUnitValue': The provided double value is non-finite."); this[V].v = v; }
-  get unit() { return this[V].u; }
+  get value() { return valueData(this, CSSUnitValue).v; }
+  set value(v) { const data = valueData(this, CSSUnitValue); v = Number(v); if (!Number.isFinite(v)) throw new TypeError("Failed to set the 'value' property on 'CSSUnitValue': The provided double value is non-finite."); data.v = v; }
+  get unit() { return valueData(this, CSSUnitValue).u; }
 }
 tag(CSSUnitValue, 'CSSUnitValue');
 printer(CSSUnitValue, (o, d) => { const n = numText(d.v); return d.u === 'number' ? n : d.u === 'percent' ? n + '%' : n + d.u; });

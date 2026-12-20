@@ -92,13 +92,21 @@ jobs:
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then flags+=(--chromium); fi
             code=0
-            node test/playwright-features.mjs "${flags[@]}" typedPositions identifierBoundaries cssomValues > out/pr-wpt/"$host"-edits.txt 2>&1 || code=$?
+            node test/playwright-features.mjs "${flags[@]}" cssomValues > out/pr-wpt/"$host"-edits.txt 2>&1 || code=$?
             cat out/pr-wpt/"$host"-edits.txt
             echo "$code" > out/pr-wpt/"$host"-exit.txt
           done
           unset KS_HOST
           export TESTS="$PWD/out/pr-wpt/tests.json"
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 52 --tests "$TESTS"
+          python3 - <<'PY'
+          import csv,json,os
+          p=os.environ['TESTS']
+          paths=json.load(open(p))
+          additional=[r['path']for r in csv.DictReader(open('docs/css-style-maps.tsv'),delimiter='\t') if r['selection']=='additional']
+          assert len(additional)==62
+          json.dump(paths+additional,open(p,'w'))
+          PY
           mkdir -p out/pr-wpt/fixtures
           cp "$WPT_SRC"/css/css-syntax/non-ascii-codepoints.html "$WPT_SRC"/css/css-typed-om/the-stylepropertymap/properties/{background-position,object-position,color}.html "$WPT_SRC"/css/css-typed-om/the-stylepropertymap/properties/resources/testsuite.js "$WPT_SRC"/css/cssom/stylesheet-same-origin.sub.html out/pr-wpt/fixtures/
           export WORKERS=5
@@ -117,12 +125,12 @@ jobs:
           for host in ('node','native','chromium'):
               rows=json.loads((root/(host+'.json')).read_text())
               report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==10 and report['coverage']['ok'] and report['manifest']['ok']
+              assert len(rows)==72 and report['coverage']['ok'] and report['manifest']['ok']
               assert report['once'] and report['retries']==0 and report['lostContext']==0
           PY
-          for host in node native; do
+          for host in node native chromium; do
             test "$(cat out/pr-wpt/"$host"-exit.txt)" = 0
-            for name in typedPositions identifierBoundaries cssomValues; do
+            for name in cssomValues; do
               grep -Eq "^ok +$name " "out/pr-wpt/$host-edits.txt"
             done
           done

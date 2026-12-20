@@ -32,6 +32,11 @@ export async function cssomValues({page,reference}) {
       const layers = read('background-position');
       map.set('color',new CSSKeywordValue('currentcolor'));
       const color = read('color');
+      // A stronger declaration must win over a local currentcolor keyword.
+      document.styleSheets[0].insertRule('#' + id + ' { color: red !important }',2);
+      const override = read('color');
+      document.styleSheets[0].deleteRule(2);
+      const restored = read('color');
       map.set('width',CSS.in(1));
       const width = read('width');
       const bad = [outcome(() => map.get('unknown-attribute')),outcome(() => map.set('width',CSS.deg(7))),read('width')];
@@ -41,7 +46,7 @@ export async function cssomValues({page,reference}) {
       const logical = [style.cssText,getComputedStyle(el).marginLeft];
       el.dir='rtl';
       logical.push(getComputedStyle(el).marginLeft,getComputedStyle(el).marginRight);
-      checks.push({id,positions,appended,layers,color,width,bad,receivers,logical});
+      checks.push({id,positions,appended,layers,color,override,restored,width,bad,receivers,logical});
     }
     const keyword = new CSSKeywordValue('auto'), length = CSS.px(7);
     const k = Object.getOwnPropertyDescriptor(CSSKeywordValue.prototype,'value');
@@ -50,8 +55,47 @@ export async function cssomValues({page,reference}) {
     const props = [outcome(() => k.get.call(length)),outcome(() => n.get.call(keyword)),
       outcome(() => u.get.call(keyword)),outcome(() => k.set.call(length,'auto')),
       outcome(() => n.set.call(keyword,9)),keyword.value,length.value];
+    keyword.value = 'none';
+    length.value = 8;
+    const valid = [k.get.call(keyword),n.get.call(length),u.get.call(length)];
     const conversions = [String(CSS.in(1).to('px')),outcome(() => CSS.s(1).to('px')),outcome(() => CSS.px(1).to('bogus'))];
-    return {checks,props,conversions};
+    return {checks,props,valid,conversions};
   });
   console.log('cssom',JSON.stringify(result));
+  const errors = n => Array(n).fill('TypeError');
+  assert.deepEqual(result.props,[...errors(5),'auto',7]);
+  assert.deepEqual(result.valid,['none',8,'px']);
+  assert.deepEqual(result.conversions,['96px','TypeError','SyntaxError']);
+  for (const check of result.checks) {
+    const {id,positions,layers,color,override,restored,width,bad,receivers,logical} = check;
+    for (const {p,rows,invalid} of positions) {
+      // The reference shell retains the historical CSSPositionValue API.
+      const object = p === 'object-position';
+      const kind = reference && object ? 'CSSPositionValue' : 'CSSStyleValue';
+      const initial = object ? '50% 50%' : '0% 0%';
+      const position = (source,computed) => {
+        let type = kind;
+        if (source === 'initial') type = reference && !object ? 'CSSStyleValue' : 'CSSKeywordValue';
+        else if (source && reference && object) source = computed;
+        return [source,source ? [[type,source]] : [],[[kind,computed]],computed];
+      };
+      const last = position('30px 60%','30px 60%');
+      assert.deepEqual(rows,[position('',initial),position('initial',initial),
+        position('center center','50% 50%'),position('right 4px top 3px','calc(100% - 4px) 3px'),last],id+' '+p);
+      assert.deepEqual(invalid,[...errors(2),last]);
+      if (!object) assert.deepEqual(layers,last);
+    }
+    assert.equal(check.appended,'TypeError');
+    const rgb = 'rgb(12, 34, 56)';
+    const keyword = [['CSSKeywordValue','currentcolor']];
+    assert.deepEqual(color,['currentcolor',keyword,reference ? [['CSSStyleValue',rgb]] : keyword,rgb],id);
+    assert.deepEqual(override,['currentcolor',keyword,[['CSSStyleValue','rgb(255, 0, 0)']],'rgb(255, 0, 0)']);
+    assert.deepEqual(restored,color);
+    assert.deepEqual(width,['1in',[['CSSUnitValue','1in']],[['CSSUnitValue','96px']],'96px']);
+    assert.deepEqual(bad,[...errors(2),width]);
+    assert.deepEqual(receivers,errors(4));
+    const text = reference ? 'margin: 3px 4px 5px 1px; margin-inline-start: 2px;' :
+      'margin-left: 1px; margin-inline-start: 2px; margin-top: 3px; margin-right: 4px; margin-bottom: 5px;';
+    assert.deepEqual(logical,[text,'2px','1px','4px']);
+  }
 }
