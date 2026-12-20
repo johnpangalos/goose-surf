@@ -29,7 +29,7 @@ def groups():
 def passed(root, name, paths):
     summary = json.loads((root / (name + '-summary.json')).read_text())
     results = json.loads((root / (name + '.json')).read_text())
-    if not summary['coverage']['ok'] or results.keys() != paths:
+    if not summary['manifest']['ok'] or not summary['coverage']['ok'] or results.keys() != paths:
         raise ValueError(f'{root}/{name}: unexpected or incomplete selection')
     return {p for p, row in results.items() if row['actual'] == 'PASS'}
 
@@ -64,20 +64,29 @@ def main():
     for name, group in (by_issue | {'#123': emphasis, '#124': decoration - emphasis}).items():
         node, native, chrome = [(run & group) for run in (screen if name in by_issue else full)]
         print(name, len(group), len(node), len(native), len(chrome), len(chrome - (node & native)), sep='\t')
-    if args.before:
-        lost = False
-        for i, host in enumerate(hosts[:2]):
-            before = passed(args.before, host, priority)
-            prev_full = passed(args.before, 'full-decoration-' + host, decoration)
-            column = 'd27cb43 ' + ('Node' if i == 0 else host)
-            previous = {r['path'] for r in wide if r[column] == 'PASS'}
-            for name, old, new in [('priority', before, screen[i] & priority),
-                                   ('fragmentation', previous, screen[i] & by_issue['fragmentation']),
-                                   ('decoration', prev_full, full[i])]:
-                print(host, name, 'gained', sorted(new - old), 'lost', sorted(old - new))
-                lost |= bool(old - new)
-        if lost:
-            raise SystemExit('at least one previous pass was lost')
+    # The original Actions artifact expires. Each host's sparse ledger
+    # retains the non-passing paths, including harness errors.
+    misses = read('layout-misses')
+    lost = False
+    for i, host in enumerate(hosts[:2]):
+        suffix = 'Node' if i == 0 else host
+        previous = {r['path'] for r in wide if r['d27cb43 ' + suffix] == 'PASS'}
+        for name, group, new, prefix in [('priority', priority, screen[i] & priority, ''),
+                                          ('decoration', decoration, full[i], 'full-decoration-'),
+                                          ('fragmentation', by_issue['fragmentation'],
+                                           screen[i] & by_issue['fragmentation'], None)]:
+            old = previous
+            if prefix is not None:
+                old = group - {r['path'] for r in misses if r['selection'] == name and r['2b2b82c ' + suffix] != 'PASS'}
+                if args.before and old != passed(args.before, prefix + host, group):
+                    raise ValueError(f'{name} {host}: baseline differs from the recorded passes')
+            expected = {'priority': 319, 'decoration': 367, 'fragmentation': 684}
+            if len(old) != expected[name]:
+                raise ValueError(f'{name} {host}: check the recorded baseline')
+            print(host, name, 'gained', sorted(new - old), 'lost', sorted(old - new))
+            lost |= bool(old - new)
+    if lost:
+        raise SystemExit('at least one previous pass was lost')
 
 
 if __name__ == '__main__':

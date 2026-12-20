@@ -25,3 +25,70 @@ Shared failures can have different causes.
 | #62 | 10/10 | 9/10 | 10/10 | Native missed the unused font case. Separate cold and warm results and [Arabic/emoji ink](canvas-directions.tsv) from unsupported Chromium cluster APIs. |
 | #123 | 128/144 | 128/144 | 82/144 | All 16 misses shared. Compare mark placement separately from the [ruby reference](issue-review.md#emphasis-mark-shape-versus-ruby-reference-123). |
 | #124 | 239/243 | 239/243 | 217/243 | Three shared misses. The fourth is the [selection color discrepancy](issue-review.md#selection-decoration-invalidation-124). Preserve each passing path, including skip-spaces cases lacking a Chromium implementation. |
+
+## Independent screen checks
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50613058220)
+used unchanged engine sources at 739410b. Both hosts passed 319/343,
+including 30/36 [one-axis clipping cases](column-clips.tsv). Chromium
+passed all six clipping cases Goose missed. The 387 decoration paths on
+each host had the same 367 passes as the original PR run.
+
+The [column probe](../test-engine-column-insets.mjs) removes the WPT
+instruction text, which accounts for 2,488 differing pixels in the first
+four otherwise matching pages. It compares every viewport pixel, every
+client rectangle of the target boxes and a hit target in each piece.
+Twelve of the initial 20 variants differed before the fix. In
+`out-of-flow-in-multicolumn-114`, the parent starts 20px into the second
+100px-tall column. A top inset of −50px places the first piece 70px into
+the previous column. The marker moved from (108, 20) to (58, 120).
+The 10,000px box splits into pieces of 30px and 9,970px. In 115,
+size containment keeps the box intact at the same starting point.
+
+The [first implementation](https://github.com/mewhhaha/goose-surf/actions/runs/50613664267)
+passed 32/32 direct cases and recovered 114, 115, `overflow-clip-015`
+and `overflow-clip-016`. It also recovered `out-of-flow-in-multicolumn-001`
+and `-012` in the [column](column-fragmentation.tsv) and
+[flex](flex-fragmentation.tsv) union. Checking every previous path
+identified a 100-pixel loss in each of the flex and Grid Lanes tests
+`multi-line-column-flex-fragmentation-016` and
+`column-multi-lane-fragmentation-030`. These containers already project
+the first fragment themselves.
+
+## Reproduce the comparison
+
+Follow the pinned build and WPT environment in
+[browser-regressions.yml](../.github/workflows/browser-regressions.yml).
+The hosted runs use WPT `ed5a113c628a2fe255aad1861b2b6e6c230b1817`,
+Kitesurf `7c050cb21480ae52cc9a811806bcdf9bc76f69be`, Playwright 1.65.1
+and Chromium 159.0.8154.6.
+
+```sh
+mkdir -p out/layout
+python3 tools/layout-acceptance.py --tests out/layout/tests.json
+export TESTS="$PWD/out/layout/tests.json" VERIFY_MANIFEST=1 ONCE=1 WORKERS=5 TIMEOUT=31000
+for host in node native chromium; do
+  export RESULTS="$PWD/out/layout/$host.json" SUMMARY="$PWD/out/layout/$host-summary.json"
+  status=0
+  case "$host" in
+    node) KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list || status=$? ;;
+    native) KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 node test/wpt-suite.mjs --list || status=$? ;;
+    chromium) KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list --chromium || status=$? ;;
+  esac
+  test "$status" -le 1 || exit "$status"
+done
+node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
+node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM"
+```
+
+Use the existing full-decoration step for both Goose hosts. Put its
+`full-decoration-*.json` files in `out/layout` and run
+`python3 tools/layout-acceptance.py --results out/layout`. To audit the
+[baseline ledger](layout-misses.tsv), add `--before out/baseline` with
+the unpacked 343-file baseline artifact. The check compares all 343
+and 387 paths to those hosted results, and
+the 721 fragmentation paths to d27cb43. The 1,054 screen paths are a
+union with overlaps. Chromium decoration counts use the recorded ledger.
+Print, the HTTPS IDL case, three attribute security tests and two
+standalone quirks reference documents are outside the screen selection.
