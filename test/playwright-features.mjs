@@ -1517,9 +1517,23 @@ T.webglPixelTransfer = async ({page,reference}) => {
     }
     canvas.width = 2;
     const resized = state();
-    return {initial,changed,clear,invalid,transfers,resized};
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
+    const flags = [gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL),
+      gl.getParameter(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL),gl.getError()];
+    return {initial,changed,clear,invalid,transfers,resized,flags};
   }));
   console.log('WebGL pixel transfer',JSON.stringify(rows));
+  const mode = process.env.KS_WEBGL2;
+  const full = reference || (mode === '0' || mode === '1' ? mode === '1' : !!rows[1]);
+  const upload = [true,[77,5,6,7,255,0,0,0,0,8,9,10,255,77],0];
+  const expected = {
+    initial:[4,4,0,0,0], changed:[8,1,0,0,0], resized:[8,1,0,0,0], flags:[true,true,0,0],
+    clear:[77,0,255,255,255,0,0,0,0,0,255,255,255,77], invalid:0x501,
+    transfers:full ? [upload,upload] : [],
+  };
+  assert.deepEqual(rows,[expected,full ? expected : null]);
 };
 
 async function webglPixels(page,width,height) {
