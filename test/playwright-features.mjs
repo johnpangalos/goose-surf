@@ -25,6 +25,7 @@ import {
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { webCryptoGlobals, webCryptoProviders, cryptoWorker } from './webcrypto-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
+import { emphasisMarks } from './emphasis-marks.mjs';
 import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { decorationLines } from './decoration-lines.mjs';
@@ -178,6 +179,8 @@ const server = createServer(async (q, r) => {
     const type = pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.idl') ? 'text/plain' : 'text/html';
     return send(type, await readFile(join(process.env.WPT_SRC, file)));
   }
+  if (process.env.WPT_SRC && pathname === '/fonts/mplus-1p-regular.woff')
+    return send('font/woff', await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
   if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
       pathname === '/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf' ||
       pathname === '/fonts/Ahem.ttf' || pathname === '/fonts/CanvasTest.ttf' ||
@@ -13411,6 +13414,8 @@ T.editingMixedCommandsComparison = async ({page}) => {
     }
   }
 };
+
+T.emphasisMarks = options => emphasisMarks(options,base);
 
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;

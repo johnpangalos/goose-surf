@@ -1234,6 +1234,7 @@ jobs:
           checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
+          checks+=(emphasisMarks)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -1258,6 +1259,7 @@ jobs:
           timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
       - &paper
@@ -1443,6 +1445,8 @@ jobs:
           root = Path('out/pr-wpt')
           with open('docs/text-decoration.tsv') as f:
               baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
+          emphasis = {p for p in baseline if Path(p).name.startswith('text-emphasis-')}
+          assert len(emphasis) == 144
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
@@ -1460,6 +1464,13 @@ jobs:
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
               assert results.keys() == baseline.keys() and summary['coverage']['ok']
               passes = {p for p, r in results.items() if r['actual'] == 'PASS'}
+              # Keep the recorded emphasis baseline and subsequent gains by URL.
+              marks = {p for p in emphasis if baseline[p][column] == 'PASS'}
+              marks.add('/css/css-text-decor/text-emphasis-color-001.xht')
+              marks.add('/css/css-text-decor/text-emphasis-line-height-001z.html')
+              assert len(marks) == 130 and marks <= emphasis
+              print(host, 'emphasis passes', len(passes & emphasis), '/ 144')
+              assert marks <= passes, sorted(marks - passes)
               previous = {p for p, r in baseline.items() if r[column] == 'PASS'}
               print(host, 'decoration passes', len(passes), '/ 387')
               print(host, 'new passes', json.dumps(sorted(passes - previous)))
@@ -1468,6 +1479,7 @@ jobs:
               required = previous | (lines - disagreements) | {'/css/css-text-decor/text-emphasis-color-001.xht'}
               assert len(required) == 369
               assert required <= passes, sorted(required - passes)
+              assert len(required | marks) == 370  # Both URL sets above must pass.
           PY
       - &retained
         name: Compare retained effects with exact full redraws

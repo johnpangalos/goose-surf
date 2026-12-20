@@ -8,6 +8,9 @@ import { capturePairs } from '../tools/compare-layout.mjs';
 // even when both paint the mark on top of the pronunciation.
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
+// The ruby cells need a face containing both the bases and the readings.
+// A generic serif fallback can leave all the kana in the blue row blank.
+const japanese = (await readFile(join(root, 'fonts/mplus-1p-regular.woff'))).toString('base64');
 const modes = ['horizontal-tb', 'vertical-rl', 'vertical-lr'];
 const sides = ['over right', 'under left'];
 const boxes = [], stacks = [];
@@ -24,7 +27,8 @@ for (const mode of modes) for (const pos of sides) {
   }
   for (const ruby of ['over','under']) {
     stacks.push([name + '/' + ruby, `<!doctype html><meta charset=utf-8>
-      <style>main{font:16px/5 serif;${css};color:white;ruby-position:${ruby};text-emphasis:circle red}rt{color:blue}</style>
+      <style>@font-face{font-family:Readings;src:url(data:font/woff;base64,${japanese})}
+      main{font:16px/5 Readings;${css};color:white;ruby-position:${ruby};text-emphasis:circle red}rt{color:blue}</style>
       <main lang="ja">と<ruby>圏<rt>けん</rt>点<rt>てん</rt></ruby>を</main>`]);
   }
 }
@@ -50,13 +54,17 @@ for await (const {label, got, want, actual, expected} of capturePairs(boxes, vie
 // Read the four red marks and two blue annotations in inline order.
 // Compare the direction and separation of the rows independently of
 // the system font's bearings.
-function rows(image, label) {
+function rows(image, label, height) {
   const vertical = label.startsWith('vertical');
+  // M+ has no vertical metrics table. Use the measured inline extent
+  // of the four characters for the vertical cells.
+  const pitch = vertical ? height / 4 : 16;
   const red = [[],[],[],[]], blue = [[],[],[],[]];
   for (let i=0; i<image.length; i+=3) {
     if (image[i+1]>200) continue;
     const x = i/3 % viewport.width, y = Math.floor(i/3 / viewport.width);
-    const cell = Math.floor(((vertical ? y : x) - 8) / 16);
+    const cell = Math.floor(((vertical ? y : x) - 8) / pitch);
+    assert(cell >= 0 && cell < 4, label);
     (image[i]>image[i+2] ? red : blue)[cell].push(vertical ? x : y);
   }
   const first = Math.min(...red[0]);
@@ -67,8 +75,14 @@ function rows(image, label) {
     return Math.sign(Math.min(...red[j])-first);
   });
 }
-for await (const {label, got, want, actual, expected} of capturePairs(stacks, viewport, size, process.env.RUNTIME, {wptClient:true})) {
+const loaded = `(async () => {
+  const faces = await document.fonts.load('16px Readings', 'と圏けん点てを●');
+  await document.fonts.ready;
+  return [faces.map(f=>f.status), ...${size}];
+})()`;
+for await (const {label, got, want, actual, expected} of capturePairs(stacks, viewport, loaded, process.env.RUNTIME, {wptClient:true})) {
   assert.deepEqual(got, want, label);
-  assert.deepEqual(rows(actual,label), rows(expected,label), label);
+  assert.deepEqual(got[0], ['loaded'], label);
+  assert.deepEqual(rows(actual,label,got[2]), rows(expected,label,want[2]), label);
 }
 console.log(`${boxes.length} emphasis line boxes, ${masks} ink masks and ${stacks.length} ruby stacks matched Chromium`);

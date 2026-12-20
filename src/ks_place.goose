@@ -4552,6 +4552,22 @@ fn field_origin(es: const Es&, q: const LBox&, axis: i64) -> f64 {
     if axis != 0 { return q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node); }
     return q.ax + lb_bl(es, q) + lb_pl(es, q) - nd_sx(es, q.node);
 }
+// Textarea rows bypass inline layout. Share the extra leading between
+// paint, scroll extents and caret hit tests. An over mark can occupy the
+// previous row's trailing leading, except at the top of the editor.
+fn area_emphasis(es: Es&, q: const LBox&, lh: f64) -> f64, f64, f64 {
+    let st = q.st;
+    if !es.has_emphasis || q.ctl != CT_AREA || !has_emphasis_mark(es, st, false) { return 0.0, 0.0, 0.0; }
+    let fs = s_fs(es, st);
+    let face = style_face(es, st);
+    let asc = face_asc(es, face, fs);
+    let baseline = asc + floor((lh - asc - face_desc(es, face, fs)) * 0.5);
+    let top = baseline - fs * es.faces[face].em;
+    if emphasis_below_or_left(es, st, false) {
+        return 0.0, 0.0, max(0.0, floor(top + 1.5 * fs - lh + 0.5));
+    }
+    return max(0.0, floor(0.5 * fs - top + 0.5)), max(0.0, floor(1.5 * fs - lh + 0.5)), 0.0;
+}
 // Hit tests, caret positions and ranges share wrapping, alignment and
 // password masking. A negative start requests a hit test.
 fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) -> i64 {
@@ -4570,6 +4586,7 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let pointer = if axis == 0 { x } else if axis == 2 { -y } else { y };
     let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
+    let first, more, below = area_emphasis(es, q, lh);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
     let mark = es.rect_out.len;
     var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
@@ -4586,8 +4603,10 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             e = last;
             next = following;
         }
+        if e > s { top += if s == 0 { first } else { more }; }
+        let bottom = top + lh + (if e > s { below } else { 0.0 });
         let hit = offset < 0;
-        let here = if hit { next > z.len || y < top + lh }
+        let here = if hit { next > z.len || y < bottom }
             else { offset < next && (limit > s || limit == offset && offset >= s) };
         if here {
             let lo = start + s;
@@ -4652,7 +4671,7 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             if limit <= next { break; }
         }
         if next <= s { break; }
-        top += lh;
+        top = bottom;
         s = next;
     }
     if es.rect_out.len > mark { rects_out(es, b, mark); }
@@ -4816,6 +4835,7 @@ fn area_layout(es: Es&, b: i64) {
     let z = es.strs[v];
     let lo = control_text(es,q.st,v,false);
     let lh = line_height(es,q.st);
+    let first, more, below = area_emphasis(es, q, lh);
     let rtl = s_kw(es,q.st,X_DIRECTION) == W_RTL;
     let inset = if rtl { lb_pr(es,q) } else { lb_pl(es,q) };
     var sw = cw; var sh = lb_pt(es,q);
@@ -4830,7 +4850,11 @@ fn area_layout(es: Es&, b: i64) {
             sw = max(sw, floor(inset + advance + 0.5));
         }
         sh += lh;
-        if end > start { last_text = sh; }
+        if end > start {
+            sh += if start == 0 { first } else { more };
+            last_text = sh;
+            sh += below;
+        }
         start = next;
     }
     // Text may extend below a short line box into the bottom padding.
