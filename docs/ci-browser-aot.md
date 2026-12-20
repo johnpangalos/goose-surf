@@ -9,7 +9,7 @@ used by the hosted browser regression tests.
 Clang object compilation, both native links and the separate scene Wasm
 asset. The normal artifact and security configuration do not change.
 
-The opt-in `browser_aot_probe` uses pinned Goose v2026.6-10 and
+The separate **Browser AOT build probe** workflow uses pinned Goose v2026.6-10 and
 wtime-aot v0.18.4, verifies their release digests, and compiles the actual
 `src/ks_engine.goose` in a scratch directory. It compares current and newer
 Goose C emission as controls and reports direct Wasm and AOT wall times,

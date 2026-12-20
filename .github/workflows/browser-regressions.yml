@@ -29,8 +29,8 @@ on:
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
-      browser_aot_probe:
-        description: Compile the browser engine through direct Wasm and wtime without replacing it
+      runtime_benchmarks:
+        description: Run the extended runtime diagnostics after correctness checks
         type: boolean
         default: false
       frame_retention:
@@ -83,12 +83,6 @@ jobs:
         env:
           KS_BUILD_TIMINGS: '1'
         run: bash build.sh --browser
-      - name: Probe direct Goose Wasm and wtime AOT for the browser engine
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.head_ref == 'bob/goose-surf-chromium-oracle-cache' || inputs.browser_aot_probe) }}
-        continue-on-error: true
-        run: |
-          bash -n tools/probe-browser-aot.sh
-          bash tools/probe-browser-aot.sh
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
       - name: Run regressions on the Node host
@@ -914,6 +908,7 @@ jobs:
           set -o pipefail
           PROFILE_COMPOSITED_REPAINT=1 timeout 180s node test/retained.mjs | tee out/pr-wpt/retained-repaint.log
       - name: Baseline blended repaint and backdrop workloads (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -941,6 +936,7 @@ jobs:
                   print(name, row['kind'], {key: round(row['median'][key], 2) for key in keys})
           PY
       - name: Measure native live capture against Chromium (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -967,6 +963,7 @@ jobs:
               print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
       - name: Measure the same animation without screen capture (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -980,6 +977,7 @@ jobs:
           set -o pipefail
           timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
       - name: Split animation and forced geometry costs (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -1007,6 +1005,7 @@ jobs:
                   print(variant, row['kind'], 'CPU ms per callback', round(statistics.median(t['cpuMs'] / 90 for t in trials), 3))
           PY
       - name: Attribute native screencast time (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve

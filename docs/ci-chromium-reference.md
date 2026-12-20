@@ -8,3 +8,12 @@ The [December 20 hosted run](https://github.com/mewhhaha/goose-surf/actions/runs
 - Live browser contracts, layout image comparisons, and all timings still run on the runner. This ensures calibrated checks and benchmarks are not silently replaced by older results.
 
 The helper self-test checks exact hits, missing/malformed reports, changed keys, PR-like no-restore behavior, and mandatory reruns of unstable cases. To test a warm path end to end, use a default-branch seed and rerun an unchanged branch on the same runner image and reference key; compare the logged Chromium case counts and verify the full Goose output.
+
+## Keep exploratory benchmarks off the merge path
+
+The five longer runtime diagnostics now run on selected main updates or via
+`runtime_benchmarks` on workflow dispatch. Every pull request still runs
+engine collection guards, both Goose hosts, Chromium correctness checks,
+the 387 decoration references, and the pixel-exact retained redraw checks.
+Performance results always come from live matched runs when requested. The
+separate Browser AOT build probe is not part of merge-gating correctness CI.
