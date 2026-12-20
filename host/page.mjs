@@ -736,7 +736,7 @@ export class Page {
       if (bpIds) {
         for (const id of bpIds) {
           const bp = this.#breakpoints.get(id);
-          if (!bp) continue;
+          if (!bp || !(this.#stopMask(bp.sessionId) & 1)) continue;
           if (bp.condition) {
             const r = await engine.callWhilePaused('Debugger.evaluateOnCallFrame', {
               frameIndex: message.frames[0]?.frameIndex ?? 0, expression: bp.condition, returnByValue: true,
@@ -770,7 +770,7 @@ export class Page {
     if (data) params.data = data;
     if (message.asyncStackTrace) params.asyncStackTrace = message.asyncStackTrace;
     this.#paused.set(owner, {frame, engine, owner, owners, token, rawFrames: message.frames, params, kind, top});
-    for (const session of owners) this.#sendEvent(session, 'Debugger.paused', params);
+    for (const session of owners) this.#sendEvent(session, 'Debugger.paused', DebugSupport.pauseFor(params, this.#breakpoints, session));
   }
   #resumeDebugger(stop, cmd = 'resume') {
     if (!stop) return;
@@ -1520,7 +1520,7 @@ export class Page {
           for (const stop of this.#paused.values()) {
             if (stop.top && (this.#stopMask(sessionId) & stop.kind) && !this.#ignored(sessionId, stop.top, stop.rawFrames[0])) {
               stop.owners.add(sessionId);
-              this.#sendEvent(sessionId, 'Debugger.paused', stop.params);
+              this.#sendEvent(sessionId, 'Debugger.paused', DebugSupport.pauseFor(stop.params, this.#breakpoints, sessionId));
             }
           }
         }
@@ -1774,14 +1774,8 @@ export class Page {
       }
       case 'Debugger.setBreakpointByUrl': {
         if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');
-        if (!Number.isInteger(p.lineNumber) || p.lineNumber < 0) throw new Error('Invalid parameters');
-        let urlRegex;
-        if (p.urlRegex !== undefined) {
-          try { urlRegex = new RegExp(p.urlRegex); }
-          catch (err) { throw new Error('Invalid urlRegex: ' + err.message); }
-        }
         const id = 'bp:' + (this.#nextBp++);
-        const bp = { id, sessionId, url: p.url, urlRegex, scriptHash: p.scriptHash, lineNumber: p.lineNumber, columnNumber: p.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p);
         this.#breakpoints.set(id, bp);
         const locations = [];
         for (const [sid, entry] of this.#sources) {
@@ -1796,14 +1790,14 @@ export class Page {
         const entry = this.#sources.get(loc?.scriptId);
         if (!entry) throw new Error('No script with passed id.');
         const id = 'bp:' + (this.#nextBp++);
-        const bp = { id, sessionId, scriptId: loc.scriptId, lineNumber: loc.lineNumber || 0, columnNumber: loc.columnNumber || 0, condition: p.condition || '', resolved: new Map() };
+        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p);
         this.#breakpoints.set(id, bp);
         const actualLocation = await this.#resolveBreakpointOn(bp, loc.scriptId, entry);
         if (!actualLocation) { this.#breakpoints.delete(id); throw new Error('Could not resolve breakpoint'); }
         return { breakpointId: id, actualLocation };
       }
       case 'Debugger.removeBreakpoint':
-        await this.#removeBreakpoint(p.breakpointId);
+        if (this.#breakpoints.get(p.breakpointId)?.sessionId === sessionId) await this.#removeBreakpoint(p.breakpointId);
         return {};
       case 'Debugger.getPossibleBreakpoints': {
         if (!this.#debuggers.has(sessionId)) throw new Error('Debugger agent is not enabled');

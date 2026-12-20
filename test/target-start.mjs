@@ -130,6 +130,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   const call = (method, params = {}) => send(method, params, pageSession);
   const evalPage = async expr => (await call('Runtime.evaluate', {expression: expr, returnByValue: true})).result.value;
 
+  assert.deepEqual((await send('Target.getTargets', {filter: []})).targetInfos, []);
   const noPages = (await send('Target.getTargets', {filter: [{type: 'page', exclude: true}, {}]})).targetInfos;
   assert.ok(!noPages.some(t => t.type === 'page'));
   const onlyPages = (await send('Target.getTargets', {filter: [{type: 'page'}]})).targetInfos;
@@ -168,6 +169,7 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   assert.equal(wAttached.waitingForDebugger, true);
   const wSid = wAttached.sessionId;
   await send('Debugger.enable', {}, wSid);
+  await assert.rejects(send('Debugger.setBreakpointByUrl', {lineNumber: 1}, wSid));
   const pauseMark = events.length;
   await send('Runtime.runIfWaitingForDebugger', {}, wSid);
   const wPaused = await until(() => events.slice(pauseMark).find(e => e.sessionId === wSid && e.method === 'Debugger.paused')?.params);

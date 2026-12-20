@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { WebSocketConnection } from '../host/websocket.mjs';
 import { colors } from '../tools/reference-png.mjs';
+import { navigationPage, liveNavigationTiming, debuggerSessionBreakpoints } from './browser-contracts.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -27,6 +28,7 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/navigation-entry': navigationPage,
   '/malformed-table-form': `<!doctype html><script>
     customElements.define('test-table-control', class extends HTMLElement {
       static formAssociated = true;
@@ -262,6 +264,8 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
 const T = {};
+T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
+T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);
   const html = '<!doctype html><body><noscript><b>hello</b></noscript>' +

@@ -244,7 +244,7 @@ class Seat {
   kill() { this.#send({ t: 'leave', place: this.#place }); }
 }
 export const matchesTargetFilter = (filter, type) => {
-  if (!Array.isArray(filter) || !filter.length) return true;
+  if (!Array.isArray(filter)) return true;
   for (const entry of filter) {
     if (!entry || typeof entry !== 'object') continue;
     if (entry.type === undefined || entry.type === type) return !entry.exclude;
@@ -298,6 +298,32 @@ export const DebugSupport = {
       if (!points[i + 1] || compare(points[i + 1], rawFrame?.end || top.location) >= 0) return true;
     }
     return false;
+  },
+  // Location uniqueness belongs to one Debugger agent. The underlying VM
+  // can share a PC between clients with entirely different conditions.
+  breakpoint(breakpoints, sessionId, id, p) {
+    const {lineNumber, columnNumber = 0} = p.location ?? p;
+    if (!Number.isInteger(lineNumber) || lineNumber < 0 ||
+        !Number.isInteger(columnNumber) || columnNumber < 0) throw new Error('Invalid breakpoint location');
+    const bp = {id, sessionId, lineNumber, columnNumber, condition: p.condition || '', resolved: new Map()};
+    if (p.location) bp.scriptId = p.location.scriptId;
+    else {
+      const keys = ['url', 'urlRegex', 'scriptHash'].filter(k => p[k] !== undefined);
+      if (keys.length !== 1 || typeof p[keys[0]] !== 'string')
+        throw new Error('Either url or urlRegex or scriptHash must be specified.');
+      const key = keys[0];
+      bp[key] = key === 'urlRegex' ? new RegExp(p[key]) : p[key];
+    }
+    for (const prev of breakpoints.values()) {
+      if (prev.sessionId === sessionId && prev.lineNumber === lineNumber &&
+          prev.columnNumber === columnNumber && prev.scriptId === bp.scriptId &&
+          prev.url === bp.url && prev.urlRegex?.source === bp.urlRegex?.source &&
+          prev.scriptHash === bp.scriptHash) throw new Error('Breakpoint at specified location already exists.');
+    }
+    return bp;
+  },
+  pauseFor(params, breakpoints, sessionId) {
+    return {...params, hitBreakpoints: params.hitBreakpoints.filter(id => breakpoints.get(id)?.sessionId === sessionId)};
   },
   matchesBreakpoint(bp, params) {
     if (bp.scriptHash !== undefined && bp.scriptHash !== params.hash) return false;
