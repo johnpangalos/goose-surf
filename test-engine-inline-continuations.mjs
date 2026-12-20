@@ -80,9 +80,11 @@ for await (const {got,want} of pairs([['subpixel',overflow]],{width:100,height:1
 const cases = [];
 for (const mode of ['horizontal-tb','vertical-lr','vertical-rl']) {
   for (const dir of ['ltr','rtl']) {
-    for (const variant of ['auto','shifted','nested']) {
+    for (const variant of ['auto','shifted','nested','both','inside','reveal']) {
       const shift=variant!=='auto';
-      const inner=variant==='nested' ? ' dir="'+(dir==='ltr'?'rtl':'ltr')+'"' : '';
+      const opposite = dir === 'ltr' ? 'rtl' : 'ltr';
+      const inner = variant === 'nested' || variant === 'both' ? ' dir="'+opposite+'"' : '';
+      const child = variant === 'inside' ? ' dir="'+opposite+'"' : '';
       const label = [mode,dir,variant].join(' ');
       for (const edit of [true,false]) {
         cases.push([label,`<!doctype html><style>
@@ -95,8 +97,10 @@ for (const mode of ['horizontal-tb','vertical-lr','vertical-rl']) {
           #middle {inline-size:80px; block-size:32px; background:orange}
           i {position:absolute;display:inline; inline-size:8px;block-size:8px; background:blue}
           #pin {inset-inline-start:2px;inset-block-end:2px; background:red}
-        </style><main id="root" class="${edit ? 'start' : shift ? 'move' : ''}"
-          dir="${edit ? (dir==='ltr'?'rtl':'ltr') : dir}" data-dir="${dir}" data-class="${shift?'move':''}">X<span id="split"${inner}>XX<div id="middle"><i id="pin"></i></div>XXXXX<i id="auto"></i></span>X</main>`]);
+          .reveal #pin {inline-size:25%}
+          .start.reveal #pin {display:none}
+        </style><main data-variant="${variant}" id="root" class="${(edit ? 'start' : shift ? 'move' : '') + (variant==='reveal'?' reveal':'')}"
+          dir="${edit ? (dir==='ltr'?'rtl':'ltr') : dir}" data-dir="${dir}" data-class="${shift?'move':''}${variant==='reveal'?' reveal':''}">X<span id="split"${edit && variant==='both' ? ' dir="'+dir+'"' : inner}>XX<div id="middle"${child}><i id="pin"></i></div>XXXXX<i id="auto"></i></span>X</main>`]);
       }
     }
   }
@@ -112,7 +116,8 @@ const read = `(() => {
       offset:[el.offsetParent?.id,el.offsetLeft,el.offsetTop]};
   });
   const before = inspect();
-  if (m.className==='start') {
+  if (m.classList.contains('start')) {
+    if (m.getAttribute('data-variant')==='both') document.getElementById('split').dir=m.dir;
     m.dir = m.getAttribute('data-dir');
     m.className = m.getAttribute('data-class');
   }
@@ -127,7 +132,7 @@ for await (const fresh of pairs(cases,{width:240,height:240},read)) {
   const pixels = pixelDiff(actual,expected,240);
   const diff = pixels.differentPixels;
   const ok = live && ref && equal(got[1],want[1]) && !diff;
-  console.log('split',label,JSON.stringify({ok,live,ref,diff,first:pixels.first,got:got[1],want:want[1]}));
+  console.log('split',label,JSON.stringify({ok,live,ref,diff,first:pixels.first,got:got[1],want:want[1],fresh:fresh.want[1],freshRef:equal(got[1],fresh.want[1]),freshPixels:pixelDiff(actual,fresh.expected,240).differentPixels,firstMatch:equal(got[0],want[0])}));
   if (!ok) mismatches.push(label);
   changed=undefined;
 }
