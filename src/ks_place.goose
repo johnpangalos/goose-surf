@@ -4757,7 +4757,7 @@ fn measure_area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, 
 }
 
 // ---------------------------------------------------------------- innerText
-struct InnerT { nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
+struct InnerT { selection_root: i64 = -1, nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
 fn inner_block(t: InnerT&, n: i64) { t.nl = max(t.nl, n); t.space = false; }
 fn inner_flush(es: Es&, t: InnerT&) {
     if es.units.len > t.u0 { for i in t.nl { es.units.push(10); } }
@@ -4965,7 +4965,9 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         }
         let is_ruby = disp == W_RUBY || disp == W_RUBY_TEXT || disp == W_RUBY_BASE || disp == W_RUBY_BASE_CONTAINER || disp == W_RUBY_TEXT_CONTAINER;
         if brk == 0 && !is_ruby && disp != W_INLINE && disp != W_INLINE_BLOCK && disp != W_CONTENTS && disp != W_TABLE_CELL && disp != W_INLINE_FLEX && disp != W_INLINE_GRID && disp != W_INLINE_TABLE && disp != W_TABLE_ROW && disp != W_TABLE_ROW_GROUP && disp != W_TABLE_HEADER_GROUP && disp != W_TABLE_FOOTER_GROUP { brk = 1; }
-        if disp == W_TABLE_CELL && has_prev_cell(es, n) { inner_flush(es, t); es.units.push(9); t.space = false; }
+        if disp == W_TABLE_CELL && n != t.selection_root && has_prev_cell(es, n) {
+            inner_flush(es, t); es.units.push(9); t.space = false;
+        }
         if disp == W_TABLE_ROW {
             if es.inner_sel { brk = 1; }
             else if s_kw(es, kst, X_VISIBILITY) == W_VISIBLE {
@@ -6354,7 +6356,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     if id == 1573 { // selectedText(): what of this is selected, as it reads
         style_now(es);
         let u0 = es.units.len;
-        var t = InnerT { u0: u0 };
+        var t = InnerT { u0: u0, selection_root: n };
         es.inner_sel = true;
         inner_walk(es, n, -1, t);
         es.inner_sel = false;

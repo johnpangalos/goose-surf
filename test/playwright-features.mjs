@@ -12727,8 +12727,23 @@ T.editingListCommandValues = async ({page}) => {
     [[false,'false'],[true,'true']], [[false,'false'],[false,'false']],
   ]);
   assert.deepEqual(data.map(x => x.list),[null,'ol','ul',null]);
-  assert(data.every(x => x.neighbor === 'keep' && x.selected === 'alpha'),
-    'the adjacent cell and selected text survive each command');
+  assert(data.every(x => x.neighbor === 'keep' && x.selected === 'alpha' && x.renderedSelection === 'alpha'),
+    'the adjacent cell and selected text survive without stray table separators');
+  const cellRanges = await page.evaluate(() => {
+    const [first,second] = document.querySelectorAll('td');
+    const range = document.createRange(), selection = getSelection();
+    const read = () => {
+      selection.removeAllRanges(); selection.addRange(range);
+      return selection.toString();
+    };
+    range.selectNodeContents(second);
+    const single = read();
+    range.setStart(first.lastChild,0);
+    range.setEnd(second.firstChild,second.firstChild.length);
+    return [single,read()];
+  });
+  assert.equal(cellRanges[0],'keep','a non-first cell does not gain a leading tab');
+  assert.equal(cellRanges[1],'alpha\tkeep','a cross-cell selection still separates cell text');
 };
 
 T.pinnedEmphasisRuby = async ({page}) => {

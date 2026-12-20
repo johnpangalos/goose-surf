@@ -1598,7 +1598,12 @@ class Selection {
     if (!r || r.collapsed) return '';
     if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString();
     showSelection();
-    return $.selectedText(document.documentElement);
+    // Scope a selection enclosed by one table cell to that cell.
+    // Neighbouring cells should not add rendered table separators.
+    const cell = node => ($.kind(node) === 1 ? node : $.parent(node))?.closest?.('td,th');
+    const start = cell(r.startContainer);
+    const end = cell(r.endContainer);
+    return $.selectedText(start && start === end ? start : document.documentElement);
   }
 }
 tag(Selection, 'Selection');
