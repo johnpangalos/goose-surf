@@ -154,10 +154,13 @@ const tellObservers = () => {
   }
 };
 const tellSoon = () => { if (!tellingDue) { tellingDue = true; setTimeout(tellObservers, 0); } };
+const queueForObservers = e => {
+  for (const o of perfObservers) if (o._types.has(e.entryType)) { o._q.push(e); tellSoon(); }
+};
 K.entry = (cls, fields, hidden) => {
   const e = cls === 'mark' ? fields : madeEntry(cls === 'PerformanceResourceTiming' ? PerformanceResourceTiming : G[cls], fields);
   if (!hidden) perfLog.push(e);
-  for (const o of perfObservers) if (o._types.has(e.entryType)) { o._q.push(e); tellSoon(); }
+  queueForObservers(e);
   return e;
 };
 const picked = (l, name, type) => l.filter(e => (name === undefined || e.name === name) && (type === undefined || e.entryType === type));
@@ -242,13 +245,26 @@ class PerformanceNavigation {
 for (const [k, v] of [['TYPE_NAVIGATE', 0], ['TYPE_RELOAD', 1], ['TYPE_BACK_FORWARD', 2], ['TYPE_RESERVED', 255]])
   for (const o of [PerformanceNavigation, PerformanceNavigation.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 tag(PerformanceNavigation, 'PerformanceNavigation');
-const navigationEntry = () => madeEntry(PerformanceNavigationTiming, {
-  name: K.url, entryType: 'navigation', startTime: 0, duration: K.times.loadEventEnd || 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
-  finalResponseHeadersStart: 0, firstInterimResponseStart: 0, workerRouterEvaluationStart: 0, workerCacheLookupStart: 0, workerMatchedRouterSource: '', workerFinalRouterSource: '', contentType: '', contentEncoding: '',
-  criticalCHRestart: 0, notRestoredReasons: null, confidence: confidenceObject,
-  ...Object.fromEntries(['unloadEventStart', 'unloadEventEnd', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].map(k => [k, 0])),
-  ...Object.fromEntries(TIMINGS.filter(k => /^dom(?!ain)|^load/.test(k)).map(k => [k, K.times[k] || 0])),
-});
+// Navigation is already visible to scripts while the document is loading.
+// Tie the entry to this document's milestones, even if a script retains it
+// across a same-document history update or document replacement.
+const navigationEntry = () => {
+  const times = K.times;
+  if (times.navigation) return times.navigation;
+  const entry = madeEntry(PerformanceNavigationTiming, {
+    name: times.url ?? K.url, entryType: 'navigation', startTime: 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
+    finalResponseHeadersStart: 0, firstInterimResponseStart: 0, workerRouterEvaluationStart: 0, workerCacheLookupStart: 0, workerMatchedRouterSource: '', workerFinalRouterSource: '', contentType: '', contentEncoding: '',
+    criticalCHRestart: 0, notRestoredReasons: null, confidence: confidenceObject,
+    ...Object.fromEntries(['unloadEventStart', 'unloadEventEnd', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].map(k => [k, 0])),
+  });
+  for (const key of TIMINGS) if (/^dom(?!ain)|^load/.test(key))
+    Object.defineProperty(entry[PERF], key, { get() { return times[key] || 0; } });
+  Object.defineProperty(entry[PERF], 'duration', { get() { return times.loadEventEnd || 0; } });
+  return times.navigation = entry;
+};
+K.finishNavigationTiming = () => {
+  if (perfObservers.size) queueForObservers(navigationEntry());
+};
 const allEntries = () => byStart(G.document ? [navigationEntry(), ...perfLog] : perfLog);
 // The time a mark's name, or a number, stands for.
 const markTime = (m, what) => {

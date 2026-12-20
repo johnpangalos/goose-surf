@@ -30,7 +30,9 @@ function runTimelineTests(source, assert) {
         onFull();
       }, () => 'http://localhost', error => { throw error; }, () => {}, getters, n => Number(n) >>> 0,
     );
+    K.url = K.times.url = 'http://localhost/initial';
     return {
+      K,
       Observer: PerformanceObserver,
       performance: G.performance,
       add(n) { K.recordResource('fetch', 'http://localhost/r' + n, K.now(), {status: 200}); },
@@ -52,6 +54,26 @@ function runTimelineTests(source, assert) {
   };
   for (const document of [true, false]) {
     const b = realm(document);
+    const first = b.performance.getEntriesByType('navigation')[0];
+    if (document) {
+      const observed = [];
+      const observer = new b.Observer(l => observed.push(...l.getEntries()));
+      observer.observe({type: 'navigation'});
+      assert(first === b.performance.getEntries()[0], 'navigation identity');
+      assert(first.duration === 0, 'load initially incomplete');
+      b.K.times.domInteractive = 3;
+      b.K.times.loadEventEnd = 9;
+      b.K.finishNavigationTiming();
+      b.drain();
+      assert(observed.length === 1 && observed[0] === first, 'live navigation observer at load');
+      assert(first.duration === 9 && first.loadEventEnd === 9 && first.domInteractive === 3, 'live navigation timing');
+      observer.disconnect();
+      b.K.url = 'http://localhost/changed';
+      assert(b.performance.getEntriesByName('http://localhost/initial')[0] === first, 'same-document URL change');
+      b.K.times = {url: b.K.url};
+      const next = b.performance.getEntriesByType('navigation')[0];
+      assert(next !== first && first.duration === 9 && next.duration === 0, 'replacement document has its own entry');
+    } else assert(!first, 'no worker navigation');
     b.performance.setResourceTimingBufferSize(1);
     const delivered = [];
     const live = new b.Observer((list, observer, options) => delivered.push([names(list.getEntries()), options.droppedEntriesCount]));
