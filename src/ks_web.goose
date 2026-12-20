@@ -1892,7 +1892,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return v_obj(l), true;
     }
-    if id == 1520 { // addFont(bytes or null, family, lowest weight, highest, italic, characters, sheet owner, offset): its number or null
+    if id == 1520 { // addFont(bytes or null, family, lowest weight, highest, slant, characters, sheet owner, offset): its number or null
         var face: i64 = -1;
         if a0.k != VK_NULL {
             let t = web_str(es, a0);
@@ -1911,11 +1911,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         let owner = node_of(es, arg(es, ab, argc, 6));
         let offset = if owner < 0 { -1 } else { arg(es, ab, argc, 7).n as! i64 };
-        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2, owner: owner, offset: offset });
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, slant: arg(es, ab, argc, 4).n as! i64, face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2, owner: owner, offset: offset });
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }
-    if id == 1522 { // useFont(number, family, lowest weight, highest, italic, characters): a font again, under another number
+    if id == 1522 { // useFont(number, family, lowest weight, highest, slant, characters): a font again, under another number
         let face = es.web_fonts[a0.n as! i64].face;
         let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
         let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
@@ -1927,7 +1927,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let c = if i < z.len { es.units[z.start + i] as i64 } else { 32 };
             if c >= '0' && c <= '9' { num = max(num, 0) * 10 + c - '0'; } else if num >= 0 { es.font_ranges.push(num); num = -1; }
         }
-        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, italic: truthy(es, arg(es, ab, argc, 4)), face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2 });
+        es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, slant: arg(es, ab, argc, 4).n as! i64, face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2 });
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }

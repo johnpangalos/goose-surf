@@ -591,6 +591,7 @@ struct Face {
     avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
     cff: i64 = 0, cff_chars: i64 = 0, cff_global: i64 = 0, cff_own: i64 = -1, cff_fds: i64 = 0, cff_pick: i64 = 0,
     chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
+    vhal_at: i64 = 0, vhal_n: i64 = 0,
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
     wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
@@ -602,7 +603,7 @@ struct Face {
     horizontal: BaseAxis = BaseAxis {}, vertical: BaseAxis = BaseAxis {},
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
+struct WebFont { family: i64, lo: f64, hi: f64, slant: i64, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
 // A font file of the system's, and a picture that stands for a character.
 struct FileFace { name: i64, index: i64, face: i64 }
 struct Emoji { img: i64 = -1, left: f64 = 0.0, top: f64 = 0.0, ppem: f64 = 1.0 }
@@ -679,6 +680,7 @@ struct BoxExt {
     ruby_under: bool = false,         // annotation below a nested base
     mark_before: f32 = 0.0,           // emphasis outside the ruby annotation stack
     mark_after: f32 = 0.0,
+    ruby_leading: f32 = 0.0,          // unused leading below the last line
     ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
     tab_origin: f32 = 0.0,            // inline distance from the outer line's start

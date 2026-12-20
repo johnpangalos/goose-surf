@@ -901,6 +901,17 @@ fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) 
             let q = es.boxes[ba];
             let r = es.boxes[ta];
             es.boxes[t].y = if after { q.y + q.h + lb_mb(es, q) - r.y } else { q.y - (r.y + r.h + lb_mb(es, r)) };
+        } else if ta >= 0 && !central {
+            // A lone inline-block has its own margin box. Align that
+            // box to the base em, without adding an rt font descender.
+            let r = es.boxes[ta];
+            if after {
+                es.boxes[t].y = floor(under_bot + 0.5) + before + lb_mt(es, r) - r.y;
+                under_bot = es.boxes[t].y + r.y + r.h + lb_mb(es, r) + beyond;
+            } else {
+                es.boxes[t].y = over_top - beyond - r.y - r.h - lb_mb(es, r);
+                over_top = es.boxes[t].y + r.y - lb_mt(es, r) - before;
+            }
         } else if central {
             if after {
                 es.boxes[t].y = under_bot - t0 + tup + before;
@@ -946,7 +957,11 @@ fn ruby_space_edge(es: const Es&, it: LItem, before: bool) -> f64, bool {
     let cp = es.ltext[if before { it.s + it.n - 1 } else { it.s }] as i64;
     if it.n == 1 && (cp == 32 || space_ba(cp) || space_gl(cp)) { return it.w, true; }
     let em = s_fs(es, es.boxes[it.box].st);
-    if wide_kind(cp) == (if before { 2 } else { 1 }) { return em / 2.0, false; }
+    if wide_kind(cp) == (if before { 2 } else { 1 }) {
+        // Half-width punctuation has already lost that side bearing.
+        if it.n == 1 && es.axis_box >= 0 { return max(0.0, min(em, it.w) - em / 2.0), false; }
+        return em / 2.0, false;
+    }
     if cp == 0x30FB || cp == 0xB7 { return em / 4.0, false; }
     return 0.0, false;
 }
@@ -1165,31 +1180,44 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
         // placed on the other side of the base.
         let ex = es.boxes[x.first].ext;
         if ex >= 0 && es.b_ext[ex].ruby_rise > 0.0 { over = min(over, ty + allow); }
-        let t = es.boxes[x.last];
-        let ta = ruby_empty_atom(es, x.last);
-        if ruby_empty_atom(es, x.first) >= 0 && ta >= 0 {
-            let r = es.boxes[ta];
-            let y = ty + t.y + r.y;
-            if ruby_side(es, host, x.last, 0, false) != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r)); }
-            else { over = min(over, y - lb_mt(es, r) + allow); }
-            continue;
-        }
-        // as far as its em
-        let ts = ruby_text_style(es, x.last);
-        let face = style_face(es, ts);
-        let fs = s_fs(es, ts);
-        let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
+        // Alternating annotations can extend both edges. The final
+        // row alone doesn't describe the occupied space on the line.
+        var row = es.boxes[x.first].next;
+        var idx: i64 = 0;
+        var prev_under = false;
         let before = if ex < 0 { 0.0 } else { es.b_ext[ex].mark_before as f64 };
         let after = if ex < 0 { 0.0 } else { es.b_ext[ex].mark_after as f64 };
-        if t.y < lb_b0(es, x) {
-            over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow - before);
-            if after > 0.0 { under = max(under, ty + lb_b1(es, x) + below + after); }
-        } else {
-            under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t) + after);
-            if before > 0.0 { over = min(over, ty + lb_b0(es, x) - above + allow - before); }
+        while row >= 0 {
+            let t = es.boxes[row];
+            let ta = ruby_empty_atom(es, row);
+            let side = if ta >= 0 || t.next >= 0 { ruby_side(es, host, row, idx, prev_under) } else { false };
+            prev_under = side;
+            idx += 1;
+            if ta >= 0 && (!central || ruby_empty_atom(es, x.first) >= 0) {
+                let r = es.boxes[ta];
+                let y = ty + t.y + r.y;
+                if side != (central && es.axis_lr) { under = max(under, y + r.h + lb_mb(es, r) + ruby_after(es, t)); }
+                else { over = min(over, y - lb_mt(es, r) - ruby_before(es, t) + allow); }
+            } else {
+                let ts = ruby_text_style(es, row);
+                let face = style_face(es, ts);
+                let fs = s_fs(es, ts);
+                let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
+                if t.y < lb_b0(es, x) {
+                    over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow - before);
+                    if after > 0.0 { under = max(under, ty + lb_b1(es, x) + below + after); }
+                } else {
+                    under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t) + after);
+                    if before > 0.0 { over = min(over, ty + lb_b0(es, x) - above + allow - before); }
+                }
+            }
+            row = t.next;
         }
-        top_b = min(top_b, ty + lb_b0(es, x) - above);
-        bot_b = max(bot_b, ty + lb_b1(es, x) + below);
+        // Match the rounded em ascent in ruby_position. Its remaining
+        // descent occupies the rest of the same em, including at the
+        // boundary between inline formatting contexts.
+        top_b = min(top_b, ty + lb_b0(es, x) - (if central { above } else { ceil(above) }));
+        bot_b = max(bot_b, ty + lb_b1(es, x) + (if central { below } else { floor(below) }));
     }
     return over, under, top_b, bot_b;
 }
