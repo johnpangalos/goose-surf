@@ -66,6 +66,52 @@ export async function debuggerScriptIdentity({page, context, reference}, base) {
       ['Promise.then','startRequest','send.js'],
     ]);
 
+    // Leave a hole before a live pair of sibling closures, then dispose
+    // the frame and enough scripts to exercise both packing and ID reuse.
+    assert.equal((await evaluate(main, 'window.discard = new Function("stale", "return stale"); 1')).result.value,1);
+    const retained = `window.pair = (function make(value) {
+      return [function kept(n) {
+        let local = n + 1;
+        debugger;
+        return local + value;
+      }, () => value];
+    })(11); 1
+    //# sourceURL=retained-scopes.js`;
+    assert.equal((await evaluate(main,retained)).result.value,1);
+    const original = parsed.find(s => s.url === 'retained-scopes.js');
+    assert.equal(original.executionContextId,main);
+    assert.equal((await evaluate(main,`
+      document.querySelector('iframe').remove();
+      window.discard = null;
+      for (let i = 0; i < 140; i++) window.last = new Function('return ' + i);
+      last()
+    `)).result.value,139);
+    for (const value of [11,12]) {
+      await c.send('HeapProfiler.collectGarbage');
+      assert.equal(await source(original),retained);
+      const paused = new Promise(resolve => c.once('Debugger.paused',resolve));
+      const result = page.evaluate(() => window.pair[0](4));
+      const {callFrames:[frame]} = await paused;
+      try {
+        assert.equal(frame.location.scriptId,original.scriptId);
+        for (const [type,name,expected] of [['local','local',5],['closure','value',value]]) {
+          const scopeNumber = frame.scopeChain.findIndex(s => s.type === type);
+          assert.ok(scopeNumber >= 0,type);
+          const objectId = frame.scopeChain[scopeNumber].object.objectId;
+          const {result:props} = await c.send('Runtime.getProperties',{objectId,ownProperties:true});
+          assert.equal(props.find(p => p.name === name)?.value?.value,expected);
+          await c.send('Debugger.setVariableValue',{callFrameId:frame.callFrameId,scopeNumber,
+            variableName:name,newValue:{value:expected+1}});
+        }
+      } finally { await c.send('Debugger.resume'); }
+      assert.equal(await result,6+value+1);
+      assert.equal((await evaluate(main,'pair[1]()')).result.value,value+1);
+      // Drop the tail and compile a new function at a reusable position.
+      assert.equal((await evaluate(main,'window.last = null; 1')).result.value,1);
+      await c.send('HeapProfiler.collectGarbage');
+      assert.equal((await evaluate(main,'new Function("fresh", "return fresh + 1")(41)')).result.value,42);
+    }
+
     await page.goto(base + '/');
     const next = contexts.filter(w => w.auxData?.isDefault).at(-1).id;
     assert.notEqual(next,main);
