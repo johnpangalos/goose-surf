@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
 import { variableRestyles } from './variable-restyles.mjs';
@@ -294,6 +295,7 @@ T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
 T.moduleGraphOrder = fixture => moduleGraphOrder(fixture, base);
 T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
+T.inspectorViewport = inspectorViewport;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
@@ -13717,6 +13719,12 @@ T.inspectorDomMutations = async ({ page, context }) => {
     assert.ok(find(hostNode.shadowRoots[0], 'secret-node'));
     assert.equal(tplNode.templateContent?.nodeName, '#document-fragment');
     assert.ok(ifrNode.contentDocument);
+    const frameChild = find(ifrNode.contentDocument, 'inside');
+    const bound = [p1Node, frameChild, find(hostNode, 'secret-node')];
+    const pushed = await c.send('DOM.pushNodesByBackendIdsToFrontend', {
+      backendNodeIds:bound.map(n => n.backendNodeId),
+    });
+    console.log('Inspector node identity', JSON.stringify(bound.map((n,i) => n.nodeId === pushed.nodeIds[i])));
     assert.ok(p1Node.pseudoElements?.some(x => x.pseudoType === 'before'));
 
     // describeNode with depth: 0 must not expand shadow root children.
@@ -13759,6 +13767,9 @@ T.inspectorDomMutations = async ({ page, context }) => {
       ev.inserted.some(e => e.node?.nodeName === 'SPAN') &&
       ev.removed.length >= 1 &&
       ev.shadowPush.some(e => e.root?.shadowRootType === 'open'));
+
+    const insertion = ev.inserted.find(e => e.node.nodeName === 'SPAN');
+    assert.ok(ev.removed.some(e => e.nodeId === insertion.node.nodeId && e.parentNodeId === insertion.parentNodeId));
 
     // Inspected node ($0) clears on navigation.
     const { root: r2 } = await c.send('DOM.getDocument', { depth: 1 });
@@ -13853,12 +13864,33 @@ T.inspectorCssFull = async ({ page, context }) => {
     const sms = await c.send('CSS.getMatchedStylesForNode', { nodeId: shadowSpan.nodeId });
     assert.ok(sms.matchedCSSRules.some(m => m.rule.origin === 'regular' && m.rule.selectorList.text === '.in'));
 
+    const sources = [];
+    for (const {rule} of authored) {
+      const prop = rule.style.cssProperties.find(p => p.range && ['letter-spacing','opacity','border-width'].includes(p.name));
+      if (!prop) continue;
+      const {text} = await c.send('CSS.getStyleSheetText', {styleSheetId:rule.styleSheetId});
+      const r = prop.range;
+      const header = added.find(h => h.styleSheetId === rule.styleSheetId);
+      sources.push([header?.isConstructed ? 'constructed' : header?.sourceURL ? new URL(header.sourceURL).pathname : null,
+        r.startLine, r.startColumn, text.split('\n')[r.startLine].slice(r.startColumn,r.endColumn)]);
+    }
+    const shorthand = authored.find(m => m.rule.scopes?.length).rule.style;
+    const sides = shorthand.cssProperties.filter(p => p.name.startsWith('padding-')).map(p => [p.name,p.value]);
+    console.log('Inspector sheet order', JSON.stringify({sources,sides}));
+
     // Constructed sheet replaceSync updates getStyleSheetText.
     const constructedHeader = added.find(h => h.isConstructed);
     assert.ok(constructedHeader);
     await page.evaluate(() => document.adoptedStyleSheets[0].replaceSync('.box { border-width: 7px; }'));
     const updatedConstructed = await c.send('CSS.getStyleSheetText', { styleSheetId: constructedHeader.styleSheetId });
     assert.match(updatedConstructed.text, /7px/);
+
+    const imported = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'letter-spacing')).rule;
+    await c.send('CSS.setStyleTexts', { edits: [{styleSheetId:imported.styleSheetId,
+      range:imported.style.range, text:' letter-spacing: 6px; '}] });
+    const spacing = await page.evaluate(() => getComputedStyle(target).letterSpacing);
+    const {text:edited} = await c.send('CSS.getStyleSheetText',{styleSheetId:imported.styleSheetId});
+    console.log('Inspector imported edit', JSON.stringify({spacing,edited}));
 
     // Live edits: setStyleTexts, addRule, createStyleSheet, forcePseudoState.
     const opacityRule = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')).rule;
@@ -13874,6 +13906,24 @@ T.inspectorCssFull = async ({ page, context }) => {
     assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), '9');
     await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: [] });
     assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), 'auto');
+
+    await page.evaluate(() => {
+      document.adoptedStyleSheets = [4,5].map(value => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('.box { word-spacing: ' + value + 'px; }');
+        return sheet;
+      });
+    });
+    const order = async () => {
+      const result = await c.send('CSS.getMatchedStylesForNode',{nodeId:target.nodeId});
+      const rules = result.matchedCSSRules.flatMap(({rule}) => rule.style.cssProperties
+        .filter(p => p.range && p.name === 'word-spacing').map(p => p.value));
+      return [rules, await page.evaluate(() => getComputedStyle(target).wordSpacing)];
+    };
+    const before = await order();
+    await page.evaluate(() => { document.adoptedStyleSheets = [...document.adoptedStyleSheets].reverse(); });
+    const after = await order();
+    console.log('Inspector adopted order',JSON.stringify({before,after}));
   } finally {
     await c.detach();
     srv.close();
