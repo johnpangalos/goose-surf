@@ -451,12 +451,40 @@ const orderedTabStops = stops => {
   return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
 };
 
+// A shadow host or slot owns a separate focus navigation scope. Order
+// positive tabindex values within that scope, then splice it at the
+// owner's position. Only walk distributed children, or fallback if empty.
+const scopedTabStops = (nodes, tree) => {
+  const pending = nodes.slice().reverse(), entries = [], scopes = new Map();
+  while (pending.length) {
+    const n = pending.pop();
+    if ($.kind(n) !== 1) continue;
+    tree.push(n);
+    const sr = $.shadow(n, false);
+    if (sr || (isSlot(n) && isRoot($.root(n)))) {
+      if (parseInt($.attr(n, 'tabindex')) < 0) continue;
+      const assigned = sr ? [] : slotted(n);
+      const children = assigned.length ? assigned : $.kids(sr || n, true);
+      const stops = scopedTabStops(children, tree);
+      if (!delegates(n) && isTabStop(n)) stops.unshift(n);
+      if (stops.length) {
+        scopes.set(n, stops);
+        entries.push(n);
+      }
+    } else {
+      if (isTabStop(n)) entries.push(n);
+      for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
+    }
+  }
+  return orderedTabStops(entries).flatMap(n => scopes.get(n) || [n]);
+};
+
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
-  const tree = $.query(document, '*', true), stops = tree.filter(isTabStop);
-  const available = new Set(stops), groupTarget = new Map();
-  let order = orderedTabStops(stops);
+  const tree = K.shadows ? [] : $.query(document, '*', true);
+  let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
+  const available = new Set(order), groupTarget = new Map();
   if (backward) order.reverse();
   let start = order.indexOf(current);
   // A programmatically or pointer-focused negative tabindex is not in the
@@ -2391,7 +2419,9 @@ K.mouse = (p, hosted = false) => {
     }
     clearTimeout(wheelTxn.timer);
     wheelTxn.timer = setTimeout(() => { wheelTxn = null; K.wheelActive = false; }, 500);
-    if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
+    // The transaction target remains fixed while the hit can change as
+    // the content scrolls underneath the pointer.
+    if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { relatedTarget: t, deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
     scrollFrom(wt, dx, dy);
   }

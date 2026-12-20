@@ -198,3 +198,59 @@ export async function shadowKeys({page,reference}) {
   const last = reference ? [true,'input',1,'ab'] : [true,'button',2,'ab'];
   assert.deepEqual(rows,[[true,'button',1,'abc'],[true,'input',1,'ab'],last]);
 }
+
+// The dispatch target stays latched to the beginning of a wheel gesture.
+// The current hit can change after the box scrolls underneath the pointer.
+export async function shadowWheelHits({page,reference}) {
+  await page.setContent('<!doctype html><body style="margin:0"><div id="box" style="width:200px;height:100px;padding-top:40px;overflow:auto"><div id="host"></div></div>');
+  await page.evaluate(() => {
+    const box = document.querySelector('#box'), host = box.firstChild;
+    const root = host.attachShadow({mode:'open'});
+    root.innerHTML = '<div id="item" style="height:300px"></div>';
+    window.events = [];
+    for (const [where,scope] of [[root,'root'],[box,'box']]) {
+      where.addEventListener('wheel',e => {
+        const hit = where === root ? root : document;
+        events.push([scope,e.target.id,e.relatedTarget?.id ?? null,hit.elementFromPoint(e.clientX,e.clientY).id]);
+      });
+    }
+  });
+  await page.mouse.move(20,20);
+  await page.mouse.wheel(0,36);
+  await page.waitForFunction(() => document.querySelector('#box').scrollTop >= 36);
+  await page.mouse.wheel(0,10);
+  await page.waitForFunction(() => document.querySelector('#box').scrollTop >= 46);
+  await page.mouse.move(70,70);
+  await page.mouse.wheel(0,10);
+  await page.waitForFunction(() => document.querySelector('#box').scrollTop >= 56);
+  const rows = await page.evaluate(() => events);
+  console.log('wheel hit and transaction',JSON.stringify(rows));
+  // The pinned shell starts a fresh transaction per CDP call and
+  // supplies null. Goose keeps the original target at fixed coordinates.
+  const related = id => reference ? null : id;
+  const inside = [['root','item',related('item'),'item'],['box','host',related('host'),'host']];
+  const second = reference ? inside : [['box','box','host','host']];
+  assert.deepEqual(rows,[['box','box',related('box'),'box'],...second,...inside]);
+}
+
+export async function shadowTabOrder({page}) {
+  await page.setContent('<!doctype html><button id="before">before</button><div id="host"><button id="light" slot="s">light</button><button id="unused">unused</button></div><button id="after">after</button>');
+  await page.evaluate(() => {
+    const root = document.querySelector('#host').attachShadow({mode:'open'});
+    root.innerHTML = '<slot name="s"><button id="fallback">fallback</button></slot><button id="inner" tabindex="1">inner</button>';
+    document.querySelector('#before').focus();
+  });
+  const rows = [];
+  const step = async key => {
+    await page.keyboard.press(key);
+    rows.push(await page.evaluate(() => {
+      const focused = document.activeElement;
+      return (focused.shadowRoot?.activeElement || focused).id;
+    }));
+  };
+  for (let i = 0; i < 3; i++) await step('Tab');
+  await page.evaluate(() => document.querySelector('#light').remove());
+  for (let i = 0; i < 3; i++) await step('Shift+Tab');
+  console.log('shadow tab order',JSON.stringify(rows));
+  assert.deepEqual(rows,['inner','light','after','fallback','inner','before']);
+}
