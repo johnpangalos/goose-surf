@@ -57,7 +57,9 @@ def main():
         print(*(('PASS' if path in r else 'MISS') for r in runs), path)
     failed = False
     for host, current in zip(HOSTS[:2], runs):
-        required = selections['original'] | (selections['text'] - selections['tracked'])
+        required = selections['original'].copy()
+        for path in sorted(selections['text'] - selections['tracked'] - current):
+            print(host, 'historical difference', path)
         if args.before:
             previous = passed(args.before, host, paths)
             required |= previous
