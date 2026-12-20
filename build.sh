@@ -111,10 +111,10 @@ if [[ "${KS_PGO:-0}" == 1 ]]; then
   engine_ld=(-Wl,--gc-sections,--as-needed)
   if command -v ld.lld >/dev/null; then engine_ld+=(-fuse-ld=lld -Wl,--icf=safe); fi
 else
-  compile_native ks_engine ks-engine -O2 -march=x86-64-v3
+  compile_native ks_engine ks-engine -O3 -march=x86-64-v3
 fi
 link_engine() {
-  build_phase "native-link/ks-engine" "$cc" -O2 -march=x86-64-v3 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
+  build_phase "native-link/ks-engine" "$cc" -O3 -march=x86-64-v3 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm "${font_libs[@]}"
 }
 link_engine
