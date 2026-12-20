@@ -795,18 +795,23 @@ const rangesInsert = (parent, i, count) => {
 const rangesReplace = (n, o, c, len) => {
   for (let k = 0; k < ranges.length; k++) {
     const r = ranges[k];
+    if (r.sc !== n && r.ec !== n) continue;
+    const so = r.so, eo = r.eo;
     if (r.sc === n) { if (r.so > o && r.so <= o + c) r.so = o; else if (r.so > o + c) r.so += len - c; }
     if (r.ec === n) { if (r.eo > o && r.eo <= o + c) r.eo = o; else if (r.eo > o + c) r.eo += len - c; }
+    if (r.whole && (r.so !== so || r.eo !== eo)) r.moved();
   }
 };
 const rangesSplit = (n, t, o, p) => {
   const i = indexOf(n);
   for (let k = 0; k < ranges.length; k++) {
     const r = ranges[k];
-    if (r.sc === n && r.so > o) { r.sc = t; r.so -= o; }
-    if (r.ec === n && r.eo > o) { r.ec = t; r.eo -= o; }
-    if (r.sc === p && r.so === i + 1) r.so++;
-    if (r.ec === p && r.eo === i + 1) r.eo++;
+    let moved = false;
+    if (r.sc === n && r.so > o) { r.sc = t; r.so -= o; moved = true; }
+    if (r.ec === n && r.eo > o) { r.ec = t; r.eo -= o; moved = true; }
+    if (r.sc === p && r.so === i + 1) { r.so++; moved = true; }
+    if (r.ec === p && r.eo === i + 1) { r.eo++; moved = true; }
+    if (moved && r.whole) r.moved();
   }
 };
 // Text m is about to be merged into text c, at offset len.
@@ -815,8 +820,11 @@ const rangesMerge = (m, c, len) => {
   const p = $.parent(m), i = indexOf(m);
   for (let k = 0; k < ranges.length; k++) {
     const r = ranges[k];
-    if (r.sc === m) { r.sc = c; r.so += len; } else if (r.sc === p && r.so === i) { r.sc = c; r.so = len; }
-    if (r.ec === m) { r.ec = c; r.eo += len; } else if (r.ec === p && r.eo === i) { r.ec = c; r.eo = len; }
+    const start = r.sc === m || (r.sc === p && r.so === i);
+    const end = r.ec === m || (r.ec === p && r.eo === i);
+    if (start) { r.so = len + (r.sc === m ? r.so : 0); r.sc = c; }
+    if (end) { r.eo = len + (r.ec === m ? r.eo : 0); r.ec = c; }
+    if ((start || end) && r.whole) r.moved();
   }
 };
 const setBoundary = (r, sc, so, ec, eo) => { const p = r[R]; p.sc = sc; p.so = so; p.ec = ec; p.eo = eo; if (theSelection[SEL].r === r) rangeMoved(0); };
@@ -1614,7 +1622,19 @@ class Selection {
       if (lc0[SELR].start < lc0[SELR].end) return (K.rawValue ? K.rawValue(lc0) : lc0.value).slice(lc0[SELR].start, lc0[SELR].end);
     }
     if (!r || r.collapsed) return '';
-    if (K.shadows || $.root(r.startContainer) !== document || K.inFrame) return r.toString();
+    if ($.root(r.startContainer) !== document || K.inFrame) return r.toString();
+    if (K.shadows) {
+      // Keep the shadow/slot path when the selection involves a host.
+      // An unrelated root must not turn hidden or unselectable text
+      // elsewhere in the document into part of the selected string.
+      const scope = r.commonAncestorContainer;
+      for (let n = scope; n; n = $.parent(n)) {
+        if ($.kind(n) === 1 && $.shadow(n, false)) return r.toString();
+      }
+      for (let n = $.first(scope); n; n = following(n, scope)) {
+        if ($.kind(n) === 1 && $.shadow(n, false)) return r.toString();
+      }
+    }
     showSelection();
     // Scope a selection enclosed by one table cell to that cell.
     // Neighbouring cells should not add rendered table separators.
@@ -1632,4 +1652,7 @@ class Selection {
 }
 tag(Selection, 'Selection');
 const theSelection = Object.create(Selection.prototype);
-hide(theSelection, SEL, { r: null, back: false, dir: 'none', c: { sc: null, so: 0, ec: null, eo: 0, whole: true }, shown: null });
+// Text operations update the shared weak range records directly. Only the
+// composed record schedules a change, in its own document's realm.
+hide(theSelection, SEL, { r: null, back: false, dir: 'none', shown: null,
+  c: { sc: null, so: 0, ec: null, eo: 0, whole: true, moved: selectionMoved } });

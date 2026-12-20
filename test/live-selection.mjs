@@ -3,7 +3,7 @@ import { colors } from '../tools/reference-png.mjs';
 
 // Keep the two upstream reftests untouched. Give their line starts an
 // independent ink probe so that two missing carets cannot compare equal.
-export async function caretLines({page}) {
+export async function caretLines({page,reference}) {
   const width = 180, height = 110;
   await page.setViewportSize({width,height});
   const results = [];
@@ -36,7 +36,10 @@ export async function caretLines({page}) {
       [1,true,true,true,true,true,i===2 ? 3 : 4]);
     assert.deepEqual(row.pre,[8,8,164,36]);
     assert.deepEqual([row.first[0],row.first[1],row.first[3]],[8,8,18]);
-    if (i===3) assert.deepEqual(row.range,[[8,26,0,18]]);
+    // Chromium omits empty-line text boxes. Goose exposes a zero-width
+    // text rect there. The painted position is checked on both paths.
+    const textRect = i===3 || (!reference && i<2);
+    assert.deepEqual(row.range,textRect ? [[8,26,0,18]] : []);
     assert.deepEqual(ink,Array.from({length:18},(_,j)=>(26+j)*width+8));
   }
 }
@@ -170,4 +173,58 @@ export async function inlineMovement({page,reference}) {
   const anchor = reference ? ['middle',0] : ['first',2];
   assert.deepEqual(rows,[['forward',...anchor,'middle',1,'c'],
     ['none','last',0,'last',0,''],['none','last',1,'last',1,''],['none','last',2,'last',2,'']]);
+}
+
+// Independent pointer control for the initial reverse drag. The upstream
+// dir-manual.html still requires a human to click through the full sequence.
+export async function backwardDrag({page}) {
+  await page.setContent('<!doctype html><p style="font:32px monospace">abcd</p>');
+  const [start,end,y] = await page.evaluate(() => {
+    const text = document.querySelector('p').firstChild, r = document.createRange();
+    r.setStart(text,1);
+    r.setEnd(text,3);
+    const box = r.getBoundingClientRect();
+    return [box.right-1,box.left+1,box.top+box.height/2];
+  });
+  await page.mouse.move(start,y);
+  await page.mouse.down();
+  await page.mouse.move(end,y,{steps:3});
+  await page.mouse.up();
+  const result = await page.evaluate(() => {
+    const sel = getSelection(), text = document.querySelector('p').firstChild;
+    const r = sel.getRangeAt(0);
+    return [sel.direction,sel.anchorNode === text,sel.anchorOffset,sel.focusNode === text,
+      sel.focusOffset,r.startOffset,r.endOffset,String(sel)];
+  });
+  console.log('backward drag',JSON.stringify(result));
+  assert.deepEqual(result,['backward',true,3,true,1,1,3,'bc']);
+}
+
+// Measure foreground ink before querying the pseudo style. Computing the
+// style can itself populate a cached highlight for the child.
+export async function selectionColors({page}) {
+  const width = 210, height = 80;
+  await page.setViewportSize({width,height});
+  for (const value of ['currentColor','red']) {
+    await page.setContent(`<!doctype html><style>
+      p {margin:0;color:red;font:42px monospace} span {color:blue}
+      p::selection {color:${value};background-color:lime}
+    </style><p><span>MMMM</span></p>`);
+    await page.evaluate(() => {
+      getSelection().selectAllChildren(document.querySelector('span'));
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+    });
+    const rgb = colors(await page.screenshot(),width,height);
+    let blue = 0, red = 0, lime = 0;
+    for (let i=0; i<rgb.length; i+=3) {
+      const color = rgb.readUIntBE(i,3);
+      if (color===0xff) blue++;
+      if (color===0xff0000) red++;
+      if (color===0xff00) lime++;
+    }
+    const css = await page.evaluate(() => getComputedStyle(document.querySelector('span'),'::selection').color);
+    console.log('selection colors',JSON.stringify({value,css,blue,red,lime}));
+    const current = value === 'currentColor';
+    assert.deepEqual([css,blue>0,red>0,lime>0],[current?'rgb(0, 0, 255)':'rgb(255, 0, 0)',current,!current,true]);
+  }
 }
