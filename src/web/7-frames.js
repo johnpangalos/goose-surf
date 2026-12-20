@@ -786,7 +786,7 @@ K.enterFrame = f => {
     // Bind the live focus state after restoring the reusable realm.
     // Capturing the parent's object during setup would tie the image
     // to the first tree that created a frame.
-    K.shareCrypto(embedder.cryptoReceivers);
+    K.shareCrypto(embedder.cryptoReceivers, embedder.subtleReceivers);
     focusOwner = K.focusOwner = embedder.focusOwner;
     K.frameParent = embedder;
     K.framePlace = $.embedder()[1];
