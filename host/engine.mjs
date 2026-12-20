@@ -253,7 +253,11 @@ export const matchesTargetFilter = (filter, type) => {
 };
 export const DebugSupport = {
   scriptMetrics(text, url, line = 1) {
-    if (!url) url = /\/\/# sourceURL=([^\r\n]+)/.exec(text.slice(-512))?.[1].trim();
+    // Match the VM's last sourceURL in the bounded suffix. This is
+    // debugger metadata only, independent of the worker's load URL.
+    let label;
+    for (const match of text.slice(-512).matchAll(/(?:^|;)[ \t]*\/\/# sourceURL=(\S+)[ \t]*$/gm))
+      label = match[1];
     const startLine = Math.max(0, (line || 1) - 1);
     let endLine = startLine, endColumn = 0;
     for (let i = 0; i < text.length; i++) {
@@ -264,7 +268,7 @@ export const DebugSupport = {
         endColumn = 0;
       } else endColumn++;
     }
-    return { url: url || '', startLine, startColumn: 0, endLine, endColumn, length: text.length };
+    return { url: label || url || '', hasSourceURL: !!label, startLine, startColumn: 0, endLine, endColumn, length: text.length };
   },
   serialFor(scriptId, base) {
     const s = String(scriptId ?? '');

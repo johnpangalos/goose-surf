@@ -126,7 +126,8 @@ The first 85 URLs produced the same per-issue counts as before.
   cascade, geometry and overlays. See [supported options](../CDP.md).
   The separate full Chrome tab diagnostic exited 1 before opening a
   browser because the runner could not start its sandbox. Both Goose
-  hosts passed their tab checks. Full Chrome remains unverified.
+  hosts passed their tab checks. The [#97 startup comparison](../CDP.md#debugger-startup)
+  now runs the tab check separately in the runner's sandboxed full Chrome.
 - **#73 and #74** With modules, native media passed 15/16 files and
   Node 17/19. Chromium stayed at 14/19. Active cues passed 6/6 on both
   Goose hosts. Type reporting increased from 19 to 32 passing assertions
