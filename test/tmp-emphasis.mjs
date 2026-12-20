@@ -11,29 +11,17 @@ const mode=process.argv[2], width=410,height=170;
 const {chromium}=createRequire(resolve('examples/package.json'))('playwright-core');
 const font=readFileSync(join(process.env.WPT_SRC,'fonts/Ahem.ttf'),'base64');
 const cases=[];
-for(const [shape,a,b] of [['dot','•','◦'],['circle','●','○'],['double-circle','◉','◎'],['triangle','▲','△'],['sesame','﹅','﹆']]){
- for(const [f,c] of [['open',b],['filled',a]])for(const val of [f+' '+shape,'"'+c+'"']){
-  cases.push([shape+'-'+f+'-'+val,'font:36px/3 monospace;text-emphasis:'+val+' red','Text sample']);
- }
+for(const tag of ['textarea','main'])for(const pos of ['over right','under left'])for(const line of [1,1.5,2])for(const body of ['X','X\nX','X\n\nX']){
+ const css='font:20px/'+line+' Ahem;text-emphasis-position:'+pos+';width:120px;height:30px;color:blue;resize:none;display:block;white-space:pre';
+ cases.push([tag+'-'+pos+'-'+line+'-'+body.length,css,body,tag]);
 }
-for(const [key,style,content,tag] of [
- ['base','','XXXX'],['string','text-emphasis-style:"XX"','XXXX'],
- ['inherit','', 'X<span style="color:green">XX</span>X'],
- ['color','text-emphasis-color:currentColor;color:red','X<span style="color:green">XX</span>X'],
- ['none','','X<span style="text-emphasis:none">XX</span>X'],
- ['wide','letter-spacing:8px','XXXX'],['neg','letter-spacing:-6px','XXXX'],
- ['chars','','.#%&@!X'],['chars2','','[§¶‰‱]X'],
- ['short','line-height:1','XXXX'],['area','line-height:1','XXXX','textarea'],
- ['areaC','line-height:1;text-emphasis:circle red','試験テスト','textarea'],['areaD','line-height:1;text-emphasis:circle red','試験テスト'],
- ['tate','writing-mode:vertical-rl;text-orientation:upright;','XXX'],
- ['tateG','writing-mode:vertical-rl;text-orientation:upright;text-emphasis:filled red','XXX'],
- ['tateS','writing-mode:vertical-lr;text-emphasis:"X" red','XXX']
-])cases.push([key,style,content,tag]);
-for(const writing of ['horizontal-tb','vertical-rl','vertical-lr'])for(const side of ['over','under'])for(const pos of ['over right','under left'])for(const v of ['normal','alt','high']){
- const css='writing-mode:'+writing+';text-orientation:upright;ruby-position:'+side+';text-emphasis-position:'+pos;
- const rt=v==='normal'?'':v==='high'?'line-height:2':'font-size:16px';
- cases.push([writing+'/'+side+'/'+pos+'/'+v,css,'X<ruby>X<rt style="'+rt+'">X</rt></ruby>X']);
+for(const [tag,key] of [['textarea','textarea'],['main','main']])for(const side of ['over','under']){
+  cases.push([key+'-'+side,'font:20px/1 Ahem;text-emphasis-position:'+side+' right;width:240px;height:128px;color:blue;resize:none;display:block;white-space:pre','X\nX\nX',tag]);
 }
+for(const [shape,glyph] of [['dot','•'],['sesame','﹅'],['open sesame','﹆'],['triangle','▲'],['circle','●'],['double-circle','◉']])for(const mode of ['horizontal-tb','vertical-rl']){
+  cases.push([mode+'-'+shape,'writing-mode:'+mode+';font:40px/3 serif;text-emphasis:'+shape+' red','XX']);
+}
+for(const [key,css,body] of [['legacy','font:16px/5 serif;text-emphasis:circle red','と<ruby>圏<rt>けん</rt>点<rt>てん</rt></ruby>を'],['east','font:16px/5 Ahem;text-emphasis:"X" red','X<ruby>X<rt>YY</rt>X<rt>YY</rt></ruby>X'],['down','writing-mode:vertical-lr;text-orientation:upright;font:16px/5 Ahem;text-emphasis:"X" red','X<ruby>X<rt>YY</rt>X<rt>YY</rt></ruby>X']])cases.push([key,css,body]);
 const host=mode==='chromium'?null:spawn(mode==='node'?process.execPath:'out/ks-serve',[...(mode==='node'?['host/ks-serve.mjs']:[]),'--port','0'],{stdio:['ignore','pipe','inherit']});
 try{
  const endpoint=host?(await createInterface({input:host.stdout})[Symbol.asyncIterator]().next()).value.match(/ws:\/\/\S+/)[0]:null;
@@ -43,8 +31,8 @@ try{
  for(const [key,extra,body,tag='main'] of cases){
  const html='<!DOCTYPE html><meta charset=utf-8><style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,'+font+')}body{background:white;margin:12px}textarea{all:inherit;width:360px;height:140px;box-sizing:border-box;border:0;margin:0;padding:0}#ink{font:40px/3 Ahem;color:transparent;text-emphasis:"X" red;'+extra+'}rt{color:blue}</style><'+tag+' lang="ja" id="ink">'+body+'</'+tag+'>';
  await page.setContent(html);
- await page.evaluate(()=>document.fonts.ready.then(()=>true));
- const rect=await page.evaluate(()=>Array.from(document.querySelectorAll('#ink,#ink *'),el=>{const b=el.getBoundingClientRect();return [b.x,b.y,b.width,b.height]}));
+ await page.evaluate(async()=>{await document.fonts.load("20px Ahem","X"); await document.fonts.ready;});
+ const rect=await page.evaluate(()=>Array.from(document.querySelectorAll('#ink,#ink *'),el=>{const b=el.getBoundingClientRect();return [b.x,b.y,b.width,b.height,el.scrollHeight]}));
  const rgb=colors(await page.screenshot(),width,height);
  const rows=[];
  for(const cond of [(r,g,b)=>r>160&&g<180&&b===g,(r,g,b)=>r<180&&b>160&&r===g,(r,g,b)=>r<180&&g>80&&r===b&&r<g]){
