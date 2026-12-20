@@ -1,5 +1,5 @@
 // Compares the HTML parser with the html5lib tests that web-platform-tests
-// carries (WPT_SRC): node test/html-parser.mjs [--verbose]
+// carries (WPT_SRC): KS_HOST=out/ks-serve node test/html-parser.mjs [--verbose] [--chromium]
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -9,17 +9,24 @@ import { fileURLToPath } from 'node:url';
 
 const wpt = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_SRC ?? join(homedir(), '.cache/kitesurf-pw/src'), 'package.json'))('playwright-core');
-const host = spawn(process.execPath, [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url)), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
-const endpoint = /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0];
-const browser = await chromium.connectOverCDP(endpoint);
-const page = await browser.contexts()[0].newPage();
+const native = process.env.KS_HOST;
+let browser, host;
+if (process.argv.includes('--chromium')) {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+} else {
+  const serve = fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url));
+  host = spawn(native || process.execPath, [...(native ? [] : [serve]), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const endpoint = /ws:\S+/.exec(await new Promise(f => host.stdout.once('data', d => f(String(d)))))[0];
+  browser = await chromium.connectOverCDP(endpoint);
+}
+const page = await (browser.contexts()[0] ?? await browser.newContext()).newPage();
 
 const dir = join(wpt, 'html/syntax/parsing/resources');
 const tests = [];
 for (const file of readdirSync(dir).filter(f => f.endsWith('.dat'))) {
-  let t = null, part = '';
+  let t = null, part = '', index = 0;
   for (const line of readFileSync(join(dir, file), 'utf8').split('\n')) {
-    if (line === '#data') { t = { file, parts: {} }; tests.push(t); }
+    if (line === '#data') { t = { file, index: ++index, parts: {} }; tests.push(t); }
     if (t && /^#(data|errors|new-errors|document-fragment|script-on|script-off|document|description)$/.test(line)) { part = line.slice(1); t.parts[part] = []; } else if (t) t.parts[part].push(line);
   }
 }
@@ -60,9 +67,10 @@ for (const t of tests) {
   const got = await run(t).catch(e => String(e).split('\n')[0]);
   if (got === want) { passed++; continue; }
   failed++;
+  console.log(`mismatch ${t.file}#${t.index}`);
   if (process.argv.includes('--verbose')) console.log(`--- ${t.file} ${context ?? ''}\n${t.parts.data.join('\n')}\nexpected\n${want}\ngot\n${got}`);
 }
 console.log(`${passed} parsed as expected, ${failed} did not, ${skipped} skipped`);
 await browser.close();
-host.kill();
+host?.kill();
 process.exit(failed ? 1 : 0);
