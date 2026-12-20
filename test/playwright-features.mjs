@@ -12750,17 +12750,21 @@ T.editingListCommandValues = async ({page}) => {
 T.editingCommandArgumentComparison = async ({page}) => {
   const cases = [
     ['fontSize','15px'], ['fontSize','7'], ['fontSize','invalid'],
+    ['fontSize',' +2px'], ['fontSize','-1px'], ['fontSize','2em'],
+    ['fontSize','2.75'], ['fontSize','1e2'], ['fontSize','.5'],
+    ['fontSize','6px',true], ['fontSize','6',true],
     ['formatBlock','quasit'], ['formatBlock','<h2>'],
     ['insertImage',''], ['insertImage','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7']
   ];
-  for (const [command,value] of cases) {
+  for (const [command,value,css = false] of cases) {
     await page.setContent('<!doctype html><div contenteditable id="host"><p>sample</p></div>');
-    const result = await page.evaluate(([cmd,arg]) => {
+    const result = await page.evaluate(([cmd,arg,css]) => {
       const host = document.querySelector('#host');
       host.focus();
       const range = document.createRange(), selection = getSelection();
       range.selectNodeContents(host.firstElementChild);
       selection.removeAllRanges(); selection.addRange(range);
+      if (css) document.execCommand('styleWithCSS',false,'true');
       const events = [];
       for (const name of ['beforeinput','input']) host.addEventListener(name, e => {
         events.push([name,e.inputType,e.data,e.isTrusted,e.cancelable,e.target === host]);
@@ -12768,8 +12772,26 @@ T.editingCommandArgumentComparison = async ({page}) => {
       const before = host.innerHTML;
       const returned = document.execCommand(cmd,false,arg);
       return {returned,before,after:host.innerHTML,selected:selection.toString(),events};
-    },[command,value]);
-    console.log('editing command argument',JSON.stringify({command,value,...result}));
+    },[command,value,css]);
+    console.log('editing command argument',JSON.stringify({command,value,css,...result}));
+    if (command === 'fontSize' && value === 'invalid') {
+      assert.equal(result.returned,false);
+      assert.equal(result.after,result.before);
+      assert.equal(result.selected,'sample');
+      assert.deepEqual(result.events,[]);
+    }
+    const expected = ({
+      'fontSize:7':'<p><font size="7">sample</font></p>',
+      'formatBlock:<h2>':'<h2>sample</h2>',
+    })[command + ':' + value];
+    if (expected || command === 'insertImage' && value) {
+      assert.equal(result.returned,true);
+      assert.equal(result.after,expected ?? '<p><img src="' + value + '"></p>');
+      assert.equal(result.selected,expected ? 'sample' : '');
+      assert.equal(result.events.length,1);
+      const [[type,,data,trusted,cancelable,targetIsHost]] = result.events;
+      assert.deepEqual([type,data,trusted,cancelable,targetIsHost],['input',null,true,false,true]);
+    }
   }
 };
 

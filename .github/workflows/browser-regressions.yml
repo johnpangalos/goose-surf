@@ -354,6 +354,10 @@ jobs:
               'run/delete-list-items-in-table-cell.html',
               'run/delete-to-make-editing-host-empty.html',
               'run/insert-list-items-in-table-cell.html',
+              'run/fontsize.html?1-1000',
+              'run/fontsize.html?1001-2000',
+              'run/fontsize.html?2001-last',
+              'run/insertimage.html',
           ))
           assert len(selected) == len(set(selected))
           path.write_text(json.dumps(selected))
@@ -562,7 +566,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 10
+          assert len(editing) == 14
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
