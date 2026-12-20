@@ -957,7 +957,11 @@ fn ruby_space_edge(es: const Es&, it: LItem, before: bool) -> f64, bool {
     let cp = es.ltext[if before { it.s + it.n - 1 } else { it.s }] as i64;
     if it.n == 1 && (cp == 32 || space_ba(cp) || space_gl(cp)) { return it.w, true; }
     let em = s_fs(es, es.boxes[it.box].st);
-    if wide_kind(cp) == (if before { 2 } else { 1 }) { return em / 2.0, false; }
+    if wide_kind(cp) == (if before { 2 } else { 1 }) {
+        // Half-width punctuation has already lost that side bearing.
+        if it.n == 1 && es.axis_box >= 0 { return max(0.0, min(em, it.w) - em / 2.0), false; }
+        return em / 2.0, false;
+    }
     if cp == 0x30FB || cp == 0xB7 { return em / 4.0, false; }
     return 0.0, false;
 }
@@ -1186,7 +1190,7 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
         while row >= 0 {
             let t = es.boxes[row];
             let ta = ruby_empty_atom(es, row);
-            let side = ruby_side(es, host, row, idx, prev_under);
+            let side = if ta >= 0 || t.next >= 0 { ruby_side(es, host, row, idx, prev_under) } else { false };
             prev_under = side;
             idx += 1;
             if ta >= 0 && (!central || ruby_empty_atom(es, x.first) >= 0) {

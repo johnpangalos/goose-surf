@@ -124,14 +124,47 @@ fn line_prefix(es: Es&, orient: i64, face: i64, fs: f64, sp: f64, lo: i64, k: i6
     if orient >= 0 { return line_width(es, orient, face, fs, sp, lo, k); }
     return text_upto(es, face, fs, sp, lo, k, n);
 }
+// Vertical half metrics use single positioning, after vert substitution.
+// The advance shortens the cell. The origin remains relative to the
+// original cell, with positive OpenType Y placement pointing upwards.
+fn vertical_half(es: const Es&, f: const Face&, glyph: i64, size: f64) -> f64, f64 {
+    var advance: i64 = 0;
+    var placement: i64 = 0;
+    for i in f.vhal_n {
+        let look = es.looks[f.vhal_at + i];
+        for k in fu16(es, look + 4) {
+            let at = sub_table(es, look, k);
+            let fmt = fu16(es, at);
+            let flags = fu16(es, at + 4);
+            if fmt != 1 && fmt != 2 || flags > 255 { continue; }
+            let n = coverage(es, at + fu16(es, at + 2), glyph);
+            if n < 0 || (fmt == 2 && n >= fu16(es, at + 6)) { continue; }
+            let off = if fmt == 1 { at + 6 } else { at + 8 + n * bits_of(flags) * 2 };
+            if (flags & 2) != 0 { placement += fi16(es, off + 2 * (flags & 1)); }
+            if (flags & 8) != 0 { advance += fi16(es, off + 2 * bits_of(flags & 7)); }
+            break;
+        }
+    }
+    let scale = size / f.upem;
+    return (advance as f64) * scale, (placement as f64) * scale;
+}
 // Use the face's vertical advance for each glyph. Without a vmtx table,
 // the cell spans the font ascent and descent, including for space.
-fn upright_advance(es: const Es&, face: i64, g: i64, fs: f64) -> f64 {
+fn upright_cell(es: const Es&, face: i64, g: i64, fs: f64) -> f64, f64 {
     let f = es.faces[face];
     if f.vmtx > 0 && f.nvm > 0 && f.upem > 0.0 && g >= 0 {
-        return (fu16(es, f.vmtx + 4 * min(g, f.nvm - 1)) as f64) * fs / f.upem;
+        let advance = (fu16(es, f.vmtx + 4 * min(g, f.nvm - 1)) as f64) * fs / f.upem;
+        if f.vhal_n > 0 {
+            let delta, shift = vertical_half(es, f, g, fs);
+            return max(0.0, advance + delta), -shift - delta * 0.5;
+        }
+        return advance, 0.0;
     }
-    return face_asc(es, face, fs) + face_desc(es, face, fs);
+    return face_asc(es, face, fs) + face_desc(es, face, fs), 0.0;
+}
+fn upright_advance(es: const Es&, face: i64, g: i64, fs: f64) -> f64 {
+    let w, _offset = upright_cell(es, face, g, fs);
+    return w;
 }
 fn mixed_width(es: Es&, face: i64, fs: f64, sp: f64, lo: i64, n: i64) -> f64 {
     var at = lo;
