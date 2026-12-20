@@ -94,6 +94,11 @@ def template_cases(checkout):
     return paths
 
 
+def idl_interface(name):
+    # Constructor stringification tests belong with their interface.
+    return name.removeprefix('Stringification of new ').split('(', 1)[0].split(' ', 1)[0]
+
+
 def report(root, groups, templates=(), ledger=None):
     builds = {}
 
@@ -150,7 +155,7 @@ def report(root, groups, templates=(), ledger=None):
                   'Chromium', reference['actual'], f"{reference['pass']}/{total(reference)}")
             if path.startswith('/dom/idlharness.window.html'):
                 for label, result in [('Goose', row), ('Chromium', reference)]:
-                    counts = Counter(name.split(' ', 1)[0] for name, status, message in result['failed'])
+                    counts = Counter(idl_interface(name) for name, status, message in result['failed'])
                     print('  ', label, 'IDL failures by interface', json.dumps(counts, sort_keys=True))
             # Equal counts cannot prove equal assertion sets. Compare failed
             # names only, preserving duplicate counts and different statuses.
