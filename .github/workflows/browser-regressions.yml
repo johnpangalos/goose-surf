@@ -192,7 +192,7 @@ jobs:
         run: |
           python3 tools/layout-acceptance.py --results out/pr-wpt
           grep -F '24/24 advances' out/pr-wpt/directions.txt
-          grep -F '5 edits match' out/pr-wpt/restyles.txt
+          grep -F '6 edits match' out/pr-wpt/restyles.txt
           grep -F 'all passed' out/pr-wpt/node-features.txt
           grep -F 'all passed' out/pr-wpt/native-features.txt
           grep -F '40 positioned column origins' out/pr-wpt/insets.txt
