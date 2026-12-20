@@ -452,14 +452,19 @@ fn arab_join(es: Es&, face: i64, at: i64, n: i64) {
         let first, count = arab_forms(u);
         if count == 0 || u >= 0xFB50 { before = false; continue; }
         var q = k + 1;
-        while q < n && arab_mark(es.ltext[at + q] as i64) { q += 1; }
+        var can_ligate = true;
+        while q < n && arab_mark(es.ltext[at + q] as i64) {
+            // A soft hyphen can still break the pair across lines.
+            if es.ltext[at + q] == 0xAD { can_ligate = false; }
+            q += 1;
+        }
         var after = false;
         var alef: i64 = -1;
         if q < n && count == 4 {
             let d = es.ltext[at + q] as i64;
             let _f, c = arab_forms(d);
             after = c >= 2;
-            if u == 0x644 && q == k + 1 { if d == 0x622 { alef = 0; } else if d == 0x623 { alef = 1; } else if d == 0x625 { alef = 2; } else if d == 0x627 { alef = 3; } }
+            if u == 0x644 && can_ligate { if d == 0x622 { alef = 0; } else if d == 0x623 { alef = 1; } else if d == 0x625 { alef = 2; } else if d == 0x627 { alef = 3; } }
         }
         // Presentation forms are a shaping fallback within the face
         // selected for the letter. A different font can change both
@@ -468,7 +473,8 @@ fn arab_join(es: Es&, face: i64, at: i64, n: i64) {
             let to = 0xFEF5 + alef * 2 + (if before { 1 } else { 0 });
             if face_gid(es, face_for(es, face, u), to) != 0 {
                 es.ltext[at + k] = to as! u16;
-                es.ltext[at + k + 1] = 0x200B as u16;
+                // Keep intermediate marks in their original UTF-16 slots.
+                es.ltext[at + q] = 0x200B as u16;
                 before = false;
                 continue;
             }

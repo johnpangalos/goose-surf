@@ -3182,7 +3182,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
                 let start = if reverse_caps { next.all - next.off - next.w } else { next.off };
                 if start <= top + 0.01 { continue; }
             }
-            set_clip(es, q.clip);
+            set_clip(es, column_piece_clip(es, q.clip, s.before_clip));
             if q.vertical_stack {
                 let left = r0(dev_x(es, q.ax + s.x)) as! i64;
                 let right = r0(dev_x(es, q.ax + s.x + s.w)) as! i64;

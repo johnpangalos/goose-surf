@@ -1072,6 +1072,31 @@ T.styleChanges = async ({ page }) => {
   }), [[true,31],[false,0],[true,31],[false,0]]);
 };
 
+// The variables WPT mixes real SVG attributes with defaults on elements
+// built in the HTML namespace. Check inheritance and a live style object
+// independently on SVG, including the fallback after a property is removed.
+T.variablePresentationStroke = async ({page}) => {
+  await page.setContent(`<!doctype html><svg width="120" height="60" style="--stroke:5px">
+    <rect width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)"/>
+    <rect x="40" width="30" height="30" stroke="green" stroke-width="var(--stroke, 2px)" style="--stroke:8px"/>
+  </svg>`);
+  const read = () => page.evaluate(() => {
+    const root = document.querySelector('svg');
+    const boxes = root.querySelectorAll('rect');
+    const styles = Array.from(boxes, el => getComputedStyle(el));
+    const widths = () => styles.map(s => s.getPropertyValue('stroke-width'));
+    const changes = [widths()];
+    root.style.setProperty('--stroke', '10px');
+    changes.push(widths());
+    boxes[1].style.removeProperty('--stroke');
+    changes.push(widths());
+    root.style.removeProperty('--stroke');
+    changes.push(widths());
+    return changes;
+  });
+  assert.deepEqual(await read(), [['5px','8px'],['10px','8px'],['10px','10px'],['2px','2px']]);
+};
+
 T.overflowAndListbox = async ({page}) => {
   await page.setContent(`<!doctype html>
     <style>div { overflow:var(--axes, hidden) }</style>
@@ -2353,7 +2378,7 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 T.canvasTextDirection = async ({page}) => {
   await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
     <span></span><canvas width="320" height="60"></canvas>`);
-  const { widths, sameInk } = await page.evaluate(() => {
+  const { widths, sameInk, joined } = await page.evaluate(() => {
     const span = document.querySelector('span'), canvas = document.querySelector('canvas');
     const ctx = canvas.getContext('2d');
     ctx.font = '32px Arial';
@@ -2376,11 +2401,36 @@ T.canvasTextDirection = async ({page}) => {
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     };
     const a = draw('ltr', 'ABC אבג'), b = draw('rtl', 'אבג ABC');
-    return { widths, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
+    const joined = [];
+    for (const dir of ['ltr', 'rtl']) {
+      span.dir = dir;
+      for (const [plain, marked] of [['سلام', 'سَلَام'], ['لا', 'لَا'], ['بلا', 'بلَّا'], ['لأ', 'لَأ'], ['لإ', 'لِإ'], ['لآ', 'لُآ']]) {
+        span.textContent = marked;
+        const unmarked = draw(dir, plain);
+        const ink = draw(dir, marked);
+        const metrics = ctx.measureText(marked);
+        const clusters = metrics.getTextClusters?.().sort((a,b) => a.start - b.start);
+        joined.push({dir, marked, plain:ctx.measureText(plain).width, canvas:metrics.width,
+          dom:span.getBoundingClientRect().width, markPainted:ink.some((v,i) => v !== unmarked[i]),
+          clusters:clusters?.map(c => [c.start,c.end,c.text])});
+      }
+    }
+    return { widths, joined, sameInk: a.some(v => v) && a.every((v, i) => v === b[i]) };
   });
   for (const [dir, text, dom, canvas] of widths)
     assert.ok(Math.abs(dom - canvas) <= 1 / 64, `${dir} ${text}: DOM ${dom}, canvas ${canvas}`);
   assert.ok(sameInk);
+  console.log('Arabic vowel marks', JSON.stringify(joined));
+  for (const {dir, marked, plain, canvas, dom, markPainted, clusters} of joined) {
+    const label = dir + ' ' + marked;
+    assert.ok(Math.abs(dom - canvas) <= 1 / 64, label);
+    assert.ok(Math.abs(plain - canvas) <= 1 / 64, label);
+    assert.ok(markPainted, label);
+    if (!real) {
+      const runs = [...new Intl.Segmenter('ar').segment(marked)];
+      assert.deepEqual(clusters, runs.map(({index,segment}) => [index, index+segment.length, segment]), label);
+    }
+  }
 };
 
 T.fontFamilyOverrides = async ({page,context}) => {
@@ -14297,6 +14347,35 @@ T.requiredRadioValidity = async ({page}) => {
     return [initial, afterUnnamed, afterAll, read()];
   }), [[[false,false,true,true],false], [[false,false,true,true],false],
        [[false,false,false,false],true], [[false,false,true,true],false]]);
+};
+
+// Give each scroll axis an independent size. An auto height grows to
+// fit the content, even when the inline size allows horizontal scrolling.
+T.fractionalScrollExtents = async ({page}) => {
+  await page.setContent(`<!doctype html><div style="overflow:hidden">
+    <div style="width:50px;height:50px"></div></div>`);
+  const rows = await page.evaluate(() => {
+    const box = document.querySelector('div');
+    const results = [];
+    for (const px of [5.1, 5.5, 5.9]) {
+      box.style.width = px + 'px';
+      for (const height of ['auto', px + 'px']) {
+        box.style.height = height;
+        box.scrollTo(box.scrollWidth, box.scrollHeight);
+        const r = box.getBoundingClientRect();
+        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop]);
+      }
+    }
+    return results;
+  });
+  for (const [px, height, w, h, left, top] of rows) {
+    assert(Math.abs(w-px) <= 1/64);
+    assert.equal(h, height === 'auto' ? 50 : w);
+    // Chromium snaps the compositor offset to an integer CSS pixel.
+    const extent = size => real ? Math.round(50-size) : 50-size;
+    assert.equal(left, extent(w));
+    assert.equal(top, extent(h));
+  }
 };
 
 T.scrollNonFiniteOffsets = async ({page}) => {
