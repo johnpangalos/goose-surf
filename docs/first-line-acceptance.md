@@ -114,3 +114,7 @@ node test/white-space-layout.mjs --fixtures
 node test/word-boundaries.mjs
 node test/text-alignment.mjs --fixtures
 ```
+
+## Synchronous font prerequisite confirmed
+
+[Hosted font-readiness run 50627805373](https://github.com/mewhhaha/goose-surf/actions/runs/50627805373) measured the same 1.2 ratio before the Ahem webfont loaded and 1.0 afterward in both Goose hosts and Chromium. Toggling first-line styling did not affect those widths. The deterministic probe is in `test/white-space-layout.mjs`; no font default or loader change is needed for this fixture. This establishes that the synchronous discrepancy is not a remaining first-line behavior gap.
