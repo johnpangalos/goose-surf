@@ -82,6 +82,8 @@ jobs:
         id: build
         env:
           KS_BUILD_TIMINGS: '1'
+          # Keep main and manual benchmarks on the regular build.
+          KS_SPLIT_BROWSER: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         run: bash build.sh --browser
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
