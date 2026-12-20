@@ -72,6 +72,10 @@ the intrinsic child from 120 to 180px. The parent measures 60 then
 
 ## Reproduce
 
+The [shared layout step](../.github/workflows/browser-regressions.yml)
+runs `numericStages` on Node, native and Chromium in both serial and
+parallel CI. Each host must report a pass in `layout-contracts-<host>.log`.
+
 Use [pinned checkouts](../test/scorecard-manifest.json) in `WPT_SRC`
 and `KITESURF_SRC`, installed runner dependencies, Playwright 1.65.1
 in `examples` and the pinned shell in `CHROMIUM`. The eight extra
