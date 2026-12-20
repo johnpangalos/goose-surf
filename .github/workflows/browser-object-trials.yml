@@ -1,0 +1,40 @@
+name: Compare browser object reuse
+on:
+  push:
+    branches: [ci/goose-surf-object-trials]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        edit: ['139', '141']
+        pin: ['v2026.6-1', 'v2026.6-10']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.edit == '139' && 'c0be7b527bea468273bc37174efb076d2e4f5670' || '0946fed69372f5681b72d3093e82e81b9e10f533' }}
+          path: .history
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install browser build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+      - name: Compare clean and parent-seeded child at the same path
+        env:
+          EDIT: ${{ matrix.edit }}
+          PIN: ${{ matrix.pin }}
+        run: |
+          clang --version
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          python3 -u tools/browser-object-trial.py "$EDIT" "$PIN" .history
