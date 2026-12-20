@@ -4558,13 +4558,12 @@ fn field_origin(es: const Es&, q: const LBox&, axis: i64) -> f64 {
 fn area_emphasis(es: Es&, q: const LBox&, lh: f64) -> f64, f64, f64 {
     let st = q.st;
     if !es.has_emphasis || q.ctl != CT_AREA || !has_emphasis_mark(es, st, false) { return 0.0, 0.0, 0.0; }
-    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
     let fs = s_fs(es, st);
     let face = style_face(es, st);
     let asc = face_asc(es, face, fs);
     let baseline = asc + floor((lh - asc - face_desc(es, face, fs)) * 0.5);
     let top = baseline - fs * es.faces[face].em;
-    if emphasis_under(es, st, pos) {
+    if emphasis_below_or_left(es, st, false) {
         return 0.0, 0.0, max(0.0, floor(top + 1.5 * fs - lh + 0.5));
     }
     return max(0.0, floor(0.5 * fs - top + 0.5)), max(0.0, floor(1.5 * fs - lh + 0.5)), 0.0;

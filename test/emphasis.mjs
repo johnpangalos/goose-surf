@@ -65,10 +65,8 @@ function rows(image, label, height) {
     const x = i/3 % viewport.width, y = Math.floor(i/3 / viewport.width);
     const cell = Math.floor(((vertical ? y : x) - 8) / pitch);
     assert(cell >= 0 && cell < 4, label);
-    if (!red[cell]){console.log('outside',cell,x,y);continue;}
     (image[i]>image[i+2] ? red : blue)[cell].push(vertical ? x : y);
   }
-  console.log('ruby',label,JSON.stringify([red,blue].map(a=>a.map(c=>[c.length,Math.min(...c),Math.max(...c)]))));
   const first = Math.min(...red[0]);
   assert(Number.isFinite(first) && red[3].length, label);
   return [1,2].map(j=>{
@@ -83,20 +81,8 @@ const loaded = `(async () => {
   return [faces.map(f=>f.status), ...${size}];
 })()`;
 for await (const {label, got, want, actual, expected} of capturePairs(stacks, viewport, loaded, process.env.RUNTIME, {wptClient:true})) {
-  console.log('geom',label,got,want);
-  for(const img of [actual,expected]){
-    const rows={};const vertical=label.startsWith('vertical');
-    for(let i=0; i<img.length; i+=3)if(img[i+1]<=200){
-      const x=i/3%viewport.width,y=Math.floor(i/3/viewport.width);
-      const k=(img[i]>img[i+2]?'R':'B')+(vertical?x:y);
-      (rows[k]??=[]).push(vertical?y:x);
-    }
-    console.log('shape',JSON.stringify(Object.fromEntries(Object.entries(rows).map(([k,a])=>[k,[Math.min(...a),Math.max(...a),a.length]]))));
-  }
-  try {
   assert.deepEqual(got, want, label);
   assert.deepEqual(got[0], ['loaded'], label);
   assert.deepEqual(rows(actual,label,got[2]), rows(expected,label,want[2]), label);
-  } catch (e) { console.log('assertion failed',String(e).slice(0,140)); process.exitCode=1; }
 }
 console.log(`${boxes.length} emphasis line boxes, ${masks} ink masks and ${stacks.length} ruby stacks matched Chromium`);

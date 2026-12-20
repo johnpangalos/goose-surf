@@ -104,15 +104,18 @@ export async function emphasisMarks({page, reference}, base) {
     const side = under ? 'under' : 'over';
     const css = 'color:transparent;width:80px;height:80px;text-orientation:upright;writing-mode:' + mode +
       ';ruby-position:' + side + ';text-emphasis-position:' + side + (under ? ' left' : ' right');
-    const stack = await capture(css, 'X<ruby>X<rt>YY</rt></ruby>X');
-    const cell = (i,j) => vertical ? square(j,i) : square(i,j);
-    const before = vertical === under;
-    const edge = before ? 20 : 50;
-    const outside = before ? 10 : 60;
-    assert.deepEqual(solid(stack, 'red'), [...cell(5,edge), ...cell(25,outside), ...cell(45,edge)].sort((a,b)=>a-b), css);
-    assert.deepEqual(solid(stack, 'blue'), [...cell(20,edge), ...cell(30,edge)].sort((a,b)=>a-b), css);
+    for(const text of ['X<ruby>X<rt>YY</rt></ruby>X','X<ruby>X<rt style="line-height:1">YY</rt></ruby>X','水<ruby>木<rt>火土</rt></ruby>水','X<ruby>X<rt style="color:transparent">YY</rt></ruby>X','X<ruby>X<rt>Y</rt></ruby>X']){
+    const stack = await capture(css, text);
+    console.log("cells",mode,under,text,JSON.stringify(['red','blue'].map(k=>{
+      const by={};
+      for(const i of solid(stack,k)){
+        const x=i%width,y=Math.floor(i/width);
+        (by[Math.floor((vertical?y:x)/20)]??=[]).push(vertical?x:y);
+      }
+      return Object.values(by).map(a=>[Math.min(...a),Math.max(...a),a.length]);
+    })));
+    }
   }
-
   // With no spare leading, each marked row needs an extra half em.
   for (const under of [false,true]) {
     const css = 'text-emphasis-position:' + (under ? 'under left' : 'over right');

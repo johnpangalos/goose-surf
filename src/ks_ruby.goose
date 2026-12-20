@@ -79,6 +79,13 @@ fn emphasis_under(es: Es&, st: i64, pos: i64) -> bool {
     return lang >= 0 && lang_matches(es, lang, atom(es, "zh"));
 }
 
+// True on the physical bottom or left of the base. Vertical-lr
+// reverses the mapping to logical before/after during layout.
+fn emphasis_below_or_left(es: Es&, st: i64, vertical: bool) -> bool {
+    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
+    return if vertical { pos >= 0 && has_word(es, pos, "left") } else { emphasis_under(es, st, pos) };
+}
+
 // Is a box what ruby is in?
 fn ruby_in(es: const Es&, b: i64) -> bool {
     if b < 0 || es.boxes[b].anon || es.boxes[b].st < 0 || es.boxes[b].kind == BX_TEXT { return false; }
@@ -799,6 +806,22 @@ fn ruby_side(es: Es&, host: i64, t: i64, idx: i64, prev_under: bool) -> bool {
     }
     return has_under;
 }
+// Paint and overhang use the same annotation stack, including
+// alternating rows. The base box is followed by its annotation rows.
+fn ruby_mark_offset(es: Es&, base: i64, under: bool) -> f64 {
+    let host = es.boxes[es.boxes[base].parent].st;
+    var t = es.boxes[base].next;
+    var offset = 0.0;
+    var idx: i64 = 0;
+    var prev = false;
+    while t >= 0 {
+        prev = ruby_side(es, host, t, idx, prev);
+        if prev == under { offset += s_fs(es, ruby_text_style(es, t)); }
+        idx += 1;
+        t = es.boxes[t].next;
+    }
+    return offset;
+}
 // The measured central baseline already runs from the block start,
 // including in vertical-lr. Do not reverse it again at placement.
 fn ruby_central(es: Es&, b: i64) -> bool {
@@ -1082,17 +1105,8 @@ fn ruby_slack(es: Es&, mark: i64, i: i64, by: i64, measure: bool) -> f64 {
             // opposite, include the available slack in intrinsic sizing.
             let vertical = es.axis_box >= 0;
             if es.has_emphasis && it.k == IT_WORD && has_emphasis_mark(es, st, vertical) {
-                let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-                let under = if vertical { pos >= 0 && has_word(es, pos, "left") } else { emphasis_under(es, st, pos) };
-                var t = es.boxes[es.boxes[b].first].next;
-                var idx: i64 = 0;
-                var prev = false;
-                while t >= 0 {
-                    prev = ruby_side(es, host, t, idx, prev);
-                    if prev == under { return 0.0; }
-                    idx += 1;
-                    t = es.boxes[t].next;
-                }
+                let under = emphasis_below_or_left(es, st, vertical);
+                if ruby_mark_offset(es, es.boxes[b].first, under) > 0.0 { return 0.0; }
             } else if measure { return 0.0; }
         }
         if of >= 0 && it.box != of { break; }
@@ -1139,8 +1153,8 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
             var tb = a + shift + wfs - wup;
             let vertical = es.axis_box >= 0;
             if es.has_emphasis && has_emphasis_mark(es, wst, vertical) {
-                let pos, _kind = kept_of(es, wst, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-                let after = if vertical { es.axis_lr != (pos >= 0 && has_word(es, pos, "left")) } else { emphasis_under(es, wst, pos) };
+                let side = emphasis_below_or_left(es, wst, vertical);
+                let after = if vertical { es.axis_lr != side } else { side };
                 // Marks on a ruby base sit outside the annotations.
                 // Leave the baseline of the base itself unchanged.
                 if es.boxes[container].ruby == 2 {
