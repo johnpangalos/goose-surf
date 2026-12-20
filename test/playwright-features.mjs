@@ -3,7 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
-import { caretLines } from './live-selection.mjs';
+import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement } from './live-selection.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { formattingSteps } from './edit-style.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
@@ -320,7 +320,7 @@ T.scriptExecution = async ({page,context}) => {
 };
 
 Object.assign(T, domAcceptance(base));
-Object.assign(T, { caretLines });
+Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 
 T.listBoxArrows = async ({page}) => {
