@@ -140,7 +140,7 @@ class Event {
     init = init || {};
     type = str(type);
     const bubbles = !!init.bubbles, cancelable = !!init.cancelable, composed = !!init.composed;
-    hide(this, EV, { type, bubbles, cancelable, composed, target: null, current: null, phase: 0, stop: false, now: false, prevented: false, passive: false, trusted: false, path: [], time: K.now ? K.now() : 0, related: null, dispatching: false, ready: true });
+    hide(this, EV, { type, bubbles, cancelable, composed, mouse: false, target: null, current: null, phase: 0, stop: false, now: false, prevented: false, passive: false, trusted: false, path: [], time: K.now ? K.now() : 0, related: null, dispatching: false, ready: true });
     Object.defineProperty(this, 'isTrusted', isTrusted);
   }
   get type() { return this[EV].type; }
@@ -233,7 +233,12 @@ const subEvent = (name, Base, fields, extra) => {
         throw new TypeError('Invalid installation result');
       if (name === 'StorageEvent') d.url = d.url.toWellFormed();
       if ('relatedTarget' in d) this[EV].related = d.relatedTarget;
-      if (name === 'MouseEvent' && init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
+      if (name === 'MouseEvent') {
+        // The target may belong to a different same-origin window. Keep
+        // the event's interface through subclass construction and initEvent.
+        this[EV].mouse = true;
+        if (init && init[HIT_PSEUDO]) this[EV].pseudo = init[HIT_PSEUDO];
+      }
       if (name === 'InputEvent') {
         const tr = [];
         if (init && init.targetRanges !== undefined) {
@@ -769,7 +774,7 @@ class EventTarget {
     e.trusted = false;
     if (inactiveTarget(t)) return false;
     // A synthetic click still activates controls.
-    if (e.type === 'click' && ev instanceof MouseEvent && $.isNode(t)) return K.click(t, ev);
+    if (e.type === 'click' && e.mouse && $.isNode(t)) return K.click(t, ev);
     return dispatch(t, ev);
   }
 }
