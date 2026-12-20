@@ -96,18 +96,16 @@ jobs:
             if [ "$host" = node ]; then export KS_HOST="$PWD/out/node-host"; fi
             printf '#!/bin/sh\nexec node "$PWD/host/ks-serve.mjs" "$@"\n' > out/node-host
             chmod +x out/node-host
+            for script in word-boundaries text-alignment white-space-layout; do
+              sed 's/chromium.launch({executablePath:process.env.CHROMIUM/chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM/' test/"$script".mjs > test/"$script"-ci.mjs
+              node test/"$script"-ci.mjs --fixtures > out/pr-wpt/"$host"-"$script".txt 2>&1 || cat out/pr-wpt/"$host"-"$script".txt
+            done
+            node test/word-boundaries-ci.mjs > out/pr-wpt/"$host"-words.txt 2>&1 || cat out/pr-wpt/"$host"-words.txt
             node test/first-ci.mjs > out/pr-wpt/"$host"-first.txt 2>&1 || cat out/pr-wpt/"$host"-first.txt
             node test/first-ci.mjs --ahem --edits --disable-lcd-text --sizes > out/pr-wpt/"$host"-ahem.txt 2>&1 || cat out/pr-wpt/"$host"-ahem.txt
           done
           unset KS_HOST
-          python3 - <<'PY'
-          import csv,json
-          def cases(doc): return {row['path'] for row in csv.DictReader(open('docs/'+doc+'.tsv'),delimiter='\t')}
-          text = cases('text-layout') | cases('first-line-rechecks') | cases('text-alignment')
-          vertical={p for p in cases('writing-modes') if p.startswith('/css/css-writing-modes/')}
-          assert len(text)==859 and len(vertical)==1259
-          open('out/pr-wpt/tests.json','w').write(json.dumps(sorted(text|vertical)))
-          PY
+          python3 tools/first-line-acceptance.py --tests out/pr-wpt/tests.json
           export TESTS="$PWD/out/pr-wpt/tests.json"
           export WORKERS=5
           run_group() {
@@ -119,6 +117,16 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          python3 tools/first-line-acceptance.py --results out/pr-wpt
+          for host in node native chromium; do
+            grep -Fx 'all passed' out/pr-wpt/"$host"-features.txt
+          done
+          for host in node native; do
+            grep -F 'Goose passed 12/12' out/pr-wpt/"$host"-first.txt
+            grep -F 'Goose passed 38/38' out/pr-wpt/"$host"-ahem.txt
+            grep -F '33/38 direct' out/pr-wpt/"$host"-ahem.txt
+            ! grep -E 'Error|ERR_ASSERTION' out/pr-wpt/"$host"-*.txt || exit 1
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

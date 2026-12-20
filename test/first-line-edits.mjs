@@ -1,6 +1,6 @@
 // Additional --ahem --edits probes for test/first-line.mjs. Geometry uses
 // fixed advances, independent of both the first-line CSSOM and glyph paint.
-import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 
 export async function firstLineEdits({page, face, image, compare, name, failures}) {
   const style = `<style>${face}
@@ -17,15 +17,15 @@ export async function firstLineEdits({page, face, image, compare, name, failures
   };
   const check = (label, actual, expected) => {
     console.log(name, label, JSON.stringify(actual));
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) failures.push(name + ' ' + label);
+    if (!isDeepStrictEqual(actual, expected)) failures.push(name + ' ' + label);
   };
   // Both lines must paint. A blank image or an inherited red second line
   // cannot satisfy this oracle, even if the two captures agree.
   const live = async () => {
     const rgb = await image();
     for (const channel of [0, 2]) {
-      assert(rgb.some((c,i) => i%3 === channel && c === 255 && rgb[i-channel+1] === 0),
-        name + ' missing ' + (channel ? 'ordinary' : 'first-line') + ' ink');
+      const seen = rgb.some((_, i) => i%3 === 0 && rgb[i+channel] === 255 && rgb[i+1] === 0 && rgb[i+2-channel] === 0);
+      if (!seen) failures.push(name + ' missing ' + (channel ? 'ordinary' : 'first-line') + ' ink');
     }
     return rgb;
   };
@@ -55,7 +55,7 @@ export async function firstLineEdits({page, face, image, compare, name, failures
   await load(`<div ${decorated}><span class="ref">A B</span> C D</div>`);
   const explicit = await live();
   await load('<div style="width:80px;line-height:30px"><span class="ref">A B</span> C D</div>');
-  assert(!explicit.equals(await live()), name + ' decoration must be visible');
+  check('decoration visible', !explicit.equals(await live()), true);
   compare('decorated fallback', decoration, explicit);
 
   await load('<div contenteditable>A <span><div>B</div></span>C</div>' +
@@ -91,8 +91,9 @@ export async function firstLineEdits({page, face, image, compare, name, failures
       return div.firstChild.offsetWidth;
     };
     return ['A B', 'A X B', 'A \u200e B', 'A \u200f\t\nB', 'A <i>\u2067</i> \u2069B',
-      'A \u202e\n B\u202c', 'A \u202b\t B\u202c', 'A \u200f B'].map((s,i) => measure(s, i === 7));
+      'A \u202e\n B\u202c', 'A \u202b\t B\u202c', 'A \u200f B', 'A \u200e\u200f',
+      'A \u200eX B', 'A \u061c B'].map((s,i) => measure(s, i === 7));
   });
   console.log(name, 'space advances', JSON.stringify(widthsByControl));
-  if (name === 'Goose') check('bidi collapse', widthsByControl, [60,100,60,60,60,60,60,80]);
+  if (name === 'Goose') check('bidi collapse', widthsByControl, [60,100,60,60,60,60,60,80,20,100,60]);
 }
