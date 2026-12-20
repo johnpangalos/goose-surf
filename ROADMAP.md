@@ -2418,7 +2418,10 @@ document has a standalone testharness result.
   CDP wheel commands in Chromium can target a new element after resize.
   At a measured 2× page scale the visual viewport moves independently of
   the layout viewport. The shell may deliver visual wheel completion
-  before its scroll callback. Goose delivers scroll first.
+  before its scroll callback. Goose delivers scroll first. When one
+  pan moves both viewports, Chromium can assign identical timestamps to
+  both completions. The report records this as a failed WPT assertion
+  and requires strict visual-before-window ordering on both Goose hosts.
 * Reflow preserves the mandatory snap area on each axis if it remains
   eligible. Moving or resizing a preceding sibling can move the snapped
   area even when another item now occupies its old offset. A new explicit
