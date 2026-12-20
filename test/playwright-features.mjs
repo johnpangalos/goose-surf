@@ -7984,6 +7984,39 @@ T.anchorRuleOrder = async ({page}) => {
   assert.deepEqual(fresh, [[90,20],[30,60],[90,20],[30,60],[90,20]]);
 };
 
+T.anchorRulePriority = async ({page}) => {
+  const css = '@position-try --fit { left:50px; top:50px; width:40px }';
+  const markup = rule => `<!doctype html><style>
+    section { position: relative; width:100px; height:100px }
+    div { position:absolute; left:10px !important; top:0; width:150px; height:10px;
+          position-try-fallbacks:--fit; animation:move 1s linear paused both }
+    @keyframes move { from { top:20px } to { top:40px } }
+    ${rule}
+  </style><section><div></div></section>`;
+  const sample = () => page.evaluate(() => {
+    const e = document.querySelector('div');
+    const motion = e.getAnimations()[0];
+    return [0,500,1000].map(ms => {
+      motion.currentTime = ms;
+      return [e.offsetLeft,e.offsetTop,e.offsetWidth];
+    });
+  });
+  await page.setContent(markup(''));
+  const warm = [await sample()];
+  await page.evaluate(text => document.styleSheets[0].insertRule(text,3), css);
+  warm.push(await sample());
+  await page.evaluate(() => document.styleSheets[0].deleteRule(3));
+  warm.push(await sample());
+  const fresh = [];
+  for (const rule of ['',css,'']) {
+    await page.setContent(markup(rule));
+    fresh.push(await sample());
+  }
+  console.log('position-try priority', JSON.stringify({warm,fresh}));
+  assert.deepEqual(warm, fresh);
+  assert.deepEqual(fresh, [150,40,150].map(w => [20,30,40].map(top => [10,top,w])));
+};
+
 T.cssConditions = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { --size: 2em; font-size: 15px }

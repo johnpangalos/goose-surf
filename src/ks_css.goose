@@ -6950,6 +6950,7 @@ fn style_hint_len(es: Es&, n: i64, at: i64, prop: i64) {
 }
 // Apply es.mlist (sorted) and the inline declarations, normal then important.
 fn style_apply(es: Es&, st: i64, inl: i64) {
+    if es.styles[st].extra >= 0 { es.style_ext[es.styles[st].extra].try_priority = 0; }
     var inherited: i64 = -1;
     if es.motion_values.len > 0 && es.over_dn == 0 && !es.cq_self {
         inherited = motion_destination(es, es.styles[st].parent);
@@ -7324,6 +7325,14 @@ fn css_resolve_urls(es: Es&, text: i64, base: i64) -> i64 {
     for k in last..hi { es.units.push(es.units[k]); }
     return str_from_tail(es, out_lo);
 }
+// Position options override ordinary author values but not !important
+// declarations or sampled effects. Preserve their physical longhands
+// until placement, where the winning option is determined.
+fn position_priority(es: Es&, st: i64, p: i64) {
+    if !es.realms[es.shown].has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
+    let x = st_ext_at(es, st);
+    es.style_ext[x].try_priority = es.style_ext[x].try_priority | (1 << (p - X_MARGIN_TOP)) as i32;
+}
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     for k in dn {
         let d = es.decls[d0 + k];
@@ -7371,15 +7380,21 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             for j in m..es.decls.len {
                 let e = es.decls[j];
-                if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
+                if e.prop >= 0 && style_pass(e.prop) == pass {
+                    let p = decl_prop(es, st, e);
+                    if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+                    style_set(es, st, p, e.v);
+                }
                 if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
         }
         if style_pass(d.prop) == pass {
-            if imp && es.css_motion { es.imp_props.push(decl_prop(es, st, d)); }
-            style_set(es, st, decl_prop(es, st, d), d.v);
+            let p = decl_prop(es, st, d);
+            if imp && es.css_motion { es.imp_props.push(p); }
+            if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+            style_set(es, st, p, d.v);
         }
     }
 }
