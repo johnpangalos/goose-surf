@@ -271,7 +271,11 @@
 +  };
 +  page.on("console", onConsole);
    let outcome;
-@@ -837,3 +911,18 @@
+@@ -834,6 +908,21 @@
+       lap("mediaMs");
+       try {
+-        bridge?.reset();
++        await bridge?.reset();
        } catch {}
 -      await page.goto(url, { timeout: timeoutMs }).catch(() => {});
 +      // A crashtest may finish by navigating away. Record readiness in the
