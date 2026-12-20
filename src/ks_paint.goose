@@ -2430,6 +2430,42 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
     }
     return -1;
 }
+// HTML runs and SVG text chunks use the same CSS inset grammar. A
+// percentage needs the width of the entire decoration before clipping.
+fn deco_inset_tokens(es: Es&, value: i64) -> VTok, VTok {
+    if str_eq_ascii(es, value, "auto") {
+        let auto = VTok { t: VT_IDENT, s: W_AUTO };
+        return auto, auto;
+    }
+    let mark = es.vt.len;
+    let s = es.strs[value];
+    css_tokens(es, s.start, s.start + s.len);
+    var a = VTok { t: VT_NUM };
+    var b = a;
+    if es.vt.len > mark && es.vt.len <= mark + 2 {
+        a = es.vt[mark];
+        b = es.vt[es.vt.len - 1];
+    }
+    es.vt.resize(mark);
+    return a, b;
+}
+fn deco_inset_lengths(es: Es&, st: i64, t1: VTok, t2: VTok, span: f64) -> f64, f64 {
+    let fs = s_fs(es, st);
+    let zoom = st_zoom(es, st);
+    if t1.t == VT_IDENT && t1.s == W_AUTO {
+        let auto = min(2.0 * zoom, max(zoom, fs / 20.0));
+        return auto, auto;
+    }
+    let old = es.cx_st;
+    let old_zoom = es.cx_zoom;
+    es.cx_st = st;
+    es.cx_zoom = zoom;
+    let a = css_finite(css_calc_tok(es, t1, fs, span));
+    let b = css_finite(css_calc_tok(es, t2, fs, span));
+    es.cx_st = old;
+    es.cx_zoom = old_zoom;
+    return a, b;
+}
 fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i64) -> f64, f64 {
     if es.styles[st].vars < 0 { return 0.0, 0.0; }
     let prop = atom(es, "text-decoration-inset");
@@ -2471,43 +2507,25 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
     }
     if !left && !right { return 0.0, 0.0; }
 
-    let fs = s_fs(es, st);
-    let zoom = st_zoom(es, st);
-    var a = min(2.0 * zoom, max(zoom, fs / 20.0));
-    var z = a;
-    if !str_eq_ascii(es, v.s, "auto") {
-        let mark = es.vt.len;
-        let s = es.strs[v.s];
-        css_tokens(es, s.start, s.start + s.len);
-        if es.vt.len <= mark || es.vt.len > mark + 2 { es.vt.resize(mark); return 0.0, 0.0; }
-        let t1 = es.vt[mark];
-        let t2 = es.vt[es.vt.len - 1];
-        // For slice, percentages use the combined width of all lines.
-        // Clone gives each line its own independent decoration.
-        var span = wide;
-        if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
-            var i = prev;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
-            i = next;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
-            // The decorating inline's own padding and borders are not
-            // painted, but they are part of the percentage basis.
-            let q = es.boxes[owner];
-            if q.kind == BX_INLINE {
-                if turn == 0 { span += lb_pl(es, q) + lb_pr(es, q) + lb_bl(es, q) + lb_br(es, q); }
-                else { span += lb_pt(es, q) + lb_pb(es, q) + lb_bt(es, q) + lb_bb(es, q); }
-            }
+    let t1, t2 = deco_inset_tokens(es, v.s);
+    // For slice, percentages use the combined width of all lines.
+    // Clone gives each line its own independent decoration.
+    var span = wide;
+    if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
+        var i = prev;
+        while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
+        i = next;
+        while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
+        // The decorating inline's own padding and borders are not
+        // painted, but they are part of the percentage basis.
+        let q = es.boxes[owner];
+        if q.kind == BX_INLINE {
+            if turn == 0 { span += lb_pl(es, q) + lb_pr(es, q) + lb_bl(es, q) + lb_br(es, q); }
+            else { span += lb_pt(es, q) + lb_pb(es, q) + lb_bt(es, q) + lb_bb(es, q); }
         }
-        let old = es.cx_st;
-        let old_zoom = es.cx_zoom;
-        es.cx_st = st;
-        es.cx_zoom = zoom;
-        a = css_finite(css_calc_tok(es, t1, fs, span));
-        z = css_finite(css_calc_tok(es, t2, fs, span));
-        es.cx_st = old;
-        es.cx_zoom = old_zoom;
-        es.vt.resize(mark);
     }
+    let l, r = deco_inset_lengths(es, st, t1, t2, span);
+    var a = l; var z = r;
     if rtl { let t = a; a = z; z = t; }
     if !left { a = 0.0; }
     if !right { z = 0.0; }
@@ -2687,7 +2705,10 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         var under = false;
         if turn == 0 && (want & 1) != 0 {
             let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
-            under = pos >= 0 && has_word(es, pos, "under");
+            // Explicit offsets have a CSS-defined reference edge.
+            // Leave automatic offsets on the existing UA placement path.
+            let offset = sv(es, st, X_TEXT_UNDERLINE_OFFSET);
+            under = pos >= 0 && has_word(es, pos, "under") && (offset.k == CV_LEN || offset.k == CV_CALC);
             font_position = pos >= 0 && fnt.has_underline_pos && fnt.upem > 0.0 && has_word(es, pos, "from-font");
         }
         var pos_delta = 0.0;
@@ -2841,12 +2862,12 @@ fn frag_goes_on(es: const Es&, fi: i64, turn: i64) -> bool {
     return a.k == 1 && b.k == 1 && a.cut < 0 && b.cut < 0 && a.box == b.box && a.base == b.base && abs_f(deco_start(a, turn) + deco_span(a, turn) - deco_start(b, turn)) < 0.01;
 }
 // A length of a decoration in pixels of the device.
-fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
+fn deco_length(es: Es&, st: i64, p: i64, font_size: f64, other: f64, least: bool) -> f64 {
     let v = sv(es, st, p);
     if v.k != CV_LEN && v.k != CV_CALC { return other; }
     // Percentages use the decorating box's font. A nested block
     // establishes its own metrics while an inline keeps the parent's.
-    let d = r0(s_len(es, st, p, size) * es.p_s);
+    let d = r0(s_len(es, st, p, font_size) * es.p_s);
     if least { return max(1.0, d); }
     return d;
 }

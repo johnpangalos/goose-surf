@@ -43,7 +43,7 @@ export async function decorationLines({page, reference}, base) {
   assert.deepEqual(start.box,[20,28,120,20]);
   stripe(start.rgb,52,4,[20,140]);
   for (const [rule,y] of [['text-underline-position:under',57],
-      ['text-underline-position:under;text-underline-offset:auto',49]]) {
+      ['text-underline-position:under;text-underline-offset:0px',49],['',52]]) {
     await page.evaluate(css => { document.querySelector('#ink').style.cssText = css; },rule);
     const live = await capture();
     const fresh = await show(rule);
@@ -60,6 +60,10 @@ export async function decorationLines({page, reference}, base) {
   stripe(large.rgb,58,4,[20,140]);
   await page.setContent(sheet + `<div id="ink" style="${relative}"><div style="font-size:40px">XX</div></div>`);
   stripe((await capture()).rgb,66,8,[20,100]);
+  const raised = await show(relative,'X<span style="vertical-align:8px">XX</span>X');
+  stripe(raised.rgb,60,4,[20,100]);
+  const lowered = await show(relative,'X<span style="vertical-align:-8px">XX</span>X');
+  stripe(lowered.rgb,52,4,[20,100]);
   const atomic = await show(relative,'XX<span style="display:inline-block">XX</span>XX');
   stripe(atomic.rgb,52,4,[20,60],[100,140]);
 
@@ -70,6 +74,23 @@ export async function decorationLines({page, reference}, base) {
     const ink = await show('text-decoration-skip-ink:auto;text-underline-offset:'+offset+'px','X X X');
     if (offset === 3) stripe(ink.rgb,47,4,[44,56],[84,96]);
     else stripe(ink.rgb,44+offset,4,[20,120]);
+  }
+
+  // Transparent tspan glyphs expose just the decorating text's paint.
+  // A split and its reference could both pass by ignoring the insets.
+  for (const [rule,h,left,right] of [
+    ['',4,40,120], ['text-decoration-thickness:8px',8,40,120],
+    ['text-decoration-inset:12px 20px',4,52,100], ['text-decoration-inset:-10px',4,30,130],
+    ['text-decoration-inset:10%',4,48,112],
+  ]) {
+    for (const text of ['<tspan>XXXX</tspan>','<tspan>XX</tspan><tspan>XX</tspan>']) {
+      await page.setContent(sheet + `<style>tspan{fill:transparent}</style>
+        <svg width="280" height="100"><text x="20" y="50" id="ink" fill="blue"
+          style="text-decoration-line:overline;${rule}">${text}</text></svg>`);
+      const svg = await capture();
+      assert.deepEqual(svg.box,[40,42,80,20]);
+      stripe(svg.rgb,42-h,h,[left,right]);
+    }
   }
 
   for (const style of ['wavy','dotted']) {
