@@ -6,22 +6,42 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import assert from 'node:assert/strict';
+import { gitRev, loadManifest } from './manifest.mjs';
+import { fragments, checkFragments, checkPrintedCase, assertSamePages } from './print-fragments.mjs';
 
 const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
 const { chromium } = createRequire(deps + '/')('playwright-core');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
+assert.equal(gitRev(root), loadManifest().revisions.wpt, 'Use the pinned WPT checkout');
 const cases = (await readFile(new URL('../docs/rendering-checks.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t')[0])
   .filter(path => /^\/css\/(css-break|css-inline|printing)\/.*-print\.html$/.test(path));
 if (cases.length !== 16) throw Error('Check the print selection, expected 16 fixtures');
+const inventory = (await readFile(new URL('../docs/issue-wpt-6b154a0.tsv', import.meta.url), 'utf8'))
+  .split('\n').filter(row => row.startsWith('#44\t')).map(row => row.split('\t')[1]);
+const paper = inventory.filter(path => path.endsWith('-print.html'));
+assert.equal(paper.length,15);
+assert.deepEqual(cases.filter(path => paper.includes(path)).sort(),paper.sort());
+// Use the recorded count for each positive pair, independently of
+// agreement between an implementation and its own reference.
+const [header, ...history] = (await readFile(new URL('../docs/fragmentation-print.tsv', import.meta.url), 'utf8'))
+  .trim().split('\n').map(row => row.split('\t'));
+const pageColumn = header.indexOf('d42676a pages');
+assert(pageColumn >= 0);
+const expectedPages = new Map(history.map(row => [row[0], Number(row[pageColumn].split('/')[0])]));
+// The CSS Inline tests are outside the CSS Break report. Each has two
+// fragments that meet at a single page boundary.
+for (const path of paper) if (path.includes('/text-box-trim/')) expectedPages.set(path, 2);
+for (const path of paper) assert(expectedPages.get(path) > 0, path);
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
-async function print(browser, file, name) {
+async function print(browser, engine, file, name, source) {
   const page = await browser.newPage();
   const prefix = join(out, name);
   try {
-    let html = await readFile(file, 'utf8');
+    let html = source ?? await readFile(file, 'utf8');
     // Keep an explicit-paper control. Each fixture declaring a size must
     // reproduce every sheet with no dimensions or margins passed by CDP.
     let width = '8.5in', height = '11in', margin = '0.5in';
@@ -39,6 +59,12 @@ async function print(browser, file, name) {
     }
     await page.setContent(html);
     await page.evaluate(() => document.fonts.ready.then(() => true));
+    // Font readiness can precede Chromium's first paint. Let the initial
+    // frame finish so both transfers see the same transformed layers.
+    if (engine === 'chromium') {
+      await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    }
     await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
       margin: { left: margin, right: margin, top: margin, bottom: margin } });
     const sheets = await raster(name);
@@ -56,14 +82,12 @@ async function print(browser, file, name) {
       if (!reply.data || reply.stream) throw Error('Expected inline PDF data for ' + file);
       await writeFile(prefix + '-inline.pdf', Buffer.from(reply.data, 'base64'));
       const inline = await raster(name + '-inline');
-      if (sheets.length !== inline.length || sheets.some((image, i) => !image.equals(inline[i])))
-        throw Error('Inline PDF differs from streamed paper for ' + file);
+      assertSamePages(sheets, inline, name + ' inline vs streamed');
     } finally { await session.detach(); }
     if (html.includes('@page')) {
       await page.pdf({ path: prefix + '-css.pdf', preferCSSPageSize: true, printBackground: true });
       const css = await raster(name + '-css');
-      if (sheets.length !== css.length || sheets.some((image, i) => !image.equals(css[i])))
-        throw Error('CSS page output differs from explicit paper for ' + file);
+      assertSamePages(sheets, css, name + ' CSS vs explicit paper');
     }
     return sheets;
   } finally { await page.close(); }
@@ -71,6 +95,7 @@ async function print(browser, file, name) {
 
 async function raster(name) {
   const prefix = join(out, name);
+  if (process.argv.includes('--check-pdf')) execFileSync('qpdf',['--check', prefix+'.pdf']);
   execFileSync('pdftoppm', ['-r', '96', prefix + '.pdf', prefix]);
   const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && /^\d+\.ppm$/.test(f.slice(name.length + 1)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -182,6 +207,11 @@ async function artwork(browser, engine) {
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
+    if (engine === 'chromium') assert.equal(browser.version(), '159.0.8154.6');
+    for (const [key,source] of Object.entries(fragments)) {
+      const sheets = await print(browser, engine, key, engine+'-'+key, source);
+      checkFragments(engine, key, sheets);
+    }
     await artwork(browser, engine);
     for (const path of cases) {
       const file = join(root, path);
@@ -189,10 +219,10 @@ async function check(browser, engine) {
       const links = [...html.matchAll(/<link rel="(match|mismatch)" href="([^"]+)"/g)];
       if (links.length !== 1) throw Error('Expected one reference for ' + file);
       const name = engine + '-' + basename(file, '.html');
-      const test = await print(browser, file, name + '-test');
+      const test = await print(browser, engine, file, name + '-test');
       const [, relation, href] = links[0];
       const reference = join(href.startsWith('/') ? root : dirname(file), href);
-      const ref = await print(browser, reference, name + '-ref');
+      const ref = await print(browser, engine, reference, name + '-ref');
       const changes = [];
       for (let i = 0; i < Math.max(test.length, ref.length); i++)
         if (!test[i] || !ref[i] || !test[i].equals(ref[i])) changes.push(i + 1);
@@ -203,6 +233,11 @@ async function check(browser, engine) {
         console.log(name, test.length + '/' + ref.length, changes.length ? 'different as expected' : 'unexpected match');
         continue;
       }
+      assert(paper.includes(path), 'Unknown print pair '+path);
+      const count = expectedPages.get(path);
+      assert.equal(test.length,count,name+' fixture page count');
+      assert.equal(ref.length,count,name+' reference page count');
+      checkPrintedCase(engine, path, test);
       positives++;
       if (test.length === ref.length) counts++;
       if (!changes.length) exact++;
@@ -215,7 +250,8 @@ async function check(browser, engine) {
   } finally { await browser.close(); }
 }
 
-const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const command = process.argv.includes('--node') ? [process.execPath, 'host/ks-serve.mjs'] : [process.env.KS_HOST || 'out/ks-serve'];
+const host = spawn(command[0], [...command.slice(1),'--port','0'], { stdio: ['ignore', 'pipe', 'inherit'] });
 try {
   const lines = createInterface({ input: host.stdout });
   const first = await lines[Symbol.asyncIterator]().next();
@@ -223,4 +259,7 @@ try {
   if (!endpoint) throw Error('No browser endpoint from host');
   await check(await chromium.connectOverCDP(endpoint), 'goose');
 } finally { host.kill(); }
-if (process.env.CHROMIUM) await check(await chromium.launch({ executablePath: process.env.CHROMIUM }), 'chromium');
+if (process.env.CHROMIUM) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox:true });
+  await check(browser,'chromium');
+}
