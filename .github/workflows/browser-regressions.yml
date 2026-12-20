@@ -379,6 +379,11 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # Keep the original combined wheel resize control too.
+          resize = wheel + 'target-resize.html'
+          assert resize in selected
+          selected.extend(resize + '?include=passive-' + value for value in ('false', 'true'))
+          selected.append('/css/cssom-view/add-background-attachment-fixed-during-smooth-scroll.html')
           # #63 adds the iframe parent and declared variants. Keep both
           # existing mode-less diagnostics and leave dir-manual.html manual.
           selection = json.loads(Path('out/selection-tests.json').read_text())
@@ -504,9 +509,9 @@ jobs:
           assert all(row['pass'] > 0 for row in scroll_variants.values() if row['actual'] == 'PASS'), 'Empty scrollend variant reported as PASS'
           print(host, 'scrollend variant passes', sum(row['actual'] == 'PASS' for row in scroll_variants.values()), '/ 21')
           wheel_variants = {p: row for p, row in results.items() if '/wheel-event-transactions-' in p and '?include=' in p}
-          assert len(wheel_variants) == 5, sorted(wheel_variants)
+          assert len(wheel_variants) == 7, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
-          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
+          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 7')
           # Compare the four shared misses with Chromium below, including the experimental combobox.
           forms = json.loads(Path('out/form-tests.json').read_text())
           shared = {'resets.html', 'button-type.html', 'select-as-listbox-default-styles.tentative.html',
@@ -707,13 +712,13 @@ jobs:
           import json
           from pathlib import Path
           root = Path('out/pr-wpt')
-          cases = ['/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
-                   '/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
+          cases = ['/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
                    '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html']
           selected = json.loads((root / 'tests.json').read_text())
-          wheel = [p for p in selected if '/wheel-event-transactions-' in p and '?include=' in p]
-          assert len(wheel) == 5
-          cases.extend(wheel)
+          scroll = [p for p in selected if p.startswith('/dom/events/scrolling/')]
+          assert len(scroll) == 36
+          cases.extend(scroll)
+          cases.append('/css/cssom-view/add-background-attachment-fixed-during-smooth-scroll.html')
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
           assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           cases.extend(decor)
@@ -943,6 +948,11 @@ jobs:
           assert len(display) == 43
           for host, rows in goose_results.items():
               assert sum(rows[p]['pass'] for p in display) >= 3587, host
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for case in sorted(chromium):
+                  if '/events/scrolling/' in case or 'add-background-attachment-fixed' in case:
+                      row = rows[case]
+                      print('#42', host, case, row['actual'], row['pass'], str(row['reason'])[:140], str(row['failed'][:1])[:180])
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -1018,6 +1028,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
+          checks+=(touchScroll smoothScrolling scrollEndInLocalFrame scrollEndWheelInExternalFrame scrollResnap)
           for host in node native chromium; do
             export KS_HOST=
             args=()
