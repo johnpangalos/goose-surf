@@ -1,0 +1,101 @@
+# CSSOM and Typed OM (#52)
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50638000093)
+used `20a091f6bdb3ba2a6a9358ae3457ce2e7cde0ada` with the engine from
+`0cb67b3`. The [direct comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50638174416)
+at `044fa0d5304c2fa382b880e8630d08efdaca76ce` measured inline and rule
+declarations separately. Chromium is the pinned 159.0.8154.6 shell.
+
+## Conversion and declaration checks
+
+* `CSSKeywordValue.value` and `CSSUnitValue.value` shared an internal
+  scalar. Borrowing their getters and setters across the two interfaces
+  read and overwrote unrelated values. The `unit` getter also returned
+  `undefined` for a keyword. All five accesses must throw `TypeError`,
+  preserve `auto` and `7px`, and still accept writes on valid receivers.
+* With `color: currentcolor`, the typed inline map kept the keyword, but
+  the computed map for a rule returned the parent's RGB value. The engine
+  now retains the [computed keyword](https://drafts.csswg.org/css-color-4/#resolving-other-colors)
+  alongside the inherited color. A stronger declaration overrides the
+  keyword. Removing it restores the keyword, with `getComputedStyle` still
+  returning `rgb(12, 34, 56)`. Chromium resolves the typed color to RGB.
+* [cssomValues](../test/cssom-acceptance.mjs) checks default, initial,
+  valid and invalid positions on both maps. The initial values are
+  `0% 0%` for backgrounds and `50% 50%` for objects. The specified offset
+  `right 4px top 3px` computes to `calc(100% - 4px) 3px`. The reference
+  normalizes object positions earlier and exposes `CSSPositionValue`,
+  which the pinned [historical test](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/historical.html)
+  requires to be absent.
+* Invalid writes preserve the previous declaration. A width in inches
+  stays in inches on the source map and computes to px. The worker test
+  checks numeric exposure separately. The interleaved physical and logical
+  margins must retain their order. After switching direction, the left
+  margin changes from 2px to 1px and the right margin is 4px.
+* The pinned sheet test checks permitted reads, insertion and deletion on
+  same-origin and data sheets. It requires `SecurityError` for cross-origin
+  sheets, redirects in either direction, a load error and the copy before
+  and after a media change. No loading or access policy changed.
+
+## File-level acceptance
+
+[The 72-file run](https://github.com/mewhhaha/goose-surf/actions/runs/50638736722)
+at `d93c6e1f157cac2f1ab93b5c903e4806fa787a40` retained all 62 additional
+[controls](css-style-maps.tsv) on both Goose hosts (68/72 in total).
+Chromium passed 57/72. Each original result below matched the baseline.
+There were no retries or lost contexts.
+
+| Original file | Node and native each | Chromium |
+| --- | --- | --- |
+| `non-ascii-codepoints.html` | Error after 15 passes | Error after 15 passes |
+| `to.tentative.any.worker.html` | 19/19 | 1/19 |
+| `background-position.html` | Error after 5 passes | Error after 5 failures |
+| `color.html` | 37/37 | 36/37 |
+| `object-position.html` | Error after 5 passes | Error after 5 passes |
+| `position-visibility.html` | 39/39 | 36/39 |
+| `cssstyledeclaration-csstext.html` | 11/11 | 10/11 |
+| `idlharness.html` | 497/497 | 442/497 |
+| `serialize-values.html` | 696/697 | 686/697 |
+| `stylesheet-same-origin.sub.html` | 7/7 | 7/7 |
+
+Only `color.html` passes among the four expected files. Both position
+pages call a [helper](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/the-stylepropertymap/properties/resources/testsuite.js#L477-L485)
+that throws when it cannot find examples for `<position>`. The
+[identifier page](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-syntax/non-ascii-codepoints.html#L73-L74)
+indexes the U+203F array with U+218F because the next range lacks a
+separating comma. It then reads element zero of `undefined`.
+The independent identifier check samples 58 characters, including U+D800
+which becomes U+FFFD. Chromium also accepts the other 22 gap samples.
+The remaining serialization assertion expects `outline-color: invert`.
+Both engines reject that declaration. The pinned files are unchanged.
+Closing the file-count requirement needs corrected upstream fixtures and
+a new comparison against an agreed pin.
+
+## Reproduce
+
+[Both CI modes](../.github/workflows/browser-regressions.yml) run the ten
+files and `cssomValues`. With the [pinned checkouts](../test/scorecard-manifest.json)
+in `WPT_SRC` and `KITESURF_SRC`, installed runner dependencies, Playwright
+in `examples` and the pinned shell in `CHROMIUM`, run the focused selection.
+
+```bash
+set -e
+KS_SPLIT_BROWSER=1 bash build.sh --browser
+export KITESURF_TEST_DEPS=$PWD/examples VERIFY_MANIFEST=1 ONCE=1 WORKERS=5 TIMEOUT=31000
+export TESTS=$PWD/out/cssom.json
+python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 52 --tests "$TESTS"
+for host in node native chromium; do
+  flags=()
+  export KS_HOST= WPT_LOOPBACK_SITES=0
+  if [ "$host" = native ]; then export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1; fi
+  if [ "$host" = chromium ]; then flags=(--chromium); fi
+  node test/playwright-features.mjs "${flags[@]}" cssomValues
+  code=0
+  RESULTS="$PWD/out/cssom-$host.json" SUMMARY="$PWD/out/cssom-$host-summary.json" \
+    node test/wpt-suite.mjs --list "${flags[@]}" || code=$?
+  test "$code" -le 1
+done
+```
+
+The suite returns 1 for conformance misses. Compare the individual JSON
+results and coverage with the table above. CI gates the six full passes
+and preserves the assertion counts and diagnostics for the other four.
