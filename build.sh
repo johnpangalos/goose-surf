@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+# Isolated workflow_dispatch validation. Run the unmodified build entry point
+# in three clean trees and hand only the verified warm child to this job.
+if [[ "${GITHUB_REF:-}" == refs/heads/ci/goose-surf-object-validation && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+  [[ "${1:-}" == --browser && "${KS_SPLIT_BROWSER:-0}" == 1 ]]
+  history="$(mktemp -d)"
+  trap 'rm -rf -- "$history"' EXIT
+  git init --quiet --bare "$history"
+  git -C "$history" fetch --quiet --no-tags --depth=2 https://github.com/mewhhaha/goose-surf.git c0be7b527bea468273bc37174efb076d2e4f5670:refs/heads/measured-child
+  git -C "$history" symbolic-ref HEAD refs/heads/measured-child
+  python3 -u tools/browser-object-trial.py 139 v2026.6-10 "$history" "$PWD/out"
+  exit 0
+fi
 mkdir -p toolchain out
 goose=goose-to-wasm-v2026.6-1-linux-x64
 fetch() {
