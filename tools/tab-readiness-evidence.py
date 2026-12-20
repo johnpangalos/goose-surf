@@ -26,10 +26,21 @@ def traced(src):
     return replace(src,'  const b = await create();',"""  const b = await create();
   console.log('SETUP',JSON.stringify(setup));""")
 
+first=after
+def frame(src, barrier):
+    return replace(src,'  const b = await create();',barrier+'\n  const b = await create();')
+after=frame(first,"""  // Wait for Chrome to present the fixture while the listeners are armed.
+  if (reference) await a.call('Page.captureScreenshot');""")
+animation=frame(first,"""  if (reference) await a.call('Runtime.evaluate',{
+    expression:'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+    awaitPromise:true
+  });""")
+print('candidate digest', hashlib.sha256(after.encode()).hexdigest())
+
 def variant(text):
     return replace(traced(after),'${listen} ${state}',text+' ${state}')
 
-cases={'before':before,'after':after,'trace-before':traced(before),'trace-after':traced(after),
+cases={'frame-pair':animation,'before':before,'after':after,'trace-before':traced(before),'trace-after':traced(after),
        'missing':variant("""addEventListener('focusout', e=>e.stopImmediatePropagation(), {capture:true,once:true}); ${listen}"""),
        'extra':variant("""${listen}
          document.querySelector('button').focus(); document.querySelector('input').focus();""")}
@@ -58,6 +69,7 @@ def sample(i,tag):
         arrays=re.search(r'actual: (\[.*?\]),\s*expected: (\[.*?\]),\s*operator:',log,re.S)
         if arrays and array(arrays[2])==expected:
             actual=array(arrays[1])
+            if actual==[expected[-1]]+[[x,y,'hidden',False] for x,y,_,_ in expected[:3]]: outcome='visibility-first'
             if actual==prefix+expected: outcome='startup-prefix'
             if actual==expected[:1]+expected[2:]: outcome='missing-focusout'
             if len(actual)>4 and actual[-4:]==expected and ['focus','BUTTON','visible',True] in actual:
@@ -73,12 +85,13 @@ def sample(i,tag):
 
 # Alternate order within each pair. No reruns or picking a passing sample.
 for i in range(30):
-    for tag in (('before','after') if i%2==0 else ('after','before')): sample(i+1,tag)
-for i in range(12):
+    order=['before','after','frame-pair']
+    for tag in order[i%3:]+order[:i%3]: sample(i+1,tag)
+for i in range(18):
     for tag in (('trace-before','trace-after') if i%2==0 else ('trace-after','trace-before')): sample(i+1,tag)
 sample(1,'missing')
 sample(1,'extra')
 for (k,v),n in sorted(counts.items()): print('total',k,v,n)
-assert counts['after','pass']==30 and counts['trace-after','pass']==12
+assert counts['after','pass']==30 and counts['trace-after','pass']==18
 assert not any(k=='unready' for k,v in counts)
 assert counts['missing','missing-focusout']==counts['extra','extra-focus']==1
