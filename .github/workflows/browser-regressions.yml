@@ -20,6 +20,9 @@ on:
       - 'host/**'
       - 'test/**'
       - 'test-engine-editing.mjs'
+      - 'test-engine-column-keeps.mjs'
+      - 'docs/fragmentation-print.tsv'
+      - 'docs/rendering-checks.tsv'
       - 'examples/package*.json'
       - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
@@ -444,6 +447,13 @@ jobs:
           text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(selected)
           selected.extend(case for case in text_lines if case not in enrolled)
+          # Page references need paginated output. Run the remaining
+          # #44 files through the ordinary screen runner on all hosts.
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == len(set(columns)) == 15
+          columns.append('/css/css-break/break-between-force-000.html')
+          selected.extend(p for p in columns if p not in selected)
           assert set(text_lines) <= set(selected)
           font_ruby = [row.split('\t')[1]
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -539,6 +549,11 @@ jobs:
               assert row['actual'] == 'PASS', (name, row)
           capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
           assert capital['actual'] == 'PASS', capital
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == 15
+          for path in columns + ['/css/css-break/break-between-force-000.html']:
+              assert results[path]['actual'] == 'PASS', (host, path, results[path])
           # The native loopback broker omits the HTTPS IDL URL. The
           # fontLoadingIdl control runs the same source on all three hosts.
           fonts = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -846,6 +861,13 @@ jobs:
           text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(cases)
           cases.extend(case for case in text_lines if case not in enrolled)
+          # Page references need paginated output. Run the remaining
+          # #44 files through the ordinary screen runner on all hosts.
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == len(set(columns)) == 15
+          columns.append('/css/css-break/break-between-force-000.html')
+          cases.extend(p for p in columns if p not in cases)
           font_ruby = [row.split('\t')[1]
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
@@ -1238,6 +1260,22 @@ jobs:
           timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+      - &paper
+        name: Compare column breaks, page fragments and both PDF transfer modes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          VERIFY_MANIFEST: '1'
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+          timeout 100s node test-engine-column-keeps.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          CHROMIUM= timeout 120s node test/print-checks.mjs --node --check-pdf | tee out/pr-wpt/print-node.log
+          KS_HOST=out/ks-serve timeout 180s node test/print-checks.mjs --check-pdf | tee out/pr-wpt/print-native.log
       - &html_parser
         name: Compare pinned html5lib documents and fragments
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.wpt.outcome == 'success' }}
@@ -1972,6 +2010,7 @@ jobs:
       - *api
       - *timing
       - *layout
+      - *paper
       - *html_parser
       - *dom
       - *forms
