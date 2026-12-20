@@ -13,9 +13,9 @@ const root = `<style>
   #half{height:50%} #half div{height:12px}
   #strut{font:12px/32px sans-serif} #strut i{display:inline-block;vertical-align:top;width:15px;height:9px}
   #extent{position:absolute;top:350px;left:0;width:600px;height:10px}
-  #flag{position:fixed;left:8px;top:8px;width:32px;height:24px}
+  #flag{position:fixed;left:8px;top:8px;width:32px;height:24px;width:41;color:123456}
 </style><div id=half><div></div></div><div id=strut><i></i></div>
-<div id=extent></div><div id=flag style="width:41;color:123456"></div>`;
+<div id=extent></div><div id=flag></div>`;
 
 function viewport() {
   const el = id => document.getElementById(id);
@@ -115,6 +115,24 @@ async function measure(page,width,edit) {
   return data;
 }
 export async function displayModes({page,reference}) {
+  for(const load of ['setContent','goto']) {
+    const doc = '<html><style>.legacy{width:41;color:123456}div{display:block;width:32px}</style><body><div class=legacy>A</div><div style="width:41;color:123456">B</div><div>C</div>';
+    if (load==='goto') await page.goto('data:text/html,'+encodeURIComponent(doc));
+    else await page.setContent(doc);
+    console.log('quirk',load,JSON.stringify(await page.evaluate(()=>{
+      const [sheet,attr,el]=document.querySelectorAll('div');
+      const read = e=>[e.offsetWidth,getComputedStyle(e).color,e.style.cssText];
+      const a=read(attr);
+      attr.style.opacity='0';
+      const b=read(attr);
+      el.style.setProperty('color','123456');
+      el.style.width='41';
+      const c=read(el);
+      el.setAttribute('style','color:123456;width:41');
+      const d=read(el);
+      return [document.compatMode,read(sheet),a,b,c,d];
+    })));
+  }
   for (const [mode,doctype] of Object.entries(modes)) {
     await page.setViewportSize({width:320,height:240});
     await page.setContent(doctype+root);

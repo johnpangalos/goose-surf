@@ -521,7 +521,7 @@ function editCommandMethod(command, range, callback) {
     return ret;
 }
 
-function myExecCommand(command, showUi, value, range) {
+function myExecCommand(command, showUi, value, range, byKey) {
     // "All of these methods must treat their command argument ASCII
     // case-insensitively."
     command = command.toLowerCase();
@@ -550,7 +550,7 @@ function myExecCommand(command, showUi, value, range) {
 
         // "Take the action for command, passing value to the instructions as an
         // argument."
-        var ret = commands[command].action(value);
+        var ret = commands[command].action(value, byKey);
 
         // Check for bugs
         if (ret !== true && ret !== false) {
@@ -6248,6 +6248,20 @@ function toggleLists(tagName) {
     // editable HTML element with local name other tag name that is contained
     // in new range, and for every list in lists to convert:"
     if (mode == "enable") {
+        // A hard break inside an inline style still separates two lines in
+        // a table cell. Expose it to the ordinary list grouping below while
+        // preserving the style and live range on both sides of the break.
+        var cell = getBlockNodeOf(range.startContainer);
+        if (isHtmlElement(cell, ["td", "th"]) && cell == getBlockNodeOf(range.endContainer)) {
+            var breaks = getAllContainedNodes(newRange, function(node) {
+                return isHtmlElement(node, "br") && node.parentNode.parentNode == cell
+                    && node.previousSibling && node.nextSibling && isEditable(node)
+                    && isEditable(node.parentNode) && isModifiableElement(node.parentNode) && isInlineNode(node.parentNode)
+                    && isVisible(node);
+            });
+            breaks.forEach(function(br) { splitParent([br]); });
+            if (breaks.length) newRange = listRange(range);
+        }
         getAllContainedNodes(newRange, function(node) {
             return isEditable(node)
                 && isHtmlElement(node, otherTagName)
@@ -6480,7 +6494,9 @@ function toggleLists(tagName) {
             // parent instructions being the following:"
             // . . .
             // "Fix disallowed ancestors of the previous step's result."
-            fixDisallowedAncestors(wrap(sublist,
+            var before = sublist[0].previousSibling;
+            var after = sublist[sublist.length - 1].nextSibling;
+            var wrapped = wrap(sublist,
                 function(node) { return isHtmlElement(node, tagName) },
                 function() {
                     // "If sublist's first member's parent is not an editable
@@ -6514,7 +6530,19 @@ function toggleLists(tagName) {
                     // "Return the last child of list."
                     return list.lastChild;
                 }
-            ));
+            );
+            fixDisallowedAncestors(wrapped);
+
+            // Joining an adjacent list can leave a redundant line container.
+            // Keep the editing host, attributed blocks and unrelated siblings.
+            if (wrapped && (wrapped == before || wrapped == after)) {
+                var block = wrapped.parentNode;
+                if (isHtmlElement(block, "div") && isEditable(block)
+                && !block.attributes.length && block.childNodes.length == 1
+                && isAllowedChild(wrapped, block.parentNode)) {
+                    removePreservingDescendants(block);
+                }
+            }
         }
     }
 }
@@ -6705,13 +6733,19 @@ function blockDeleteRange(range, back, joinItems) {
             // The downstream point is at the start of its paragraph,
             // outside the text's formatting elements.
             var left = back ? node : block, right = back ? block : node;
-            // A key at a list boundary deletes the paragraph separator.
-            // Legacy execCommand also handles structural list operations.
-            if (joinItems) {
+            // In a table cell, join adjacent items in place just as a key
+            // would. The legacy outdent path inserts a spurious line break
+            // between the two halves of a split item.
+            var cellJoin = isHtmlElement(left, "li") && isHtmlElement(right, "li")
+                && left.nextSibling == right && isHtmlElement(left.parentNode, ["ol", "ul"])
+                && isHtmlElement(left.parentNode.parentNode, ["td", "th"]);
+            if (joinItems || cellJoin) {
                 if (skipped || separateLists(left, right)) return null;
                 if (!isHtmlElement(left, ["li", "dt", "dd"]) && !isHtmlElement(right, ["li", "dt", "dd"])) return null;
-                // Empty items use the command's outdent and placeholder handling.
-                if (!right.firstChild || isHtmlElement(right.firstChild, "br") || isAtomicEditChild(right.firstChild)) return null;
+                // Keep the cell's caret in the preceding item when the next
+                // one is empty. A placeholder still needs outdent handling.
+                if (!right.firstChild && !cellJoin) return null;
+                if (right.firstChild && (isHtmlElement(right.firstChild, "br") || isAtomicEditChild(right.firstChild))) return null;
                 if (isHtmlElement(left.lastChild, "br")) {
                     // deleteSelection removes the final placeholder when merging.
                     return { startContainer: left, startOffset: left.childNodes.length, endContainer: right, endOffset: 0 };
@@ -8434,31 +8468,40 @@ function placeParagraphCaret(node, offset) {
 // Keep the prefix and its separator in the host when splitting a line
 // after a hard break. Wrapping the prefix would remove the original break.
 // Leave collapsed whitespace outside both ends of the run in the host.
-function splitHostLine(host, offset, nodes, tag) {
+function splitHostLine(host, offset, nodes, tag, byKey) {
     var first = getNodeIndex(nodes[0]);
     var end = first + nodes.length;
     if (offset < first || offset > end) return false;
     while (first < offset && isCollapsedWhitespaceNode(host.childNodes[first])) first++;
     var prev = host.childNodes[first - 1];
-    if (!isHtmlElement(prev, "br") && !isCollapsedWhitespaceNode(prev)) return false;
+    // Enter in a bare text line creates only the new paragraph. The
+    // legacy insertParagraph command wraps both halves of that line.
+    var bare = byKey && !first && end == host.childNodes.length
+        && nodes.every(function(n) { return n.nodeType == Node.TEXT_NODE });
+    if (!bare && !isHtmlElement(prev, "br") && !isCollapsedWhitespaceNode(prev)) return false;
     while (end > offset && isCollapsedWhitespaceNode(host.childNodes[end - 1])) end--;
     if (end == offset + 1 && isHtmlElement(host.childNodes[offset], "br")) offset++;
 
     var paragraph = document.createElement(tag);
     host.insertBefore(paragraph, host.childNodes[offset] || null);
+    if (bare && !offset) {
+        paragraph.appendChild(document.createElement("br"));
+        placeParagraphCaret(paragraph.nextSibling);
+        return true;
+    }
     if (offset == first) host.insertBefore(document.createElement("br"), paragraph);
     for (var i = offset; i < end; i++) paragraph.appendChild(paragraph.nextSibling);
     if (!paragraph.hasChildNodes() || !isEditable(paragraph.firstChild)) {
         paragraph.insertBefore(document.createElement("br"), paragraph.firstChild);
     }
     fixSplitSpace(paragraph, "firstChild");
-    placeParagraphCaret(paragraph);
+    placeParagraphCaret(bare && paragraph.firstChild.nodeType == Node.TEXT_NODE ? paragraph.firstChild : paragraph);
     return true;
 }
 
 commands.insertparagraph = {
     preservesOverrides: true,
-    action: function() {
+    action: function(value, byKey) {
         // "Delete the selection."
         var replacingSelection = !getActiveRange().collapsed;
         // A position inside the break itself requests a split before
@@ -8639,7 +8682,7 @@ commands.insertparagraph = {
             }
 
             if (node == editHost && nodeList[0].parentNode == node
-            && isAllowedChild(tag, node) && splitHostLine(node, offset, nodeList, tag)) {
+            && isAllowedChild(tag, node) && splitHostLine(node, offset, nodeList, tag, byKey && !replacingSelection)) {
                 return true;
             }
 
@@ -8915,7 +8958,12 @@ commands.insertparagraph = {
             w2.appendChild(newContainer);
         }
 
-        // "Call collapse(caretNode, 0) on the context object's Selection."
+        // A split in text starts the next line inside the text run. Keep
+        // empty lines and padding breaks at the element boundary.
+        if (caretNode.firstChild && caretNode.firstChild.nodeType == Node.TEXT_NODE
+        && isVisible(caretNode.firstChild) && isEditable(caretNode.firstChild)) {
+            caretNode = caretNode.firstChild;
+        }
         placeParagraphCaret(caretNode);
 
         // "Return true."
@@ -9670,7 +9718,7 @@ commandNames.forEach(function(command) {
     if ("preservesOverrides" in commands[command]) {
         var oldAction = commands[command].action;
 
-        commands[command].action = function(value) {
+        commands[command].action = function(value, byKey) {
             var overrides = recordCurrentOverrides();
             var tail = null;
             if ((command == "insertparagraph" || command == "insertlinebreak") && !getActiveRange().collapsed) {
@@ -9695,7 +9743,7 @@ commandNames.forEach(function(command) {
                     overrides = styles.concat(overrides);
                 }
             }
-            var ret = oldAction(value);
+            var ret = oldAction(value, byKey);
             if (getActiveRange().collapsed) {
                 if (tail && tail.isConnected && inSameEditingHost(tail, getActiveRange().startContainer)) {
                     getSelection().collapse(tail, 0);
