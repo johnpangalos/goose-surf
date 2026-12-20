@@ -8360,6 +8360,8 @@ commands.insertorderedlist = {
     indeterm: function() { return /^mixed( ol)?$/.test(getSelectionListState()) },
     // "True if the selection's list state is "ol", false otherwise."
     state: function() { return getSelectionListState() == "ol" },
+    // The legacy value query exposes the same state as a boolean string.
+    value: function() { return getSelectionListState() == "ol" ? "true" : "false" },
 };
 
 //@}
@@ -9093,6 +9095,8 @@ commands.insertunorderedlist = {
     indeterm: function() { return /^mixed( ul)?$/.test(getSelectionListState()) },
     // "True if the selection's list state is "ul", false otherwise."
     state: function() { return getSelectionListState() == "ul" },
+    // The legacy value query exposes the same state as a boolean string.
+    value: function() { return getSelectionListState() == "ul" ? "true" : "false" },
 };
 
 //@}

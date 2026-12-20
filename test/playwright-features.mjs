@@ -12698,6 +12698,38 @@ T.decorationSkipSpacesModes = async ({page}) => {
   }
 };
 
+T.editingListCommandValues = async ({page}) => {
+  await page.setContent('<!doctype html><div contenteditable id="host"><table><tr><td id="first">alpha</td><td>keep</td></tr></table></div>');
+  const data = await page.evaluate(() => {
+    const host = document.querySelector('#host'), cell = document.querySelector('#first');
+    host.focus();
+    const range = document.createRange(), selection = getSelection();
+    range.selectNodeContents(cell);
+    selection.removeAllRanges(); selection.addRange(range);
+    const commands = ['insertOrderedList','insertUnorderedList'];
+    const read = () => ({
+      values:commands.map(cmd => [document.queryCommandState(cmd),document.queryCommandValue(cmd)]),
+      list:cell.firstElementChild?.localName ?? null,
+      neighbor:cell.nextElementSibling.textContent,
+      selected:selection.toString()
+    });
+    const steps = [read()];
+    for (const command of ['insertOrderedList','insertUnorderedList','insertUnorderedList']) {
+      if (!document.execCommand(command)) throw new Error('Editing command refused ' + command);
+      steps.push(read());
+    }
+    return steps;
+  });
+  console.log('editing list command values',JSON.stringify(data));
+  assert.deepEqual(data.map(x => x.values),[
+    [[false,'false'],[false,'false']], [[true,'true'],[false,'false']],
+    [[false,'false'],[true,'true']], [[false,'false'],[false,'false']],
+  ]);
+  assert.deepEqual(data.map(x => x.list),[null,'ol','ul',null]);
+  assert(data.every(x => x.neighbor === 'keep' && x.selected === 'alpha'),
+    'the adjacent cell and selected text survive each command');
+};
+
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;
   await page.setViewportSize({width,height});
