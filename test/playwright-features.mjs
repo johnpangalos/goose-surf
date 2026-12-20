@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
 import { formattingSteps } from './edit-style.mjs';
@@ -298,6 +299,7 @@ T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.inspectorViewport = inspectorViewport;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
+T.debuggerScriptIdentity = fixture => debuggerScriptIdentity(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);

@@ -102,10 +102,12 @@ async function checkStartup(send, events, until) {
   await init;
   await until(async () => await title()==='loaded');
   assert.equal(await evaluate('value'),42);
-  await auto(other,false,false);
+  await send('Target.setAutoAttach', {autoAttach:true, waitForDebuggerOnStart:false,
+    flatten:true, filter:[{type:'worker', exclude:true}]}, second.sessionId);
 
   for (const wait of [false,true]) {
-    await auto(client,wait);
+    await send('Target.setAutoAttach', {autoAttach:true, waitForDebuggerOnStart:wait,
+      flatten:true, filter:[{type:'worker'}]}, client);
     const start = events.length;
     await evaluate('window.result=0;window.w=new Worker("data:application/javascript,postMessage(42)");w.onmessage=e=>window.result=e.data;0');
     const worker = await until(() => events.slice(start).find(e => e.method==='Target.attachedToTarget' &&
@@ -116,9 +118,12 @@ async function checkStartup(send, events, until) {
       await resume(worker.sessionId);
     }
     await until(async () => await evaluate('result')===42);
+    assert.ok(!events.slice(start).some(e => e.method === 'Target.attachedToTarget' &&
+      e.sessionId === second.sessionId && e.params.targetInfo.type === 'worker'));
     await evaluate('w.terminate()');
   }
   await send('Target.closeTarget',{targetId});
+  await auto(other,false,false);
   console.log('Two page sessions and both worker startup modes passed');
   await auto(undefined, false, false);
 }
@@ -177,7 +182,10 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   // 2. Worker Debugger: pause on debugger; inspect local scope + evaluateOnCallFrame + resume.
   await call('Target.setAutoAttach', {autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{type: 'worker'}]});
   const mark2 = events.length;
-  const wCode = 'function calc(n) {\n  let bonus = 7;\n  debugger;\n  return n + bonus;\n}\npostMessage(calc(35));\n//# sourceURL=worker-calc.js';
+  const helper = 'function bonusOf() { return 7; }\n//# sourceURL=worker-bonus.js';
+  const wCode = 'function calc(n) {\n  let bonus = bonusOf();\n  debugger;\n  return n + bonus;\n}\n' +
+    'importScripts(' + JSON.stringify('data:application/javascript,' + encodeURIComponent(helper)) + ');\n' +
+    'postMessage(calc(35));\n//# sourceURL=worker-calc.js';
   await evalPage(`window.wAns = 0; window.w2 = new Worker(${JSON.stringify('data:application/javascript,' + encodeURIComponent(wCode))}); w2.onmessage = e => window.wAns = e.data; 0`);
   const wAttached = await until(() => events.slice(mark2).find(e => e.sessionId === pageSession && e.method === 'Target.attachedToTarget' && e.params.targetInfo.type === 'worker')?.params);
   assert.equal(wAttached.waitingForDebugger, true);
@@ -190,6 +198,12 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   assert.equal(wPaused.callFrames[0].functionName, 'calc');
   const wSrc = await send('Debugger.getScriptSource', {scriptId: wPaused.callFrames[0].location.scriptId}, wSid);
   assert.equal(wSrc.scriptSource, wCode);
+  const loc = wPaused.callFrames[0].location;
+  const entries = events.slice(mark2).filter(e => e.sessionId === wSid && e.method === 'Debugger.scriptParsed').map(e => e.params);
+  const named = entries.filter(e => e.length === helper.length || e.length === wCode.length);
+  console.log('Debugger worker',JSON.stringify([loc.lineNumber,loc.columnNumber,named.map(e => [
+    e.url.startsWith('data:') ? 'data:' : e.url,e.scriptId===loc.scriptId,e.hasSourceURL,e.startLine,e.startColumn,e.endLine,e.endColumn
+  ])]));
   const wEval = await send('Debugger.evaluateOnCallFrame', {callFrameId: wPaused.callFrames[0].callFrameId, expression: 'n + bonus', returnByValue: true}, wSid);
   assert.equal(wEval.result.value, 42);
   await send('Debugger.resume', {}, wSid);
@@ -214,8 +228,28 @@ async function checkTargetFiltersAndWorkerDebug(send, events, until) {
   await send('Target.detachFromTarget', {sessionId: b1});
   await delay(50);
   assert.notEqual((await send('Target.getTargetInfo', {targetId: heldId})).targetInfo.title, 'early-detach-ok');
+  const {sessionId:late} = await send('Target.attachToBrowserTarget');
+  const autoPage = id => send('Target.setAutoAttach', {autoAttach:true, waitForDebuggerOnStart:true,
+    flatten:true, filter:[{type:'page'}]}, id);
+  const attachment = id => until(() => events.slice(mark3).find(e => e.sessionId===id &&
+    e.method==='Target.attachedToTarget' && e.params.targetInfo.targetId===heldId)?.params);
+  await autoPage(late);
+  const join = await attachment(late);
   await send('Runtime.runIfWaitingForDebugger', {}, a2.sessionId);
+  if (join.waitingForDebugger) {
+    await delay(50);
+    assert.notEqual((await send('Target.getTargetInfo',{targetId:heldId})).targetInfo.title, 'early-detach-ok');
+    await send('Runtime.runIfWaitingForDebugger', {}, join.sessionId);
+  }
+  await send('Target.detachFromTarget', {sessionId:late});
   await until(async () => (await send('Target.getTargetInfo', {targetId: heldId})).targetInfo.title === 'early-detach-ok');
+  const {sessionId:running} = await send('Target.attachToBrowserTarget');
+  await autoPage(running);
+  const attached = await attachment(running);
+  console.log('Debugger startup', JSON.stringify([a1.waitingForDebugger, a2.waitingForDebugger,
+    join.waitingForDebugger, attached.waitingForDebugger]));
+  assert.equal(attached.waitingForDebugger,false);
+  await send('Target.detachFromTarget',{sessionId:running});
   await send('Target.setAutoAttach', {autoAttach: false, waitForDebuggerOnStart: false, flatten: true}, b2);
   await send('Target.detachFromTarget', {sessionId: b2});
   await send('Target.closeTarget', {targetId: heldId});
