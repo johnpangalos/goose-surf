@@ -189,6 +189,7 @@ jobs:
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
+          python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
           python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
           python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
           python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
@@ -255,17 +256,15 @@ jobs:
               '/css/css-typed-om/the-stylepropertymap/properties/object-position.html',
               '/css/cssom/serialize-values.html',
           ))
-          # #63: exercise live selection and event delivery alongside the
-          # two preformatted caret references from the original report.
+          # #63 substitutes the iframe parent, expands three variant pairs
+          # and leaves dir-manual.html to a human with a pointing device.
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == len(set(selection)) == 40
+          selected.extend(selection)
+          # Keep the original two unparameterized shadow diagnostics too.
           selected.extend('/selection/' + case for case in (
-              'caret/collapse-pre-linestart-1.html',
-              'caret/collapse-pre-linestart-2.html',
-              'fire-selectionchange-event-on-pressing-backspace.html',
-              'fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html',
-              'script-and-style-elements.html',
               'selection-range-in-shadow-after-the-shadow-removed.tentative.html',
               'shadow-dom/tentative/Selection-getComposedRanges-dom-mutations-removal.html',
-              'shadow-dom/tentative/Selection-getComposedRanges-range-update.html',
           ))
           selected.extend('/web-animations/timing-model/animations/' + name + '.html' for name in (
               'finishing-an-animation', 'playing-an-animation',
@@ -701,9 +700,12 @@ jobs:
           cases.extend(forms)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
-          selection = [p for p in selected if p.startswith('/selection/')]
-          assert len(selection) == 8
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == 40
           cases.extend(selection)
+          mode_less = [p for p in selected if p.startswith('/selection/') and p not in selection]
+          assert len(mode_less) == 2
+          cases.extend(mode_less)
           editing = [p for p in selected if p.startswith('/editing/')]
           assert len(editing) == 102
           cases.extend(editing)
@@ -871,6 +873,11 @@ jobs:
                               assert 'notification' in name and status == 'FAIL' and 'DataCloneError' in reason, row
               print('#78', host, 'preserved', passed, 'files and', assertions, 'assertions')
               assert (passed, assertions) == {'node':(27,933), 'native':(20,910), 'chromium':(26,927)}[host]
+          for version in (1, 2):
+              case = f'/selection/caret/collapse-pre-linestart-{version}.html'
+              for host, rows in {**goose_results, 'chromium':chromium}.items():
+                  row = rows[case]
+                  assert row['actual'] == 'PASS' and (row['reason'] or '').startswith('reftest [match] byte-equal'), (case, host, row)
           # Keep #82's ordinary JS results separate from proposal coverage
           # and from the three historical URLs with harness prerequisites.
           wasm = {p for p in chromium if p.startswith('/wasm/')}
@@ -989,6 +996,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(caretLines)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do
