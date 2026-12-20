@@ -12424,7 +12424,11 @@ T.timedTextEvents = async ({page}) => {
     return {events,cues,stable,length:list.length};
   });
   console.log('local timed text', JSON.stringify(result));
-  assert.equal(result.length, 0);
+  assert.deepEqual(result, {
+    events:['addtrack','change','removetrack'].map(type => [type,true,true,true,true]),
+    cues:[['first',0,1.25,'start'],['hours',3600,3603,'short hours'],['last',3600,3602.5,'end']],
+    stable:[true,true,true,true], length:0,
+  });
 };
 T.mediaTrackLifecycle = async ({page}) => {
   const values = await page.evaluate(async () => {
