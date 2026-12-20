@@ -16,9 +16,16 @@ after the WPT reports were written.
 | Position, line height and ruby | `test/emphasis.mjs` compares 72 Ahem line boxes, 18 solid masks and 12 Japanese annotation stacks with Chromium. The original Japanese strings require a font with both kanji and kana. Generic serif left the annotation row blank in CI. The fixture now loads WPT M+ before reading the ink. |
 | Host coverage and retention | The layout job runs `emphasisMarks` in Node, native and Chromium. The decoration job runs the unchanged 387 files on each Goose host and requires each recovered emphasis URL by name. Both are shared by serial and parallel CI. |
 
-On the same selection after the change, both Goose hosts pass 130
-emphasis files and 369 overall. All 368 prior passes are retained by
-path. Chromium misses the same 14 remaining emphasis references. They remain failures against their original references.
+The [isolated comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50669370965)
+at `208e09587bc0ef12c3c017786cf303edd9c733b4` recovered the textarea
+reference and kept all 368 prior passes. Both Goose hosts passed 130
+emphasis files and 369 overall. Chromium missed the same 14 remaining
+emphasis references. They remain failures against their original references.
+
+The [decoration change](https://github.com/mewhhaha/goose-surf/actions/runs/50669108036)
+independently recovered `text-decoration-dotted-002.html`. After integration
+with `7f86a96ea5d308d96bddf8bf4536d0f82e4df715`, the two per-URL checks
+together require 370 distinct passes, including both recovered files.
 
 | Remaining reference differences | Evidence and limits |
 | --- | --- |
