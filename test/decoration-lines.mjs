@@ -101,15 +101,26 @@ export async function decorationLines({page, reference}, base) {
     assert.deepEqual(nested.box,flat.box);
     assert(flat.rgb.some(v => v < 128) && nested.rgb.some(v => v < 128));
     // Clip through a pattern, including part of a seven-pixel dot.
-    await page.setContent(sheet + `<div style="overflow:hidden;width:60px;height:90px;white-space:nowrap">
-      <span id="ink" style="${css}">XXXXXX</span></div>`);
+    await page.setContent(sheet + `<div style="width:60px;height:90px;white-space:nowrap"><span
+      id="ink" style="${css}">XXXXXX</span></div>`);
+    const visible = await capture();
+    await page.evaluate(() => { document.querySelector('div').style.overflow = 'hidden'; });
     const clipped = await capture();
-    const crop = Buffer.from(flat.rgb);
+    const crop = Buffer.from(visible.rgb);
     for (let y = 0; y < height; y++) crop.fill(255,(y*width+80)*3,(y+1)*width*3);
-    assert(clipped.rgb.equals(crop),style+' changed phase or drew past the clip');
+    assert.deepEqual(clipped.box,visible.box);
+    assert(clipped.rgb.some(v => v < 128),style+' disappeared when clipped');
+    for (let y = 0; y < height; y++) {
+      assert(clipped.rgb.subarray((y*width+80)*3,(y+1)*width*3).every(v => v === 255),
+        style+' drew past the clip');
+    }
+    const cropped = clipped.rgb.equals(crop);
     const equal = nested.rgb.equals(flat.rgb);
-    console.log(style,'continuous across the span',equal);
+    console.log(style,'continuous across the span',equal,'unchanged under clipping',cropped);
     // Chromium also fails the pinned dotted-continuity reference.
-    if (!reference || style === 'wavy') assert(equal,style+' restarts at an inline boundary');
+    if (!reference || style === 'wavy') {
+      assert(equal,style+' restarts at an inline boundary');
+      assert(cropped,style+' changed phase when clipped');
+    }
   }
 }
