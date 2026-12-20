@@ -2060,7 +2060,9 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             ch = max(0.0, p.h - lb_bt(es, p) - lb_bb(es, p) - ((g.t + g.b) as f64));
             // Static coordinates already follow the containing block's
             // fragments. Percentages still use its continuous padding box.
-            let from_first = block_column_inset(es, c, cb);
+            // A flex span or a grid lane projects its own first fragment
+            // below. Translating here too would apply the offset twice.
+            let from_first = split < 0 && block_column_inset(es, c, cb);
             if split >= 0 || from_first || p.kind == BX_BLOCK && !p.vertical_stack && lb_sl_n(es, p) > 1 &&
                     (visible_axis(es, cb, X_OVERFLOW_X) || s_auto(es, st, X_TOP) && s_auto(es, st, X_BOTTOM)) && positioned_column_root(es, cb) >= 0 {
                 let first = es.slices[lb_sl(es, p)];
