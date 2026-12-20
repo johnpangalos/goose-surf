@@ -101,12 +101,7 @@ jobs:
           }
           JS
           node out/measure.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/geometry.txt
-          python3 - <<'PY'
-          import csv,json
-          paths=sorted(r['path'] for r in csv.DictReader(open("docs/position-area.tsv"),delimiter='\t'))
-          assert len(set(paths))==len(paths)==191
-          open("out/pr-wpt/tests.json","w").write(json.dumps(paths))
-          PY
+          python3 tools/layout-acceptance.py --anchors --tests out/pr-wpt/tests.json
           export TESTS="$PWD/out/pr-wpt/tests.json"
           export WORKERS=5
           run_group() {
@@ -118,6 +113,13 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          python3 tools/layout-acceptance.py --anchors --results out/pr-wpt | tee out/pr-wpt/anchor-summary.txt
+          for host in node native chromium; do
+            grep -F 'all passed' out/pr-wpt/$host-features.txt
+            for check in anchorMutationGeometry anchorInvalidation anchorWptInvalidation anchorSlottedScope anchorRuleOrder; do
+              grep -F "ok   $check (" out/pr-wpt/$host-features.txt
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
