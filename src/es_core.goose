@@ -298,6 +298,9 @@ struct Job { kind: i32, trace: i32 = 0, a: Val, b: Val, c: Val, d: i64 = 0 }
 // A script and its nested functions form one unit. All of its absolute
 // operands refer to templates, constants and reductions in that same unit.
 struct ScriptMark {
+    // Each compilation owns its binding snapshots, including those shared
+    // by sibling closures. These floors also cover holes after script packing.
+    debug_scopes: i64, debug_binds: i64,
     literals: i64, tmpl: i64, code: i64, wide: i64, constants: i64,
     reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
 }
@@ -1529,6 +1532,7 @@ root struct Es {
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
+    scene_rows: u8[>..] = [], // one bounded opaque surface for negotiated scroll strips
     idat_crc: i64 = -1,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     png_b64: u8[>..] = [], png_b64_ok: bool = false,
@@ -3817,6 +3821,7 @@ fn env_copy(es: Es&, e: i64) -> i64 {
 
 fn script_mark(es: const Es&, start: i64) -> ScriptMark {
     return ScriptMark {
+        debug_scopes: es.debug_scopes.len, debug_binds: es.debug_binds.len,
         tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len,
         constants: es.consts.len, reductions: es.reductions.len, marks: es.mark_pc.len,
         src: start, files: es.srcs.len, literals: es.script_literals.len, refs: es.script_refs.len,

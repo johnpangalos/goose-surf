@@ -129,6 +129,19 @@ jobs:
           KS_HOST: out/ks-serve
         run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
 
+      - &scene_stream
+        name: Verify scene streams, exact vertical strips and recovery on both hosts
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          set -o pipefail
+          for mode in node native; do
+            export KS_HOST=
+            if [ "$mode" = native ]; then export KS_HOST=out/ks-serve; fi
+            timeout 60s node test/playwright-features.mjs sceneStream | tee "out/scene-$mode.log"
+            grep -Eq '^ok +sceneStream ' "out/scene-$mode.log"
+            timeout 120s node test/scene-strips.mjs
+          done
       - &startup
         name: Compare debugger target startup on both Goose hosts
         run: |
@@ -2054,6 +2067,7 @@ jobs:
       - *gc
       - *node_regressions
       - *native_regressions
+      - *scene_stream
       - *startup
       - *lato
       - *counters
