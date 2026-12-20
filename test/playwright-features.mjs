@@ -12870,6 +12870,8 @@ T.editingMixedCommandsComparison = async ({page}) => {
       [['delete'],['insertParagraph'],['insertText','a']]],
     ['switch bold and italic at an inline boundary', 'a<i>c</i>', ['#host',0,1], ['#host',0,1],
       [['bold'],['italic'],['insertText','b']]],
+    ['type into an empty CSS-bold inline', '<span style="font-weight:bold"><br></span>',
+      ['span',null,0], ['span',null,0], [['styleWithCSS','true'],['italic'],['insertText','a']]],
     ['replace text within a smaller subscript', 'foo<sub><font size=2>bar</font></sub>baz',
       ['font',0,0], ['font',0,3], [['delete'],['insertText','a']]],
     ['replace smaller subscript through plain suffix', 'foo<sub><font size=2>bar</font></sub>baz',
@@ -12883,7 +12885,10 @@ T.editingMixedCommandsComparison = async ({page}) => {
       const host = document.querySelector('#host');
       host.focus();
       document.execCommand('styleWithCSS',false,'false');
-      const point = ([selector,index,offset]) => [document.querySelector(selector).childNodes[index],offset];
+      const point = ([selector,index,offset]) => {
+        const node = document.querySelector(selector);
+        return [index === null ? node : node.childNodes[index],offset];
+      };
       const range = document.createRange(), selection = getSelection();
       range.setStart(...point(start)); range.setEnd(...point(end));
       selection.removeAllRanges(); selection.addRange(range);
@@ -12899,7 +12904,19 @@ T.editingMixedCommandsComparison = async ({page}) => {
         returns.push(document.execCommand(command,false,value));
         states.push(read());
       }
-      return {states,returns};
+      const walker = document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
+      const rendered = [];
+      for (let text; (text = walker.nextNode());) {
+        const font = getComputedStyle(text.parentElement);
+        const box = document.createRange();
+        box.selectNodeContents(text);
+        const r = box.getBoundingClientRect();
+        rendered.push({
+          text:text.data, size:font.fontSize, weight:font.fontWeight, style:font.fontStyle,
+          width:r.width, top:r.top, height:r.height,
+        });
+      }
+      return {states,returns,rendered};
     },[start,end,commands]);
     console.log('editing mixed command steps',JSON.stringify({label,...result}));
     assert.equal(result.states.length,commands.length+1,label);
