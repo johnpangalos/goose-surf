@@ -521,6 +521,20 @@ function editCommandMethod(command, range, callback) {
     return ret;
 }
 
+// A forward selection can end inside a protected inline. Only allow
+// inline formatting up to that boundary, never inside it or across hosts.
+function inlineFormattingEnd(command, range) {
+    if (!range || !commands[command].inlineCommandActivatedValues
+    || range.collapsed || getSelection().anchorNode != range.startContainer) return null;
+    for (var end = range.endContainer; end; end = end.parentNode) {
+        if (isEditingHost(end)) break;
+        if (isHtmlElement(end) && end.contentEditable == "false") {
+            return inSameEditingHost(range.startContainer, end.parentNode) && isInlineNode(end) ? end : null;
+        }
+    }
+    return null;
+}
+
 function myExecCommand(command, showUi, value, range) {
     // "All of these methods must treat their command argument ASCII
     // case-insensitively."
@@ -550,6 +564,11 @@ function myExecCommand(command, showUi, value, range) {
 
         // "Take the action for command, passing value to the instructions as an
         // argument."
+        var boundary = inlineFormattingEnd(command, getActiveRange());
+        if (boundary) {
+            getActiveRange().setEnd(boundary, 0);
+            if (!getAllEffectivelyContainedNodes(getActiveRange()).some(isFormattableNode)) return true;
+        }
         var ret = commands[command].action(value);
 
         // Check for bugs
@@ -593,7 +612,8 @@ function myQueryCommandEnabled(command, range) {
         var range = getActiveRange();
         if (range === null
         || (!isEditable(range.startContainer) && !isEditingHost(range.startContainer))
-        || (!isEditable(range.endContainer) && !isEditingHost(range.endContainer))
+        || (!isEditable(range.endContainer) && !isEditingHost(range.endContainer)
+            && !inlineFormattingEnd(command, range))
         || !getInclusiveAncestors(range.commonAncestorContainer).some(isEditingHost)) {
             return false;
         }
@@ -3224,6 +3244,9 @@ function setSelectionValue(command, newValue, restoring) {
             getActiveRange().setEnd(newNode, newEndOffset);
         } else {
             newNode = getActiveRange().startContainer.splitText(getActiveRange().startOffset);
+            // The end stayed in another node. Carry it to the displayed
+            // selection as well as the range used by the editing command.
+            newActiveRange.setEnd(getActiveRange().endContainer, getActiveRange().endOffset);
         }
         newActiveRange.setStart(newNode, 0);
         getSelection().removeAllRanges();

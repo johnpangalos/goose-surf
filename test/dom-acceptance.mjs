@@ -138,6 +138,63 @@ export function domAcceptance(base) {
       }
     },
 
+    async formattingEdge({page}) {
+      await page.setContent('<!doctype html><div contenteditable></div>');
+      const result = await page.evaluate(() => {
+        const editor = document.querySelector('div'), sel = getSelection();
+        const cases = [];
+        for (const [a,ao,b,bo] of [[0,2,1,1],[1,2,2,1],[0,2,2,1],[1,0,1,2],[1,1,0,2]]) {
+          editor.innerHTML = 'abc<span contenteditable="false">def</span>ghi';
+          editor.focus();
+          const protectedNode = editor.querySelector('span'), text = protectedNode.firstChild;
+          const node = i => i === 1 ? text : editor.childNodes[i];
+          sel.setBaseAndExtent(node(a),ao,node(b),bo);
+          const enabled = document.queryCommandEnabled('bold');
+          const ok = document.execCommand('bold');
+          cases.push([enabled,ok,editor.innerHTML,protectedNode === editor.querySelector('span'),
+            text === protectedNode.firstChild,sel.getRangeAt(0).toString(),
+            sel.anchorOffset,sel.focusNode === protectedNode,sel.focusOffset]);
+        }
+        return cases;
+      });
+      console.log('formatting edges', JSON.stringify(result));
+      const span = '<span contenteditable="false">def</span>', initial = 'abc'+span+'ghi';
+      assert.deepEqual(result,[
+        [true,true,'ab<b>c</b>'+span+'ghi',true,true,'c',0,true,0],
+        [false,false,initial,true,true,'fg',2,false,1],
+        [true,true,'ab<b>c</b>'+span+'<b>g</b>hi',true,true,'cdefg',0,false,1],
+        [false,false,initial,true,true,'de',0,false,2],
+        [false,false,initial,true,true,'cd',1,false,2],
+      ]);
+    },
+
+    async formattingHistory({page}) {
+      await page.setContent('<!doctype html><div contenteditable>abc<span contenteditable="false">def</span>ghi</div>');
+      const result = await page.evaluate(() => {
+        const editor = document.querySelector('div'), protectedNode = editor.querySelector('span');
+        const selection = getSelection(), events = [];
+        editor.focus();
+        selection.setBaseAndExtent(editor.firstChild,2,protectedNode.firstChild,1);
+        editor.addEventListener('input',e => events.push([e.inputType,e.target === editor]));
+        const run = command => {
+          const ok = document.execCommand(command);
+          return [ok,editor.innerHTML,editor.querySelector('span') === protectedNode,
+                  selection.getRangeAt(0).toString(),selection.anchorOffset,selection.focusOffset];
+        };
+        const edited = run('bold');
+        protectedNode.setAttribute('title','kept');
+        return [edited,run('undo'),run('redo'),events];
+      });
+      console.log('formatting history',JSON.stringify(result));
+      const span = '<span contenteditable="false" title="kept">def</span>';
+      assert.deepEqual(result,[
+        [true,'ab<b>c</b><span contenteditable="false">def</span>ghi',true,'c',0,0],
+        [true,'abc'+span+'ghi',true,'c',2,0],
+        [true,'ab<b>c</b>'+span+'ghi',true,'c',0,0],
+        [['formatBold',true],['historyUndo',true],['historyRedo',true]],
+      ]);
+    },
+
     async singleLineReplacement({page}) {
       await page.setContent('<!doctype html><form><input name=q></form>');
       const rows = await page.evaluate(() => {
