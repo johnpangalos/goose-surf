@@ -198,6 +198,12 @@
     getError(){ const s=this[STATE], code=s.error; s.error=0; return code; }
     getParameter(k){
       const s = this[STATE];
+      if (k === K.GL_C.SAMPLES || k === K.GL_C.SAMPLE_BUFFERS) return 0;
+      if (k === K.GL_C.PACK_ALIGNMENT) return s.pack;
+      if (k === K.GL_C.UNPACK_ALIGNMENT) return s.unpack;
+      if (k === K.GL_C.UNPACK_FLIP_Y_WEBGL) return s.flip;
+      if (k === K.GL_C.UNPACK_PREMULTIPLY_ALPHA_WEBGL) return s.premultiply;
+      if (k === K.GL_C.UNPACK_COLORSPACE_CONVERSION_WEBGL) return s.colorspace;
       if (k === C.VIEWPORT) return new G.Int32Array(s.viewport);
       if (k === K.GL_C.ARRAY_BUFFER_BINDING) return s.bound.get(C.ARRAY_BUFFER) || null;
       if (k === K.GL_C.ELEMENT_ARRAY_BUFFER_BINDING) return s.bound.get(C.ELEMENT_ARRAY_BUFFER) || null;
@@ -370,15 +376,34 @@
       if (!b.data || offset < 0 || offset%bytes || offset+count*bytes > b.data.byteLength) return error(s,C.INVALID_OPERATION);
       draw(s,mode,count,i=>bytes===2 ? b.data.getUint16(offset+2*i,true) : b.data.getUint8(offset+i));
     }
+    pixelStorei(name,value){
+      const s=this[STATE], gl=K.GL_C;
+      name = +name;
+      value = +value | 0;
+      if (name === gl.PACK_ALIGNMENT || name === gl.UNPACK_ALIGNMENT) {
+        if (![1,2,4,8].includes(value)) return error(s,C.INVALID_VALUE);
+        if (name === gl.PACK_ALIGNMENT) s.pack = value;
+        else s.unpack = value;
+      } else if (name === gl.UNPACK_FLIP_Y_WEBGL) s.flip = !!value;
+      else if (name === gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) s.premultiply = !!value;
+      else if (name === gl.UNPACK_COLORSPACE_CONVERSION_WEBGL) {
+        if (value !== gl.NONE && value !== gl.BROWSER_DEFAULT_WEBGL) return error(s,C.INVALID_VALUE);
+        s.colorspace = value;
+      } else error(s,C.INVALID_ENUM);
+    }
     readPixels(x,y,w,h,format,type,dest){
       const s=this[STATE], c=s.canvas;
       if (format!==C.RGBA || type!==C.UNSIGNED_BYTE) return error(s,C.INVALID_ENUM);
       if (w<0 || h<0) return error(s,C.INVALID_VALUE);
-      if (!(dest instanceof G.Uint8Array) || dest.length<w*h*4) return error(s,C.INVALID_OPERATION);
+      // Pack each row at the requested alignment, without trailing padding
+      // after the last pixel or writes to the gaps between rows.
+      const row=w*4, stride=Math.ceil(row/s.pack)*s.pack;
+      const required=row*h+Math.max(0,h-1)*(stride-row);
+      if (!(dest instanceof G.Uint8Array) || dest.length<required) return error(s,C.INVALID_OPERATION);
       if (c.id<0 || !w || !h) return;
       const pixels=new G.Uint8Array(w*h*4);
       $.getPixels(c.id,pixels.buffer,w,[x,c.h-y-h,0,0,w,h]);
-      for (let i=0; i<h; i++) dest.set(pixels.subarray((h-i-1)*w*4,(h-i)*w*4),i*w*4);
+      for (let i=0; i<h; i++) dest.set(pixels.subarray((h-i-1)*row,(h-i)*row),i*stride);
     }
   }
   for (let i=1;i<=4;i++) {
@@ -404,6 +429,7 @@
       return x;
     }
     canvas.gl=hide(x,STATE,{owner,canvas,alpha:options?.alpha!==false,enabled:new Set(),pointers:new Map(),bound:new Map(),
+      pack:4,unpack:4,flip:false,premultiply:false,colorspace:K.GL_C.BROWSER_DEFAULT_WEBGL,
       error:0,program:null,viewport:[0,0,canvas.w,canvas.h],clear:[0,0,0,0],colorSpace:'srgb',unpackColorSpace:'srgb'});
     return x;
   };
