@@ -21,6 +21,18 @@ for (const h of [25,40]) {
       body {margin:0} main {width:160px;columns:2;column-fill:auto;column-gap:0;height:${3*h+5}px}
     </style><main>${items}</main>`]);
 
+  // The image, break and client rectangles must agree even when an
+  // avoid group is represented by a single unit in the outer flow.
+  for (const side of ['before','after']) for (const gap of [0,12]) {
+    const forced = block(side==='before' ? 3 : 2, 'break-'+side+':column');
+    const edge = '<aside style="position:absolute"></aside>';
+    const item = '<section>'+forced+'</section>';
+    const kept = '<section style="break-inside:avoid">'+(side==='before' ? edge+item : item+edge)+'</section>';
+    cases.push([`kept group ${side} ${h} gap=${gap}`, `<!doctype html><style>
+        body {margin:0} main {width:${160+gap}px;columns:2;column-fill:auto;column-gap:${gap}px;height:${3*h}px}
+      </style><main>${side==='before' ? a+kept : kept+b}</main>`]);
+  }
+
   // A break inside a cell fills the first fragment of the row and
   // its group. A break between rows can leave space below the group.
   for (const extra of [false,true]) {
@@ -60,7 +72,7 @@ for await (const {label, got, want, actual, expected} of
   try {
     assert.deepEqual(got,want,label);
     assert.equal(diff.differentPixels,0,label + ' ' + JSON.stringify(diff));
-  } catch (error) { failures.push(error); }
+  } catch (error) { console.log(JSON.stringify({label,got,want,diff})); failures.push(error); }
 }
 console.log(`${cases.length - failures.length}/${cases.length} column break layouts match Chromium, ${pixels} pixels differ`);
 if (failures.length) throw new AggregateError(failures,'Avoided column breaks differ from Chromium');

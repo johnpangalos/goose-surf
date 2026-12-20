@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fragments, bands } from './print-fragments.mjs';
 
 const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
 const { chromium } = createRequire(deps + '/')('playwright-core');
@@ -17,11 +18,11 @@ if (cases.length !== 16) throw Error('Check the print selection, expected 16 fix
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
-async function print(browser, file, name) {
+async function print(browser, file, name, source) {
   const page = await browser.newPage();
   const prefix = join(out, name);
   try {
-    let html = await readFile(file, 'utf8');
+    let html = source ?? await readFile(file, 'utf8');
     // Keep an explicit-paper control. Each fixture declaring a size must
     // reproduce every sheet with no dimensions or margins passed by CDP.
     let width = '8.5in', height = '11in', margin = '0.5in';
@@ -182,6 +183,10 @@ async function artwork(browser, engine) {
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
+    for (const [key,source] of Object.entries(fragments)) {
+      const sheets = await print(browser, key, engine+'-'+key, source);
+      console.log(engine,key,JSON.stringify(sheets.map(s=>[bands(s,120),bands(s,10)])));
+    }
     await artwork(browser, engine);
     for (const path of cases) {
       const file = join(root, path);
