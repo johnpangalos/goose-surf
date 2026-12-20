@@ -1006,12 +1006,14 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           rc=0
-          controls=(listenerIncumbent collectionReceivers singleLineReplacement)
+          controls=(listenerIncumbent collectionReceivers singleLineReplacement templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection)
           KS_HOST= node test/playwright-features.mjs "${controls[@]}" || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs "${controls[@]}" || rc=1
           KS_HOST= node test/playwright-features.mjs --chromium "${controls[@]}" || rc=1
+          timeout 25s node test/dom-frame-listener.mjs || rc=1
+          timeout 25s node test/dom-frame-listener.mjs --chromium || rc=1
           for host in '' out/ks-serve; do
-            KS_HOST="$host" node test/playwright-features.mjs editableAndUndo composition sharedRanges postedMessages detachedMessages frameListenerLifetime documentDomains receiverConversionOrder shadow || rc=1
+            KS_HOST="$host" node test/playwright-features.mjs workerAtomics transferredPortRealms collectionCallbacks frameConstructors frameNodeAdoption frameCallbacks forms contenteditable editableAndUndo composition sharedRanges postedMessages detachedMessages frameListenerLifetime documentDomains receiverConversionOrder shadow || rc=1
           done
           node test/html-parser.mjs || echo "html5lib comparison reported misses"
           export TESTS="$PWD/out/pr-wpt/dom/tests.json"
