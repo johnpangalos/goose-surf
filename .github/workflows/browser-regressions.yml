@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 208e09587bc0ef12c3c017786cf303edd9c733b4
+          ref: 3b361aaf0b3c148fee58e0d2ee1f256ec551b26c
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -66,7 +66,7 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           set -o pipefail
-          test "$(git rev-parse HEAD)" = 208e09587bc0ef12c3c017786cf303edd9c733b4
+          test "$(git rev-parse HEAD)" = 3b361aaf0b3c148fee58e0d2ee1f256ec551b26c
           node examples/node_modules/playwright-core/cli.js install chromium --only-shell
           # Locate the installed shell directly rather than allowing a system
           # Chromium to change the reference browser between runs.
@@ -107,6 +107,8 @@ jobs:
           tests=set(json.loads((root/'tests.json').read_text()))
           prior=tests-set(['/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html', '/css/css-text-decor/text-decoration-color.html', '/css/css-text-decor/text-decoration-dotted-002.html', '/css/css-text-decor/text-decoration-thickness-length-rounding-002.html', '/css/css-text-decor/text-emphasis-line-height-001z.html', '/css/css-text-decor/text-emphasis-punctuation-3.html', '/css/css-text-decor/text-emphasis-ruby-001.html', '/css/css-text-decor/text-emphasis-ruby-002.html', '/css/css-text-decor/text-emphasis-ruby-003.html', '/css/css-text-decor/text-emphasis-ruby-003a.html', '/css/css-text-decor/text-emphasis-ruby-004.html', '/css/css-text-decor/text-emphasis-ruby-004a.html', '/css/css-text-decor/text-emphasis-style-002.html', '/css/css-text-decor/text-emphasis-style-007.html', '/css/css-text-decor/text-emphasis-style-008.html', '/css/css-text-decor/text-emphasis-style-010.html', '/css/css-text-decor/text-emphasis-style-012.html', '/css/css-text-decor/text-emphasis-style-016.html', '/css/css-text-decor/text-emphasis-style-021.html'])
           assert len(prior)==368
+          prior.add('/css/css-text-decor/text-decoration-dotted-002.html')
+          assert len(prior)==369
           marks={p for p in tests if pathlib.Path(p).name.startswith('text-emphasis-')}
           assert len(marks)==144
           results={}
