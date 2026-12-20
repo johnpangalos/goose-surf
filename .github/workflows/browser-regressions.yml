@@ -83,6 +83,14 @@ jobs:
           mkdir -p out/pr-wpt
           node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/insets.txt 2>&1 || cat out/pr-wpt/insets.txt
           node test-engine-column-clips.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/clips.txt 2>&1 || cat out/pr-wpt/clips.txt
+          node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/restyles.txt 2>&1 || cat out/pr-wpt/restyles.txt
+          export KITESURF_TEST_DEPS=$PWD/examples
+          for host in node native; do
+            export KS_HOST=
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            node test/playwright-features.mjs canvasTextDirection canvasFontCache canvasFontDrawAfterLoad anchorMutationGeometry anchorInvalidation firstLineAfterReflow reversedCounterMath typedPositions identifierBoundaries fontSynthesisRendering rubyAnnotationGeometry > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
+          done
+          unset KS_HOST
           cat > out/measure.mjs <<'JS'
           import {readFileSync} from 'node:fs';
           import {capturePairs,pixelDiff} from '../tools/compare-layout.mjs';
@@ -119,6 +127,18 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          export WORKERS=1
+          fixture=/html/canvas/element/text/2d.text.draw.fontface
+          echo "[\"$fixture.notinpage.html\"]" > out/pr-wpt/cold-tests.json
+          echo "[\"$fixture.html\", \"$fixture.notinpage.html\"]" > out/pr-wpt/warm-tests.json
+          for mode in cold warm; do
+            export TESTS=$PWD/out/pr-wpt/$mode-tests.json
+            extra=()
+            if [ "$mode" = cold ]; then extra=(--fresh-context); fi
+            KS_HOST= WPT_LOOPBACK_SITES=0 run_group $mode-node "${extra[@]}"
+            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group $mode-native "${extra[@]}"
+            KS_HOST= WPT_LOOPBACK_SITES=0 run_group $mode-chromium --chromium "${extra[@]}"
+          done
           for suite in column-overflow column-floats nested-columns grid-area column-keeps column-sections; do
             node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
           done
@@ -170,7 +190,10 @@ jobs:
           PY
       - name: Check direct comparisons
         run: |
-          grep -F '32 positioned column origins' out/pr-wpt/insets.txt
+          grep -F '5 edits match' out/pr-wpt/restyles.txt
+          grep -F 'all passed' out/pr-wpt/node-features.txt
+          grep -F 'all passed' out/pr-wpt/native-features.txt
+          grep -F '40 positioned column origins' out/pr-wpt/insets.txt
           grep -F '48/48' out/pr-wpt/clips.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
