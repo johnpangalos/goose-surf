@@ -699,24 +699,15 @@ fn node_offset(es: Es&, n: i64, p: i64) -> f64, f64 {
     }
     return box_offset(es, es.nodes[n].box, p);
 }
-// Inline box origins are relative to their formatting context. CSSOM
-// offsets use the first fragment for both the target and its offsetParent.
-fn offset_origin(es: const Es&, b: i64) -> f64, f64 {
-    let q = es.boxes[b];
-    if q.kind == BX_INLINE || q.kind == BX_BR {
-        let root = ifc_root(es, b);
-        if root >= 0 {
-            for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ {
-                let f = es.frags[i];
-                if f.box == b { return q.ax + f.x, q.ay + f.y; }
-            }
-        }
-    }
-    return q.ax, q.ay;
-}
 fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
     if b < 0 { return 0.0, 0.0; }
-    var x, y = offset_origin(es, b);
+    var x = es.boxes[b].ax;
+    var y = es.boxes[b].ay;
+    let kind = es.boxes[b].kind;
+    if kind == BX_INLINE || kind == BX_BR {
+        let root = ifc_root(es, b);
+        if root >= 0 { for i in es.boxes[root].f0..es.boxes[root].f0 + es.boxes[root].fn_ { let f = es.frags[i]; if f.box == b { x += f.x; y += f.y; break; } } }
+    }
     var to: i64 = -1;
     if p >= 0 { to = es.nodes[p].box; }
     var c = b;
@@ -730,12 +721,7 @@ fn box_offset(es: Es&, b: i64, p: i64) -> f64, f64 {
         if q.out == 4 && c < 0 { x -= es.doc_sx; y -= es.doc_sy; break; }
         if c >= 0 && es.boxes[c].node >= 0 && clips_content(es, c) { x += nd_sx(es, es.boxes[c].node); y += nd_sy(es, es.boxes[c].node); }
     }
-    if to >= 0 {
-        let q = es.boxes[to];
-        let px, py = offset_origin(es, to);
-        x -= px + lb_bl(es, q);
-        y -= py + lb_bt(es, q) - lb_leg(es, q);
-    }
+    if to >= 0 { let q = es.boxes[to]; x -= q.ax + lb_bl(es, q); y -= q.ay + lb_bt(es, q) - lb_leg(es, q); }
     return x, y;
 }
 fn timeline_box(es: const Es&, n: i64, pseudo: i64) -> i64 {
@@ -913,13 +899,10 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var ay = oy + es.boxes[b].y;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
     var al = alpha;
-    // The anonymous block between inline continuations shares their
-    // relative shift, but never establishes its own containing block.
-    let split_owner = if anon && kind == BX_BLOCK { split_inline_owner(es, b) } else { -1 };
     let own = !anon && kind != BX_TEXT;
     let fl = if own { style_flags(es, st) } else { 0 };
-    if own || split_owner >= 0 {
-        if (fl & SF_POS) != 0 || split_owner >= 0 {
+    if own {
+        if (fl & SF_POS) != 0 {
             let pos = s_kw(es, st, X_POSITION);
             if pos == W_RELATIVE {
                 var bw = es.vw;
@@ -976,7 +959,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
-        if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
     es.boxes[b].ax = ax;
@@ -1002,7 +985,12 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var kcb = cb;
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
-    if split_owner >= 0 && s_kw(es, st, X_POSITION) == W_RELATIVE { kcb = split_owner; kac = clip; }
+    if anon && kind == BX_BLOCK && es.boxes[b].node >= 0 {
+        // The middle block of an interrupted positioned inline belongs to
+        // the same containing block as its leading and trailing fragments.
+        let first = split_inline_owner(es, b);
+        if first >= 0 && s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
+    }
     var kclip = clip;
     var clips = clips_content(es, b);
     if es.boxes[b].hid && (kind == BX_ROW || kind == BX_GROUP || parent >= 0 && es.boxes[parent].kind == BX_ROW) {
@@ -3143,23 +3131,7 @@ recursive fn layer_collect(es: Es&, b: i64, clipped: i64) {
             let sc = is_context(es, c);
             var z = s_num(es, es.boxes[c].st, X_Z_INDEX, 0.0);
             if bx_top(es, c) > 0 { z = 1.0e15 + bx_top(es, c) as! f64; }
-            // A relative inline at z-index:auto paints all its continuations
-            // before its positioned descendants. Keep the normal traversal
-            // so clipped pieces stay excluded and hit testing sees paint order.
-            var order = es.zl.len;
-            let q = es.boxes[c];
-            if !sc && q.kind == BX_INLINE && q.node >= 0 {
-                let first = es.nodes[q.node].box;
-                if first >= 0 && bx_part(es, first) >= 0 {
-                    let slot = es.boxes[first].ext;
-                    if first == c { es.b_ext[slot].inline_layer = order as i32; }
-                    else {
-                        let at = es.b_ext[slot].inline_layer;
-                        if at >= 0 && at < order && es.zl[at].box == first { order = at; }
-                    }
-                }
-            }
-            es.zl.push(ZEnt { z: z, box: c, order: order as i32, sc: sc });
+            es.zl.push(ZEnt { z: z, box: c, sc: sc });
             if !sc { layer_collect(es, c, -1); }
         } else { layer_collect(es, c, -1); }
         c = es.boxes[c].next;
@@ -3259,9 +3231,7 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
         while i < es.zl.len {
             let v = es.zl[i];
             var j = i - 1;
-            while j >= mark && (es.zl[j].z > v.z || es.zl[j].z == v.z && es.zl[j].order > v.order) {
-                es.zl[j + 1] = es.zl[j]; j -= 1;
-            }
+            while j >= mark && es.zl[j].z > v.z { es.zl[j + 1] = es.zl[j]; j -= 1; }
             es.zl[j + 1] = v;
             i += 1;
         }

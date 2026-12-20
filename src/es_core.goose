@@ -632,7 +632,6 @@ struct BoxLay {
 }
 struct Gutters { l: u8 = 0, r: u8 = 0, t: u8 = 0, b: u8 = 0 }
 struct BoxExt {
-    inline_layer: i32 = -1,   // first collected layer of a split inline
     visible_frags: i32 = -1,  // legacy clamp keeps later lines for DOM geometry
     gutters: Gutters = Gutters {},
     top: i32 = 0,             // its place in the top layer, from 1
@@ -880,7 +879,7 @@ struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1, failed: bool = false }
 struct CssImg { used: bool = true, filter: bool = false, affects_layout: bool = false, source: i32 = -1, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
-struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
+struct ZEnt { z: f64, box: i64, sc: bool }
 struct Img {
     orientation: i64 = 1, raw: i64 = -1,
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,

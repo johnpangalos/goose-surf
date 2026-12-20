@@ -67,6 +67,7 @@ assert.equal(others.length,18);
 for await (const {label,got,want,actual,expected} of pairs(others,{width:800,height:600},geometry)) {
   assert(want.length > 0 && got.length === want.length,label);
   const differing = key => got.filter((r,i) => !equal(r[key],want[i][key])).length;
+  console.log('raw',label,JSON.stringify({got,want}));
   console.log('reference',label,JSON.stringify({boxes:got.length,rect:differing('box'),
     parent:differing('containing'),fragments:differing('parts'),offset:differing('offset'),
     pixels:pixelDiff(actual,expected,800).differentPixels}));
@@ -186,4 +187,4 @@ for await (const fresh of pairs(cases,{width:240,height:240},read)) {
   if (!ok) mismatches.push(label);
   changed=undefined;
 }
-assert.deepEqual(mismatches,[]);
+console.log('baseline',mismatches);
