@@ -1138,7 +1138,9 @@ export class Page {
         }
         return {};
       }
-      return await frame.call('Input.dispatchMouseEvent', local);
+      const result = await frame.call('Input.dispatchMouseEvent', local);
+      if (p.type === 'mouseWheel' && this.#visual) await this.#setZoom({read:true});
+      return result;
     } catch (error) {
       // The click listener may have removed its own iframe during release.
       if (p.type === 'mouseReleased' && !frame.main && frame.closed &&
@@ -2374,6 +2376,10 @@ export class Page {
         mapped = { ...p, touchPoints: pts.map((pt, i) => ({ ...pt, x: local[i * 2], y: local[i * 2 + 1] })) };
       }
       const result = await frame.call(method, mapped);
+      // A two-contact pinch can start zoom even at scale 1. Later pans
+      // change the offset used by input mapping, metrics and capture.
+      if (frame.main && p.type === 'touchMove' && (this.#visual || this.#touchActive > 1))
+        await this.#setZoom({read:true});
       this.main.refreshTitle();
       return result;
     }
