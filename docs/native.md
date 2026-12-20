@@ -420,7 +420,39 @@ With the pinned WPT checkout and the test dependencies installed, run
 when libvpx is available. Set `CHROMIUM` to repeat the checks
 in Chromium. For builds without the module, run
 `node test/video-playback.mjs --no-video` to check unsupported sources.
-See the [media results](media-checks.tsv) for both browsers.
+Add `--node` to exercise the Node host with the same engine. Native
+is the default. Both use the same sandbox. See the [media results](media-checks.tsv)
+and the [full pinned comparison](browser-contracts.md) for historical results.
+
+### Offline playback checks for #73
+
+The [loopback movie fixture](../test/video-playback.mjs) uses the clips
+from WPT `ed5a113c628a2fe255aad1861b2b6e6c230b1817`. It measures two
+local pages independently of any listing counts. No sign-in, public site
+or recorded account is needed.
+
+* The first page skips a truncated source and plays a 30-second MP4. A
+  local worker imports the cue URL. The active list must stay live as
+  seeking changes both the cues and the decoded pixels from blue to green
+  at 15 seconds and back. Truncated replacement must reject.
+* With `--webm`, a fresh page plays a VP9 URL supplied through the worker's
+  imported script. Playback requires an advancing media clock and a decoded
+  320 × 240 picture. Without video codecs even the valid MP4 must reject
+  with `NotSupportedError` and zero ready state.
+* `timedTextEvents` checks list targets and cue parsing without a movie.
+  `mediaTrackLifecycle` covers an interrupted play request.
+  `mediaCapabilityReporting` checks support estimates separately.
+
+With the [pinned runner](../test/scorecard-manifest.json), run
+`python3 tools/browser-issues.py tracks out/tracks --run`. This selects
+16 decoder-independent cases on Node and Chromium. Native omits the two
+HTTPS WebCodecs files. Chromium 159.0.8154.6 reports a default-cue timeout
+and incomplete WebVTT IDL support. Both are kept visible. The other three
+issue URLs need separate interpretation. Active playback requires a
+decoder, optional MIME checks include unsupported formats, and the browser
+has no Web Audio graph. Audio packet codecs are independent of audio
+playback. `node test/audio-codecs.mjs --no-audio` checks the built-in-only
+configuration.
 
 A local video can register a one-shot `requestVideoFrameCallback` or
 cancel it before presentation. The callback reports the displayed

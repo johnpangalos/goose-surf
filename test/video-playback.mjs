@@ -27,12 +27,15 @@ const server = createServer((req,res) => {
   if (req.url === '/') {
     res.setHeader('content-type','text/html');
     res.end('<!doctype html><body style="margin:0"><video muted><source src="/bad" type="video/mp4"><source src="/movie" type="video/mp4"></video>');
+  } else if (req.url === '/worker-player') {
+    res.setHeader('content-type','text/html');
+    res.end('<!doctype html><video muted></video>');
   } else if (req.url === '/worker.js') {
     res.setHeader('content-type','text/javascript');
-    res.end("importScripts('/tracks.js'); postMessage(trackURL);");
+    res.end("importScripts('/tracks.js'); postMessage({track:trackURL, movie:movieURL});");
   } else if (req.url === '/tracks.js') {
     res.setHeader('content-type','text/javascript');
-    res.end("self.trackURL = '/cues.vtt';");
+    res.end("self.trackURL = '/cues.vtt'; self.movieURL = '/vp9';");
   } else if (req.url === '/cues.vtt') {
     res.setHeader('content-type','text/vtt');
     res.end('WEBVTT\n\n00:00.000 --> 00:15.000\nfirst\n\n00:15.000 --> 00:30.000\nsecond\n');
@@ -81,6 +84,14 @@ async function checkMediaOrigin(page) {
   } finally { other.close(); }
 }
 
+function workerResources() {
+  return new Promise((resolve,reject) => {
+    const worker = new Worker('/worker.js');
+    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+    worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
+  });
+}
+
 async function check(browser, name, noVideo) {
   try {
     const page = await browser.newPage({viewport:{width:320,height:240}});
@@ -94,19 +105,20 @@ async function check(browser, name, noVideo) {
       const types = await video.evaluate(v => ['video/webm','video/webm; codecs="vp8"','video/webm; codecs="vp9"','video/webm; codecs="bogus"'].map(t => v.canPlayType(t)));
       assert.deepEqual(types,noVideo ? ['','','',''] : ['maybe','probably','probably','']);
     }
-    if (!noVideo) {
+    if (noVideo) {
+      const unavailable = await video.evaluate(async v => {
+        v.src = '/movie';
+        try { await v.play(); return 'played'; }
+        catch (error) { return [error.name,v.error?.code,v.readyState]; }
+      });
+      assert.deepEqual(unavailable,['NotSupportedError',4,0]);
+    } else {
       await checkMediaOrigin(page);
       await page.waitForFunction(() => document.querySelector('video').readyState >= 2);
       assert.deepEqual(await video.evaluate(v => [v.currentSrc.endsWith('/movie'),v.videoWidth,v.videoHeight,Math.round(v.duration)]),[true,320,240,30]);
       const frame = async () => colors(await page.screenshot(),320,240);
       const initial = await frame();
-      await video.evaluate(async v => {
-        const worker = new Worker('/worker.js');
-        const src = await new Promise((resolve,reject) => {
-          worker.onmessage = e => resolve(e.data);
-          worker.onerror = e => reject(new Error(e.message));
-        });
-        worker.terminate();
+      await video.evaluate(async (v,src) => {
         const el = document.createElement('track');
         el.kind = 'metadata';
         el.src = src;
@@ -118,13 +130,14 @@ async function check(browser, name, noVideo) {
         const track = el.track;
         track.mode = 'hidden';
         await loaded;
-        const changes = [];
+        const changes = [], active = track.activeCues;
         for (const cue of track.cues) {
           for (const event of ['enter','exit']) cue.addEventListener(event,() => changes.push(cue.text+' '+event));
         }
-        v.snapshot = () => [v.paused,Array.from(track.activeCues,c => c.text),changes.slice()];
+        track.oncuechange = () => changes.push('active ' + Array.from(active,c => c.text).join());
+        v.snapshot = () => [v.paused,Array.from(active,c => c.text),changes.slice(),track.activeCues === active];
         await v.play();
-      });
+      },(await page.evaluate(workerResources)).track);
       await page.waitForFunction(() => document.querySelector('video').currentTime >= 0.12);
       const first = await video.evaluate(v => { v.pause(); return v.snapshot(); });
       assert.deepEqual(first.slice(0,2),[true,['first']]);
@@ -153,10 +166,12 @@ async function check(browser, name, noVideo) {
       await seek(15.01);
       await page.waitForFunction(() => document.querySelector('video').presented);
       assert.deepEqual(await video.evaluate(v => v.presented), [false,320,240,true,15,true,true,true]);
-      await page.waitForFunction(() => document.querySelector('video').snapshot()[2].includes('second enter'));
+      await page.waitForFunction(() => document.querySelector('video').snapshot()[2].includes('active second'));
       const second = await video.evaluate(v => v.snapshot());
       assert.deepEqual(second.slice(0,2),[true,['second']]);
       assert.ok(second[2].includes('first exit'));
+      assert.ok(second[2].includes('second enter'));
+      assert.ok(second[3], 'active cue list identity after forward seek');
       const later = await frame();
       // The fixture flashes green for one frame at 15s. Check the
       // dominant channel so an arbitrary change in pixels cannot pass.
@@ -169,6 +184,10 @@ async function check(browser, name, noVideo) {
       assert.ok(dominant(initial,2),'first frame should be blue');
       assert.ok(dominant(later,1),'frame at 15 seconds should be green');
       await seek(0);
+      await page.waitForFunction(offset => document.querySelector('video').snapshot()[2].slice(offset).includes('active first'),second[2].length);
+      const back = await video.evaluate(v => v.snapshot());
+      assert.deepEqual(back.slice(0,2),[true,['first']]);
+      assert.ok(back[3] && back[2].includes('second exit'));
       assert.ok(initial.equals(await frame()),'backward seek should reproduce the first frame');
       await seek(29.85);
       await video.evaluate(v => new Promise((resolve,reject) => {
@@ -203,16 +222,35 @@ async function check(browser, name, noVideo) {
     });
     assert.equal(error,'NotSupportedError');
     console.log(name,noVideo ? 'decoder disabled, unsupported resource rejected' : 'source fallback, worker import, WebVTT cue transitions, seeking, frame pixels, end and replacement passed');
+    if (webm && !noVideo) {
+      // A fresh page gets the movie itself through a worker dependency.
+      await page.goto('http://127.0.0.1:' + server.address().port + '/worker-player');
+      const {movie} = await page.evaluate(workerResources);
+      await page.evaluate(src => {
+        const v = document.querySelector('video');
+        v.src = src;
+        return v.play();
+      },movie);
+      await page.waitForFunction(() => document.querySelector('video').currentTime >= 0.12);
+      assert.deepEqual(await page.evaluate(() => {
+        const v = document.querySelector('video');
+        v.pause();
+        return [v.currentSrc.endsWith('/vp9'),v.videoWidth,v.videoHeight,v.error];
+      }),[true,320,240,null]);
+      console.log(name,'worker-selected VP9 playback passed');
+    }
   } finally { await browser.close(); }
 }
 
 const bin = process.env.KS_HOST || 'out/ks-serve';
-const host = spawn(bin,['--port','0','--engine',resolve(bin,'../ks-engine'),'--assets',resolve(bin,'../assets')],{stdio:['ignore','pipe','inherit']});
+const node = process.argv.includes('--node');
+const host = spawn(node ? process.execPath : bin,[...(node ? ['host/ks-serve.mjs'] : []),
+  '--port','0','--engine',resolve(bin,'../ks-engine'),'--assets',resolve(bin,'../assets')],{stdio:['ignore','pipe','inherit']});
 try {
   const lines = createInterface({input:host.stdout});
   const first = await lines[Symbol.asyncIterator]().next();
   const endpoint = first.value?.match(/ws:\/\/\S+/)?.[0];
   if (!endpoint) throw Error('No browser endpoint from host');
-  await check(await chromium.connectOverCDP(endpoint),'goose',disabled);
+  await check(await chromium.connectOverCDP(endpoint),node ? 'node' : 'native',disabled);
   if (process.env.CHROMIUM) await check(await chromium.launch({executablePath:process.env.CHROMIUM}),'chromium',false);
 } finally { host.kill(); server.close(); }
