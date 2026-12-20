@@ -3,6 +3,73 @@ import assert from 'node:assert/strict';
 
 export function domAcceptance(base) {
   return {
+    async listenerIncumbent({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(async () => {
+        const child = frames[0], body = child.document.body;
+        const replies = [];
+        const done = new Promise(resolve => {
+          child.addEventListener('message', e => {
+            replies.push([e.data, e.source === window ? 'parent' : e.source === child ? 'child' : 'other',
+                          e.origin === location.origin]);
+            if (replies.length === 5) resolve();
+          });
+        });
+        const listener = child.postMessage.bind(child, 'bound', '*', undefined);
+        body.addEventListener('click', listener);
+        const fromChild = child.eval("postMessage.bind(window, 'child-bound', '*', undefined)");
+        body.addEventListener('click', fromChild);
+        body.addEventListener('click', () => child.postMessage('script', '*'));
+        child.eval(`
+          document.body.addEventListener('click', () => postMessage('own', '*'));
+          document.body.click();
+          postMessage('after', '*');
+        `);
+        await done;
+        return replies;
+      });
+      console.log('listener incumbent', JSON.stringify(result));
+      assert.deepEqual(result, [['bound','parent',true], ['child-bound','parent',true],
+                                ['script','parent',true],
+                                ['own','child',true], ['after','child',true]]);
+    },
+
+    async collectionReceivers({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const child = frames[0].document;
+        child.body.innerHTML = '<form><input name=x><input name=x><select><option></select></form>';
+        const group = child.forms[0].elements.namedItem('x');
+        const list = child.querySelectorAll('input'), live = child.forms[0].childNodes;
+        const item = NodeList.prototype.item, named = HTMLCollection.prototype.namedItem;
+        const typeErrors = [], converted = [];
+        for (const [fn, receiver] of [
+          [item, {}], [item, Object.create(list)], [item, child.forms],
+          [Object.getOwnPropertyDescriptor(NodeList.prototype, 'length').get, []],
+          [named, list], [HTMLCollection.prototype.item, live],
+          [Object.getOwnPropertyDescriptor(Document.prototype, 'implementation').get, child.body],
+          [Document.prototype.getElementsByTagName, child.body],
+          [DOMImplementation.prototype.createHTMLDocument, {}],
+        ]) {
+          try {
+            fn.call(receiver, {toString() { converted.push(fn.name); return '0'; }});
+            typeErrors.push(false);
+          } catch (error) { typeErrors.push(error instanceof TypeError); }
+        }
+        const before = [item.call(list, 0) === item.call(group, 0), item.call(live, 1) === list[1],
+                        named.call(child.forms[0].elements, 'x') === list[0], child.forms[0].lastChild.options.length];
+        const children = child.forms[0].children;
+        const first = HTMLCollection.prototype.item.call(children, {
+          valueOf() { document.adoptNode(list[0]); return 0; }
+        });
+        return {typeErrors, converted, before, after:[list.length, live.length, group.length,
+          item.call(list, 0).ownerDocument === document, item.call(live, 0) === list[1], first === list[1]]};
+      });
+      console.log('collection receivers', JSON.stringify(result));
+      assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[],
+                                before:[true,true,true,1], after:[2,2,1,true,true,true]});
+    },
+
     async emptyHtmlContext({page}) {
       const result = await page.evaluate(() => {
         const root = document.createElement('html');
@@ -52,6 +119,38 @@ export function domAcceptance(base) {
       const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
                         [true,true,true,true], 'A & B',true,'inside',0];
       assert.deepEqual(result, [expected,expected]);
+    },
+
+    async shadowSelectionSnapshot({page}) {
+      await page.goto(base + '/two');
+      const results = await page.evaluate(() => {
+        const selection = getSelection();
+        return ['open','closed'].map(mode => {
+          const parent = document.createElement('section');
+          const host = document.createElement('div');
+          parent.append('left',host,'right');
+          document.body.append(parent);
+          const root = host.attachShadow({mode});
+          root.textContent = 'abcd';
+          const text = root.firstChild;
+          selection.setBaseAndExtent(text,3,text,1);
+          const options = {shadowRoots:[root]};
+          const before = selection.getComposedRanges(options)[0];
+          const direction = selection.direction;
+          const hidden = selection.getComposedRanges()[0];
+          host.remove();
+          const after = selection.getComposedRanges(options)[0];
+          const state = [direction,before.startContainer === text,before.startOffset,before.endOffset,
+                         hidden.startContainer === parent,hidden.startOffset,hidden.endOffset,
+                         after?.startContainer === parent,after?.startOffset,after?.collapsed];
+          selection.removeAllRanges();
+          parent.remove();
+          return state;
+        });
+      });
+      console.log('shadow selection snapshots', JSON.stringify(results));
+      const expected = ['backward',true,1,3,true,1,2,true,1,true];
+      assert.deepEqual(results,[expected,expected]);
     },
 
     async replacementValidation({page}) {

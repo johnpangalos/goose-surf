@@ -23,7 +23,11 @@ const extract = (ns, qn, element) => {
 };
 // The nodes in a same-origin frame can be edited, cloned and observed
 // through the DOM methods of any other window sharing its tree.
-const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: [], editLog: null};
+// Keep the cross-realm brands on the existing treeState link. Additional
+// direct references to parent objects would prevent frame seed reuse.
+const treeState = K.treeState = embedder?.treeState || {
+  ranges: [], iterators: [], editLog: null, liveBrands: new WeakMap(), implementations: new WeakMap(),
+};
 const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
