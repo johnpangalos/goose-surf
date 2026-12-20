@@ -2,9 +2,6 @@
    by this build's engine. The VM never loads an external heap image. */
 #include <stdint.h>
 #include <string.h>
-#include <errno.h>
-#include <stdio.h>
-#include <unistd.h>
 #ifdef __linux__
 #include <sys/mman.h>
 #endif
@@ -27,31 +24,6 @@ void ks_prelude_digest(Slice dst) {
 void ks_prelude_slice(int64_t off, Slice dst) {
     if (off >= 0 && dst.len >= 0 && off <= ks_prelude_size() - dst.len)
         memcpy(dst.data, ks_blob + off, (size_t)dst.len);
-}
-
-/* One block of stdin for the engine's command reader. Returns the byte
-   count, 0 at end of input, -1 on error. The first read goes through stdio
-   instead: stdin is ks-sandbox's fopencookie stream, and its first read is
-   what starts the page server (sandbox.c read_input). Unbuffered, that read
-   takes exactly one byte, so nothing is left in the stdio buffer. */
-int64_t ks_stdin_read(Slice dst) {
-    static int primed;
-    if (dst.len <= 0) return 0;
-    if (!primed) {
-        primed = 1;
-        setvbuf(stdin, NULL, _IONBF, 0);
-        for (;;) {
-            size_t got = fread(dst.data, 1, 1, stdin);
-            if (got == 1) return 1;
-            if (!ferror(stdin) || errno != EINTR) return 0;
-            clearerr(stdin);
-        }
-    }
-    for (;;) {
-        ssize_t n = read(0, dst.data, (size_t)dst.len);
-        if (n >= 0) return n;
-        if (errno != EINTR) return -1;
-    }
 }
 
 /* Release whole pages of compressed data after expanding each section. */
