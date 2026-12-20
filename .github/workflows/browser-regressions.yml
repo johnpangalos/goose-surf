@@ -371,6 +371,13 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # #82 also includes tentative function and GC types, and rejection
+          # of module storage as notification data. Keep all historical URLs.
+          wasm = [row.split('\t')[1]
+                  for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                  if row.startswith('#82\t')]
+          assert len(wasm) == len(set(wasm)) == 45
+          selected.extend(p for p in wasm if p not in selected)
           # #67 expands the existing six cases. The separate USVString fixture
           # also requires a working WebRTC data channel.
           query_path = Path('out/query-tests.json')
@@ -529,17 +536,22 @@ jobs:
                               ('memory/constructor-types.tentative', 3), ('table/type.tentative', 4),
                               ('memory/type.tentative', 6), ('tag/type.tentative', 3),
                               ('jspi/js-promise-integration', 13), ('jspi/notraps', 3), ('jspi/rejects', 5),
-                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13)):
+                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13),
+                              ('function/call.tentative', 2), ('function/constructor.tentative', 11),
+                              ('function/table.tentative', 1), ('function/type.tentative', 2)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/jsapi/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           for name, count in (('serialization/module/serialization-via-idb', 2),
+                              ('serialization/module/serialization-via-notifications-api', 2),
                               ('webapi/historical', 1)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           nested = results['/wasm/serialization/module/nested-worker-success.any.worker.html']
           assert nested['actual'] == 'PASS' and nested['pass'] == 1, nested
+          gc = results['/wasm/jsapi/gc/exported-object.tentative.any.html']
+          assert gc['actual'] == 'PASS' and gc['pass'] == 19, gc
           for name in ('worker-post-after-close', 'worker'):
               row = results['/webmessaging/message-channels/' + name + '.any.worker.html']
               assert row['actual'] == 'PASS' and row['pass'] == 1, (name, row)
@@ -708,7 +720,7 @@ jobs:
           assert len(highlight) == 2
           cases.extend(highlight)
           wasm = [p for p in selected if p.startswith('/wasm/')]
-          assert len(wasm) == 34
+          assert len(wasm) == 45
           cases.extend(wasm)
           lists = [row.split('\t')[1]
                    for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -857,6 +869,7 @@ jobs:
           checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
+          checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
           for host in node native chromium; do
             export KS_HOST=
             args=()
