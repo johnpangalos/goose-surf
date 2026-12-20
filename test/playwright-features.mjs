@@ -14,6 +14,7 @@ import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
+import { cssomValues } from './cssom-acceptance.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -6386,6 +6387,7 @@ T.collation = async ({page}) => {
   };
   assert.deepEqual(await page.evaluate(values),values());
 };
+T.cssomValues = cssomValues;
 T.numericStages = numericStages;
 T.numericFormats = async ({page}) => {
   const values = () => {
