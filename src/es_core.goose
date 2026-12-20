@@ -824,6 +824,7 @@ struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, tra
 struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
+struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
     // Grid area offsets for absolute boxes. Relative items use r and d
     // for the area width and height in physical coordinates.

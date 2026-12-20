@@ -5982,7 +5982,6 @@ fn timeline_candidates(es: Es&, n: i64) -> i64 {
 // The style pass cannot see an inset change caused solely by selecting
 // or dropping a position fallback. Capture the previous used insets for
 // transitioning boxes before the pending placement replaces their GAbs.
-struct PositionBefore { node: i64, area: GAbs }
 fn motion_position_area(es: const Es&, n: i64) -> i64 {
     let b = es.nodes[n].box;
     if b < 0 || b >= es.boxes.len || es.boxes[b].node != n || es.boxes[b].out < 3 { return -1; }
