@@ -880,6 +880,7 @@ struct Img {
     orientation: i64 = 1, raw: i64 = -1,
     w: i64, h: i64, at: i64, room: i64, owner: i64 = -1,
     serial: i64 = 0, written: i64 = 0, dirty_start: i64 = 0, dirty_end: i64 = 0,
+    previous_write: i64 = 0, write_y0: i64 = 0, write_y1: i64 = 0,
 }
 struct GImg { at: i64, w: i64, h: i64, left: i64, top: i64 }
 struct GStop { p: f64, c: i64, color: i64 = -1, power: f64 = 1.0 }

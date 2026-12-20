@@ -5795,7 +5795,41 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                     }
                 }
             }
-            if same { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
+            if same {
+                // A sole, axis-aligned canvas whose transform and style
+                // stayed fixed needs only the changed image rows. Require
+                // the previously presented revision to be its immediate
+                // predecessor; multiple edits and backing-store changes
+                // keep the existing full bounds. Expand for both image
+                // sampling and the subsequent layer projection.
+                var used_rows = false;
+                if ti >= 0 && q.kind == BX_REPL && q.node >= 0 && es.nodes[q.node].name == A_CANVAS
+                && next_i == i + 2 && es.dl[i+1].k == 1 && es.dl[i+1].box == b
+                && img_id >= 0 && old.img_id == img_id && old.motion_rev == motion_rev
+                && old.node == q.node && old.kind == d.k && old.key == sig && old.dl_len == dl_len
+                && old.clip_box == clip_box && old.clip_rbox == clip_rbox && old.clip_bounds == frame_clip_bounds(es, clip_id)
+                && old.blend_mode == bmode && !inner_effects(es, q.st) && hedge(es, b) == 0.0 && vedge(es, b) == 0.0 {
+                    let t = es.tforms[ti];
+                    let image = es.imgs[img_id as i64];
+                    if t.b == 0.0 && t.c == 0.0 && t.a >= 0.5 && t.a <= 1.0 && t.d >= 0.5 && t.d <= 1.0
+                    && es.p_s >= 1.0 && q.w == (image.w as f64) && q.h == (image.h as f64)
+                    && old.revision > 0 && old.revision == image.previous_write && image.serial <= old.revision
+                    && revision == image.written && revision > old.revision && image.write_y1 > image.write_y0 {
+                        let top = q.ay + (max(0, image.write_y0 - 3) as f64);
+                        let bottom = q.ay + (min(image.h, image.write_y1 + 3) as f64);
+                        let rows = tf_bounds(es, ti, q.ax, top, q.w, bottom - top);
+                        let dirty = InkRect {
+                            x: min(old.tight.x, tight.x),
+                            y: max(min(old.tight.y, tight.y), (floor(dev_y(es, rows.y)) as! i64) - 2),
+                            end: max(old.tight.end, tight.end),
+                            bottom: min(max(old.tight.bottom, tight.bottom), (ceil_f(dev_y(es, rows.y + rows.h)) as! i64) + 2),
+                        };
+                        frame_invalidate(es, dirty);
+                        used_rows = true;
+                    }
+                }
+                if !used_rows { frame_invalidate(es, old.tight); frame_invalidate(es, tight); }
+            }
             es.frame_layers[count] = FrameLayer { revision: revision, node: q.node, key: sig, ink: ink, tight: tight, item: i, kind: d.k, clip_box: clip_box, clip_rbox: clip_rbox, clip_bounds: frame_clip_bounds(es, clip_id), bd_spread: bd_spread, dl_len: dl_len, motion_rev: motion_rev, img_id: img_id, raster_slot: rslot, blend_mode: bmode };
         }
         es.frame_layers[count].item = i;
