@@ -63,15 +63,60 @@ def anchors(args):
         raise SystemExit(str(errors))
 
 
+def variables(args):
+    rows = [r for r in read('issue-wpt-6b154a0') if r['issue'] == '#50']
+    paths = {r['path'] for r in rows}
+    expected = {r['path'] for r in read('releases/v0.1.0-alpha.1/wpt-remaining')
+                if r['path'] in paths and r['kitesurfExpected'] == 'PASS'}
+    if (len(paths), len(expected)) != (19, 3):
+        raise ValueError('the pinned variable selection has changed')
+    if args.tests:
+        args.tests.write_text(json.dumps(sorted(paths), indent=2) + '\n')
+    if not args.results:
+        return
+    mixed = '/css/css-variables/variable-presentation-attribute.html'
+    for host, column in (('native', 'native'), ('node', 'Node'), ('chromium', 'Chromium')):
+        current = passed(args.results, host, paths)
+        required = {r['path'] for r in rows if r[column] == 'PASS'}
+        report = json.loads((args.results / (host + '-summary.json')).read_text())
+        if not report['once'] or report['retries'] or report['lostContext']:
+            raise ValueError(f'{host}: expected a single complete run without retries')
+        # Failing a default assertion skips all later values in that subtest.
+        # Distinguish those failures from a lost mutation or actual SVG test.
+        result = json.loads((args.results / (host + '.json')).read_text())[mixed]
+        failures = {name for name, _, _ in result['failed']}
+        print(host, 'original', len(current), 'Kitesurf expected', len(expected & current),
+              'presentation assertions', result['pass'], 'failed', sorted(failures))
+        if result['pass'] + len(failures) != 48:
+            raise ValueError(f'{host}: incomplete presentation assertions')
+        if host != 'chromium':
+            required |= expected
+            if result['pass'] < 37 or any(not name.startswith("Testing '") or 'Default value.' not in msg
+                                          for name, _, msg in result['failed']):
+                raise ValueError(f'{host}: unexpected presentation failure')
+        if args.before:
+            required |= passed(args.before, host, paths)
+            before = json.loads((args.before / (host + '.json')).read_text())[mixed]
+            new = failures - {name for name, _, _ in before['failed']}
+            if new:
+                raise ValueError(f'{host}: lost presentation assertions {sorted(new)}')
+        if required - current:
+            raise ValueError(f'{host}: lost WPT passes {sorted(required - current)}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--anchors', action='store_true', help='only the 191 pinned anchor cases, including issue #43')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--variables', action='store_true', help='only the 19 original files in issue #50')
+    selection.add_argument('--anchors', action='store_true', help='only the 191 pinned anchor cases, including issue #43')
     parser.add_argument('--tests', type=Path, help='write the screen WPT manifest')
     parser.add_argument('--results', type=Path, help='unpacked hosted screen and decoration results')
     parser.add_argument('--before', type=Path, help='unpacked baseline with the smaller screen selection and decoration')
     args = parser.parse_args()
     if not (args.tests or args.results) or args.before and not args.results:
         parser.error('supply --tests or --results, optionally --before with --results')
+    if args.variables:
+        return variables(args)
     if args.anchors:
         return anchors(args)
     by_issue = dict(groups())
