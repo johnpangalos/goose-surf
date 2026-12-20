@@ -22,12 +22,17 @@ on:
       - 'tools/issue-wpt.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
+      - 'tools/probe-browser-aot.sh'
       - 'test/retained.mjs'
       - 'test-engine-gc.py'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
+      browser_aot_probe:
+        description: Compile the browser engine through direct Wasm and wtime without replacing it
+        type: boolean
+        default: false
       frame_retention:
         description: Run the extended frame retention diagnostic
         type: boolean
@@ -75,7 +80,15 @@ jobs:
           npm ci --prefix examples
       - name: Build from source
         id: build
+        env:
+          KS_BUILD_TIMINGS: '1'
         run: bash build.sh --browser
+      - name: Probe direct Goose Wasm and wtime AOT for the browser engine
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (github.head_ref == 'bob/goose-surf-chromium-oracle-cache' || inputs.browser_aot_probe) }}
+        continue-on-error: true
+        run: |
+          bash -n tools/probe-browser-aot.sh
+          bash tools/probe-browser-aot.sh
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
       - name: Run regressions on the Node host
