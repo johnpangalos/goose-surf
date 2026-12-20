@@ -8,7 +8,7 @@ import { capturePairs } from '../tools/compare-layout.mjs';
 // even when both paint the mark on top of the pronunciation.
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
 const font = (await readFile(join(root, 'fonts/Ahem.ttf'))).toString('base64');
-// The 16px ruby cells need a face containing the base AND the readings.
+// The ruby cells need a face containing both the bases and the readings.
 // A generic serif fallback can leave all the kana in the blue row blank.
 const japanese = (await readFile(join(root, 'fonts/mplus-1p-regular.woff'))).toString('base64');
 const modes = ['horizontal-tb', 'vertical-rl', 'vertical-lr'];
@@ -54,13 +54,17 @@ for await (const {label, got, want, actual, expected} of capturePairs(boxes, vie
 // Read the four red marks and two blue annotations in inline order.
 // Compare the direction and separation of the rows independently of
 // the system font's bearings.
-function rows(image, label) {
+function rows(image, label, height) {
   const vertical = label.startsWith('vertical');
+  // M+ has no vertical metrics table. Its vertical advance follows
+  // font ascent and descent, rather than the horizontal 16px em.
+  const pitch = vertical ? height / 4 : 16;
   const red = [[],[],[],[]], blue = [[],[],[],[]];
   for (let i=0; i<image.length; i+=3) {
     if (image[i+1]>200) continue;
     const x = i/3 % viewport.width, y = Math.floor(i/3 / viewport.width);
-    const cell = Math.floor(((vertical ? y : x) - 8) / 16);
+    const cell = Math.floor(((vertical ? y : x) - 8) / pitch);
+    assert(cell >= 0 && cell < 4, label);
     if (!red[cell]){console.log('outside',cell,x,y);continue;}
     (image[i]>image[i+2] ? red : blue)[cell].push(vertical ? x : y);
   }
@@ -92,7 +96,6 @@ for await (const {label, got, want, actual, expected} of capturePairs(stacks, vi
   try {
   assert.deepEqual(got, want, label);
   assert.deepEqual(got[0], ['loaded'], label);
-  assert.deepEqual(rows(actual,label), rows(expected,label), label);
-  } catch (e) { console.log('assertion failed',String(e).slice(0,140)); process.exitCode=1; }
+  assert.deepEqual(rows(actual,label,got[2]), rows(expected,label,want[2]), label);
 }
 console.log(`${boxes.length} emphasis line boxes, ${masks} ink masks and ${stacks.length} ruby stacks matched Chromium`);

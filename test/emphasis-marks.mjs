@@ -8,14 +8,18 @@ const width = 180, height = 132;
 
 // Read the emphasis and the base independently. A reftest can pass with
 // missing glyphs on both sides, particularly for the sesame shapes.
-function ink(rgb, channel, blocks) {
+function ink(rgb, channel) {
   const points = [];
   for (let i = 0; i < rgb.length; i += 3) {
-    if (blocks && rgb[i+1] >= 128) continue;
     if (rgb[i + channel] > rgb[i + 1] + 8 && rgb[i + channel] > rgb[i + 2 - channel] + 8)
       points.push(i / 3);
   }
   return points;
+}
+
+// Use the same 50% mask as the direct Ahem/Chromium comparison.
+function solid(image, name) {
+  return image[name].filter(i=>image.rgb[i*3+1] < 128);
 }
 
 function square(x, y, size = 10) {
@@ -31,6 +35,7 @@ export async function emphasisMarks({page, reference}, base) {
     @font-face{font-family:Readings;src:url(/fonts/mplus-1p-regular.woff)}
     body{background:white;margin:0}
     main,textarea{font:20px/4 Blocks;color:blue;text-emphasis:"X" red}
+    rt{color:blue}
     textarea{display:block;border:0;padding:0;margin:0;resize:none;width:120px;height:100px;line-height:1}
   </style>`);
   const loads = await page.evaluate(async () => {
@@ -48,8 +53,8 @@ export async function emphasisMarks({page, reference}, base) {
       return el.scrollHeight;
     }, [css,text,tag]);
     const rgb = colors(await page.screenshot(), width, height);
-    const blocks = !css.startsWith('font:') && !css.startsWith('writing-mode:');
-    return {red:ink(rgb,0,blocks), blue:ink(rgb,2,blocks), rgb, scroll};
+    console.log('mark-capture',css,ink(rgb,0).length,ink(rgb,2).length,scroll);
+    return {red:ink(rgb,0), blue:ink(rgb,2), rgb, scroll};
   }
 
   for (const [shape,full,open] of [
@@ -64,6 +69,7 @@ export async function emphasisMarks({page, reference}, base) {
       const literal = await capture(css + '"' + glyph + '"');
       assert(mark.red.length && mark.blue.length && mark.red.at(-1) < mark.blue[0], label);
       assert(mark.rgb.equals(literal.rgb), label + ' must paint the literal glyph');
+      if (label === 'filled dot') assert(mark.rgb.equals((await capture(css + 'dot')).rgb));
       if (filled) assert(!mark.rgb.equals(filled), shape + ' must distinguish open from filled');
       filled = mark.rgb;
     }
@@ -85,14 +91,34 @@ export async function emphasisMarks({page, reference}, base) {
   }
 
   const row = await capture('text-emphasis-style:"XY"', 'X<span style="color:green">#%&@</span>!.X');
-  assert.deepEqual(row.red, [0,1,2,3,4,7].flatMap(i=>square(5 + i*20,20)).sort((a,b)=>a-b));
+  assert.deepEqual(solid(row, 'red'), [0,1,2,3,4,7].flatMap(i=>square(5 + i*20,20)).sort((a,b)=>a-b));
+
+  const current = await capture('text-emphasis-color:currentColor', 'X<span style="color:red">X</span>');
+  assert.deepEqual(solid(current, 'red'), [...square(25,20), ...square(20,30,20)]);
+  assert.deepEqual(solid(current, 'blue'), [...square(5,20), ...square(0,30,20)]);
+
+  // With the annotation on the marked side, move only the middle
+  // mark out by another half em. Both rows must contain visible ink.
+  for (const mode of ['horizontal-tb','vertical-rl','vertical-lr']) for (const under of [false,true]) {
+    const vertical = mode !== 'horizontal-tb';
+    const side = under ? 'under' : 'over';
+    const css = 'color:transparent;width:80px;height:80px;text-orientation:upright;writing-mode:' + mode +
+      ';ruby-position:' + side + ';text-emphasis-position:' + side + (under ? ' left' : ' right');
+    const stack = await capture(css, 'X<ruby>X<rt>YY</rt></ruby>X');
+    const cell = (i,j) => vertical ? square(j,i) : square(i,j);
+    const before = vertical === under;
+    const edge = before ? 20 : 50;
+    const outside = before ? 10 : 60;
+    assert.deepEqual(solid(stack, 'red'), [...cell(5,edge), ...cell(25,outside), ...cell(45,edge)].sort((a,b)=>a-b), css);
+    assert.deepEqual(solid(stack, 'blue'), [...cell(20,edge), ...cell(30,edge)].sort((a,b)=>a-b), css);
+  }
 
   // With no spare leading, each marked row needs an extra half em.
   for (const under of [false,true]) {
     const css = 'text-emphasis-position:' + (under ? 'under left' : 'over right');
     const field = await capture(css, 'X\nX\nX', 'textarea');
-    assert.deepEqual(field.red, [0,30,60].flatMap(y=>square(5,y+(under ? 20 : 0))));
-    assert.deepEqual(field.blue, [0,30,60].flatMap(y=>square(0,y+(under ? 0 : 10),20)));
+    assert.deepEqual(solid(field, 'red'), [0,30,60].flatMap(y=>square(5,y+(under ? 20 : 0))));
+    assert.deepEqual(solid(field, 'blue'), [0,30,60].flatMap(y=>square(0,y+(under ? 0 : 10),20)));
     // The second base is on row two even below the unmarked second line.
     await page.mouse.click(4, under ? 44 : 52);
     assert.equal(await page.evaluate(()=>document.querySelector('textarea').selectionStart), 2);
