@@ -6,6 +6,8 @@ python3 tools/dom-wpt.py --tests out/dom/tests.json
 # using TESTS and RESULTS under out/dom, with VERIFY_MANIFEST=1 and ONCE=1.
 python3 tools/dom-wpt.py --results out/dom
 # Pass the same --issue flags to both commands for a smaller selection.
+# For the #65 slice ledger and a named diff of two CI reports:
+# python3 tools/dom-wpt.py --style-results out/after --before out/before
 # Add --templates "$WPT_SRC" to both commands to include the historical
 # 76-case sample. Its reflect-html-for.html also appears in issue 66.
 """
@@ -132,9 +134,16 @@ def idl_ledger(root):
         csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
 
 
-def edit_ledger(root, issue=64):
+def edit_ledger(root, issue=64, before=None):
     """Compare the original editing subtests by name, preserving duplicate failures."""
-    reports = {h: json.loads((root / f'{h}.json').read_text()) for h in ('node', 'native', 'chromium')}
+    def reports_at(folder):
+        return {h: json.loads((folder / f'{h}.json').read_text()) for h in ('node', 'native', 'chromium')}
+
+    def misses(row):
+        return Counter((name, status) for name, status, _ in row['failed'])
+
+    reports = reports_at(root)
+    baseline = reports_at(before) if before else None
     rows = [['path', 'node', 'native', 'chromium', 'shared', 'goose_only', 'chromium_only']]
     for path in cases([issue]):
         scores, failed = [], []
@@ -144,7 +153,16 @@ def edit_ledger(root, issue=64):
             if not total or row['actual'] not in ('PASS', 'FAIL'):
                 raise ValueError(f'{host} incomplete editing run for {path}')
             scores.append(f"{row['pass']}/{total}")
-            failed.append(Counter((name, status) for name, status, _ in row['failed']))
+            failed.append(misses(row))
+            if baseline:
+                old = baseline[host][path]
+                if old['actual'] not in ('PASS', 'FAIL') or old['pass'] + len(old['failed']) != total:
+                    raise ValueError(f'{host} incomparable baseline for {path}')
+                previous = misses(old)
+                print(host, path, 'failed', previous.total(), '->', failed[-1].total())
+                for label, delta in [('removed', previous - failed[-1]), ('added', failed[-1] - previous)]:
+                    for key, count in sorted(delta.items()):
+                        print(' ', label, count, json.dumps(key))
         goose, native, reference = failed
         if scores[0] != scores[1] or goose != native:
             raise ValueError(f'Editing hosts disagree on {path}')
@@ -240,20 +258,20 @@ if __name__ == '__main__':
     action.add_argument('--idl-results', type=Path, help='write dom-idl.tsv for the #67 IDL harnesses in a CI report')
     action.add_argument('--edit-results', type=Path, help='write edit-tree.tsv for the #64 cases in a CI report')
     action.add_argument('--style-results', type=Path, help='write edit-style.tsv for the #65 cases in a CI report')
+    parser.add_argument('--before', type=Path, help='compare named failures to an earlier editing report')
     parser.add_argument('--ledger', type=Path, help='write per-file scores and named failure counts with --results')
     parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
     args = parser.parse_args()
     if args.ledger and not args.results:
         parser.error('--ledger requires --results')
+    if args.before and not (args.edit_results or args.style_results):
+        parser.error('--before requires --edit-results or --style-results')
     if args.idl_results:
         idl_ledger(args.idl_results)
         raise SystemExit
-    if args.edit_results:
-        edit_ledger(args.edit_results)
-        raise SystemExit
-    if args.style_results:
-        edit_ledger(args.style_results, 65)
+    if args.edit_results or args.style_results:
+        edit_ledger(args.edit_results or args.style_results, 64 if args.edit_results else 65, args.before)
         raise SystemExit
     selected = cases(args.issue)
     templates = template_cases(args.templates)

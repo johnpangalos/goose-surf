@@ -17,9 +17,23 @@ export async function formattingSteps({page,reference}) {
       ['bold','<p><b>abc</b>d</p>','0.0.1:0','0.0.2:1','bbb.',{bold:true}],
       ['removeFormat','<p><b>a</b>bcd</p>','0.1:0','0.2:1','b...'],
     ]],
+    // Only the start needs splitting. A collapsed range here would leave
+    // the markup after bold intact but turn italic into a pending style.
+    ['mixed end',1,4,[
+      ['','<p><b>ab</b>cd</p>','0.0.0:1','0.1:2','bb..',{mixed:true}],
+      ['bold','<p><b>abcd</b></p>','0.0.1:0','0.0.2:2','bbbb',{bold:true}],
+      ['italic','<p><b>a<i>bcd</i></b></p>','0.0.1.0:0','0.0.1.1:2','bxxx',{bold:true,italic:true}],
+    ]],
     ['nested',1,5,[
       ['','<p><i>ab<b>cd</b>ef</i></p>','0.0.0:1','0.0.2:1','iixxii',{mixed:true,italic:true}],
       ['removeFormat','<p><i>a</i>bcde<i>f</i></p>','0.1:0','0.3:1','i....i'],
+    ]],
+    // WPT expects unstruck markup but an active state after this toggle.
+    // Each engine's query must agree with what it actually applied.
+    ['strike',5,7,[
+      ['','foo<s>bar</s>baz','1.0:2','2:1','.........',{mixedStrike:true}],
+      ['strikeThrough',reference ? 'foo<s>ba</s>rbaz' : 'foo<s>bar</s><strike>b</strike>az',
+        reference ? '2:0' : '1.1:0',reference ? '3:1' : '2.0:1','.........',{strike:!reference}],
     ]],
     ['css',1,3,[
       ['',first,'0.0:1','0.0:3','....'],
@@ -51,10 +65,13 @@ export async function formattingSteps({page,reference}) {
     ]],
   ];
 
+  for (const [name,from,to,steps] of cases.filter(([name]) => ['mixed end','nested','css'].includes(name))) {
+    cases.push([name+' backwards',from,to,steps.map(([op,html,a,f,...rest]) => [op,html,f,a,...rest]),true]);
+  }
   const failures = [];
-  for (const [name,from,to,steps] of cases) {
+  for (const [name,from,to,steps,backward=false] of cases) {
     await page.setContent('<!doctype html><div contenteditable id="edit">'+steps[0][1]+'</div>');
-    const rows = await page.evaluate(({from,to,commands}) => {
+    const rows = await page.evaluate(({from,to,commands,backward}) => {
       const host = document.querySelector('#edit'), sel = getSelection();
       const point = (offset,end) => {
         const walk = document.createTreeWalker(host,NodeFilter.SHOW_TEXT);
@@ -69,9 +86,11 @@ export async function formattingSteps({page,reference}) {
         return parts.join('.')+':'+i;
       };
       host.focus();
-      sel.setBaseAndExtent(...point(from,false),...point(to,true));
+      const start = point(from,false), end = point(to,true);
+      if (backward) sel.setBaseAndExtent(...end,...start);
+      else sel.setBaseAndExtent(...start,...end);
       document.execCommand('styleWithCSS',false,'false');
-      const queries = ['bold','italic','styleWithCSS','formatBlock','justifyCenter','foreColor','indent','outdent','removeFormat'];
+      const queries = ['bold','italic','styleWithCSS','formatBlock','justifyCenter','foreColor','indent','outdent','removeFormat','strikeThrough'];
       return [...commands,'undo','redo'].map(command => {
         const [op,arg=''] = command.split(' ');
         const ok = !op || document.execCommand(op,false,arg);
@@ -90,7 +109,7 @@ export async function formattingSteps({page,reference}) {
         return {op,ok,html:host.innerHTML,anchor:path(sel.anchorNode,sel.anchorOffset),focus:path(sel.focusNode,sel.focusOffset),
           text:sel.toString(),plain:host.textContent,state,styles,colors,margins};
       });
-    },{from,to,commands:steps.map(row => row[0])});
+    },{from,to,commands:steps.map(row => row[0]),backward});
     console.log('format steps',name,JSON.stringify(rows));
     const expected = [...steps,steps.at(-2),steps.at(-1)];
     const black = 'rgb(0, 0, 0)', blue = 'rgb(0, 0, 255)', brown = 'rgb(165, 42, 42)';
@@ -101,9 +120,9 @@ export async function formattingSteps({page,reference}) {
       const plain = rows[0].plain;
       const state = [
         [!!flags.bold,!!flags.mixed,value(flags.bold)],[!!flags.italic,false,value(flags.italic)],
-        [!!flags.css,false,''],[false,false,flags.heading ? 'h2' : 'p'],
+        [!!flags.css,false,''],[false,false,name === 'strike' ? '' : flags.heading ? 'h2' : 'p'],
         [!!flags.center,false,flags.center ? 'center' : 'left'],[false,false,color],
-        [false,false,''],[false,false,''],[false,false,''],
+        [false,false,''],[false,false,''],[false,false,''],[!!flags.strike,!!flags.mixedStrike,value(flags.strike)],
       ];
       const colors = name === 'color' ? [blue,blue,color,color,blue,blue] : Array(plain.length).fill(black);
       try {
@@ -113,4 +132,21 @@ export async function formattingSteps({page,reference}) {
     }
   }
   assert.equal(failures.length,0,failures.join('\n'));
+
+  // One bold slice rejects this range and another clips it. Neither
+  // behavior may change the protected text or replace its nodes.
+  const locked = '<span contenteditable="false">def</span>';
+  await page.setContent('<!doctype html><div contenteditable>abc'+locked+'</div>');
+  const boundary = await page.evaluate(() => {
+    const host = document.querySelector('div'), span = host.lastChild, text = span.firstChild;
+    host.focus();
+    const sel = getSelection();
+    sel.setBaseAndExtent(host.firstChild,2,text,1);
+    document.execCommand('styleWithCSS',false,'false');
+    const enabled = document.queryCommandEnabled('bold'), ok = document.execCommand('bold');
+    return [enabled,ok,host.innerHTML,host.lastChild === span,span.firstChild === text,sel.getRangeAt(0).toString()];
+  });
+  console.log('format boundary',JSON.stringify(boundary));
+  assert.deepEqual(boundary,reference ? [true,true,'ab<b>c</b>'+locked,true,true,'c']
+    : [false,false,'abc'+locked,true,true,'cd']);
 }
