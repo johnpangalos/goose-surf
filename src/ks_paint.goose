@@ -856,12 +856,17 @@ fn emphasis_sesame(es: Es&, x: f64, y: f64, size: f64, color: i64, alpha: f64, o
     let start = path_start(es);
     // Rotate the narrow oval 45 degrees around the mark's center.
     let c = 0.70710678118 * es.p_s;
-    es.pm = [c, c, -c, c, dev_x(es, x), dev_y(es, y)];
+    // Match glyph rasterization's quarter-pixel phases. Subpixel
+    // accumulation in a long run must not change the shape's coverage.
+    let cx = floor(dev_x(es, x) * 4.0 + 0.5) * 0.25;
+    let cy = floor(dev_y(es, y) * 4.0 + 0.5) * 0.25;
+    es.pm = [c, c, -c, c, cx, cy];
     path_ellipse(es, 0.0, 0.0, size * 0.25, size * 0.11);
     if open { path_ellipse(es, 0.0, 0.0, -size * 0.18, size * 0.057); }
     es.pm = old;
     let ink = (color & 0xFFFFFF00) | r0((color & 255) as f64 * alpha) as! i64;
-    fill_path(es, start, ink, dev_x(es, x - size * 0.5), dev_y(es, y - size * 0.5), size * es.p_s);
+    let side = size * es.p_s;
+    fill_path(es, start, ink, cx - side * 0.5, cy - side * 0.5, side);
 }
 fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
     let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");

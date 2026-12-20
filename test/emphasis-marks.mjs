@@ -31,7 +31,6 @@ export async function emphasisMarks({page, reference}, base) {
     body{background:white;margin:0}
     main,textarea{font:20px/4 Blocks;color:blue;text-emphasis:"X" red}
     textarea{display:block;border:0;padding:0;margin:0;resize:none;width:120px;height:100px;line-height:1}
-    rt{color:blue}
   </style>`);
   const loads = await page.evaluate(async () => {
     const faces = await Promise.all([document.fonts.load('20px Blocks','X'),
@@ -75,6 +74,13 @@ export async function emphasisMarks({page, reference}, base) {
     const full = await capture(css + 'filled sesame');
     const open = await capture(css + 'open sesame');
     assert(full.red.length && open.red.length && !full.rgb.equals(open.rgb));
+    for (const mode of ['vertical-rl','vertical-lr']) {
+      const vertical = 'writing-mode:' + mode + ';text-orientation:upright;' + css;
+      const filled = await capture(vertical + 'filled', 'XX');
+      const literal = await capture(vertical + '"﹅"', 'XX');
+      assert(filled.red.length && filled.blue.length && filled.rgb.equals(literal.rgb));
+      assert(Math.min(...filled.red.map(i=>i%width)) > Math.max(...filled.blue.map(i=>i%width)));
+    }
   }
 
   const row = await capture('text-emphasis-style:"XY"', 'X<span style="color:green">#%&@</span>!.X');
@@ -86,6 +92,9 @@ export async function emphasisMarks({page, reference}, base) {
     const field = await capture(css, 'X\nX\nX', 'textarea');
     assert.deepEqual(field.red, [0,30,60].flatMap(y=>square(5,y+(under ? 20 : 0))));
     assert.deepEqual(field.blue, [0,30,60].flatMap(y=>square(0,y+(under ? 0 : 10),20)));
+    // The second base is on row two even below the unmarked second line.
+    await page.mouse.click(4, under ? 44 : 52);
+    assert.equal(await page.evaluate(()=>document.querySelector('textarea').selectionStart), 2);
     for (const [line,extent] of [[1,60],[1.5,under ? 70 : 65],[2,80]]) {
       const clipped = await capture(css + ';height:30px;line-height:' + line, 'X\nX', 'textarea');
       assert.equal(clipped.scroll, extent, css + ' line-height ' + line);
