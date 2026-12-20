@@ -274,7 +274,7 @@ const T = {};
 T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
 T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
-T.browserCapabilities = fixture => browserCapabilities(fixture, base);
+T.browserCapabilities = fixture => browserCapabilities(fixture, base, real);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;

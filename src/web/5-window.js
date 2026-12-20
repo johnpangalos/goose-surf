@@ -154,7 +154,32 @@ getter('visualViewport', () => visualViewportObj);
   Object.defineProperty(c, Symbol.toStringTag, { value: 'console', configurable: true });
 }
 roGetter('crossOriginIsolated', () => !!K.crossOriginIsolated);
-class Navigator { get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; } get appVersion() { return this.userAgent.slice(8); } get platform() { return 'Linux x86_64'; } get vendor() { return 'Google Inc.'; } get language() { return 'en-US'; } get languages() { return ['en-US']; } get onLine() { return !K.offline; } get cookieEnabled() { return true; } get hardwareConcurrency() { return 4; } get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; } get webdriver() { return true; } get product() { return 'Gecko'; } get appName() { return 'Netscape'; } get appCodeName() { return 'Mozilla'; } get doNotTrack() { return null; } get plugins() { return []; } get mimeTypes() { return []; } get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; } get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; } sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; } vibrate() { return false; } javaEnabled() { return false; } }
+const navigatorLanguages = Object.freeze(['en-US']);
+class Navigator {
+  constructor() { illegal(); }
+  get userAgent() { return K.userAgent || 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36'; }
+  get appVersion() { return this.userAgent.slice(8); }
+  get platform() { return 'Linux x86_64'; }
+  get vendor() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return 'Google Inc.'; }
+  get language() { return 'en-US'; }
+  get languages() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return navigatorLanguages; }
+  get onLine() { return !K.offline; }
+  get cookieEnabled() { return true; }
+  get hardwareConcurrency() { return 4; }
+  get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; }
+  get webdriver() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return true; }
+  get product() { return 'Gecko'; }
+  get appName() { return 'Netscape'; }
+  get appCodeName() { return 'Mozilla'; }
+  get doNotTrack() { return null; }
+  get plugins() { return []; }
+  get mimeTypes() { return []; }
+  get clipboard() { return { writeText(t) { K.clip = str(t); return Promise.resolve(); }, readText() { return Promise.resolve(K.clip || ''); } }; }
+  get permissions() { return { query() { return Promise.resolve({ state: 'prompt', addEventListener() {} }); } }; }
+  sendBeacon(u, b) { const url = resolveURL(usv(str(u))); if (!url || !/^https?$/.test(url.scheme)) throw new TypeError("Failed to execute 'sendBeacon' on 'Navigator': Beacons are only supported over HTTP(S)."); G.fetch(hrefOf(url), { method: 'POST', body: b }).catch(() => {}); return true; }
+  vibrate() { return false; }
+  javaEnabled() { return false; }
+}
 tag(Navigator, 'Navigator');
 const navigatorObj = Object.create(Navigator.prototype);
 roGetter('navigator', () => navigatorObj);

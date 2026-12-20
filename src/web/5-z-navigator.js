@@ -52,12 +52,16 @@ const PERMISSIONS = new Set(['accelerometer', 'background-fetch', 'background-sy
 class Permissions {
   constructor() { illegal(); }
   query(desc) {
-    navOwn(this, Permissions);
-    if (desc === null || typeof desc !== 'object') return Promise.reject(new TypeError("Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'."));
-    const name = str(desc.name);
-    if (!PERMISSIONS.has(name)) return Promise.reject(new TypeError(`Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': The provided value '${name}' is not a valid enum value of type PermissionName.`));
-    const granted = (K.granted || []).includes(name);
-    return Promise.resolve(navMade(PermissionStatus, { state: granted ? 'granted' : 'prompt', name }, Object.setPrototypeOf(new EventTarget(), PermissionStatus.prototype)));
+    // Convert the descriptor immediately. Receiver and conversion errors
+    // reject the returned promise, including errors from the name getter.
+    return new Promise(resolve => {
+      navOwn(this, Permissions);
+      if (desc === null || typeof desc !== 'object') throw new TypeError("Failed to execute 'query' on 'Permissions': parameter 1 is not of type 'object'.");
+      const name = str(desc.name);
+      if (!PERMISSIONS.has(name)) throw new TypeError(`Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': The provided value '${name}' is not a valid enum value of type PermissionName.`);
+      const granted = (K.granted || []).includes(name);
+      resolve(navMade(PermissionStatus, { state: granted ? 'granted' : 'prompt', name }, Object.setPrototypeOf(new EventTarget(), PermissionStatus.prototype)));
+    });
   }
 }
 tag(Permissions, 'Permissions');
@@ -842,7 +846,7 @@ K.setupWorkerNavigator = secure => {
     get appName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Netscape'; }
     get appCodeName() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'Mozilla'; }
     get language() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'en-US'; }
-    get languages() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return Object.freeze(['en-US']); }
+    get languages() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return navigatorLanguages; }
     get onLine() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return !K.offline; }
     get hardwareConcurrency() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 4; }
     get deviceMemory() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 8; }

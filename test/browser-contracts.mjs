@@ -167,7 +167,43 @@ function runWorker(url) {
   });
 }
 
-export async function browserCapabilities({page}, base) {
+function checkOptional(result, worker, reference) {
+  const {interfaces} = result;
+  // describe() returns [type, arity, getter, setter, writable, enumerable, configurable].
+  const constructor = (arity = 0) => ['function',arity,false,false,true,false,true];
+  const method = arity => ['function',arity,false,false,true,true,true];
+  const getter = (type = 'object') => [type,null,true,false,false,true,true];
+  const check = (keys, expected) => {
+    for (const key of keys) assert.deepEqual(interfaces[key], expected, key);
+  };
+  check(['Permissions','PermissionStatus',worker ? 'WorkerNavigator' : 'Navigator'], constructor());
+  check(['Permissions.query'], method(1));
+  check(['navigator.permissions','navigator.languages'], getter());
+  check([worker ? 'Navigator' : 'WorkerNavigator','ML','MLContext','MLGraphBuilder','navigator.ml','ML.createContext'], null);
+  check(['Geolocation','GeolocationPosition','GeolocationCoordinates','GeolocationPositionError',
+    'HTMLGeolocationElement','HTMLInstallElement','HTMLUserMediaElement'], worker ? null : constructor());
+  check(['Geolocation.getCurrentPosition','Geolocation.watchPosition','Geolocation.clearWatch'], worker ? null : method(1));
+  check(['HTMLUserMediaElement.setConstraints'], worker ? null : method(0));
+  check(['navigator.geolocation','navigator.credentials'], worker ? null : getter());
+  check(['navigator.webdriver'], worker ? null : getter('boolean'));
+  check(['navigator.vendor'], worker ? null : getter('string'));
+  // Inspect exposure only. No request, account or transaction is created.
+  const platform = reference && !worker;
+  check(['PaymentRequest'], platform ? constructor(1) : null);
+  check(['PaymentRequest.show'], platform ? method(0) : null);
+  check(['PaymentResponse','PublicKeyCredential','AuthenticatorResponse'], platform ? constructor() : null);
+
+  const windowGetter = worker ? 'absent' : 'TypeError';
+  assert.deepEqual(result.optional, {
+    receiver:{permissions:'TypeError', languages:'TypeError', geolocation:windowGetter,
+      vendor:windowGetter, webdriver:windowGetter},
+    construct:'TypeError', languages:[true,true],
+    permission:['geolocation','prompt',true],
+    query:['rejected TypeError','rejected RangeError','rejected TypeError'],
+  });
+}
+
+export async function browserCapabilities({page}, base, reference) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
   const workerResult = await page.evaluate(runWorker, '/contract-worker.js');
@@ -182,11 +218,8 @@ export async function browserCapabilities({page}, base) {
     assert.deepEqual(result.growth64, ['RangeError',true,131072,'RangeError',true,'retained']);
     assert.equal(result.navigation, scope === 'window' ? 1 : 0);
     assert.equal(result.interfaces['Crypto.getRandomValues'][0], 'function');
-    if (scope === 'worker') {
-      assert.equal(result.answer, 42);
-      for (const key of ['navigator.geolocation','navigator.webdriver','HTMLInstallElement','PaymentRequest','PublicKeyCredential'])
-        assert.equal(result.interfaces[key], null, key);
-    }
+    checkOptional(result, scope === 'worker', reference);
+    if (scope === 'worker') assert.equal(result.answer, 42);
   }
 }
 
