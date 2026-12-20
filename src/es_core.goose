@@ -602,7 +602,7 @@ struct Face {
     horizontal: BaseAxis = BaseAxis {}, vertical: BaseAxis = BaseAxis {},
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
+struct WebFont { family: i64, lo: f64, hi: f64, slant: i64, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
 // A font file of the system's, and a picture that stands for a character.
 struct FileFace { name: i64, index: i64, face: i64 }
 struct Emoji { img: i64 = -1, left: f64 = 0.0, top: f64 = 0.0, ppem: f64 = 1.0 }

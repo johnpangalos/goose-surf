@@ -19,7 +19,7 @@ import {
 } from './browser-contracts.mjs';
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
-import { rubyMetrics } from './ruby-metrics.mjs';
+import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
@@ -147,6 +147,9 @@ const server = createServer(async (q, r) => {
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
+    '/css/css-font-loading/idlharness.https.html',
+    '/resources/testharness.js', '/resources/testharnessreport.js', '/resources/WebIDLParser.js', '/resources/idlharness.js',
+    '/interfaces/css-font-loading.idl', '/interfaces/dom.idl', '/interfaces/html.idl', '/interfaces/cssom.idl',
     '/css/css-text-decor/text-emphasis-style-002.html',
     '/css/css-text-decor/text-emphasis-style-008.html',
     '/css/css-text-decor/reference/text-emphasis-style-002-ref.html',
@@ -155,14 +158,17 @@ const server = createServer(async (q, r) => {
     '/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html',
     '/common/reftest-wait.js', '/common/rendering-utils.js',
   ].includes(pathname)) {
-    return send(pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
-      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+    // Match WPT's tools/serve/serve.py WebIDL parser alias.
+    const file = pathname === '/resources/WebIDLParser.js' ? 'resources/webidl2/lib/webidl2.js' : pathname.slice(1);
+    const type = pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.idl') ? 'text/plain' : 'text/html';
+    return send(type, await readFile(join(process.env.WPT_SRC, file)));
   }
   if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
+      pathname === '/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf' ||
       pathname === '/fonts/Ahem.ttf' || pathname === '/fonts/CanvasTest.ttf' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
-    return send(pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
+    return send(pathname.endsWith('.otf') ? 'font/otf' : pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
       await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
   }
   if (pathname === '/local-worker/nested-child.js') return send('text/javascript',
@@ -12967,6 +12973,7 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.fontLoadingIdl = options => fontLoadingIdl(options,base);
 T.rubyMetrics = options => rubyMetrics(options,base);
 T.rubyAnnotationGeometry = async ({page}) => {
   await page.setContent(`<!doctype html><style>

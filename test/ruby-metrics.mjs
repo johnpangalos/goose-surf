@@ -7,6 +7,10 @@ const sheet = `<!doctype html><meta charset=utf-8><style>
  @font-face { font-family: Letters; src:url(/LiberationSans-Regular.ttf) }
  @font-face { font-family: Pick; src:url(/fonts/Ahem.ttf); font-weight:400 }
  @font-face { font-family: Pick; src:url(/LiberationSans-Regular.ttf); font-weight:700 }
+ @font-face { font-family: Lean; src:url(/fonts/Ahem.ttf) }
+ @font-face { font-family: Lean; src:url(/LiberationSans-Regular.ttf); font-style:oblique }
+ @font-face { font-family: Exact; src:url(/fonts/Ahem.ttf); font-style:italic }
+ @font-face { font-family: Exact; src:url(/LiberationSans-Regular.ttf); font-style:oblique }
  body { margin:0; background:white }
  p { margin:0; font:20px/1 Blocks; width:200px; color:black }
  rt { font:10px/1 Blocks; color:red }
@@ -26,17 +30,54 @@ function ink(data, channel) {
   return [left,top,right-left,bottom-top,count];
 }
 
+// One 20px Ahem base and 10px annotations. The default Chromium build
+// inlines RTC, so the multi-row expectation follows CSS Ruby and WPT.
+const expected = {
+  // height, ruby boxes, rt boxes, blue ink, red ink
+  over: [30, [[0,10,20,20]], [[0,0,20,10]], [0,10,20,20], [5,0,10,10]],
+  under: [30, [[0,0,20,20]], [[0,20,20,10]], [0,0,20,20], [5,20,10,10]],
+  start: [30, [[0,10,40,20]], [[0,0,40,10]], [0,10,20,20], [0,0,40,10]],
+  center: [30, [[0,10,40,20]], [[0,0,40,10]], [10,10,20,20], [0,0,40,10]],
+  hang: [30, [[20,10,30,20]], [[15,0,40,10]], [25,10,20,20], [15,0,40,10]],
+  none: [30, [[20,10,40,20]], [[20,0,40,10]], [30,10,20,20], [20,0,40,10]],
+  spaces: [30, [[20,10,20,20]], [[10,0,40,10]], [20,10,20,20], [10,0,40,10]],
+  break: [60, [[0,10,20,20],[0,40,20,20]], [[0,0,20,10],[0,30,20,10]], [0,10,20,50], [5,0,10,40]],
+  leading: [80, [[0,10,20,20],[0,50,20,20]], [[0,0,20,10],[0,40,20,10]], [0,10,20,60], [5,0,10,50]],
+  nested: [40, [[0,20,40,20],[20,20,20,20]], [[20,10,20,10],[0,0,40,10]], [0,20,40,20], [15,0,20,20]],
+  vertical: [40, [[0,0,20,40],[0,20,20,20]], [[20,20,10,20],[30,0,10,40]], [0,0,20,40], [20,15,20,20]],
+  alternate: [40, [[0,10,20,20]], [[5,30,10,10],[5,0,10,10]], [0,10,20,20], [5,0,10,40]],
+};
+
+function checkCase(name, actual, reference) {
+  const vertical = name === 'nested-rl' || name === 'nested-lr';
+  if (reference && name === 'alternate' && actual.position === 'over') return;
+  const [size, bases, rt, blue, red] = expected[vertical ? 'vertical' : name];
+  assert.deepEqual(actual.line,vertical ? [0,0,size,160] : [0,0,200,size],name+' containing box');
+  assert.deepEqual(actual.bases,bases,name+' base');
+  assert.deepEqual(actual.rt,rt,name+' annotation');
+  if (name==='alternate') assert.equal(actual.position,'alternate under');
+  if (name==='under') assert.equal(actual.position,'under');
+  if (name==='spaces') assert.equal(actual.hang,'spaces');
+  if (name==='start' || name==='center') assert.equal(actual.align,name);
+  // Chromium antialiases the outer column. Only allow that one-pixel
+  // edge difference for ink. Line boxes and annotations are exact.
+  for (const [got,want] of [[actual.blue,blue],[actual.red,red]]) {
+    assert(got[4]>0 && want.every((v,i)=>Math.abs(v-got[i])<=(reference?1:0)),name+' ink '+got);
+  }
+}
+
 export async function rubyMetrics({page, reference}, base) {
   await page.setViewportSize({width,height});
   await page.goto(base+'/local-worker/ruby');
   await page.setContent(sheet+'<p></p>');
   const status = await page.evaluate(async () => {
-    const loads=await Promise.all(['20px Blocks','10px Blocks','20px Letters','20px Pick','700 20px Pick']
+    const loads=await Promise.all(['20px Blocks','10px Blocks','20px Letters','20px Pick','700 20px Pick',
+      '20px Lean','oblique 20px Lean','italic 20px Exact','oblique 20px Exact']
       .map(async font=>(await document.fonts.load(font,'X')).map(f=>f.status)));
     await document.fonts.ready;
     return loads;
   });
-  assert.deepEqual(status,Array(5).fill(['loaded']));
+  assert.deepEqual(status,Array(9).fill(['loaded']));
   const simple='<ruby>X<rt>a</rt></ruby>';
   const paired='<ruby>X<ruby>Y<rt>b</rt></ruby><rt>a</rt></ruby>';
   const wide='<ruby>X<rt>abcd</rt></ruby>';
@@ -61,20 +102,59 @@ export async function rubyMetrics({page, reference}, base) {
     const rgb=colors(await page.screenshot(),width,height);
     const actual={...result,blue:ink(rgb,2),red:ink(rgb,0)};
     console.log('rubyCase',name,JSON.stringify(actual));
+    checkCase(name,actual,reference);
   }
   const advances=await page.evaluate(()=>{
     document.querySelector('p').innerHTML='<span></span><svg width="200" height="40"><text y="25"></text></svg>';
     const span=document.querySelector('span'),svg=document.querySelector('text');
     const ctx=document.createElement('canvas').getContext('2d');
-    const read=(font,word)=>{
+    const read=(font,word,synthesis='auto')=>{
       ctx.font=span.style.font=svg.style.font=font;
+      span.style.fontSynthesisStyle=svg.style.fontSynthesisStyle=synthesis;
       span.textContent=svg.textContent=word;
       return [span.getBoundingClientRect().width,svg.getComputedTextLength(),ctx.measureText(word).width];
     };
-    return {normal:read('20px Pick','WWii'),heavy:read('700 20px Pick','WWii'),
+    return {italic:read('italic 20px Exact','WWii'),oblique:read('oblique 20px Exact','WWii'),
+      slanted:read('italic 20px Lean','WWii','none'),
+      strict:read('italic 20px Lean','WWii','oblique-only'),
+      restored:read('italic 20px Lean','WWii','none'),
+      normal:read('20px Pick','WWii'),heavy:read('700 20px Pick','WWii'),
       block:read('20px Blocks','WWii'),letters:read('20px Letters','WWii'),
       greek:read('20px Letters','Ωπ'),fallback:read('20px Missing, Letters','Ωπ'),
       cyrillic:read('20px Letters','Жд'),second:read('20px Missing, Letters','Жд')};
   });
   console.log('advances',JSON.stringify(advances));
+  await page.setContent(`<!doctype html><meta charset=utf-8><style>
+    @font-face { font-family: CJK; src:url(/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf) }
+    body { margin:0; font:20px/1 CJK; }
+    main { writing-mode:vertical-lr; height:max-content; text-spacing-trim:space-all; }
+    ruby { ruby-overhang:spaces; ruby-align:center }
+  </style><main lang=ja>あ<span>）</span><ruby>あ<rt>ああああああああ</rt></ruby><span>（</span>あ</main>`);
+  const cells=await page.evaluate(async ()=>{
+    const fonts=await document.fonts.load('20px CJK','あ）');
+    await document.fonts.ready;
+    const edges=document.querySelectorAll('span');
+    return [fonts.length, ...[0,1,0].map(on=>{
+      for(const el of edges) el.style.fontFeatureSettings='"vhal" '+on;
+      return [...document.querySelectorAll('main,span,ruby,rt')].map(e=>{
+        const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
+      });
+    })];
+  });
+  console.log('vertical punctuation',JSON.stringify(cells));
+}
+
+// Native HTTPS WPT routing isn't available. Serve the unmodified IDL
+// fixture and its dependencies on loopback and verify every assertion.
+export async function fontLoadingIdl({page,reference},base) {
+  await page.goto(base+'/css/css-font-loading/idlharness.https.html');
+  const result=await page.evaluate(()=>new Promise(resolve=>{
+    add_completion_callback((tests,status)=>resolve({
+      status:status.status, count:tests.length, failures:tests.filter(t=>t.status).map(t=>t.name)
+    }));
+  }));
+  console.log('font loading IDL',result.status,result.count,result.failures.length);
+  assert.equal(result.status,0);
+  assert.equal(result.count,147);
+  if (!reference) assert.deepEqual(result.failures,[]);
 }
