@@ -1235,6 +1235,26 @@ fn json_string_esc(es: Es&, p: JsonP&, start: i64) -> i64, bool {
         }
     }
     while p.pos < p.len {
+        // Plain run up to the next quote, backslash or control character:
+        // one append instead of a push per unit.
+        var q = p.pos;
+        if p.s >= 0 {
+            let base = es.strs[p.s].start;
+            while q < p.len {
+                let u = es.units[base + q] as i64;
+                if u == 34 || u == 92 || u < 32 { break; }
+                q += 1;
+            }
+            if q > p.pos { out.append(es.units[base + p.pos..base + q]); p.pos = q; }
+        } else {
+            while q < p.len {
+                let u = es.wire_text[q] as i64;
+                if u == 34 || u == 92 || u < 32 { break; }
+                q += 1;
+            }
+            if q > p.pos { out.append(es.wire_text[p.pos..q]); p.pos = q; }
+        }
+        if p.pos >= p.len { break; }
         let c = json_unit(es, p.s, p.pos);
         if c == 34 {
             p.pos += 1;
@@ -1273,8 +1293,6 @@ fn json_string_esc(es: Es&, p: JsonP&, start: i64) -> i64, bool {
             } else { p.pos -= 1; json_err(es, p); return A_EMPTY, false; }
             continue;
         }
-        out.push(c as! u16);
-        p.pos += 1;
     }
     json_err(es, p);
     return A_EMPTY, false;
