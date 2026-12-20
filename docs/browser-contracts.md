@@ -2,7 +2,7 @@
 
 The counts below are file passes on **native / Node / Chromium 159** in
 [the 6b154a0 recheck](issue-wpt-6b154a0.tsv). Denominators include
-unrun files for inventory purposes. They are not pass rates. Native
+unrun files for inventory purposes. Native
 omitted HTTPS fixtures in that run. Matching file labels alone do not
 establish matching assertions.
 
@@ -14,7 +14,7 @@ establish matching assertions.
 | #72 | 9 / 10 / 11 of 14 | Inventory page and worker descriptors, callability, permission elements, geolocation, payment, WebAuthn and WebNN without opening a prompt or requesting a device. WebAuthn IDL is a Node miss and Chromium pass. |
 | #73 | 15 / 17 / 14 of 19 | Exercise a local timed cue and worker import, supported and unsupported media types. Track Web Audio IDL and codec availability independently of listings and actual playback. |
 | #74 | 0 / 0 / 0 of 2 | Compare GL 1 and 2 context availability, transfer, readback and cleanup, separating missing modules from validation, overload and exposure differences. Keep triangle and textured scenes. |
-| #77 | 17 / 17 / 17 of 31 | Compare page and worker module identity, metadata, import ordering, error settlement and helper exposure. Twelve common timeouts need manifest checks. Two common text-module file failures need subtest comparisons. |
+| #77 | 17 / 17 / 17 of 31 | Compare page and worker module identity, metadata, import ordering, error settlement and helper exposure. Check actual worker variants for the twelve timeouts and compare subtests in the two failing MIME files. |
 | #82 | 42 / 42 / 20 of 45 | Exercise bounded growth and failure recovery, constructor conversions, JS API and transfer. Distinguish tentative features, memory64 and nested workers from ordinary validation. |
 | #83 | 2 / 13 / 7 of 17 | Check public size and receiver rules, page and worker reporting, context disposal and supported operations. Native alone missed the historical worker file. Keep optional algorithms separate. |
 | #11 | 11 / 11 / 8 of 16 | Read-only. Both move-node files and indexed access now pass on both Goose hosts. Three child pages have no standalone harness. The ancestor file still fails in all three. Storage-access prerequisites remain for the srcdoc lifecycle fixture. |
@@ -99,6 +99,57 @@ to a [runner comparing one scalar](https://github.com/web-platform-tests/wpt/blo
 Chromium shares the table failures and times out on the memory file.
 Keep the four failures in reports and check ordinary bounded growth
 and recovery independently.
+
+## Final verification
+
+[Actions 50616350545](https://github.com/mewhhaha/goose-surf/actions/runs/50616350545)
+passed the additional regressions and ran 146 distinct WPT URLs plus 21
+rechecks with modules enabled. Each host reported zero retries in all
+four groups. All three browsers passed the same seven fixtures, the
+frame history event sequence and the five existing inspector checks.
+The first 85 URLs produced the same per-issue counts as before.
+
+- **#75** Node passed 11/14 files, native 9/13 and Chromium 9/14.
+  The three AudioWorklet IDL dependency failures remain shared.
+  Both timer conversions passed and both dropped-entry files passed all
+  five assertions each on every browser. The Node and Chromium isolated
+  time-origin check passed. The native extra failure in
+  [the worker case-sensitivity check](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/performance-timeline/case-sensitivity.any.js#L17-L29)
+  compares an uppercase and lowercase host. Both are `127.0.0.1:8000`
+  in this run. The canonical workflow uses `localhost` for that check.
+  The local frame test verifies beforeunload, swap, pagehide and next
+  load ordering. The manual unload case remains unmeasured.
+- **#97 and #98** The native and Node startup checks and pinned shell
+  startup comparison passed. Discovery, duplicate breakpoints and
+  session-specific hits passed across all three. The inspector checks
+  cover detached descendants, mutation order, style sources, live
+  cascade, geometry and overlays. See [supported options](../CDP.md).
+  The separate full Chrome tab diagnostic exited 1 before opening a
+  browser because the runner could not start its sandbox. Both Goose
+  hosts passed their tab checks. Full Chrome remains unverified.
+- **#73 and #74** With modules, native media passed 15/16 files and
+  Node 17/19. Chromium stayed at 14/19. Active cues passed 6/6 on both
+  Goose hosts. Type reporting increased from 19 to 32 passing assertions
+  on both hosts. Audio playback and Web Audio remain unsupported.
+  Both WebGL IDL files retained the same counts with and without Mesa.
+  The three shared failures are IDL member-name uniqueness checks for
+  WebGL 1 overloads, WebGL 2 base and WebGL 2 overloads. Chromium alone
+  missed the object label attribute. Partial transfer, invalid enum and
+  object checks passed. The optional texture scene checks readback after
+  flush and finish, rendering, screenshots and buffer resize. Fence
+  objects and multisample edges remain outside the supported subset.
+- **#82** Both hosts passed 42/44 runnable files and 457 assertions each.
+  Chromium passed 20/44 files. The two core growth files are described
+  above. Separate page and worker fixtures on all three engines
+  verified ordinary and 64-bit address growth, failure at a declared
+  maximum and recovery. Allocation limits were unchanged.
+- **#83** Node passed all nine selected files and Chromium seven.
+  The three optional IDL and reporting checks passed 28, 147 and 200
+  assertions on Node. Chromium passed 28, 120 and 188. Native omitted
+  those HTTPS cases. Existing digest, key derivation, encryption and
+  signature regressions passed on both hosts. No cryptographic library
+  or algorithm was added. These checks do not establish support for
+  the other eight optional algorithm files.
 
 ## Reproduction
 
