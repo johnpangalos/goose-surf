@@ -162,6 +162,11 @@ class SubtleCrypto {
       'SHA3-256': ['digest'], 'SHA3-384': ['digest'], 'SHA3-512': ['digest'],
       CSHAKE128: ['digest'], CSHAKE256: ['digest'], TURBOSHAKE128: ['digest'], TURBOSHAKE256: ['digest'],
       KT128: ['digest'], KT256: ['digest'],
+      KMAC128: ['generateKey', 'importKey', 'exportKey', 'sign', 'verify'],
+      KMAC256: ['generateKey', 'importKey', 'exportKey', 'sign', 'verify'],
+      ARGON2D: ['importKey', 'deriveBits', 'deriveKey'],
+      ARGON2I: ['importKey', 'deriveBits', 'deriveKey'],
+      ARGON2ID: ['importKey', 'deriveBits', 'deriveKey'],
       HKDF: ['importKey', 'deriveBits', 'deriveKey'],
       PBKDF2: ['importKey', 'deriveBits', 'deriveKey'],
       'ML-DSA-44': ['generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'getPublicKey'],
@@ -182,6 +187,42 @@ class SubtleCrypto {
       const { name, obj } = parsed;
       const allowed = OPS[name];
       if (!allowed || !allowed.includes(operationName)) return false;
+      // These optional dictionaries depend on the installed provider.
+      // A probe for one output length cannot be cached for all requests.
+      if (/^(CSHAKE|TURBOSHAKE|KT|KMAC|ARGON2)/.test(name)) {
+        const fields = {
+          digest:['outputLength','domainSeparation','functionName','customization'],
+          generateKey:['length'], importKey:['length'],
+          sign:['outputLength','customization'], verify:['outputLength','customization'],
+          deriveBits:['nonce','parallelism','memory','passes','version'],
+          deriveKey:['nonce','parallelism','memory','passes','version'],
+        };
+        const algorithm = {name};
+        for (const field of fields[operationName] || []) {
+          const value = obj?.[field];
+          if (value === undefined) continue;
+          if (['nonce','customization','functionName'].includes(field)) {
+            if (!isBuf(value)) return false;
+            algorithm[field] = {b:bytesOf(value)};
+          } else algorithm[field] = Number(value);
+        }
+        // Optional secret and associated data need only a type check.
+        // Never send their bytes or a key to a capability query.
+        let extra;
+        if (operationName === 'deriveKey' || operationName === 'deriveBits') {
+          for (const field of ['secretValue','associatedData']) {
+            const value = obj?.[field];
+            if (value !== undefined && !isBuf(value)) return false;
+          }
+          if (operationName === 'deriveKey') {
+            const dst = norm(ext);
+            if (!dst || !RAW_SECRET.has(dst.name)) return false;
+            extra = {name:dst.name, hash:norm(dst.obj?.hash)?.name};
+            if (dst.obj?.length !== undefined) extra.length = Number(dst.obj.length);
+          } else if (ext !== undefined && ext !== null) extra = Number(ext);
+        }
+        return K.ask('cryptoCapabilities', {query:{operation:operationName, algorithm, extra}}).supported === true;
+      }
       const host = cryptoHost(name);
       if (!hostSupportsCrypto(host, operationName, name)) return false;
       if (host.native && name === 'HMAC' && obj?.length !== undefined) {
@@ -325,7 +366,7 @@ for (const [name, kinds] of Object.entries(SUBTLE)) {
   const least = name === 'deriveBits' ? 2 : kinds.length;
   const f = { [name](...l) {
     try {
-      if (this !== theSubtle) throw new TypeError('Illegal invocation');
+      if (!K.subtleReceivers.has(this)) throw new TypeError('Illegal invocation');
       if (l.length < least) throw new TypeError(`Failed to execute '${name}' on 'SubtleCrypto': ${least} arguments required, but only ${l.length} present.`);
       const args = kinds.map((k, i) => k(l[i], l)).map(v => (typeof v === 'function' ? v() : v));
       if (K.left) return new Promise(() => {});
@@ -341,9 +382,13 @@ for (const [name, kinds] of Object.entries(SUBTLE)) {
 tag(SubtleCrypto, 'SubtleCrypto');
 const theSubtle = Object.create(SubtleCrypto.prototype), theCrypto = Object.create(Crypto.prototype);
 K.crypto = theCrypto;
-K.cryptoReceivers = new WeakMap();
-K.shareCrypto = receivers => { K.cryptoReceivers = receivers; receivers.set(theCrypto, theSubtle); };
-K.shareCrypto(K.cryptoReceivers);
+K.shareCrypto = (receivers, subtles) => {
+  K.cryptoReceivers = receivers;
+  K.subtleReceivers = subtles;
+  receivers.set(theCrypto, theSubtle);
+  subtles.add(theSubtle);
+};
+K.shareCrypto(new WeakMap(), new WeakSet());
 Object.defineProperty(G, 'crypto', Object.getOwnPropertyDescriptor({
   get crypto() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return theCrypto; }
 }, 'crypto'));
