@@ -1,0 +1,27 @@
+name: Compare Clang unit schedules
+on:
+  push:
+    branches: [ci/goose-surf-clang-scheduling]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install the same native build dependencies as browser CI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+      - name: Compare four clean builds on one runner
+        run: |
+          git rev-parse HEAD
+          clang --version
+          lscpu | grep -E '^(Model name|CPU\(s\)):'
+          python3 -u tools/compare-clang-order.py
