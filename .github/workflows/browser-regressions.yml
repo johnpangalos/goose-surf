@@ -723,6 +723,37 @@ jobs:
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+      - name: Verify the complete original list-counter selection
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          ONCE: '1'
+          WORKERS: '3'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+        run: |
+          out="$PWD/out/pr-wpt/list-counters"
+          mkdir -p "$out"
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 47 --tests "$out/tests.json"
+          export TESTS="$out/tests.json"
+          for host in node native; do
+            export KS_HOST= WPT_LOOPBACK_SITES=0
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1; fi
+            RESULTS="$out/$host.json" SUMMARY="$out/$host-summary.json" node test/wpt-suite.mjs --list
+            python3 - "$out" "$host" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root, host = Path(sys.argv[1]), sys.argv[2]
+          expected = set(json.loads((root / 'tests.json').read_text()))
+          results = json.loads((root / f'{host}.json').read_text())
+          summary = json.loads((root / f'{host}-summary.json').read_text())
+          assert len(expected) == 37 and set(results) == expected and summary['coverage']['ok']
+          bad = {name: row['actual'] for name, row in results.items() if row['actual'] != 'PASS'}
+          assert not bad, bad
+          print(host, 'list-counter cases passed:', len(results))
+          PY
+          done
       - name: Compare the full decoration selection with the recorded baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
