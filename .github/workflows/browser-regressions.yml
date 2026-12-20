@@ -44,6 +44,16 @@ jobs:
           ref: ed5a113c628a2fe255aad1861b2b6e6c230b1817
           path: .wpt-ci
           persist-credentials: false
+      - name: Check out the pinned WPT runner
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: cloudflare/kitesurf
+          ref: 7c050cb21480ae52cc9a811806bcdf9bc76f69be
+          path: .kitesurf-wpt-ci
+          persist-credentials: false
+      - name: Install pinned WPT runner dependencies
+        working-directory: .kitesurf-wpt-ci
+        run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
       - name: Compare selected WPT failures with Chromium (diagnostic)
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -76,6 +86,27 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 46 --tests "$TESTS"
+          export WORKERS=5
+          run_group() {
+            local host="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('out/pr-wpt')
+          for host in ('node','native','chromium'):
+              rows=json.loads((root/(host+'.json')).read_text())
+              report=json.loads((root/(host+'-summary.json')).read_text())
+              assert len(rows)==(17 if host=='native' else 18) and report['coverage']['ok'] and report['manifest']['ok']
+              assert report['once'] and report['retries']==0 and report['lostContext']==0
+          PY
           pkg-config --modversion icu-uc openssl libsoup-3.0 fontconfig >out/pr-wpt/libraries.txt
           node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/offline.txt
           for mode in node native chromium; do
@@ -83,8 +114,20 @@ jobs:
             flags=()
             if [ "$mode" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$mode" = chromium ]; then flags+=(--chromium); fi
-            node test/playwright-features.mjs "${flags[@]}" rubyAnnotationGeometry rubyMetrics | tee "out/pr-wpt/$mode-direct.txt"
+            node test/playwright-features.mjs "${flags[@]}" rubyAnnotationGeometry fontSynthesisRendering canvasMetrics rubyMetrics | tee "out/pr-wpt/$mode-direct.txt"
           done
+          export KS_HOST=out/ks-serve
+          node test/ruby-display.mjs >out/pr-wpt/display.tsv || test "$(wc -l <out/pr-wpt/display.tsv)" = 35
+          for mode in inline spaces levels fragments following; do
+            flags=()
+            if [ "$mode" != inline ]; then flags+=("--$mode"); fi
+            node test/ruby-tabs.mjs "${flags[@]}" >"out/pr-wpt/$mode.tsv" || test "$(wc -l <"out/pr-wpt/$mode.tsv")" -gt 1
+          done
+          cut -f1 docs/ruby-comparison.tsv | tail -n+2 | python3 -c 'import sys,json; print(json.dumps([r.strip() for r in sys.stdin]))' >out/pr-wpt/ruby-tests.json
+          export TESTS="$PWD/out/pr-wpt/ruby-tests.json"
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group ruby-node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group ruby-native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group ruby-chromium --chromium
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
