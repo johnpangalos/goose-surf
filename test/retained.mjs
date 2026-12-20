@@ -584,11 +584,19 @@ function compositedFrames(engine, scale, fresh, profile = false, effect = 'combi
       paintMs:r.paintTicks/10, encodeMs:r.encodeTicks/10,
       damageBoundsPixels:r.damageBoundsPixels, viewportPixels:r.viewportPixels,
       rasterPayloadBytes:r.rasterPayloadBytes, pngSavedBytes:r.pngSavedBytes,
+      // Older opt-in A/B baselines do not publish canvas stage counters.
+      ...(r.canvasParts ? {canvasScratchMs:r.canvasParts[0]/10, canvasScratchPixels:r.canvasParts[1],
+        canvasStoreMs:r.canvasParts[2]/10, canvasStorePixels:r.canvasParts[3],
+        canvasProjectMs:r.canvasParts[4]/10, canvasProjectBoundsPixels:r.canvasParts[5]} : {}),
     }));
     assert(data.some(row => row.paintMs > 0) && data.some(row => row.encodeMs > 0));
     assert(data.every(r => typeof r.paintPartial === 'boolean' &&
       ['damageBoundsPixels','viewportPixels','rasterPayloadBytes','pngSavedBytes'].every(k => Number.isInteger(r[k]) && r[k] >= 0)
       && r.viewportPixels > 0 && r.damageBoundsPixels <= r.viewportPixels));
+    if (engine === 'out/ks-engine') {
+      assert(rasters.every(r => r.canvasParts?.length === 6 &&
+        r.canvasParts.every(v => Number.isInteger(v) && v >= 0)));
+    }
     if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
     else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
     if (!fresh && effect === 'flat' && engine === 'out/ks-engine') {

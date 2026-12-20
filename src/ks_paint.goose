@@ -5063,7 +5063,11 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         }
         keep = (promote_slot >= 0 || resize_slot >= 0 || immediate_new) && es.raster_rgba.len + bytes <= 2097152;
     }
+    // Only the opt-in repaint probe samples direct transformed canvases.
+    let profile_canvas = es.profile_canvas_paint && !es.in_layer &&
+        node >= 0 && es.nodes[node].name == A_CANVAS;
     if solid < 0 && retained < 0 {
+        let scratch_begin = if profile_canvas { page_ticks(es) } else { 0 };
         let view = layer_open(es, 0, 0, w, h);
         let exact = es.p_exact;
         es.p_exact = larger;
@@ -5076,7 +5080,12 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         if replace >= 0 || resize_slot >= 0 || probe_changed { es.in_replace -= 1; }
         es.p_exact = exact;
         layer_close(es, view);
+        if profile_canvas {
+            es.profile_canvas_parts[0] += page_ticks(es) - scratch_begin;
+            es.profile_canvas_parts[1] += pixels;
+        }
     }
+    let store_begin = if profile_canvas && (replace >= 0 || keep) { page_ticks(es) } else { 0 };
     var layer_idx = retained;
     if replace >= 0 {
         let at = es.raster_layers[replace].at;
@@ -5126,6 +5135,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         es.raster_layers[probe_slot].h = h;
     } else if probe_new && w > 0 && h > 0 {
         es.raster_layers.push(RasterLayer { revision: revision, node: node, x: x0, y: y0, scale: k, w: w, h: h, at: -1, room: 0, tag_at: -1, kind: 0 });
+    }
+    if profile_canvas && retained < 0 && layer_idx >= 0 {
+        es.profile_canvas_parts[2] += page_ticks(es) - store_begin;
+        es.profile_canvas_parts[3] += pixels;
     }
     set_clip(es, t.clip);
     // draw it: for every pixel it may reach, look where it came from
@@ -5271,6 +5284,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             bg_r: (fbg >> 24) & 255, bg_g: (fbg >> 16) & 255, bg_b: (fbg >> 8) & 255,
         };
         if pox1 > pox0 && poy1 > poy0 {
+            let project_begin = if profile_canvas { page_ticks(es) } else { 0 };
             if solid >= 0 {
                 let mask_len = (w + 2) * (h + 2);
                 project_solid(es.fb[..], es.fill_mask[es.fill_at..es.fill_at + mask_len],
@@ -5284,6 +5298,10 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
                 project_rgba(es.fb[..], es.lay[..], es.tmp_tags[0..pixels], alpha, proj);
             } else {
                 project_rgba(es.fb[..], es.lay[..], es.lay[0..0], alpha, proj);
+            }
+            if profile_canvas {
+                es.profile_canvas_parts[4] += page_ticks(es) - project_begin;
+                es.profile_canvas_parts[5] += (pox1 - pox0) * (poy1 - poy0);
             }
         }
     } else if solid >= 0 {
@@ -8103,6 +8121,7 @@ fn paint_overlay(es: Es&, rects: Val) {
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let profile = param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ;
     let begin = if profile { page_ticks(es) } else { 0 };
+    let repaint_profile = profile && param_true(es, p, "profileRepaint");
     if es.hi_used {
         let had = es.hi_spans.len > 0;
         es.hi_at.clear();
@@ -8151,6 +8170,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let pw = r0(w * s);
     let ph = r0(h * s);
     if pw < 1.0 || ph < 1.0 || pw * ph > 200000000.0 { reply_error(es, id, "Unable to capture screenshot"); return; }
+    if repaint_profile { es.profile_canvas_parts = [0; 6]; }
+    es.profile_canvas_paint = repaint_profile;
     es.fa.clear();
     let overlay = param(es, p, "highlightRects");
     let overlay_q = param(es, p, "highlightQuads");
@@ -8194,6 +8215,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         es.itmp.clear();
     } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
     if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
+    es.profile_canvas_paint = false;
     let painted = if profile { page_ticks(es) } else { 0 };
     let paint_partial = es.frame_partial;
     var top: i64 = 0;
@@ -8228,7 +8250,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             out(es, ",\"encodeTicks\":"); out_int(es, encoded - painted);
             // These are clipped repaint bounds and live payload lengths,
             // not allocated table capacity or total process memory.
-            if param_true(es, p, "profileRepaint") {
+            if repaint_profile {
                 let viewport_pixels = es.pw * es.ph;
                 var damage_pixels = viewport_pixels;
                 if paint_partial {
@@ -8246,6 +8268,12 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
                 out(es, ",\"rasterPayloadBytes\":");
                 out_int(es, es.raster_rgba.len + es.raster_tags.len + es.raster_patches.len);
                 out(es, ",\"pngSavedBytes\":"); out_int(es, es.png_saved.len);
+                out(es, ",\"canvasParts\":[");
+                for part in 6 {
+                    if part > 0 { out(es, ","); }
+                    out_int(es, es.profile_canvas_parts[part]);
+                }
+                out(es, "]");
             }
         }
         if stream.k == VK_OBJ {

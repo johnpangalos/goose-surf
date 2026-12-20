@@ -1513,6 +1513,7 @@ root struct Es {
     frame_direct: bool = false, frame_item_clip: bool = false,
     frame_bounds_item: i64 = -1, frame_lb: f64[4] = [0.0; 4],
     frame_layer_idx: i64 = -1, frame_rev: i64 = -1, frame_rslot: i64 = -1,
+    profile_canvas_paint: bool = false, profile_canvas_parts: i64[6] = [0; 6],
     frame_key: f64[6] = [0.0;6], frame_layers: FrameLayer[>..] = [],
     frame_clip: InkRect = InkRect {}, frame_damage: InkRect[>..] = [],
     record_spans: bool = false, span_failed: bool = false, span_ready: bool = false,
