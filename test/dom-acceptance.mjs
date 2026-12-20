@@ -1,5 +1,6 @@
 // These controls use the same engines and loopback site as playwright-features.
 import assert from 'node:assert/strict';
+import { colors } from '../tools/reference-png.mjs';
 
 export function domAcceptance(base) {
   return {
@@ -388,6 +389,251 @@ export function domAcceptance(base) {
         assert.deepEqual(after,[after[0],false,String(after[0]),0,3,'foobar']);
         assert.deepEqual(after,reparsed);
       }
+    },
+
+    async validationFocus({page}) {
+      await page.setContent('<!doctype html><button id=prior>Start</button><form><input id=a required><input id=b required><button>Go</button></form>');
+      const rows = await page.evaluate(() => {
+        const f = document.forms[0], [a,b,go] = f.elements, prior = document.querySelector('#prior');
+        const events = [];
+        let cancel, remove;
+        f.addEventListener('invalid', e => {
+          events.push('invalid-' + e.target.id);
+          if (cancel.includes(e.target.id)) e.preventDefault();
+          if (remove && e.target === a) a.remove();
+        }, true);
+        f.addEventListener('focus', e => events.push('focus-' + e.target.id), true);
+        f.addEventListener('submit', e => { events.push('submit'); e.preventDefault(); });
+        const run = (action, canceled = '', detach = false) => {
+          prior.focus();
+          cancel = canceled;
+          remove = detach;
+          const result = action() ?? null;
+          return [result, ...events.splice(0), document.activeElement.id, f.matches(':has(:user-invalid)')];
+        };
+        const rows = [
+          run(() => a.reportValidity(), 'a'),
+          run(() => f.checkValidity()),
+          run(() => f.reportValidity(), 'a'),
+          run(() => f.reportValidity(), 'ab'),
+          run(() => f.requestSubmit(go), 'a'),
+          run(() => f.requestSubmit(go), 'ab'),
+          run(() => f.requestSubmit(go), '', true),
+        ];
+        customElements.define('test-value', class extends HTMLElement {
+          static formAssociated = true;
+          constructor() { super(); this.internals = this.attachInternals(); }
+        });
+        f.innerHTML = '<test-value id=c><input id=anchor></test-value>';
+        const internals = f.firstElementChild.internals;
+        internals.setValidity({valueMissing:true}, 'Required', f.querySelector('input'));
+        rows.push(run(() => internals.reportValidity(), 'c'), run(() => f.reportValidity()));
+        return rows;
+      });
+      const both = ['invalid-a','invalid-b'];
+      assert.deepEqual(rows, [
+        [false,'invalid-a','prior',false],
+        [false,...both,'prior',false],
+        [false,...both,'focus-b','b',false],
+        [false,...both,'prior',false],
+        [null,...both,'focus-b','b',true],
+        [null,...both,'prior',true],
+        [null,...both,'focus-b','b',true],
+        [false,'invalid-c','prior',false],
+        [false,'invalid-c','focus-anchor','anchor',false],
+      ]);
+    },
+
+    async submissionOrder({page}) {
+      await page.goto(base + '/form');
+      await page.setContent(`<!doctype html><form action="/unused" accept-charset="UTF-8">
+        <fieldset disabled><legend><input name=keep value=legend></legend><input name=skip required></fieldset>
+        <input type=checkbox name=flag required><input name=q value="a +&amp;=é">
+        <button name=save value=yes formmethod=post formaction="/echo">Send</button>
+      </form>`);
+      await page.evaluate(() => {
+        const f = document.forms[0], events = [];
+        for (const type of ['invalid','input','change','submit','formdata']) {
+          f.addEventListener(type, e => {
+            events.push(e.type);
+            if (e.type === 'formdata') e.formData.append('order', events.join('-'));
+          }, true);
+        }
+        f.requestSubmit(f.querySelector('button'));
+      });
+      await page.locator('input[type=checkbox]').check();
+      await page.locator('button').click();
+      await page.waitForURL(base + '/echo');
+      assert.equal(await page.textContent('#o'), 'POST application/x-www-form-urlencoded\n' +
+        'keep=legend&flag=on&q=a+%2B%26%3D%C3%A9&save=yes&order=invalid-input-change-submit-formdata');
+    },
+
+    async formStateAndReset({page}) {
+      await page.setContent(`<!doctype html><label for=mail>Email</label>
+        <form><fieldset disabled><legend><input id=mail type=email name=email required></legend>
+          <input name=skip required></fieldset><input name=q value=abc></form>`);
+      const result = await page.evaluate(() => {
+        const f = document.forms[0], [group, mail, skip, q] = f.elements;
+        const label = document.querySelector('label');
+        const read = () => [
+          label.control === mail && mail.labels[0] === label, mail.willValidate, mail.validity.valueMissing,
+          mail.validity.typeMismatch, skip.matches(':disabled'), skip.willValidate,
+          q.selectionStart, q.selectionEnd, [...new FormData(f)],
+        ];
+        const before = read();
+        group.disabled = false;
+        mail.value = 'bad';
+        q.setSelectionRange(1,3);
+        const editing = read();
+        group.disabled = true;
+        mail.value = '  a@b.test  ';
+        q.setRangeText('X',1,3,'select');
+        const edited = read();
+        f.reset();
+        return [before, editing, edited, read()];
+      });
+      const entries = [['email',''],['q','abc']];
+      assert.deepEqual(result, [
+        [true,true,true,false,true,false,0,0,entries],
+        [true,true,false,true,false,true,1,3,[['email','bad'],['skip',''],['q','abc']]],
+        [true,true,false,false,true,false,1,2,[['email','a@b.test'],['q','aX']]],
+        [true,true,true,false,true,false,3,3,entries],
+      ]);
+    },
+
+    async resetTextSelection({page}) {
+      await page.setContent('<!doctype html><form><input value=seed><textarea>seed</textarea></form>');
+      const rows = await page.evaluate(() => {
+        const f = document.forms[0];
+        return [...f.elements].map(c => {
+          const read = () => [c.value, c.selectionStart, c.selectionEnd, c.selectionDirection === 'backward'];
+          c.value = 'seed';
+          c.setSelectionRange(1,3,'backward');
+          f.reset();
+          const same = read();
+          c.value = 'edit';
+          c.setSelectionRange(1,3,'backward');
+          f.reset();
+          return [same, read()];
+        });
+      });
+      const expected = [['seed',1,3,true],['seed',4,4,false]];
+      assert.deepEqual(rows,[expected,expected]);
+    },
+
+    async listboxDefaults({page}) {
+      await page.setContent('<!doctype html><select style="width:100px"><option></option></select>');
+      const rows = await page.evaluate(() => {
+        const s = document.querySelector('select');
+        const read = () => {
+          const css = getComputedStyle(s), box = s.getBoundingClientRect();
+          return [box.width, box.height, s.clientWidth, s.clientHeight,
+                  css.whiteSpace, css.backgroundColor, css.borderTopLeftRadius, css.verticalAlign];
+        };
+        const results = [read()];
+        s.multiple = true;
+        results.push(read());
+        s.size = 1;
+        results.push(read());
+        s.size = 2;
+        results.push(read());
+        s.multiple = false;
+        results.push(read());
+        s.size = 0;
+        results.push(read());
+        s.setAttribute('size','003');
+        results.push(read());
+        s.style.cssText = 'width:100px;border-radius:0;background-color:red;white-space:pre-wrap';
+        results.push(read());
+        return results;
+      });
+      console.log('listbox defaults', JSON.stringify(rows));
+      const menu = [100,19,98,17,'pre','rgb(239, 239, 239)','0px','baseline'];
+      const list = height => [100,height,98,height-2,'nowrap','rgb(255, 255, 255)','2px','text-bottom'];
+      assert.deepEqual(rows,[menu,list(70),menu,list(36),list(36),menu,list(53),
+                             [100,53,98,51,'pre-wrap','rgb(255, 0, 0)','0px','text-bottom']]);
+    },
+
+    async listboxCorners({page}) {
+      // The backing color exposes coverage at the same integer-aligned corner
+      // on a default listbox, two explicit radii and an ordinary rounded box.
+      await page.setViewportSize({width:128,height:32});
+      await page.setContent(`<!doctype html><style>
+        body{margin:0;background:#325675}
+        select,div{position:absolute;top:4px;width:24px;height:24px;box-sizing:border-box}
+        div{left:100px;border:1px solid #767676;border-radius:2px;background:white}
+      </style><select multiple style="left:4px"></select>
+      <select multiple style="left:36px;border-radius:2px"></select>
+      <select multiple style="left:68px;border-radius:0"></select><div></div>`);
+      const rgb = colors(await page.screenshot(),128,32);
+      const pixel = (x,y) => rgb.toString('hex',3*(128*y+x),3*(128*y+x+1));
+      const corners = [4,36,68,100].map(x => Array.from({length:9},(_,i) => pixel(x+i%3,4+Math.floor(i/3))));
+      console.log('listbox corners', JSON.stringify(corners));
+      assert.equal(pixel(0,0),'325675');
+      assert.equal(pixel(16,16),'ffffff');
+      assert.equal(corners[2][0],'767676');
+      assert.deepEqual(corners[0],corners[1]);
+      assert.notDeepEqual(corners[0],corners[2]);
+      assert.deepEqual(corners[0],corners[3]);
+      // Compare every pixel of the three rounded boxes within each engine.
+      // A difference shared with the plain block belongs to border painting.
+      for (let y=4; y<28; y++) {
+        const row = x => rgb.subarray(3*(128*y+x),3*(128*y+x+24));
+        assert.deepEqual(row(4),row(36));
+        assert.deepEqual(row(4),row(100));
+      }
+      const arcs = [4,5,26,27].map(y => [4,5,26,27].map(x => pixel(x,y)));
+      console.log('listbox and block arcs',JSON.stringify(arcs));
+    },
+
+    async roundedBorderCoverage({page,reference}) {
+      // The sampled pixels lie outside the padding box. An opaque border
+      // must hide the fill there, including at a partially covered pixel.
+      await page.setViewportSize({width:192,height:64});
+      let html = '';
+      for (const [row,tag] of ['select','div'].entries()) {
+        for (let i=0; i<6; ++i) {
+          const width = i<2 ? 1 : 2, color = i<4 ? '#767676' : '#76767680';
+          html += `<${tag} ${row ? '' : 'multiple'} style="left:${4+32*i}px;top:${4+32*row}px;
+            background:${i%2 ? 'black' : 'white'};border:${width}px solid ${color};
+            border-radius:${width*2}px"></${tag}>`;
+        }
+      }
+      await page.setContent(`<!doctype html><style>body{margin:0;background:#325675}
+        select,div{position:absolute;width:24px;height:24px;box-sizing:border-box}</style>${html}`);
+      const rgb = colors(await page.screenshot(),192,64);
+      const pixel = (x,y) => rgb.toString('hex',3*(192*y+x),3*(192*y+x+1));
+      for (const y of [4,36]) {
+        const edges = Array.from({length:6},(_,i) => {
+          const x = 4+32*i, d = i<2 ? 0 : 1;
+          assert.equal(pixel(x+12,y+12),i%2 ? '000000' : 'ffffff');
+          return [pixel(x+d,y),pixel(x+23-d,y),pixel(x+d,y+23),pixel(x+23-d,y+23)];
+        });
+        console.log('rounded border coverage',y,JSON.stringify(edges));
+        // Chromium 159 also picks up some fill at the two lower corners
+        // of the 1px border. Keep all four samples visible and gate Goose
+        // on the same fill independence at the bottom as at the top.
+        assert.deepEqual(edges[0].slice(0,2),edges[1].slice(0,2));
+        if (!reference) assert.deepEqual(edges[0],edges[1]);
+        assert.deepEqual(edges[2],edges[3]);
+        assert.notDeepEqual(edges[4],edges[5]);
+      }
+    },
+
+    async formControlBoxes({page}) {
+      // Empty content isolates the UA borders and padding from font glyph widths.
+      await page.setContent(`<!doctype html><fieldset style="width:200px;font-size:20px"><legend></legend></fieldset>
+        <button></button><select multiple style="width:100px"><option></option></select>`);
+      const boxes = await page.evaluate(() => [...document.querySelectorAll('fieldset,legend,button,select')].map(e => {
+        const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return [e.localName, r.width, r.height, s.boxSizing, s.borderTopWidth, s.paddingTop, s.paddingLeft];
+      }));
+      assert.deepEqual(boxes, [
+        ['fieldset',234,23.5,'content-box','2px','7px','15px'],
+        ['legend',4,0,'content-box','0px','0px','2px'],
+        ['button',16,6,'border-box','2px','1px','6px'],
+        ['select',100,70,'border-box','1px','0px','0px'],
+      ]);
     },
 
     async singleLineReplacement({page}) {

@@ -184,6 +184,7 @@ jobs:
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
+          python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 - <<'PY'
           import json
           import os
@@ -227,16 +228,10 @@ jobs:
               'text-combine-emphasis', 'text-emphasis-style-property-003', 'text-emphasis-style-property-004',
           ))
           selected.append(decor + 'text-decoration-wavy-phase-across-elements-001.html')
-          # #70: the selection fixture has two declared variants; running
-          # its historical bare URL gives nonsensical type expectations.
-          forms = '/html/semantics/forms/'
-          selected.extend(forms + name for name in (
-              'textfieldselection/selection-not-application.html?default',
-              'textfieldselection/selection-not-application.html?week,month',
-              'constraints/form-validation-validity-valueMissing.html',
-              'input-change-event-properties.html',
-              'the-input-element/radio.html',
-          ))
+          # #70 uses both declared selection variants and the label helper's parent.
+          forms = json.loads(Path('out/form-tests.json').read_text())
+          assert len(forms) == 18
+          selected.extend(forms)
           selected.append(decor + 'invalidation/selection-pseudo-with-decoration-invalidation-001.html')
           selected.append(decor + 'ruby-text-decoration-01.html')
           selected.append(decor + 'text-shadow/decorations-multiple-zorder.html')
@@ -280,11 +275,6 @@ jobs:
               '2d.text.font.parse.basic', '2d.text.font.parse.family',
               '2d.text.measure.baselines', '2d.text.measure.lang', '2d.text.measure.lang.inherit',
               'parent-style-relative-units',
-          ))
-          selected.extend((
-              '/html/semantics/forms/the-button-element/button-type.html',
-              '/html/rendering/non-replaced-elements/form-controls/resets.html',
-              '/html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tentative.html',
           ))
           # #69: recheck slot distribution, fallback, hit testing, and wheel events.
           selected.extend((
@@ -380,7 +370,7 @@ jobs:
                      if row.startswith('#43\t')]
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
-          assert len(set(selected)) == len(selected) == 301
+          assert len(set(selected)) == len(selected) == 311
           # #67 expands the existing six cases. The separate USVString fixture
           # also requires a working WebRTC data channel.
           query_path = Path('out/query-tests.json')
@@ -498,11 +488,14 @@ jobs:
           assert len(wheel_variants) == 5, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
           print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
-          forms = {p: row for p, row in results.items() if p.startswith('/html/semantics/forms/')
-                   and not p.endswith('/the-button-element/button-type.html')}
-          assert len(forms) == 5
-          assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in forms.values()), {
-              p: r['failed'] for p, r in forms.items() if r['actual'] != 'PASS' or r['pass'] == 0
+          # Compare the four shared misses with Chromium below, including the experimental combobox.
+          forms = json.loads(Path('out/form-tests.json').read_text())
+          shared = {'resets.html', 'button-type.html', 'select-as-listbox-default-styles.tentative.html',
+                    'customizable-combobox-option-attributes.html'}
+          required = {p: results[p] for p in forms if Path(p).name not in shared}
+          assert len(required) == 14
+          assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in required.values()), {
+              p: r['failed'] for p, r in required.items() if r['actual'] != 'PASS' or r['pass'] == 0
           }
           custom_base = '/custom-elements/form-associated/ElementInternals-'
           for name, count in (('NotSupportedError', 1), ('setFormValue', 55),
@@ -675,13 +668,10 @@ jobs:
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
           assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           cases.extend(decor)
-          forms = [p for p in selected if p.startswith('/html/semantics/forms/')]
-          assert len(forms) == 6
+          # Publish the subset once, alongside the Chromium reference.
+          forms = json.loads(Path('out/form-tests.json').read_text())
+          (root / 'form-tests.json').write_text(json.dumps(forms))
           cases.extend(forms)
-          widget_style = [p for p in selected if p.startswith(('/html/rendering/non-replaced-elements/form-controls/',
-                                                             '/html/rendering/widgets/the-select-element/'))]
-          assert len(widget_style) == 2
-          cases.extend(widget_style)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
           selection = [p for p in selected if p.startswith('/selection/')]
@@ -925,6 +915,39 @@ jobs:
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log" || rc=1; done
           done
           exit "$rc"
+      - &forms
+        name: Verify validation, submission and control geometry against pinned Chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          rc=0
+          checks=(validationFocus submissionOrder formControlBoxes formStateAndReset resetTextSelection
+                  userValidity forms requiredRadioValidity listBoxSizing customControlValidity listboxDefaults listboxCorners
+                  roundedBorderCoverage)
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            log="out/pr-wpt/form-contracts-$host.log"
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "$log" || rc=1
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "$log" || rc=1; done
+          done
+          for suite in forms form-intents fieldset; do
+            timeout 100s node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" || rc=1
+          done
+          exit "$rc"
+      - &listboxes
+        name: Compare listbox geometry and measure rounded edges
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          timeout 100s node test/listbox-comparison.mjs examples/node_modules/playwright-core "$CHROMIUM" --measure-paint | tee out/pr-wpt/listboxes.log
       - &counters
         name: Verify the complete original list-counter selection
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
@@ -1540,6 +1563,8 @@ jobs:
       - *timing
       - *layout
       - *dom
+      - *forms
+      - *listboxes
       - *modules
       - *media
       - *webgl

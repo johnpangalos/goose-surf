@@ -403,8 +403,9 @@ fn hints_of(es: Es&, n: i64) {
     }
     else if k == 28 {
         let rows = list_rows(es, n);
-        if rows > 0 {
-            say(es, "display:inline-block;vertical-align:text-bottom;background-color:field;border-radius:2px;");
+        // A multiple select with size=1 keeps the single-row defaults.
+        if rows > 1 {
+            say(es, "display:inline-block;vertical-align:text-bottom;background-color:field;border-radius:2px;white-space:nowrap;");
         }
     }
     else if k == 26 { if at(es, n, "wrap") >= 0 { say(es, "white-space:pre-wrap;"); } }
