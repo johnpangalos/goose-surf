@@ -70,6 +70,20 @@ fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
     let dp = src.code - dst.code;
     gc_move_code(es, src, end, dst);
     for t in src.tmpl..end.tmpl {
+        // Template IDs slide down in ascending order, so the destination
+        // cannot overwrite an unread key. A template without scopes must
+        // also displace any old mapping at its new ID.
+        if dst.tmpl != t {
+            let packed = dict_or(es.debug_tmpl_scopes, t, -1);
+            es.debug_tmpl_scopes.remove(dst.tmpl);
+            if packed >= 0 {
+                es.debug_tmpl_scopes.insert(dst.tmpl, packed);
+                let first = packed >> 20;
+                for i in first..(first + (packed & 0xfffff)) {
+                    es.debug_scopes[i].tmpl = dst.tmpl as i32;
+                }
+            }
+        }
         var tm = es.tmpls[t];
         tm.code_start = (tm.code_start - dp) as i32;
         if tm.src_end > 0 { tm.src_start = (tm.src_start - ds) as i32; tm.src_end = (tm.src_end - ds) as i32; }
@@ -77,6 +91,10 @@ fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
         es.tmpl_tier[dst.tmpl] = es.tmpl_tier[t];
         dst.tmpl += 1;
     }
+    // Scope parents and shared binding spans stay at their original offsets.
+    // Keep holes before this script until it too belongs to a dead suffix.
+    dst.debug_scopes = end.debug_scopes;
+    dst.debug_binds = end.debug_binds;
     for i in src.marks..end.marks {
         es.mark_pc[dst.marks] = es.mark_pc[i] - dp;
         es.mark_pos[dst.marks] = es.mark_pos[i] - ds;
@@ -186,6 +204,11 @@ fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
     es.scripts.resize(n);
     es.script_refs.resize(cut.refs);
     es.script_literals.resize(cut.literals);
+    // Only the between-command collector truncates whole scripts. Drop
+    // their lookup keys before a new compilation can reuse the same IDs.
+    for t in cut.tmpl..es.tmpls.len { es.debug_tmpl_scopes.remove(t); }
+    es.debug_scopes.resize(cut.debug_scopes);
+    es.debug_binds.resize(cut.debug_binds);
     es.tmpls.resize(cut.tmpl);
     es.tmpl_tier.resize(cut.tmpl);
     es.code.resize(cut.code);
