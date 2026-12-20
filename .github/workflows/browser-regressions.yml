@@ -1,6 +1,16 @@
 name: Browser regressions
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/browser-regressions.yml'
+      - 'examples/package-lock.json'
+      - 'test/wpt-suite.mjs'
+      - 'test/manifest.mjs'
+      - 'test/scorecard-manifest.json'
+      - 'tools/chromium-oracle-cache.py'
+      - 'docs/issue-wpt-6b154a0.tsv'
   pull_request:
     paths:
       - '.github/workflows/browser-regressions.yml'
@@ -11,12 +21,18 @@ on:
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
       - 'tools/bench-browser.mjs'
+      - 'tools/chromium-oracle-cache.py'
+      - 'tools/probe-browser-aot.sh'
       - 'test/retained.mjs'
       - 'test-engine-gc.py'
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
+      runtime_benchmarks:
+        description: Run the extended runtime diagnostics after correctness checks
+        type: boolean
+        default: false
       frame_retention:
         description: Run the extended frame retention diagnostic
         type: boolean
@@ -56,6 +72,7 @@ jobs:
         run: |
           node test/performance-timeline.mjs
           node test/event-dispatch-state.mjs
+          python3 tools/chromium-oracle-cache.py --self-test
       - name: Install browser build dependencies
         run: |
           sudo apt-get update
@@ -63,6 +80,8 @@ jobs:
           npm ci --prefix examples
       - name: Build from source
         id: build
+        env:
+          KS_BUILD_TIMINGS: '1'
         run: bash build.sh --browser
       - name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
@@ -521,7 +540,8 @@ jobs:
           }
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
-      - name: Compare selected WPT failures with Chromium (diagnostic)
+      - name: Set up pinned Chromium and select reference cases
+        id: chromium_setup
         if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -665,11 +685,57 @@ jobs:
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
           PY
-          export TESTS="$PWD/out/pr-wpt/chromium-tests.json"
-          rc=0
-          KS_HOST= WPT_LOOPBACK_SITES=0 node test/wpt-suite.mjs --list --chromium || rc=$?
-          test "$rc" -le 1
-          test -s "$RESULTS" || { echo 'Chromium did not produce a WPT report' >&2; exit 1; }
+      - name: Compute the exact Chromium reference key
+        id: chromium_key
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          version="$("$CHROMIUM" --version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ]; then
+            echo "Runner image is unidentified; use live Chromium results."
+            exit 0
+          fi
+          key="$({
+            printf '%s\n' 'chromium-wpt-oracle-v1' "$version" "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" \
+              'web-platform.test, workers=2, once=1, timeout=31000, sandbox=on'
+            git -C "$WPT_SRC" rev-parse HEAD
+            git -C "$KITESURF_SRC" rev-parse HEAD
+            node --version
+            dpkg-query -W | LC_ALL=C sort
+            fc-list : file | LC_ALL=C sort -u
+            sha256sum "$CHROMIUM" examples/package-lock.json out/pr-wpt/chromium-tests.json \
+              test/wpt-suite.mjs test/manifest.mjs test/scorecard-manifest.json tools/chromium-oracle-cache.py
+          } | sha256sum | cut -d' ' -f1)"
+          echo "key=surf-chromium-oracle-v1-$key" >> "$GITHUB_OUTPUT"
+      - name: Restore exact Chromium report data
+        id: chromium_cache
+        if: ${{ !cancelled() && steps.chromium_key.outputs.key != '' }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
+      - name: Measure or replay the pinned Chromium WPT comparison
+        id: chromium_oracle
+        if: ${{ !cancelled() && steps.chromium_setup.outcome == 'success' && steps.chromium_key.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          ONCE: '1'
+          WORKERS: '2'
+          TIMEOUT: '31000'
+          VERIFY_MANIFEST: '1'
+          ORACLE_KEY: ${{ steps.chromium_key.outputs.key }}
+          ORACLE_VERSION: ${{ steps.chromium_key.outputs.version }}
+          ORACLE_HIT: ${{ steps.chromium_cache.outputs.cache-hit }}
+          ORACLE_SEED: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          python3 tools/chromium-oracle-cache.py --root out/pr-wpt --snapshot "$RUNNER_TEMP/surf-oracle/chromium.json"
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -695,6 +761,12 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
+      - name: Save Chromium report from the default branch
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/surf-oracle/chromium.json
+          key: ${{ steps.chromium_key.outputs.key }}
       - name: Verify browser API contracts against pinned Chromium
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
@@ -836,6 +908,7 @@ jobs:
           set -o pipefail
           PROFILE_COMPOSITED_REPAINT=1 timeout 180s node test/retained.mjs | tee out/pr-wpt/retained-repaint.log
       - name: Baseline blended repaint and backdrop workloads (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -863,6 +936,7 @@ jobs:
                   print(name, row['kind'], {key: round(row['median'][key], 2) for key in keys})
           PY
       - name: Measure native live capture against Chromium (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -889,6 +963,7 @@ jobs:
               print(row['kind'], 'median CPU ms/distinct image', round(cpu_per_image, 3))
           PY
       - name: Measure the same animation without screen capture (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -902,6 +977,7 @@ jobs:
           set -o pipefail
           timeout 150s node tools/bench-browser.mjs stock stream | tee out/pr-wpt/live-capture-clock-only.jsonl
       - name: Split animation and forced geometry costs (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
@@ -929,6 +1005,7 @@ jobs:
                   print(variant, row['kind'], 'CPU ms per callback', round(statistics.median(t['cpuMs'] / 90 for t in trials), 3))
           PY
       - name: Attribute native screencast time (diagnostic)
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.runtime_benchmarks) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
