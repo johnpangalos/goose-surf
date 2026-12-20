@@ -48,18 +48,6 @@ index 17ba520..e92c9b0 100644
      v.click = function (element, coords) {
        return request("click", {
          x: coords ? coords.x : 0,
-@@ -371,4 +398,4 @@
- /** @param {BridgeArgs} args
-- * @returns {{drain: () => Promise<void>, reset: () => void}} */
-+ * @returns {{drain: () => Promise<void>, reset: () => Promise<void>}} */
- export function createTestdriverBridge({ page, session }) {
-   const state = {
-@@ -383,4 +410,4 @@
-     lastClickY: 0,
-   };
--  let draining = false;
-+  let draining = null;
-   let pendingWake = false;
 @@ -442,10 +469,14 @@ export function createTestdriverBridge({ page, session }) {
    }
  
@@ -198,15 +186,7 @@ index 17ba520..e92c9b0 100644
      return `(() => {
        const t = globalThis.__ks_td;
        const p = t && t.pending[${id}];
-@@ -598,5 +706,6 @@
-       return;
-     }
--    draining = true;
-+    let finish;
-+    draining = new Promise(resolve => { finish = resolve; });
-     try {
-       do {
-@@ -615,9 +724,9 @@ export function createTestdriverBridge({ page, session }) {
+@@ -615,9 +723,9 @@ export function createTestdriverBridge({ page, session }) {
            continue;
          }
          for (const item of items) {
@@ -218,7 +198,7 @@ index 17ba520..e92c9b0 100644
            } catch (err) {
              error = `testdriver ${item.action} failed: ${String((err && err.message) || err).slice(
                0,
-@@ -625,7 +734,7 @@ export function createTestdriverBridge({ page, session }) {
+@@ -625,7 +733,7 @@ export function createTestdriverBridge({ page, session }) {
              )}`;
            }
            try {
@@ -227,22 +207,12 @@ index 17ba520..e92c9b0 100644
            } catch {}
          }
        } while (pendingWake);
-@@ -632,10 +741,16 @@
-     } finally {
--      draining = false;
-+      draining = null;
-+      finish();
-     }
+@@ -635,6 +743,8 @@ export function createTestdriverBridge({ page, session }) {
    }
  
--  function reset() {
-+  async function reset() {
-+    // A binding can still be dispatching actions when a test reports
-+    // its result. Finish those actions on the document that sent them.
-+    if (draining) await draining;
+   function reset() {
 +    logging = false;
 +    touches.clear();
      state.x = 0;
      state.y = 0;
      state.buttons = 0;
-     state.modifiers = 0;
