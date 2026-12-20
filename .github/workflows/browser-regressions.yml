@@ -96,7 +96,7 @@ jobs:
             if [ "$host" = node ]; then export KS_HOST="$PWD/out/node-host"; fi
             printf '#!/bin/sh\nexec node "$PWD/host/ks-serve.mjs" "$@"\n' > out/node-host
             chmod +x out/node-host
-            for script in word-boundaries text-alignment white-space-layout; do
+            for script in word-boundaries white-space-layout; do
               sed 's/chromium.launch({executablePath:process.env.CHROMIUM/chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM/' test/"$script".mjs > test/"$script"-ci.mjs
               node test/"$script"-ci.mjs --fixtures > out/pr-wpt/"$host"-"$script".txt 2>&1 || cat out/pr-wpt/"$host"-"$script".txt
             done
@@ -118,10 +118,47 @@ jobs:
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
           python3 tools/first-line-acceptance.py --results out/pr-wpt
+          # Record the font selected for Japanese before making any changes.
+          mkdir -p out/pr-wpt/fonts
+          fc-match -f '%{family} %{file}\n' 'monospace:charset=6771' > out/pr-wpt/fonts/before.txt
+          sed 's/chromium.launch({executablePath:process.env.CHROMIUM/chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM/' test/text-alignment.mjs > test/text-alignment-ci.mjs
+          for host in native node; do
+            export KS_HOST=out/ks-serve
+            if [ "$host" = node ]; then export KS_HOST="$PWD/out/node-host"; fi
+            status=0
+            node test/text-alignment-ci.mjs --fixtures > out/pr-wpt/fonts/"$host"-default.txt 2>&1 || status=$?
+            if [ "$status" != 0 ]; then
+              grep -F 'AssertionError [ERR_ASSERTION]: ja' out/pr-wpt/fonts/"$host"-default.txt
+              grep -F '12.0625' out/pr-wpt/fonts/"$host"-default.txt
+            fi
+          done
+          unset KS_HOST
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          dpkg-query -W fonts-noto-cjk > out/pr-wpt/fonts/packages.txt
+          fc-match -f '%{family} %{file}\n' 'monospace:charset=6771' > out/pr-wpt/fonts/after.txt
+          for host in native node; do
+            export KS_HOST=out/ks-serve
+            if [ "$host" = node ]; then export KS_HOST="$PWD/out/node-host"; fi
+            node test/text-alignment-ci.mjs --fixtures > out/pr-wpt/"$host"-text-alignment.txt 2>&1 || cat out/pr-wpt/"$host"-text-alignment.txt
+          done
+          unset KS_HOST
+          sudo apt-get install -y --no-install-recommends fonts-noto-core
+          dpkg-query -W fonts-noto-core >> out/pr-wpt/fonts/packages.txt
+          python3 - <<'PY'
+          import csv,json
+          def cases(doc): return {row['path'] for row in csv.DictReader(open('docs/'+doc+'.tsv'),delimiter='\t')}
+          text = cases('text-layout') | cases('first-line-rechecks') | cases('text-alignment')
+          open('out/pr-wpt/fonts/tests.json','w').write(json.dumps(sorted(text)))
+          PY
+          export TESTS="$PWD/out/pr-wpt/fonts/tests.json"
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group fonts/node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group fonts/native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group fonts/chromium --chromium
           for host in node native chromium; do
             grep -Fx 'all passed' out/pr-wpt/"$host"-features.txt
           done
           for host in node native; do
+            grep -F '85 alignment states match Chromium' out/pr-wpt/"$host"-text-alignment.txt
             grep -F 'Goose passed 12/12' out/pr-wpt/"$host"-first.txt
             grep -F 'Goose passed 38/38' out/pr-wpt/"$host"-ahem.txt
             grep -F '33/38 direct' out/pr-wpt/"$host"-ahem.txt
