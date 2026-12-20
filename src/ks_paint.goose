@@ -8157,6 +8157,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
     if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
     let painted = if profile { page_ticks(es) } else { 0 };
+    let paint_partial = es.frame_partial;
     var top: i64 = 0;
     var height = es.ph;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
@@ -8187,6 +8188,27 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         if profile {
             out(es, ",\"paintTicks\":"); out_int(es, painted - begin);
             out(es, ",\"encodeTicks\":"); out_int(es, encoded - painted);
+            // These are clipped repaint bounds and live payload lengths,
+            // not allocated table capacity or total process memory.
+            if param_true(es, p, "profileRepaint") {
+                let viewport_pixels = es.pw * es.ph;
+                var damage_pixels = viewport_pixels;
+                if paint_partial {
+                    damage_pixels = 0;
+                    for k in es.frame_damage.len {
+                        let box = es.frame_damage[k];
+                        let w = max(0, min(es.pw, box.end) - max(0, box.x));
+                        let h = max(0, min(es.ph, box.bottom) - max(0, box.y));
+                        damage_pixels += w * h;
+                    }
+                }
+                out(es, ",\"paintPartial\":"); out_bool(es, paint_partial);
+                out(es, ",\"damageBoundsPixels\":"); out_int(es, damage_pixels);
+                out(es, ",\"viewportPixels\":"); out_int(es, viewport_pixels);
+                out(es, ",\"rasterPayloadBytes\":");
+                out_int(es, es.raster_rgba.len + es.raster_tags.len + es.raster_patches.len);
+                out(es, ",\"pngSavedBytes\":"); out_int(es, es.png_saved.len);
+            }
         }
         if stream.k == VK_OBJ {
             out(es, ",\"frame\":"); out_int(es, frame);

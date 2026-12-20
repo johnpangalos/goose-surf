@@ -554,7 +554,7 @@ function compositedFrames(engine, scale, fresh, profile = false) {
       (fresh?'document.documentElement.toggleAttribute("data-force");':'')}});
     commands.push({t:'cdp', id:2*i+2, method:'Page.captureScreenshot',
       params:{format:'png',skipPartial:fresh,reportRaster:true,
-        ...(profile ? {profileCast:true,castViewport:{}} : {})}});
+        ...(profile ? {profileCast:true,profileRepaint:true,castViewport:{}} : {})}});
   }
   const {images,modes,rasters}=captureFrames(engine,commands);
   assert.equal(images.length,positions.length);
@@ -565,9 +565,17 @@ function compositedFrames(engine, scale, fresh, profile = false) {
     assert(rasters.every(r => Number.isInteger(r.paintTicks) && r.paintTicks >= 0
       && Number.isInteger(r.encodeTicks) && r.encodeTicks >= 0));
     const data = rasters.map((r,i) => ({
-      index:i, time:positions[i], partial:r.partial, paintMs:r.paintTicks/10, encodeMs:r.encodeTicks/10,
+      index:i, time:positions[i], partial:r.partial, paintPartial:r.paintPartial,
+      paintMs:r.paintTicks/10, encodeMs:r.encodeTicks/10,
+      damageBoundsPixels:r.damageBoundsPixels, viewportPixels:r.viewportPixels,
+      rasterPayloadBytes:r.rasterPayloadBytes, pngSavedBytes:r.pngSavedBytes,
     }));
     assert(data.some(row => row.paintMs > 0) && data.some(row => row.encodeMs > 0));
+    assert(data.every(r => typeof r.paintPartial === 'boolean' &&
+      ['damageBoundsPixels','viewportPixels','rasterPayloadBytes','pngSavedBytes'].every(k => Number.isInteger(r[k]) && r[k] >= 0)
+      && r.viewportPixels > 0 && r.damageBoundsPixels <= r.viewportPixels));
+    if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
+    else assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
     console.log(JSON.stringify({profile:'composited-repaint',scale,fresh,data}));
   }
   return images;
