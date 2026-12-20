@@ -2,7 +2,7 @@ name: Browser regressions
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/goose-surf-parallel-browser]
     paths:
       - '.github/workflows/browser-regressions.yml'
       - 'examples/package-lock.json'
