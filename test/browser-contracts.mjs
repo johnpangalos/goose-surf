@@ -203,7 +203,7 @@ function checkOptional(result, worker, reference) {
   });
 }
 
-export async function browserCapabilities({page}, base, reference) {
+export async function browserCapabilities({page, reference}, base) {
   await page.goto(base + '/two');
   const windowResult = await page.evaluate(capabilities);
   const workerResult = await page.evaluate(runWorker, '/contract-worker.js');

@@ -274,7 +274,7 @@ const T = {};
 T.mediaCapabilityReporting = fixture => mediaCapabilityReporting(fixture, base);
 T.webglBufferTransfer = webglBufferTransfer;
 T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
-T.browserCapabilities = fixture => browserCapabilities(fixture, base, real);
+T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
@@ -15211,7 +15211,7 @@ for (const [name, run] of Object.entries(T)) {
   const at = performance.now();
   let timer;
   try {
-    await Promise.race([run({ page, context, browser }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
+    await Promise.race([run({ page, context, browser, reference: real }), new Promise((_, f) => { timer = setTimeout(() => f(new Error('test timed out')), 15000); })]);
     console.log(`ok   ${name} (${Math.round(performance.now() - at)} ms)`);
   } catch (e) {
     failed++;
