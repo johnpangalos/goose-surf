@@ -708,6 +708,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
