@@ -359,21 +359,52 @@ fn svg_letter(es: Es&, c: const SChar&, m: f64[6]) {
     glyph_outline(es, c.face, c.g, ax, ay, ux + ax * lean, uy + ay * lean, m[0] * c.px + m[2] * c.py + m[4], m[1] * c.px + m[3] * c.py + m[5], 0);
 }
 fn svg_seen(es: const Es&, c: const SChar&) -> bool { return !c.hid && c.g != 0 && c.u != 32 && s_kw(es, c.st, X_VISIBILITY) == W_VISIBLE; }
+// A horizontal decoration can cover several <tspan> paint runs. Keep
+// each active owner's trimmed interval for this paint only. A long row
+// of siblings scans its glyphs once, including for percentage insets.
+struct SvgTrim { owner: i64, start: i64, end: i64, left: f64, right: f64 }
+fn svg_trim(es: Es&, trims: SvgTrim[>..]&, owner: i64, st: i64, value: i64, start: i64, run_end: i64) -> SvgTrim {
+    for trim in trims {
+        if trim.owner == owner && trim.start <= start && start < trim.end { return trim; }
+    }
+    let first = es.schars[start];
+    var end = start + 1;
+    var edge = first.px + first.adv;
+    while end < es.schars.len {
+        let c = es.schars[end];
+        if c.hid || c.turn != 0.0 || c.py != first.py || abs_f(c.px - edge) >= 0.01 || !svg_under(es, c.el, owner) { break; }
+        edge = c.px + c.adv;
+        end += 1;
+    }
+    let t1, t2 = deco_inset_tokens(es, value);
+    let a, b = deco_inset_lengths(es, st, t1, t2, edge - first.px);
+    let rtl = s_kw(es, st, X_DIRECTION) == W_RTL;
+    let trim = SvgTrim { owner: owner, start: start, end: end,
+        left: first.px + (if rtl { b } else { a }), right: edge - (if rtl { a } else { b }) };
+    if end > run_end { trims.push(trim); }
+    return trim;
+}
 // Paints a <text>.
 fn svg_text(es: Es&, t: i64) {
     svg_lay(es, t);
     if es.schars.len == 0 { return; }
     let box = svg_bbox(es, t, 0);
+    var trims: SvgTrim[>..] = [];
     var a: i64 = 0;
     while a < es.schars.len {
         let el = es.schars[a].el;
         var z = a + 1;
         while z < es.schars.len && es.schars[z].el == el { z += 1; }
-        svg_text_run(es, t, a, z, box);
+        var keep: i64 = 0;
+        for trim in trims {
+            if trim.end > a { trims[keep] = trim; keep += 1; }
+        }
+        trims.resize(keep);
+        svg_text_run(es, t, a, z, box, trims);
         a = z;
     }
 }
-fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect) {
+fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect, trims: SvgTrim[>..]&) {
     let el = es.schars[a].el;
     let st = es.nodes[el].style;
     let v = sv(es, st, X_TEXT_SHADOW);
@@ -388,12 +419,12 @@ fn svg_text_run(es: Es&, t: i64, a: i64, z: i64, box: Rect) {
             if blur > 0.0 || (color & 255) == 0 { continue; }
             let saved = es.pm;
             pm_mul(es, 1.0, 0.0, 0.0, 1.0, dx, dy);
-            svg_text_layer(es, t, a, z, box, color);
+            svg_text_layer(es, t, a, z, box, color, trims);
             es.pm = saved;
         }
         es.vt.resize(mark);
     }
-    svg_text_layer(es, t, a, z, box, -1);
+    svg_text_layer(es, t, a, z, box, -1, trims);
 }
 // Preserve fill:none, stroke width and dashing when painting a shadow.
 fn svg_text_paint(es: Es&, el: i64, st: i64, prop: i64, box: Rect, shadow: i64) -> Paint {
@@ -403,10 +434,10 @@ fn svg_text_paint(es: Es&, el: i64, st: i64, prop: i64, box: Rect, shadow: i64) 
     if source.k == 1 { alpha = (alpha * (source.c & 255) + 127) / 255; }
     return Paint { k: 1, c: shadow - (shadow & 255) + alpha };
 }
-fn svg_text_layer(es: Es&, t: i64, a: i64, z: i64, box: Rect, shadow: i64) {
+fn svg_text_layer(es: Es&, t: i64, a: i64, z: i64, box: Rect, shadow: i64, trims: SvgTrim[>..]&) {
     let el = es.schars[a].el;
     let st = es.nodes[el].style;
-    svg_deco(es, t, a, z, box, false, shadow);
+    svg_deco(es, t, a, z, box, false, shadow, trims);
     let order = svg_strokes_first(es, st);
     for turn in 2 {
         if (turn == 0) != order {
@@ -445,7 +476,7 @@ fn svg_text_layer(es: Es&, t: i64, a: i64, z: i64, box: Rect, shadow: i64) {
             }
         }
     }
-    svg_deco(es, t, a, z, box, true, shadow);
+    svg_deco(es, t, a, z, box, true, shadow, trims);
 }
 // es.segs, made `fine` times as large, as a path at the end of es.cv_num.
 fn segs_path(es: Es&, fine: f64) {
@@ -465,7 +496,7 @@ fn segs_path(es: Es&, fine: f64) {
     if open { es.cv_num.push(4.0); }
 }
 // The lines under, over and through some letters.
-fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool, shadow: i64) {
+fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool, shadow: i64, trims: SvgTrim[>..]&) {
     var p = es.schars[a].el;
     loop {
         let st = es.nodes[p].style;
@@ -473,23 +504,40 @@ fn svg_deco(es: Es&, t: i64, a: i64, z: i64, box: Rect, through: bool, shadow: i
         let want = if through { lines & 4 } else { lines & 3 };
         if want != 0 && s_kw(es, st, X_DISPLAY) != W_CONTENTS && s_kw(es, st, X_VISIBILITY) == W_VISIBLE {
             let size = s_fs(es, st);
-            let th = max(1.0, size / 10.0);
+            // SVG paths are still in user units. The transform will
+            // scale both the glyphs and their decorations.
+            let thickness = sv(es, st, X_TEXT_DECORATION_THICKNESS);
+            let th = if thickness.k == CV_LEN || thickness.k == CV_CALC {
+                max(1.0, s_len(es, st, X_TEXT_DECORATION_THICKNESS, size))
+            } else { max(1.0, size / 10.0) };
+            let inset = style_kept_value(es, st, atom(es, "text-decoration-inset"));
             let face = style_face(es, st);
             let asc = face_asc(es, face, size);
             let from = es.cv_num.len;
             let m = es.pm;
             var i = a;
             while i < z {
+                let start = i;
                 let c = es.schars[i];
                 i += 1;
                 if c.hid { continue; }
                 var w = c.adv;
                 if c.turn == 0.0 { while i < z && es.schars[i].turn == 0.0 && !es.schars[i].hid && es.schars[i].py == c.py && abs_f(es.schars[i].px - c.px - w) < 0.01 { w += es.schars[i].adv; i += 1; } }
+                var left = 0.0;
+                if c.turn == 0.0 && inset.k == CV_STR {
+                    let trim = svg_trim(es, trims, p, st, inset.s, start, z);
+                    // Positive trims can consume entire runs. Negative
+                    // trims extend only the outside edges of the chunk.
+                    left = if start == trim.start { trim.left - c.px } else { max(0.0, trim.left - c.px) };
+                    let right = if i == trim.end { trim.right - c.px } else { min(w, trim.right - c.px) };
+                    if right <= left { continue; }
+                    w = right - left;
+                }
                 let r = c.turn * D_PI / 180.0;
                 pm_mul(es, m_cos(r), m_sin(r), 0.0 - m_sin(r), m_cos(r), c.px, c.py);
-                if (want & 1) != 0 { path_rect(es, 0.0, max(1.0, th / 2.0), w, th); }
-                if (want & 2) != 0 { path_rect(es, 0.0, 0.0 - asc - th, w, th); }
-                if (want & 4) != 0 { path_rect(es, 0.0, 0.0 - asc / 3.0 - th / 2.0, w, th); }
+                if (want & 1) != 0 { path_rect(es, left, max(1.0, th / 2.0), w, th); }
+                if (want & 2) != 0 { path_rect(es, left, 0.0 - asc - th, w, th); }
+                if (want & 4) != 0 { path_rect(es, left, 0.0 - asc / 3.0 - th / 2.0, w, th); }
                 es.pm = m;
             }
             cv_flatten(es, from, es.cv_num.len - from, true);
