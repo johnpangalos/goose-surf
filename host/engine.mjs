@@ -301,12 +301,12 @@ export const DebugSupport = {
   },
   // Location uniqueness belongs to one Debugger agent. The underlying VM
   // can share a PC between clients with entirely different conditions.
-  breakpoint(breakpoints, sessionId, id, p) {
-    const {lineNumber, columnNumber = 0} = p.location ?? p;
+  breakpoint(breakpoints, sessionId, id, p, location) {
+    const {lineNumber, columnNumber = 0} = location ?? p;
     if (!Number.isInteger(lineNumber) || lineNumber < 0 ||
         !Number.isInteger(columnNumber) || columnNumber < 0) throw new Error('Invalid breakpoint location');
     const bp = {id, sessionId, lineNumber, columnNumber, condition: p.condition || '', resolved: new Map()};
-    if (p.location) bp.scriptId = p.location.scriptId;
+    if (location) bp.scriptId = location.scriptId;
     else {
       const keys = ['url', 'urlRegex', 'scriptHash'].filter(k => p[k] !== undefined);
       if (keys.length !== 1 || typeof p[keys[0]] !== 'string')

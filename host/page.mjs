@@ -1813,7 +1813,7 @@ export class Page {
         const entry = this.#sources.get(loc?.scriptId);
         if (!entry) throw new Error('No script with passed id.');
         const id = 'bp:' + (this.#nextBp++);
-        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p);
+        const bp = DebugSupport.breakpoint(this.#breakpoints, sessionId, id, p, loc);
         this.#breakpoints.set(id, bp);
         const actualLocation = await this.#resolveBreakpointOn(bp, loc.scriptId, entry);
         if (!actualLocation) { this.#breakpoints.delete(id); throw new Error('Could not resolve breakpoint'); }

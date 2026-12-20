@@ -18,7 +18,9 @@ export const navigationPage = `<!doctype html><script>
         current.name === original, first.duration === first.loadEventEnd,
         first.domInteractive <= first.loadEventStart && first.loadEventStart <= first.loadEventEnd]);
     });
-    observer.observe({type: 'navigation'});
+    observer.observe({type: 'navigation', buffered:true});
+    const early = observer.takeRecords();
+    if (early.length !== 1 || early[0] !== first) resolve(['unexpected buffered navigation']);
   });
 </script>`;
 
@@ -40,6 +42,7 @@ export async function debuggerSessionBreakpoints({page, context}) {
       'function plus(n) {\n  return n + 1;\n}\n//# sourceURL=' + url});
     const target = {url, lineNumber:1};
     await assert.rejects(set(a, {lineNumber:1}));
+    await assert.rejects(set(a, {lineNumber:1, location:{lineNumber:1, scriptId:'123'}}));
     await assert.rejects(set(a, {...target, urlRegex:'check'}));
     await assert.rejects(set(a, {...target, columnNumber:-1}));
     const first = await set(a, target);
@@ -124,6 +127,8 @@ async function capabilities() {
 
 export const contractModules = {
   '/contract-helper.js': 'self.importedLocally = 41;',
+  '/contract-bom.json': '\uFEFF{"value":42}',
+  '/contract-bom.js': '\uFEFFalpha\uFEFFbeta',
   '/contract-worker.js': `importScripts('/contract-helper.js');
     (${capabilities})().then(result => postMessage({...result, answer: importedLocally + 1}),
       error => postMessage({error: String(error)}));`,
@@ -199,12 +204,14 @@ async function moduleTrace() {
   const json = await pending;
   log.push('resolved');
   const repeat = await import('/mod/data.json', {with:{type:'json'}});
+  const bom = await import('/contract-bom.json', {with:{type:'json'}});
+  const text = await import('/contract-bom.js', {with:{type:'text'}});
   const first = await import('/contract-entry.js', {with:Object.create({type:'json'})});
   const second = await import('/contract-entry.js', {with:Object.defineProperty({}, 'type', {value:'json'})});
   let count = 0, rejected;
   await import('/contract-entry.js', {with:{type:'json'}}).then(
     () => { count++; }, e => { count++; rejected = e.name; });
-  return [log, json.default.v, json === repeat, first === second, first.value, first.resolved,
+  return [log, json.default.v, json === repeat, bom.default.value, text.default, first === second, first.value, first.resolved,
     count, rejected, ['%import','%import_source','%meta'].filter(k => Object.hasOwn(self, k))];
 }
 
@@ -220,7 +227,7 @@ export async function moduleAttributeOrder({page}, base) {
   const windowResult = await page.evaluate(moduleTrace);
   const workerResult = await page.evaluate(runWorker, '/contract-module-worker.js');
   const expected = [['specifier','with','type','returned','microtask','resolved'],
-    'json',true,true,1,true,1,'TypeError',[]];
+    'json',true,42,'alpha\uFEFFbeta',true,1,true,1,'TypeError',[]];
   assert.deepEqual(windowResult, expected);
   assert.deepEqual(workerResult, expected);
 }
