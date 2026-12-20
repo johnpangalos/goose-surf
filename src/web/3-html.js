@@ -306,6 +306,17 @@ class CaretPosition {
   }
 }
 tag(CaretPosition, 'CaretPosition');
+const checkDocumentReceiver = d => {
+  if (!$.isNode(d) || $.kind(d) !== 9) throw new TypeError('Illegal invocation');
+};
+const documentRealm = d => { checkDocumentReceiver(d); return peerRealm(d); };
+// Instances from same-origin frames may be passed to borrowed methods.
+// Keep their associated documents independent of the prototype chain.
+const implementationDocument = impl => {
+  const doc = treeState.implementations.get(impl);
+  if (!doc) throw new TypeError('Illegal invocation');
+  return doc;
+};
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
@@ -339,21 +350,28 @@ class Document extends Node {
   }
   get timeline() { if (!$.isNode(this) || $.kind(this) !== 9) illegal(); return timeline; }
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
-  get implementation() { return cached(this, 'implementation', () => { const i = Object.create(DOMImplementation.prototype); hide(i, DOC, this); return i; }); }
-  get URL() { const i = docInfo(this); return i ? i.url : K.url; }
-  get documentURI() { return this.URL; }
-  get compatMode() { const i = docInfo(this); return (i ? !i.quirks : !$.quirks()) ? 'CSS1Compat' : 'BackCompat'; }
-  get characterSet() { return (docInfo(this) ? docInfo(this).charset : K.charset) || 'UTF-8'; }
-  get charset() { return this.characterSet; }
-  get inputEncoding() { return this.characterSet; }
-  get contentType() { const i = docInfo(this); return i ? i.type : K.contentType || 'text/html'; }
-  get doctype() { for (let c = $.first(this); c; c = $.next(c)) if ($.kind(c) === 10) return c; return null; }
-  get documentElement() { return nextElement($.first(this)); }
-  getElementsByTagName(n) { need(1, arguments, "'getElementsByTagName' on 'Document'"); return byTag(this, n); }
-  getElementsByTagNameNS(ns, n) { need(2, arguments, "'getElementsByTagNameNS' on 'Document'"); return byTagNS(this, ns, n); }
-  getElementsByClassName(n) { need(1, arguments, "'getElementsByClassName' on 'Document'"); return byClass(this, n); }
+  get implementation() {
+    checkDocumentReceiver(this);
+    return cached(this, 'implementation', () => {
+      const impl = Object.create(DOMImplementation.prototype);
+      treeState.implementations.set(impl, this);
+      return impl;
+    });
+  }
+  get URL() { checkDocumentReceiver(this); const i = docInfo(this); return i ? i.url : K.url; }
+  get documentURI() { checkDocumentReceiver(this); return this.URL; }
+  get compatMode() { checkDocumentReceiver(this); const i = docInfo(this); return (i ? !i.quirks : !$.quirks()) ? 'CSS1Compat' : 'BackCompat'; }
+  get characterSet() { checkDocumentReceiver(this); return (docInfo(this) ? docInfo(this).charset : K.charset) || 'UTF-8'; }
+  get charset() { checkDocumentReceiver(this); return this.characterSet; }
+  get inputEncoding() { checkDocumentReceiver(this); return this.characterSet; }
+  get contentType() { checkDocumentReceiver(this); const i = docInfo(this); return i ? i.type : K.contentType || 'text/html'; }
+  get doctype() { checkDocumentReceiver(this); for (let c = $.first(this); c; c = $.next(c)) if ($.kind(c) === 10) return c; return null; }
+  get documentElement() { checkDocumentReceiver(this); return nextElement($.first(this)); }
+  getElementsByTagName(n) { checkDocumentReceiver(this); need(1, arguments, "'getElementsByTagName' on 'Document'"); return byTag(this, n); }
+  getElementsByTagNameNS(ns, n) { checkDocumentReceiver(this); need(2, arguments, "'getElementsByTagNameNS' on 'Document'"); return byTagNS(this, ns, n); }
+  getElementsByClassName(n) { checkDocumentReceiver(this); need(1, arguments, "'getElementsByClassName' on 'Document'"); return byClass(this, n); }
   createElement(n, o) {
-    const w = peerRealm(this); if (w) return w.Document.prototype.createElement.apply(this, arguments);
+    const w = documentRealm(this); if (w) return w.Document.prototype.createElement.apply(this, arguments);
     if (n === undefined) needCount(1, $.argumentCount(), "'createElement' on 'Document'");
     n = str(n);
     if (o === undefined && this === G.document && !K.mainXML && !customs.size) {
@@ -366,7 +384,7 @@ class Document extends Node {
     return html ? makeElement(this, n, o) : own2($.create(1, n, 3), this);
   }
   createElementNS(ns, n, o) {
-    const w = peerRealm(this); if (w) return w.Document.prototype.createElementNS.apply(this, arguments);
+    const w = documentRealm(this); if (w) return w.Document.prototype.createElementNS.apply(this, arguments);
     need(2, arguments, "'createElementNS' on 'Document'");
     const [uri, prefix, local] = extract(ns, n, true);
     const k = nsIndex(uri);
@@ -374,19 +392,19 @@ class Document extends Node {
     if (prefix !== null) { treeState.prefixes = true; hide(e, PREFIX, prefix); }
     return e;
   }
-  createDocumentFragment() { const w = peerRealm(this); if (w) return w.Document.prototype.createDocumentFragment.apply(this, arguments); return fragmentIn(this); }
-  createTextNode(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createTextNode.apply(this, arguments); need(1, arguments, "'createTextNode' on 'Document'"); return textIn(this, str(d)); }
-  createCDATASection(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createCDATASection.apply(this, arguments); need(1, arguments, "'createCDATASection' on 'Document'"); if (!isXML(this)) fail('NotSupportedError', "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."); d = str(d); if (d.includes(']]>')) badChar("Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."); const t = own2($.create(4, '#cdata-section'), this); $.setData(t, d); return t; }
-  createComment(d) { const w = peerRealm(this); if (w) return w.Document.prototype.createComment.apply(this, arguments); need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
-  createProcessingInstruction(t, d) { const w = peerRealm(this); if (w) return w.Document.prototype.createProcessingInstruction.apply(this, arguments); need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
-  importNode(n, deep = false) { need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
-  adoptNode(n) { need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { K.docs = domWatch[4] = true; hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
-  createAttribute(n) { const w = peerRealm(this); if (w) return w.Document.prototype.createAttribute.apply(this, arguments); need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
-  createAttributeNS(ns, n) { const w = peerRealm(this); if (w) return w.Document.prototype.createAttributeNS.apply(this, arguments); need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
-  createEvent(t) { const w = peerRealm(this); if (w) return w.Document.prototype.createEvent.apply(this, arguments); need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = C === TextEvent ? K.newTextEvent('') : new C(''); e[EV].ready = false; return e; }
-  createRange() { const w = peerRealm(this); if (w) return w.Document.prototype.createRange.apply(this, arguments); const r = new Range(); setBoundary(r, this, 0, this, 0); return r; }
-  createNodeIterator(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createNodeIterator.apply(this, arguments); need(1, arguments, "'createNodeIterator' on 'Document'"); isNode(root, 'createNodeIterator'); return makeIterator(root, show, filter); }
-  createTreeWalker(root, show = 0xffffffff, filter = null) { const w = peerRealm(this); if (w) return w.Document.prototype.createTreeWalker.apply(this, arguments); need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
+  createDocumentFragment() { const w = documentRealm(this); if (w) return w.Document.prototype.createDocumentFragment.apply(this, arguments); return fragmentIn(this); }
+  createTextNode(d) { const w = documentRealm(this); if (w) return w.Document.prototype.createTextNode.apply(this, arguments); need(1, arguments, "'createTextNode' on 'Document'"); return textIn(this, str(d)); }
+  createCDATASection(d) { const w = documentRealm(this); if (w) return w.Document.prototype.createCDATASection.apply(this, arguments); need(1, arguments, "'createCDATASection' on 'Document'"); if (!isXML(this)) fail('NotSupportedError', "Failed to execute 'createCDATASection' on 'Document': This operation is not supported for HTML documents."); d = str(d); if (d.includes(']]>')) badChar("Failed to execute 'createCDATASection' on 'Document': String cannot contain ']]>' since that is the end delimiter of a CData section."); const t = own2($.create(4, '#cdata-section'), this); $.setData(t, d); return t; }
+  createComment(d) { const w = documentRealm(this); if (w) return w.Document.prototype.createComment.apply(this, arguments); need(1, arguments, "'createComment' on 'Document'"); const t = own2($.create(8), this); $.setData(t, str(d)); return t; }
+  createProcessingInstruction(t, d) { const w = documentRealm(this); if (w) return w.Document.prototype.createProcessingInstruction.apply(this, arguments); need(2, arguments, "'createProcessingInstruction' on 'Document'"); t = str(t); d = str(d); if (!XMLNAME.test(t)) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The target provided ('${t}') is not a valid name.`); if (d.includes('?>')) badChar(`Failed to execute 'createProcessingInstruction' on 'Document': The data provided ('${d}') contains '?>'.`); const n = own2($.create(7, t), this); $.setData(n, d); return n; }
+  importNode(n, deep = false) { checkDocumentReceiver(this); need(1, arguments, "'importNode' on 'Document'"); isNode(n, 'importNode'); if ($.kind(n) === 9 || isRoot(n)) fail('NotSupportedError', "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."); return cloneNode(n, typeof deep === 'object' && deep ? !deep.selfOnly : !!deep, this); }
+  adoptNode(n) { checkDocumentReceiver(this); need(1, arguments, "'adoptNode' on 'Document'"); isNode(n, 'adoptNode'); if ($.kind(n) === 9) fail('NotSupportedError', "Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted."); if (isRoot(n)) hierarchy('The node provided is a shadow root, which may not be adopted.'); const from = K.docs ? docOf(n) : this; if ($.kind(n) === 2 && n[AOWNER]) dropAttr(n[AOWNER], findAttrNS(n[AOWNER], n.namespaceURI, n.localName)); removeNode(n); clearForeignSheets(n,this); if (from !== this) { K.docs = domWatch[4] = true; hide(n, OWNER, this); if (customs.size) for (const e of customTree(n)) ceCallback(e, 'adoptedCallback', from, this); } return n; }
+  createAttribute(n) { const w = documentRealm(this); if (w) return w.Document.prototype.createAttribute.apply(this, arguments); need(1, arguments, "'createAttribute' on 'Document'"); n = str(n); if (!okAttrName(n)) badChar(`Failed to execute 'createAttribute' on 'Document': The localName provided ('${n}') contains an invalid character.`); if (plainDoc(this)) n = lc(n); return newAttr(n, n, 0, '', this); }
+  createAttributeNS(ns, n) { const w = documentRealm(this); if (w) return w.Document.prototype.createAttributeNS.apply(this, arguments); need(2, arguments, "'createAttributeNS' on 'Document'"); const [uri, , local] = extract(ns, n, false); return newAttr(str(n), local, attrNs(uri), '', this); }
+  createEvent(t) { const w = documentRealm(this); if (w) return w.Document.prototype.createEvent.apply(this, arguments); need(1, arguments, "'createEvent' on 'Document'"); const C = CREATABLE[lc(t)]; if (!C || !Object.hasOwn(CREATABLE, lc(t)) || (lc(t) === 'touchevent' && !K.touchPoints)) fail('NotSupportedError', `Failed to execute 'createEvent' on 'Document': The provided event type ('${t}') is invalid.`); const e = C === TextEvent ? K.newTextEvent('') : new C(''); e[EV].ready = false; return e; }
+  createRange() { const w = documentRealm(this); if (w) return w.Document.prototype.createRange.apply(this, arguments); const r = new Range(); setBoundary(r, this, 0, this, 0); return r; }
+  createNodeIterator(root, show = 0xffffffff, filter = null) { const w = documentRealm(this); if (w) return w.Document.prototype.createNodeIterator.apply(this, arguments); need(1, arguments, "'createNodeIterator' on 'Document'"); isNode(root, 'createNodeIterator'); return makeIterator(root, show, filter); }
+  createTreeWalker(root, show = 0xffffffff, filter = null) { const w = documentRealm(this); if (w) return w.Document.prototype.createTreeWalker.apply(this, arguments); need(1, arguments, "'createTreeWalker' on 'Document'"); isNode(root, 'createTreeWalker'); return makeWalker(root, show, filter); }
   get location() { return docInfo(this) ? null : G.location; }
   set location(v) { if (!docInfo(this)) G.location.href = v; }
   get domain() { return docInfo(this)?.domain ?? K.domainRecord?.domain ?? documentHost(); }
@@ -475,7 +493,7 @@ class Document extends Node {
       return self;
     });
   }
-  getElementsByName(n) { n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
+  getElementsByName(n) { checkDocumentReceiver(this); need(1, arguments, "'getElementsByName' on 'Document'"); n = str(n); return cached(this, 'name ' + n, () => liveNodes(() => $.query(this, '[name]', true).filter(e => $.ns(e) === 0 && $.attr(e, 'name') === n))); }
   get currentScript() { return docInfo(this) ? null : K.currentScript || null; }
   get defaultView() { return K.left || docInfo(this) ? null : G; }
   get hidden() { return !!docInfo(this) || !!K.hidden; }
@@ -495,7 +513,7 @@ class Document extends Node {
   }
   get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
-  getElementById(id) { need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
+  getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }
@@ -537,9 +555,9 @@ const htmlDocument = (html, url) => {
 };
 class DOMImplementation {
   constructor() { illegal(); }
-  createDocumentType(n, pub, sys) { const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createDocumentType.apply(this, arguments); need(3, arguments, "'createDocumentType' on 'DOMImplementation'"); n = str(n); if (/[\t\n\f\r \0>]/.test(n)) badChar(`Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('${n}') contains an invalid character.`); const t = own2($.create(10, n), this[DOC]); $.doctype(t, str(pub), str(sys)); return t; }
+  createDocumentType(n, pub, sys) { const w = peerRealm(implementationDocument(this)); if (w) return w.DOMImplementation.prototype.createDocumentType.apply(this, arguments); need(3, arguments, "'createDocumentType' on 'DOMImplementation'"); n = str(n); if (/[\t\n\f\r \0>]/.test(n)) badChar(`Failed to execute 'createDocumentType' on 'DOMImplementation': The qualified name provided ('${n}') contains an invalid character.`); const t = own2($.create(10, n), implementationDocument(this)); $.doctype(t, str(pub), str(sys)); return t; }
   createDocument(ns, qn, type = null) {
-    const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createDocument.apply(this, arguments);
+    const w = peerRealm(implementationDocument(this)); if (w) return w.DOMImplementation.prototype.createDocument.apply(this, arguments);
     need(2, arguments, "'createDocument' on 'DOMImplementation'");
     ns = nsArg(ns); qn = qn === null ? '' : str(qn);
     if (type !== null && type !== undefined && !(type instanceof DocumentType)) throw new TypeError("Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.");
@@ -550,7 +568,7 @@ class DOMImplementation {
     return d;
   }
   createHTMLDocument(title) {
-    const w = peerRealm(this); if (w) return w.DOMImplementation.prototype.createHTMLDocument.apply(this, arguments);
+    const w = peerRealm(implementationDocument(this)); if (w) return w.DOMImplementation.prototype.createHTMLDocument.apply(this, arguments);
     const d = htmlDocument(null, 'about:blank');
     const t = own2($.create(10, 'html'), d), add = (p, n) => { const e = $.create(1, n); rawInsert(p, e, null); return e; };
     rawInsert(d, t, null);
@@ -559,7 +577,7 @@ class DOMImplementation {
     add(h, 'body');
     return d;
   }
-  hasFeature() { return true; }
+  hasFeature() { implementationDocument(this); return true; }
 }
 tag(DOMImplementation, 'DOMImplementation');
 
