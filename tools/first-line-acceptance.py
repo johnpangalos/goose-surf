@@ -57,7 +57,7 @@ def main():
         print(*(('PASS' if path in r else 'MISS') for r in runs), path)
     failed = False
     for host, current in zip(HOSTS[:2], runs):
-        required = selections['original'].copy()
+        required = selections['original'] | {'/css/css-text/white-space/white-space-collapse-002.html'}
         for path in sorted(selections['text'] - selections['tracked'] - current):
             print(host, 'historical difference', path)
         if args.before:
