@@ -6,3 +6,5 @@
 /utf8_chunks.wasm
 __pycache__/
 /examples/node_modules/
+/.bfw/
+/.claude/settings.local.json
