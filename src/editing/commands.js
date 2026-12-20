@@ -6812,17 +6812,43 @@ function deleteAfterWidget(range) {
 // collapsed whitespace on either side of the closing tag. Clear that
 // gap before looking for the next visible line.
 function trimParagraphGap(range) {
-    var block = range.startContainer;
-    if (block.nodeType != Node.ELEMENT_NODE) return;
-    var br = block.childNodes[range.startOffset];
+    var block = range.startContainer, offset = range.startOffset, text = null;
+    // The end of the last text run and the point before its trailing
+    // placeholder are equivalent when no visible content lies between.
+    if (block.nodeType == Node.TEXT_NODE && offset == block.length && offset) {
+        text = block;
+        offset = getNodeIndex(text) + 1;
+        block = text.parentNode;
+    }
+    if (block.nodeType != Node.ELEMENT_NODE) return false;
+    var br = block.childNodes[offset];
     if (!isHtmlElement(br, "br") || !isEditable(br) || !isEditable(block) || !isBlockNode(block)) return;
     var tail = br.nextSibling, gap = block.nextSibling;
     if (tail && (!isCollapsedWhitespaceNode(tail) || tail.nextSibling)) return;
     if (!isCollapsedWhitespaceNode(gap)) gap = null;
     var next = gap ? gap.nextSibling : block.nextSibling;
-    if (!isBlockNode(next) || !isEditable(next)) return;
-    if (tail) tail.remove();
-    if (gap) gap.remove();
+    if (!isBlockNode(next) || !isEditable(next)) return false;
+    var placeholder = next.firstChild;
+    if ((tail || gap) && isHtmlElement(block, ["p", "div"]) && isHtmlElement(next, ["p", "div"])
+    && /^(normal|nowrap|pre-line)$/.test(getComputedStyle(block).whiteSpace)
+    && block.parentNode == next.parentNode && inSameEditingHost(block, next)
+    && !next.attributes.length && placeholder == next.lastChild
+    && isHtmlElement(placeholder, "br") && isEditable(placeholder)
+    && (text || (br.previousSibling && br.previousSibling.nodeType == Node.TEXT_NODE))) {
+        var before = text || br.previousSibling;
+        if (tail) tail.remove();
+        if (gap) gap.remove();
+        br.remove();
+        next.remove();
+        placeParagraphCaret(before, before.length);
+        return true;
+    }
+    // Preserve the established element-boundary cleanup in other cases.
+    if (!text) {
+        if (tail) tail.remove();
+        if (gap) gap.remove();
+    }
+    return false;
 }
 
 function deleteAcrossBlocks(back) {
@@ -6830,7 +6856,7 @@ function deleteAcrossBlocks(back) {
     if (deleteLineBreakAt(range, back) || deletePlaceholder(range, back)) return true;
     if (back && deleteAfterWidget(range)) return true;
     if (atCollapsedEdge(range, back)) return true;
-    if (!back) trimParagraphGap(range);
+    if (!back && trimParagraphGap(range)) return true;
     var points = blockDeleteRange(range, back);
     if (!points) return false;
     if (points.startContainer != points.endContainer) {

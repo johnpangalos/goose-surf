@@ -12903,6 +12903,11 @@ T.editingMixedCommandsComparison = async ({page}) => {
     },[start,end,commands]);
     console.log('editing mixed command steps',JSON.stringify({label,...result}));
     assert.equal(result.states.length,commands.length+1,label);
+    if (label === 'forward delete on a trailing break') {
+      assert.deepEqual(result.returns,[true,true]);
+      assert.deepEqual(result.states.slice(1).map(s => s.html),['<p>abc</p>','<p>abcd</p>']);
+      assert.deepEqual(result.states.slice(1).map(s => s.anchor),[['#text','P',3],['#text','P',4]]);
+    }
   }
 };
 
