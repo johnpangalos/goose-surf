@@ -101,6 +101,7 @@ export async function eventTimeAndHandlers({page}) {
 
 // Split the cases in relatedTarget.window.js so the first failed assertion
 // cannot hide the remaining targets or the activation that follows dispatch.
+// Keep the shadow target trace independent of navigation-timing observer state.
 export async function shadowEventActivation({page}, chromium) {
   await page.setContent('<!doctype html><form><button type=submit><span></span></button></form><input type=checkbox>');
   const result = await page.evaluate(() => {
