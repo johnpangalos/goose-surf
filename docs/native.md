@@ -670,8 +670,11 @@ status and decoded body size. DNS, connection, transferred bytes and
 other unavailable transport measurements remain zero. When the timing buffer fills,
 up to 250 overflow entries wait for `resourcetimingbufferfull`. A handler
 can clear or expand the primary buffer to recover entries in arrival
-order. Unrecoverable entries are dropped from the timeline; live
-observers can still receive them.
+order. Live observers receive entries before the full-buffer event.
+Each entry that misses the primary buffer increments the resource
+`droppedEntriesCount` once, including entries later recovered by a handler.
+Clearing the buffer preserves this count. A buffered observer waits for
+an entry before reporting it. See the [timing checks](timing-checks.md).
 
 Interned strings, older bytecode, DOM records and native descriptors can
 still grow. See [measurements and remaining limits](../ROADMAP.md#animated-cards-and-resource-lifetimes).

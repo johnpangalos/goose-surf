@@ -83,7 +83,7 @@ function runTimelineTests(source, assert) {
     assert(names(b.performance.getEntriesByType('resource')) === '1', 'overflow not visible synchronously');
     b.drain();
     assert(b.fullEvents === 1 && names(b.performance.getEntriesByType('resource')) === '2,3', 'recover complete FIFO after clearing');
-    assert(JSON.stringify(delivered) === '[["1,2,3",0]]', 'observer gets each entry once and counts no recovered drops');
+    assert(JSON.stringify(delivered) === '[["1,2,3",2]]', 'count both primary-buffer overflows, including recovered entries');
     live.disconnect();
     checkThrows(() => live.observe({entryTypes: ['resource']}), 'InvalidModificationError');
     const invalid = new b.Observer(() => {});
@@ -102,6 +102,13 @@ function runTimelineTests(source, assert) {
     c.performance.clearResourceTimings();
     c.add(4); c.add(5); c.drain();
     assert(c.fullEvents === 2, 'overflow can schedule again after no-progress event');
+    late.disconnect();
+    c.performance.clearResourceTimings();
+    after = undefined;
+    late.observe({type:'resource', buffered:true}); c.drain();
+    assert(after === undefined, 'a dropped count alone must not trigger an empty callback');
+    c.add(6); c.drain();
+    assert(JSON.stringify(after) === '["6",3]', 'clearing entries retains counts for the next delivery');
 
     const reentrant = realm(document);
     reentrant.performance.setResourceTimingBufferSize(1);
@@ -115,6 +122,11 @@ function runTimelineTests(source, assert) {
     for (let i = 0; i < 260; i++) d.add(i);
     d.drain();
     const saved = d.performance.getEntriesByType('resource');
+    let count;
+    new d.Observer((list, observer, options) => { count = options.droppedEntriesCount; })
+      .observe({type:'resource', buffered:true});
+    d.drain();
+    assert(count === 260, 'count overflow beyond the transient limit exactly once');
     assert(saved.length === 250 && Number(saved.at(-1).name.split('/r').at(-1)) === 249, 'transient queue bound keeps the earliest entries');
     assert(b.performance.timeOrigin === (document ? 10 : 20) && c.performance.timeOrigin === b.performance.timeOrigin, 'time origin stays unchanged');
   }

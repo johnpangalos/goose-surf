@@ -20,6 +20,7 @@ on:
       - 'test/**'
       - 'examples/package*.json'
       - 'tools/issue-wpt.py'
+      - 'tools/check-timing.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
       - 'tools/probe-browser-aot.sh'
@@ -777,6 +778,7 @@ jobs:
         run: |
           set -o pipefail
           checks=(liveNavigationTiming debuggerSessionBreakpoints inspectorDetachedSubtree browserCapabilities moduleAttributeOrder mediaCapabilityReporting webglBufferTransfer)
+          checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -785,6 +787,13 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/browser-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/browser-contracts-$host.log"; done
           done
+      - name: Check performance timeline and clock assertions on all three hosts
+        if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: python3 tools/check-timing.py out/pr-wpt/timing
       - name: Check layout fixes against pinned Chromium and fresh rendering
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
