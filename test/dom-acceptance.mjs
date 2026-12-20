@@ -575,6 +575,15 @@ export function domAcceptance(base) {
       assert.deepEqual(corners[0],corners[1]);
       assert.notDeepEqual(corners[0],corners[2]);
       assert.deepEqual(corners[0],corners[3]);
+      // Compare every pixel of the three rounded boxes within each engine.
+      // A difference shared with the plain block belongs to border painting.
+      for (let y=4; y<28; y++) {
+        const row = x => rgb.subarray(3*(128*y+x),3*(128*y+x+24));
+        assert.deepEqual(row(4),row(36));
+        assert.deepEqual(row(4),row(100));
+      }
+      const arcs = [4,5,26,27].map(y => [4,5,26,27].map(x => pixel(x,y)));
+      console.log('listbox and block arcs',JSON.stringify(arcs));
     },
 
     async roundedBorderCoverage({page,reference}) {
