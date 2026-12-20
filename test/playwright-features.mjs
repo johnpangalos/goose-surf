@@ -19,6 +19,7 @@ import {
 } from './browser-contracts.mjs';
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
+import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
@@ -42,6 +43,7 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/canvas-metrics': canvasMetricsPage,
   '/navigation-entry': navigationPage,
   '/malformed-table-form': `<!doctype html><script>
     customElements.define('test-table-control', class extends HTMLElement {
@@ -156,6 +158,7 @@ const server = createServer(async (q, r) => {
       await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
   }
   if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
+      pathname === '/fonts/Ahem.ttf' || pathname === '/fonts/CanvasTest.ttf' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
     return send(pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
@@ -2479,6 +2482,7 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 
 // A first canvas draw can use an available face without waiting for a task.
 // A cold draw must start the load but use fallback metrics for that draw.
+T.canvasMetrics = options => canvasMetrics(options,base,experimental);
 T.canvasTextDirection = async ({page}) => {
   await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
     <span></span><canvas width="320" height="60"></canvas>`);
