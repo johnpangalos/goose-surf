@@ -1573,7 +1573,16 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             let qroot = if declaration_root >= 0 { declaration_root } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
             let ab = anchor_find_box(es, c, aname, qroot, cb);
             if ab >= 0 {
-                let ax = es.boxes[ab];
+                // In a fragmented block, anchor queries precede projection
+                // into a physical column. Use the unfragmented dimensions
+                // of a split anchor, not its painted union across columns.
+                var ax = es.boxes[ab];
+                if cb >= 0 && lb_sl_n(es, es.boxes[cb]) > 1 && lb_sl_n(es, ax) > 1 &&
+                    es.boxes[cb].kind == BX_BLOCK && ax.vertical_stack == es.boxes[cb].vertical_stack {
+                    let first = es.slices[lb_sl(es, ax)];
+                    ax.w = if ax.vertical_stack { first.all } else { first.w };
+                    ax.h = if ax.vertical_stack { first.h } else { first.all };
+                }
                 if kind == 1 {
                     let horiz = prop == X_LEFT || prop == X_RIGHT;
                     var frac = pct;
@@ -2129,6 +2138,11 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let def_ab = if def_aname >= 0 { anchor_find_box(es, c, def_aname, qroot_def, kcb) } else { -1 };
     let outer = Rect { x: x0, y: y0, w: cw, h: ch };
     let pos, paired_x, paired_y = position_select(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow);
+    // An anchor() inset is indefinite until fallback selection. Project
+    // only after confirming both axes now have resolved insets.
+    if split < 0 && cb >= 0 && paired_x && paired_y && es.boxes[cb].kind == BX_BLOCK &&
+        lb_sl_n(es, es.boxes[cb]) > 1 && (sv(es, st, X_TOP).k == CV_ANCHOR || sv(es, st, X_LEFT).k == CV_ANCHOR ||
+        sv(es, st, X_BOTTOM).k == CV_ANCHOR || sv(es, st, X_RIGHT).k == CV_ANCHOR) { split = cb; }
     var nx = pos.x;
     var ny = pos.y;
     let w = pos.w;
