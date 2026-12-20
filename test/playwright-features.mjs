@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
+import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
 import { formattingSteps } from './edit-style.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
@@ -24,6 +25,7 @@ import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
+import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -334,6 +336,7 @@ T.scriptExecution = async ({page,context}) => {
 };
 
 Object.assign(T, domAcceptance(base));
+Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 
@@ -6486,6 +6489,12 @@ T.collation = async ({page}) => {
 T.numericStages = numericStages;
 T.displayModes = displayModes;
 T.displayReferences = displayReferences;
+T.scrollResnap = scrollResnap;
+T.scrollDispatch = scrollDispatch;
+T.scrollWheelRetarget = scrollWheelRetarget;
+T.scrollViewport = scrollViewport;
+T.scrollGestures = scrollGestures;
+T.scrollPinch = scrollPinch;
 T.numericFormats = async ({page}) => {
   const values = () => {
     const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',

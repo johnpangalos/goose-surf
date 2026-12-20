@@ -207,6 +207,9 @@ const checkXmlText = s => {
   if (BAD_XML_CHAR.test(s) || s.toWellFormed() !== s) fail('InvalidStateError', 'The serialized data contains an invalid XML character.');
 };
 const VOID = new Set(['area', 'base', 'basefont', 'bgsound', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+// In XHTML, both innerHTML and the whole element serialize the inert
+// template contents. A template in any other namespace uses its children.
+const xmlContent = n => $.ns(n) === 0 && $.name(n) === 'template' ? n.content : n;
 const xmlText = (node, inherited, prefixes, counter, strict = false) => {
   const kids = (n, ns, map) => $.kids(n, false).map(c => xmlText(c, ns, map, counter, strict)).join('');
   switch ($.kind(node)) {
@@ -299,9 +302,12 @@ const xmlText = (node, inherited, prefixes, counter, strict = false) => {
     }
     out += ` ${p !== null ? p + ':' : ''}${a.local}="${xmlEscape(a.value, true)}"`;
   }
-  const from = $.ns(node) === 0 && local === 'template' ? node.content : node;
+  const from = xmlContent(node);
   if (!$.first(from)) return $.ns(node) === 0 ? (VOID.has(local) ? `<${name}${out} />` : `<${name}${out}></${name}>`) : `<${name}${out}/>`;
   return `<${name}${out}>${kids(from, inner, map)}</${name}>`;
 };
 const xmlOf = n => xmlText(n, null, new Map([[NS[5], ['xml']]]), { n: 1 }, false);
-K.xmlOf = (n, outer) => { if (outer) return xmlText(n, null, new Map([[NS[5], ['xml']]]), { n: 1 }, true); return $.kids(n, false).map(c => xmlText(c, null, new Map([[NS[5], ['xml']]]), { n: 1 }, true)).join(''); };
+K.xmlOf = (n, outer) => {
+  const serialize = c => xmlText(c, null, new Map([[NS[5], ['xml']]]), { n: 1 }, true);
+  return outer ? serialize(n) : $.kids(xmlContent(n), false).map(serialize).join('');
+};

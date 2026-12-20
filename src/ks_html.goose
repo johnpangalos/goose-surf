@@ -753,6 +753,7 @@ fn h_doc_html(es: Es&) {
 fn h_template_start(es: Es&, name: i64) {
     h_insert(es, name);
     es.hp_fmt.push(-1);
+    es.h.frameset_ok = false;
     es.h.mode = IM_TEMPLATE;
     es.hp_tmodes.push(IM_TEMPLATE);
 }
@@ -918,7 +919,14 @@ fn h_before_html(es: Es&) -> bool {
     return true;
 }
 fn h_keep_attrs_head(es: Es&) -> bool { let h = h_implied_el(es, A_HEAD); es.h.head = h; es.h.mode = IM_HEAD; return true; }
-fn h_keep_attrs_body(es: Es&) -> bool { h_implied_el(es, A_BODY); es.h.mode = IM_BODY; return true; }
+fn h_keep_attrs_body(es: Es&) -> bool {
+    h_implied_el(es, A_BODY);
+    // A template parsed in the head cannot disqualify an implied body
+    // from frameset replacement. A template inside that body can.
+    es.h.frameset_ok = true;
+    es.h.mode = IM_BODY;
+    return true;
+}
 fn h_html_again(es: Es&) {
     if h_has_template(es) || h_len(es) <= 0 { return; }
     h_merge(es, es.hp_stack[es.h.base]);
@@ -1438,13 +1446,19 @@ fn h_eof(es: Es&) {
         }
     }
 }
-fn h_comment(es: Es&, data: i64) {
-    let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
+// Comments and processing instructions have the same insertion rules.
+// Insertion itself may allocate a template contents fragment, so the
+// newest node after h_put is not necessarily the token we just read.
+fn h_insert_misc(es: Es&, n: i64, data: i64) {
     es.nodes[n].data = data as i32;
     let m = es.h.mode;
     if m == IM_INITIAL || m == IM_BEFORE_HTML || m == IM_AFTER_AFTER_BODY || m == IM_AFTER_AFTER_FRAMESET { node_append(es, es.h.root, n); return; }
     if m == IM_AFTER_BODY { node_append(es, es.hp_stack[es.h.base], n); return; }
     h_put(es, n);
+}
+fn h_comment(es: Es&, data: i64) {
+    let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
+    h_insert_misc(es, n, data);
 }
 fn h_no_doctype(es: Es&) { if !es.h.frag && !es.h.srcdoc { es.h.quirks = true; if es.h.root == es.doc { es.doc_quirks = true; } } }
 fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
@@ -1698,10 +1712,8 @@ fn h_markup(es: Es&) -> bool {
             while k < stop && is_html_ws(es.units[k]) { k += 1; }
             let text = h_units_str(es, k, stop);
             es.h.pos = q + 1;
-            h_comment(es, text);
-            let pi = es.nodes.len - 1;
-            es.nodes[pi].kind = 7;
-            es.nodes[pi].name = target as i32;
+            let pi = node_new(es, 7, target);
+            h_insert_misc(es, pi, text);
             return true;
         }
     }
