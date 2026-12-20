@@ -190,6 +190,7 @@ jobs:
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
           python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
+          python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
           python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
           python3 - <<'PY'
           import json
@@ -424,21 +425,10 @@ jobs:
           edits = json.loads(Path('out/edit-tree.json').read_text())
           assert len(edits) == len(set(edits)) == 53
           selected.extend(edits)
-          # Keep the independent formatting slices.
-          selected.extend('/editing/' + case for case in (
-              'run/fontsize.html?1-1000',
-              'run/fontsize.html?1001-2000',
-              'run/fontsize.html?2001-last',
-              # #65: keep the full formatBlock corpus visible across slices.
-              'run/formatblock.html?1-1000',
-              'run/formatblock.html?1001-2000',
-              'run/formatblock.html?2001-3000',
-              'run/formatblock.html?3001-4000',
-              'run/formatblock.html?4001-5000',
-              'run/formatblock.html?5001-last',
-              'run/multitest.html?8001-9000',
-              'run/multitest.html?9001-last',
-          ))
+          # #65 covers every formatting slice and all ten multi-command slices.
+          formats = json.loads(Path('out/edit-style.json').read_text())
+          assert len(formats) == len(set(formats)) == 49
+          selected.extend(formats)
           # #55 includes two standalone reference pages. displayReferences
           # renders both directly instead of waiting for testharness timeouts.
           display = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -545,6 +535,8 @@ jobs:
           ordered = results['/editing/run/insertorderedlist.html?1001-last']
           assert ordered['pass'] >= 644 and ordered['pass'] + len(ordered['failed']) == 761
           assert not any(name.endswith(' compare innerHTML') for name, _, _ in ordered['failed'])
+          indent = results['/editing/run/indent.html']
+          assert indent['pass'] >= 1326 and indent['pass'] + len(indent['failed']) == 1329
           for name, count in (('form-associated-callback-order', 6),
                               ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),
@@ -713,7 +705,7 @@ jobs:
           assert len(selection) == 8
           cases.extend(selection)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 64
+          assert len(editing) == 102
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
@@ -926,6 +918,7 @@ jobs:
           PY
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
           python3 tools/dom-wpt.py --edit-results out/pr-wpt
+          python3 tools/dom-wpt.py --style-results out/pr-wpt
       - name: Save Chromium report from the default branch
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.comparison.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -996,7 +989,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
-          checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo)
+          checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do
             export KS_HOST=
