@@ -146,17 +146,22 @@ const usedScrollPadding = (style, side, size) => {
   if (c) return Math.max(0, +c[1] * size / 100 + (c[2] === '-' ? -c[3] : +c[3]));
   return Math.max(0, (parseFloat(v) || 0) * (v.endsWith('%') ? size / 100 : 1));
 };
+// Layout changes keep the previously snapped box on each mandatory axis.
+// Reuse it only if it is still eligible in the current snap search.
+const snapTargets = new WeakMap();
 // Resolve physical snap positions in the scrollport's coordinate space.
 // Nested scrollers own their descendants. Oversized snap areas allow free
 // movement while the entire snapport remains inside the area.
-const snapPosition = (el, root, x, y, css = getComputedStyle(el)) => {
+const snapPosition = (el, root, x, y, css, resnap = false) => {
   const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
+  if (strictness !== 'mandatory') snapTargets.delete(el);
   if (!axis || axis === 'none') return [x,y];
   const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
   const size = [m[0],m[1]];
   const current = root ? [G.scrollX,G.scrollY] : [m[7],m[6]];
   const vertical = css.writingMode.startsWith('vertical');
   const requested = [x,y], result = [x,y], best = [Infinity,Infinity];
+  const previous = resnap && snapTargets.get(el), targets = [];
   const start = ['left','top'], end = ['right','bottom'];
   const lo = start.map((s,i) => usedScrollPadding(css,s,size[i]));
   const hi = end.map((s,i) => size[i]-usedScrollPadding(css,s,size[i]));
@@ -182,12 +187,17 @@ const snapPosition = (el, root, x, y, css = getComputedStyle(el)) => {
       const reverse = block ? css.writingMode === 'vertical-rl' : css.direction === 'rtl';
       const target = b > a ? Math.min(b,Math.max(a,requested[i])) :
         mode === 'center' ? (a+b)/2 : (mode === 'end') !== reverse ? b : a;
-      const distance = Math.abs(target-requested[i]);
+      const distance = previous && previous[i] === child ? -1 : Math.abs(target-requested[i]);
       if (distance < best[i] && (strictness === 'mandatory' || distance <= size[i]/3)) {
         best[i] = distance;
+        targets[i] = child;
         result[i] = Math.round(target);
       }
     }
+  }
+  if (strictness === 'mandatory') {
+    snapTargets.set(el,targets);
+    K.hasSnap = true;
   }
   return result;
 };
@@ -197,19 +207,28 @@ K.snapCheck = () => {
   const v = $.renderVersion();
   if (v === snapCheckedVersion) return;
   snapCheckedVersion = v;
+  const hadSnap = K.hasSnap;
+  K.hasSnap = false;
   const walk = root => {
     const all = [root, ...$.query(root, '*', true)];
     for (const el of all) {
-      if (!$.rects(el).length) continue;
       const isRoot = el === document.documentElement;
-      if (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x'))) continue;
-      if (scrollMotions.has(isRoot ? document : el)) continue;
-      const st = getComputedStyle(el).scrollSnapType || 'none';
-      if (!st.includes('mandatory')) continue;
+      if (!$.rects(el).length || (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x')))) {
+        if (hadSnap) snapTargets.delete(el);
+        continue;
+      }
+      const t = isRoot ? document : el;
+      const css = getComputedStyle(el);
+      if (!css.scrollSnapType?.includes('mandatory')) {
+        if (hadSnap) snapTargets.delete(el);
+        continue;
+      }
+      K.hasSnap = true;
+      if (scrollMotions.has(t) || K.touching?.scrolled.has(t)) continue;
       const m = $.metrics(el, 'scrollport');
       const cx = isRoot ? G.scrollX : m[7], cy = isRoot ? G.scrollY : m[6];
-      const [sx, sy] = snapPosition(el, isRoot, cx, cy);
-      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) K.scroll(isRoot ? document : el, sx, sy);
+      const [sx, sy] = snapPosition(el, isRoot, cx, cy, css, true);
+      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) applyScroll(t,sx,sy);
     }
   };
   walk(document.documentElement);
@@ -2464,6 +2483,7 @@ K.touch = p => {
     }
   } else if (p.type === 'touchMove') {
     const changed = [], targets = new Set();
+    const beforeX = visual.x, beforeY = visual.y;
     let dx = 0, dy = 0, single;
     for (let i=0;i<pts.length;i++) {
       const pt = pts[i], id = pt.id ?? i, q = g.points.get(id);
@@ -2502,13 +2522,15 @@ K.touch = p => {
           g.pinchDist = dist;
           const scale = Math.max(1, Math.min(4, visual.scale * factor));
           const [width, height] = vp();
-          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          // Contacts are in layout coordinates. Apply the zoom around
+          // their midpoint relative to the visible corner exactly once.
+          const mx = (a.x + b.x) / 2 - visual.x, my = (a.y + b.y) / 2 - visual.y;
           const shift = 1 - visual.scale / scale;
           const clamp = (offset, anchor, size) => Math.max(0, Math.min(size - size / scale, offset + Math.round(anchor * shift)));
           const left = clamp(visual.x, mx, width), top = clamp(visual.y, my, height);
           const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
           visual.scale = scale;
-  K.zoomScale = scale; visual.x = left; visual.y = top;
+          K.zoomScale = scale; visual.x = left; visual.y = top;
           if (resized) fireSimple(G.visualViewport, 'resize');
           if (moved) { g.vvScrolled = true; fireSimple(G.visualViewport, 'scroll'); }
         }
@@ -2518,6 +2540,12 @@ K.touch = p => {
       if (!single.canceled) touchPointer(single,'pointercancel');
       single.canceled = true;
       scrollFrom(single.t,dx,dy,g);
+    }
+    // The next CDP contact is relative to the new visible corner. Keep
+    // the drag delta independent of the pan that this move just caused.
+    if (visual.x !== beforeX || visual.y !== beforeY) for (const q of g.points.values()) {
+      q.x += visual.x - beforeX;
+      q.y += visual.y - beforeY;
     }
   } else if (p.type === 'touchCancel') {
     const changed = [], targets = new Set();
@@ -2550,7 +2578,8 @@ K.touch = p => {
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || '', Date.now(), f.path))); toggleInput(n); };
 // A desktop pinch is cancellable at the anchor. Deliver one wheel
 // update and finish the gesture synchronously, without a momentum phase.
-K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
+K.viewportZoom = ({x=0, y=0, factor, absolute, touch, read}) => {
+  if (read) return visual;
   if (touch) {
     // Match the desktop touch path. The page handles two contacts,
     // without automatically turning their motion into desktop zoom.
