@@ -5614,6 +5614,7 @@ fn sync_raster_layers(es: Es&) {
 }
 fn release_raster(es: Es&) {
     es.scene_capture = -1;
+    es.scene_rows.clear();
     es.frame_direct = false;
     es.frame_ready = false;
     es.frame_partial = false;
@@ -7952,6 +7953,56 @@ fn png_deflate(es: Es&) {
     if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
     put32(es, sum);
 }
+// Store the same filter-zero RGB rows used by the image encoder. Work in
+// band-sized scratch space. On reverse scroll visit the bottom band first
+// so overwriting a destination never destroys a later comparison source.
+fn scene_scroll_rows(es: Es&, dy: i64) -> bool {
+    let stride = es.pw * 3 + 1;
+    let n = stride * es.ph;
+    if n > 4194304 { es.scene_rows.clear(); return false; }
+    let shift = max(dy, -dy);
+    var same = shift > 0 && shift <= 96 && shift < es.ph && es.scene_rows.len == n && es.png_saved.len > 0;
+    es.scene_rows.resize(n, 0);
+    let rows = band_rows(stride - 1);
+    let count = (es.ph + rows - 1) / rows;
+    for i in count {
+        let start = (if dy < 0 { count - i - 1 } else { i }) * rows;
+        let end = min(start + rows, es.ph);
+        es.zin.clear();
+        if es.span_ready { span_rows(es, start, end, stride); }
+        else {
+            for y in start..end {
+                es.zin.push(0);
+                es.zin.append(es.fb[y * (stride-1)..(y+1) * (stride-1)]);
+            }
+        }
+        let lo = max(start, -dy);
+        let hi = min(end, es.ph - dy);
+        if same && lo < hi {
+            let bytes = (hi - lo) * stride;
+            same = match_length(es.zin[..], es.scene_rows[..], (lo-start)*stride, (lo+dy)*stride, bytes, 0) == bytes;
+        }
+        es.scene_rows[start*stride..end*stride].copy_from(es.zin[..]);
+    }
+    if !same { return false; }
+    // png_saved still owns the complete frame. Keep it as the fallback
+    // when the new batch would not pay for the extended frame header.
+    let at = if dy > 0 { n - shift * stride } else { 0 };
+    let strip = es.scene_rows[at..at + shift * stride];
+    es.zout.resize(2);
+    band_dictionary(es, strip.len + 1);
+    encode_band_fast(es, strip, es.zhash_base, stride, true);
+    es.zhash_base += strip.len + 1;
+    put32(es, adler32(strip));
+    if es.zout.len + 12 >= es.png_saved.len {
+        es.zout.clear();
+        es.zout.append(es.png_saved[..]);
+        return false;
+    }
+    es.idat_crc = -1;
+    es.png_b64_ok = false;
+    return true;
+}
 // Every band starts a new Deflate block at a byte boundary without
 // references to earlier rows. A receiver holding the preceding frame
 // can use just the consecutive bands covering this frame's edits.
@@ -8237,7 +8288,8 @@ fn paint_overlay(es: Es&, rects: Val) {
     }
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
-    let profile = param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ;
+    let profile = (param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ) ||
+        (param_true(es, p, "profileScene") && param_num(es, p, "sceneTicket", -1.0) >= 0.0);
     let begin = if profile { page_ticks(es) } else { 0 };
     let repaint_profile = profile && param_true(es, p, "profileRepaint");
     if es.hi_used {
@@ -8338,6 +8390,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let paint_partial = es.frame_partial;
     var top: i64 = 0;
     var height = es.ph;
+    var shifted = false;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
     else if webp {
         // Chromium reserves quality 100 and an absent quality for VP8L.
@@ -8350,14 +8403,23 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         png_deflate(es);
         if es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
             es.scene_capture = ticket;
-            if region {
+            let dy = param_num(es, p, "sceneShift", 0.0) as! i64;
+            if region && dy == 0 {
                 let t, h1 = scene_band_range(es);
                 top = t;
                 height = h1;
             }
+            if s == 1.0 && param_true(es, p, "sceneRetain") {
+                if height > 0 && scene_scroll_rows(es, if region { dy } else { 0 }) {
+                    top = if dy > 0 { es.ph - dy } else { 0 };
+                    height = max(dy, -dy);
+                    shifted = true;
+                }
+            } else { es.scene_rows.clear(); }
         }
     }
     else { png_deflate(es); }
+    if es.scene_capture < 0 { es.scene_rows.clear(); }
     let encoded = if profile { page_ticks(es) } else { 0 };
     // Keep the image response data-only for the native transport.
     if param_true(es, p, "reportRaster") {
@@ -8403,6 +8465,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         if ticket >= 0 {
             out(es, ",\"sceneTop\":"); out_int(es, top);
             out(es, ",\"sceneHeight\":"); out_int(es, height);
+            if shifted { out(es, ",\"sceneShifted\":true"); }
         }
         out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
         out(es, "\"}\n");
