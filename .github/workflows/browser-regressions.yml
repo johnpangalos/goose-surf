@@ -873,7 +873,7 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection)
+          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection variableRestyles)
           for host in node native chromium; do
             export KS_HOST=
             args=()

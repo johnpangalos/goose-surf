@@ -7338,6 +7338,15 @@ fn position_priority(es: Es&, st: i64, p: i64) {
     let x = st_ext_at(es, st);
     es.style_ext[x].try_priority = es.style_ext[x].try_priority | (1 << (p - X_MARGIN_TOP)) as i32;
 }
+// Both direct and substituted declarations contribute the same physical
+// longhands to the cascade. Record !important before sampling animations,
+// including when an invalid computed value expanded to unset.
+fn style_longhand(es: Es&, st: i64, d0: i64, d: CssDecl) {
+    let p = decl_prop(es, st, d);
+    if d.imp && es.css_motion { es.imp_props.push(p); }
+    if d.imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+    style_set(es, st, p, d.v);
+}
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     for k in dn {
         let d = es.decls[d0 + k];
@@ -7385,22 +7394,13 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             }
             for j in m..es.decls.len {
                 let e = es.decls[j];
-                if e.prop >= 0 && style_pass(e.prop) == pass {
-                    let p = decl_prop(es, st, e);
-                    if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
-                    style_set(es, st, p, e.v);
-                }
+                if e.prop >= 0 && style_pass(e.prop) == pass { style_longhand(es, st, d0, e); }
                 if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
         }
-        if style_pass(d.prop) == pass {
-            let p = decl_prop(es, st, d);
-            if imp && es.css_motion { es.imp_props.push(p); }
-            if imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
-            style_set(es, st, p, d.v);
-        }
+        if style_pass(d.prop) == pass { style_longhand(es, st, d0, d); }
     }
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
