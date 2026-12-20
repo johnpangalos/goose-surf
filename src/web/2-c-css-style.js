@@ -1006,6 +1006,16 @@ const finish = (el, p, v, pe, keyframe = false) => {
 const WHOLE = { 'text-transform': / |full-/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
 const CLAMPED_NATIVE = new Set(['fill-opacity', 'stroke-opacity', 'stop-opacity', 'flood-opacity', 'stroke-miterlimit', 'r', 'rx', 'ry']);
 const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(el, n, '') !== ''); };
+// Only Grid Lanes accepts intrinsic sizes in an auto-repeat. Match each
+// complete track against <fixed-size> so an intrinsic minmax() bound
+// paired with a length or percentage stays valid in ordinary Grid.
+const intrinsicAutoRepeat = raw => raw.includes('(') && CSSV.tokenize(raw).some(t => {
+  if (t.t !== 'f' || t.l !== 'repeat') return false;
+  const count = t.a[0]?.l;
+  if (count !== 'auto-fill' && count !== 'auto-fit') return false;
+  const fixed = CSSV.production('fixed-size');
+  return t.a.slice(2).some(track => track.t !== '[' && !CSSV.matchAll(fixed, [track]));
+});
 const get = (el, name, pe, plain) => {
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);
@@ -1078,7 +1088,7 @@ const get = (el, name, pe, plain) => {
       const disp = get(el, 'display', pe);
       if (disp !== 'grid-lanes' && disp !== 'inline-grid-lanes' && disp !== 'inline grid-lanes') {
         const raw = $.style(el, p, pe);
-        if (/\brepeat\(\s*auto-(?:fill|fit)\s*,[^)]*\b(?:auto|min-content|max-content|fit-content)\b/i.test(raw)) return 'none';
+        if (intrinsicAutoRepeat(raw)) return 'none';
       }
     }
   }

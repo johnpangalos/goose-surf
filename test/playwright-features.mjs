@@ -29,6 +29,7 @@ import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
+import { gridDeclarations, gridInterpolation, gridCapabilities } from './grid-contracts.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
@@ -6497,6 +6498,9 @@ T.collation = async ({page}) => {
   assert.deepEqual(await page.evaluate(values),values());
 };
 T.numericStages = numericStages;
+T.gridDeclarations = gridDeclarations;
+T.gridInterpolation = gridInterpolation;
+T.gridCapabilities = fixture => gridCapabilities(fixture, experimental);
 T.displayModes = displayModes;
 T.displayReferences = displayReferences;
 T.scrollResnap = scrollResnap;
