@@ -6433,12 +6433,17 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             if !es.raster_motion.contains(n) { es.raster_motion.insert(n, 0); }
         }
         else { es.raster_motion.remove(n); es.raster_ver = -1; }
-        if es.imp_props.len > 0 {
-            for j in dn {
-                let decl = es.decls[m + j];
-                let p = if decl.prop == -2 { -1 - decl.name } else { decl_prop(es, st, decl) };
-                for q in es.imp_props { if p == q { es.decls[m + j].imp = true; } }
+        for j in dn {
+            let decl = es.decls[m + j];
+            let p = if decl.prop == -2 { -1 - decl.name } else { decl_prop(es, st, decl) };
+            // The motion overlay is applied in a normal-declaration pass
+            // after author importance. Its transition insets outrank both
+            // !important and the position fallback origin.
+            if decl.imp && p >= X_TOP && p <= X_LEFT {
+                es.decls[m + j].imp = false;
+                continue;
             }
+            for q in es.imp_props { if p == q { es.decls[m + j].imp = true; } }
         }
         // once more from the start: much hangs on fonts and custom properties
         style_reset(es, st);
