@@ -124,14 +124,23 @@ const kangarooTwelve = (bits, msg, custom, outBits) => {
 const METHODS = new Set(['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey', 'encapsulateBits', 'encapsulateKey', 'decapsulateBits', 'decapsulateKey', 'getPublicKey']);
 // Ask the installed provider about optional algorithms. Avoid probing
 // unrelated experimental APIs when a page only uses standard algorithms.
-export const cryptoCapabilities = name => {
+export const cryptoCapabilities = (name, query) => {
   const api = webcrypto.subtle;
+  if (query) {
+    // Parameter-dependent queries use the provider's own normalizer.
+    // No context or key handles are available on this path.
+    try {
+      const {operation, algorithm, extra} = read(new Map(), query);
+      return {supported: METHODS.has(operation) && typeof api[operation] === 'function' &&
+        api.constructor.supports?.(operation, algorithm, extra) === true};
+    } catch { return {supported:false}; }
+  }
   let available = true;
   try {
     if (/^(ML-DSA-|ML-KEM-|MLKEM|CHACHA20-)/.test(name))
       available = api.constructor.supports?.('generateKey', name) === true;
-    else if (/^(SHA3-|CSHAKE|TURBOSHAKE|KT)/.test(name))
-      available = api.constructor.supports?.('digest', { name, outputLength: 32, domainSeparation: 7 }) === true;
+    else if (name.startsWith('SHA3-'))
+      available = api.constructor.supports?.('digest', name) === true;
   } catch { available = false; }
   return { methods: available ? [...METHODS].filter(op => typeof api[op] === 'function') : [] };
 };

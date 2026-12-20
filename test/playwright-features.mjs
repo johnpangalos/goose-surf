@@ -22,6 +22,7 @@ import {
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
+import { webCryptoGlobals, webCryptoProviders, cryptoWorker } from './webcrypto-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
@@ -133,6 +134,7 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/webcrypto-contract-worker.js': cryptoWorker,
   '/wasm-contract-worker.js': wasmWorker,
   '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
@@ -6722,6 +6724,8 @@ T.hkdf = async ({page}) => {
   assert.deepEqual(values,[expected,expected.slice(0,32),'AES-GCM','InvalidAccessError','OperationError','SyntaxError']);
 };
 
+T.webCryptoProviders = fixture => webCryptoProviders(fixture, base);
+T.webCryptoGlobals = fixture => webCryptoGlobals(fixture, base);
 T.cryptoCapabilities = async ({page}) => {
   await page.goto(base);
   if (real && !await page.evaluate(() => typeof SubtleCrypto.supports === 'function')) return;
