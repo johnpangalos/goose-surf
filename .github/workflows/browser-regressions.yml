@@ -1006,7 +1006,7 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           rc=0
-          controls=(listenerIncumbent collectionReceivers singleLineReplacement templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection)
+          controls=(listenerIncumbent collectionReceivers textRangeArguments singleLineReplacement templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection)
           KS_HOST= node test/playwright-features.mjs "${controls[@]}" || rc=1
           KS_HOST=out/ks-serve node test/playwright-features.mjs "${controls[@]}" || rc=1
           KS_HOST= node test/playwright-features.mjs --chromium "${controls[@]}" || rc=1
