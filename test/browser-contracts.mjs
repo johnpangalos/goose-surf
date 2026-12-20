@@ -2,6 +2,8 @@
 // Share expectations across the native host, Node host and pinned Chromium.
 import assert from 'node:assert/strict';
 
+// Time-origin and module-microtask controls deliberately share the same branch CI,
+// but neither expected trace depends on the other fixture's queued jobs.
 export const navigationPage = `<!doctype html><script>
   const first = performance.getEntriesByType('navigation')[0];
   const initialEnd = first.loadEventEnd;
