@@ -21,10 +21,46 @@ for (const direction of ['ltr', 'rtl']) {
     }
   }
 }
+// A later sibling determines the hypothetical position. An explicit
+// top or bottom should still resolve against the continuous padding box.
+for (const direction of ['ltr', 'rtl']) {
+  for (const lead of [0, 30]) {
+    for (const inset of ['top:0', 'bottom:0']) {
+      cases.push([`split ${direction} lead=${lead} ${inset}`, `<!doctype html>
+        <style>
+          body { margin: 0 }
+          main { margin: 20px; columns: 3; column-gap: 12px; column-fill: auto;
+                 width: 174px; height: 100px; direction: ${direction} }
+          header { height: ${lead}px }
+          section { position: relative; height: 165px; background: orange }
+          aside { height: 115px }
+          div { position: absolute; ${inset}; width: 100%; height: 120px; background: green }
+        </style>
+        <main><header></header><section><aside></aside><div></div></section></main>`]);
+    }
+  }
+}
+// The first piece has no clipping parent in its column. Its marker
+// crosses the gutter while a later piece is still clipped by the parent.
+for (const contain of ['size', 'none']) {
+  for (const lead of [20, 120]) {
+    cases.push([`clip ${contain} lead=${lead}`, `<!doctype html>
+      <style>
+        body { margin: 0 }
+        main { margin: 40px; columns: 2; column-gap: 8px; column-fill: auto;
+               width: 108px; height: 100px }
+        header { height: ${lead}px }
+        section { position: relative; overflow-y: clip; height: 45px; background: orange }
+        div { position: absolute; top: -50px; width: 100%; height: 230px; contain: ${contain} }
+        aside { margin-left: 58px; height: 24px; width: 40px; background: green }
+      </style>
+      <main><header></header><section><div><aside></aside></div></section></main>`]);
+  }
+}
 const viewport = {width: 260, height: 200};
-const measure = `[...document.querySelectorAll('section,div')].map(e => {
-  const {x,y,width,height} = e.getBoundingClientRect();
-  return [x,y,width,height,document.elementFromPoint(x+5,y+5)?.localName];
+const measure = `[...document.querySelectorAll('section,div,aside')].map(e => {
+  return [...e.getClientRects()].map(({x,y,width,height}) =>
+    [x,y,width,height,document.elementFromPoint(x+5,y+5)?.localName]);
 })`;
 let seen = 0;
 const failures = [];
