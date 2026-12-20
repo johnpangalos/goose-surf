@@ -145,19 +145,32 @@ export async function rubyMetrics({page, reference}, base) {
     body { margin:0; font:20px/1 CJK; }
     main { writing-mode:vertical-lr; height:max-content; text-spacing-trim:space-all; }
     ruby { ruby-overhang:spaces; ruby-align:center }
-  </style><main lang=ja>あ<span>）</span><ruby>あ<rt>ああああああああ</rt></ruby><span>（</span>あ</main>`);
-  const cells=await page.evaluate(async ()=>{
-    const fonts=await document.fonts.load('20px CJK','あ）');
+  </style><main lang=ja>水<span>）</span><ruby>水<rt>水水水水水水水水</rt></ruby><span>（</span>水</main>`);
+  // The pinned subset contains 水 and the two punctuation glyphs.
+  // With vhal the bearings are already gone. Don't subtract them again
+  // for ruby-overhang:spaces, and keep the drawn glyphs in place.
+  await page.evaluate(async ()=>{
+    const fonts=await document.fonts.load('20px CJK','水）');
+    if (fonts.length!==1 || fonts[0].status!=='loaded') throw new Error('CJK face unavailable');
     await document.fonts.ready;
-    const edges=document.querySelectorAll('span');
-    return [fonts.length, ...[0,1,0].map(on=>{
-      for(const el of edges) el.style.fontFeatureSettings='"vhal" '+on;
+  });
+  const cells=[], paints=[];
+  for (const on of [0,1,0]) {
+    cells.push(await page.evaluate(on=>{
+      for (const el of document.querySelectorAll('span')) el.style.fontFeatureSettings='"vhal" '+on;
       return [...document.querySelectorAll('main,span,ruby,rt')].map(e=>{
         const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];
       });
-    })];
-  });
-  console.log('vertical punctuation',JSON.stringify(cells));
+    },on));
+    paints.push(colors(await page.screenshot(),width,height));
+  }
+  console.log('vertical punctuation',JSON.stringify(cells),'stable ink',paints[0].equals(paints[1]));
+  assert.deepEqual(cells[0],cells[2]);
+  assert(paints[0].equals(paints[2]));
+  for (const [i,row] of cells.entries()) {
+    assert.deepEqual([row[1][3],row[4][3]],i===1 ? [10,10] : [20,20]);
+    assert.deepEqual([row[0][3],row[2][3],row[3][3]],[140,i===1 ? 80 : 60,80]);
+  }
 }
 
 // Native HTTPS WPT routing isn't available. Serve the unmodified IDL

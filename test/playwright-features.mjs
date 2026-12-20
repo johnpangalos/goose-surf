@@ -13020,6 +13020,11 @@ T.rubyAnnotationGeometry = async ({page}) => {
   assert.equal(result.zero.annotation[3],0,'the child can overflow the zero-size annotation');
   assert(result.rt.annotation[3] > 0 && result.rt.annotation[3] < 20,
     'the regular annotation bounds use the font, not the child height');
+  assert.deepEqual([result.rt.height,result.rt.baselines,result.rt.annotation,result.rt.children],
+    [24,[20],[0,0,42,9],[[0,-13,42,20]]]);
+  assert.deepEqual([result.zero.height,result.zero.baselines,result.zero.annotation,result.zero.children],
+    [24,[20],[0,7,42,0],[[0,-13,42,20]]]);
+  assert.deepEqual(result.tall.children,[[0,-4,42,20],[0,44,42,20],[0,92,42,20]]);
   assert.deepEqual(result.tall.baselines,[29,77,125],'explicit leading keeps repeated baselines 48px apart');
 };
 

@@ -1213,8 +1213,11 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
             }
             row = t.next;
         }
-        top_b = min(top_b, ty + lb_b0(es, x) - above);
-        bot_b = max(bot_b, ty + lb_b1(es, x) + below);
+        // Match the rounded em ascent in ruby_position. Its remaining
+        // descent occupies the rest of the same em, including at the
+        // boundary between inline formatting contexts.
+        top_b = min(top_b, ty + lb_b0(es, x) - (if central { above } else { ceil(above) }));
+        bot_b = max(bot_b, ty + lb_b1(es, x) + (if central { below } else { floor(below) }));
     }
     return over, under, top_b, bot_b;
 }

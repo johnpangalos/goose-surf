@@ -204,7 +204,10 @@ const letOut = s => {
   return r && r.bytes ? s.slice(0, at) + r.bytes : '';
 };
 // Match the three font styles separately, even when two of them lean.
-const fontSlant = style => /^oblique/.test(style.trim()) ? 2 : style.trim() === 'italic' ? 1 : 0;
+const fontSlant = style => {
+  const value = lc(style.trim());
+  return /^oblique/.test(value) ? 2 : value === 'italic' ? 1 : 0;
+};
 const fontFace = f => [lc(f.family), ...fontWeights(f.weight), fontSlant(f.style), charRanges(f.unicodeRange).join(' ')];
 // The fonts that get loaded once the page has text for them, by number.
 const waitingFonts = new Map();
