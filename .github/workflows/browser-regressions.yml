@@ -189,6 +189,7 @@ jobs:
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
+          python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
           python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
           python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
           python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
@@ -378,6 +379,12 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # #63 adds the iframe parent and declared variants. Keep both
+          # existing mode-less diagnostics and leave dir-manual.html manual.
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == len(set(selection)) == 40
+          assert len(set(selection) - set(selected)) == 34
+          selected.extend(p for p in selection if p not in selected)
           # #82 also includes tentative function and GC types, and rejection
           # of module storage as notification data. Keep all historical URLs.
           wasm = [row.split('\t')[1]
@@ -716,9 +723,13 @@ jobs:
           cases.extend(forms)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/'))
                        or p == '/css/cssom/serialize-values.html')
-          selection = [p for p in selected if p.startswith('/selection/')]
-          assert len(selection) == 8
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == 40
+          (root / 'selection-tests.json').write_text(json.dumps(selection))
           cases.extend(selection)
+          mode_less = [p for p in selected if p.startswith('/selection/') and p not in selection]
+          assert len(mode_less) == 2
+          cases.extend(mode_less)
           editing = [p for p in selected if p.startswith('/editing/')]
           assert len(editing) == 102
           cases.extend(editing)
@@ -886,6 +897,30 @@ jobs:
                               assert 'notification' in name and status == 'FAIL' and 'DataCloneError' in reason, row
               print('#78', host, 'preserved', passed, 'files and', assertions, 'assertions')
               assert (passed, assertions) == {'node':(27,933), 'native':(20,910), 'chromium':(26,927)}[host]
+          # #63 counts the two reftests separately from testharness assertions.
+          from collections import Counter
+          selection = set(read('selection-tests'))
+          carets = {f'/selection/caret/collapse-pre-linestart-{n}.html' for n in (1, 2)}
+          assert len(selection) == 40 and carets <= selection
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for case in carets:
+                  row = rows[case]
+                  assert row['actual'] == 'PASS' and (row['reason'] or '').startswith('reftest [match] byte-equal'), (case, host, row)
+              passes, total = 0, 0
+              for case in selection - carets:
+                  row = rows[case]
+                  count = row['pass'] + len(row['failed'])
+                  assert row['actual'] in ('PASS', 'FAIL') and count > 0, (case, host, row)
+                  assert count == chromium[case]['pass'] + len(chromium[case]['failed']), (case, host, count)
+                  failures = Counter((name, status) for name, status, _ in row['failed'])
+                  shared = Counter((name, status) for name, status, _ in chromium[case]['failed'])
+                  assert not failures - shared, (host, case, failures - shared)
+                  passes += row['pass']
+                  total += count
+              assert total == 541, (host, total)
+              print('#63', host, 'two byte-equal references and', passes, 'passing assertions')
+              if host != 'chromium':
+                  assert passes >= 528, host
           # Keep #82's ordinary JS results separate from proposal coverage
           # and from the three historical URLs with harness prerequisites.
           wasm = {p for p in chromium if p.startswith('/wasm/')}
@@ -1010,6 +1045,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do
