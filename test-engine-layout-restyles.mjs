@@ -37,12 +37,23 @@ edit('overflow', `
   section.small { height: 20px }
   div { width: 96px; height: 80px; background: green }`,
   '<section><div></div></section>', '<section class="small"><div></div></section>');
-for (const direction of ['ltr','rtl']) edit('counter-'+direction, `
-  ol { margin: 0; direction: ${direction}; padding: 0 40px }
-  li { height: 24px }
-  li::marker { content: counter(list-item) "." }`,
-  '<ol reversed><li>A</li><li>B</li><li>C</li></ol>',
-  '<ol reversed><li>A</li><li value="9">B</li><li>C</li></ol>');
+// Native list numbering and authored counter() content have separate
+// inputs. Check each with its own edit in both writing directions.
+for (const direction of ['ltr','rtl']) {
+  const list = `
+    ol { margin: 0; direction: ${direction}; padding: 0 40px }
+    li { height: 24px }
+    li::marker { color: green }`;
+  const before = '<ol reversed><li>A</li><li>B</li><li>C</li></ol>';
+  edit('counter-'+direction, list, before,
+    '<ol reversed><li>A</li><li value="9">B</li><li>C</li></ol>');
+  edit('marker-'+direction, list + `
+    ol { counter-reset: step 4 }
+    li { counter-increment: step -1 }
+    li.high { counter-set: step 9 }
+    li::marker { content: counter(step) "." }`, before,
+    '<ol reversed><li>A</li><li class="high">B</li><li>C</li></ol>');
+}
 
 const inspect = `(() => {
   const main = document.querySelector('main');
@@ -57,6 +68,8 @@ const inspect = `(() => {
     case 'columns': main.querySelector('header').className = 'short'; break;
     case 'units':
     case 'overflow': main.querySelector('section').className = 'small'; break;
+    case 'marker-ltr':
+    case 'marker-rtl': main.querySelectorAll('li')[1].className = 'high'; break;
     case 'counter-ltr':
     case 'counter-rtl': main.querySelectorAll('li')[1].setAttribute('value','9'); break;
   }
