@@ -1803,6 +1803,42 @@ fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64, i64 {
 // the alignment property and its start edge. Only self-start/self-end
 // use the corresponding physical edge of the positioned box itself.
 struct AbsAxis { how: i64, overflow: f64, block_axis: bool, scroll: bool, back: bool, own_back: bool }
+// The scrollable containing block is measured before abspos children
+// contribute overflow. Use in-flow margin edges in local coordinates,
+// excluding transforms, relative shifts and overflowing grandchildren.
+fn anchor_scroll_rect(es: const Es&, cb: i64, local: Rect) -> Rect {
+    var left = local.x; var top = local.y;
+    var right = left + local.w; var bottom = top + local.h;
+    if cb < 0 {
+        if es.root_box < 0 { return local; }
+        let root = es.boxes[es.root_box];
+        left = min(left, root.ax - lb_ml(es, root));
+        top = min(top, root.ay - lb_mt(es, root));
+        right = max(right, root.ax + root.w + lb_mr(es, root));
+        bottom = max(bottom, root.ay + root.h + lb_mb(es, root));
+    } else {
+        let p = es.boxes[cb];
+        if p.anon || p.st < 0 || !clips_content(es, cb) { return local; }
+        let sx = scroll_axis(es, p.st, X_OVERFLOW_X);
+        let sy = scroll_axis(es, p.st, X_OVERFLOW_Y);
+        if !sx && !sy { return local; }
+        let g = box_gutters(es, p);
+        let ox = local.x - lb_bl(es, p) - (g.l as f64);
+        let oy = local.y - lb_bt(es, p) - (g.t as f64) + bx_cdy(es, cb);
+        var child = p.first;
+        while child >= 0 {
+            let q = es.boxes[child];
+            if q.out < 3 {
+                if sx && (p.back & 1) != 0 { left = min(left, ox + q.x - lb_ml(es, q) - lb_pl(es, p)); }
+                else if sx { right = max(right, ox + q.x + q.w + lb_mr(es, q) + lb_pr(es, p)); }
+                if sy && (p.back & 2) != 0 { top = min(top, oy + q.y - lb_mt(es, q) - lb_pt(es, p)); }
+                else if sy { bottom = max(bottom, oy + q.y + q.h + lb_mb(es, q) + lb_pb(es, p)); }
+            }
+            child = q.next;
+        }
+    }
+    return Rect { x: left, y: top, w: right - left, h: bottom - top };
+}
 // Each axis of the position-area grid has three tracks. A signed 2
 // selects the outer track, a signed 1 includes the middle track, 0
 // selects the middle alone and 3 spans all three.
@@ -2448,6 +2484,10 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     }
     if pa.active {
         let ab = es.boxes[def_ab];
+        if own.out == 3 {
+            let scroll = anchor_scroll_rect(es, kcb, outer);
+            x0 = scroll.x; y0 = scroll.y; cw = scroll.w; ch = scroll.h;
+        }
         let px, pw = area_interval(pa.x, x0, cw, ab.ax, ab.w);
         let py, ph = area_interval(pa.y, y0, ch, ab.ay, ab.h);
         x0 = px; cw = pw; y0 = py; ch = ph;
