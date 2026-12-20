@@ -82,3 +82,5 @@ This preserves the 11 release URLs and the second incumbent variant.
 ## Main-baseline review
 
 The follow-up in PR #129 also prevents a synthetic click with an empty, suppressed event path from applying an ancestor default action. Ordinary mouse and pointer activation still uses the existing dispatch path. Keep this PR a reference to #68, not an automatic closure: the shared retargeting assertion differences and the unsupported legacy cross-origin fixture prerequisite remain documented.
+
+Recheck after the timing and first-line integrations (`1b44295`), particularly event time bounds and the parent/child callback ordering. The earlier stacked run alone does not establish those combined results.
