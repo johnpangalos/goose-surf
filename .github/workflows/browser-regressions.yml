@@ -681,20 +681,6 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
-          # Measure the two large native reflection fixtures in isolation.
-          # Keep the five-worker outcomes and the same 31s limit separately.
-          if [ "$WPT_HOST_KIND" != native ]; then
-            KS_HOST= WPT_LOOPBACK_SITES=0 WORKERS=1 WPT_PROFILE=1 \
-              TESTS="$PWD/out/shadow-tests.json" RESULTS="$PWD/out/pr-wpt/shadow-reflection-node.json" \
-              SUMMARY="$PWD/out/pr-wpt/shadow-reflection-node-summary.json" \
-              node test/wpt-suite.mjs --list /shadow-dom/reference-target/
-          fi
-          if [ "$WPT_HOST_KIND" != node ]; then
-            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 WORKERS=1 WPT_PROFILE=1 \
-              TESTS="$PWD/out/shadow-tests.json" RESULTS="$PWD/out/pr-wpt/shadow-reflection-native.json" \
-              SUMMARY="$PWD/out/pr-wpt/shadow-reflection-native-summary.json" \
-              node test/wpt-suite.mjs --list /shadow-dom/reference-target/
-          fi
       - &shell_setup
         name: Install the pinned Chromium shell
         id: shell_setup
@@ -956,13 +942,7 @@ jobs:
           shadow = read('shadow-tests')
           assert len(shadow) == len(set(shadow)) == 22
           reflection = {p for p in shadow if p.startswith('/shadow-dom/reference-target/')}
-          isolated = read('shadow-reflection-native')
-          summary = read('shadow-reflection-native-summary')
-          assert len(reflection) == 2 and set(isolated) == reflection
-          assert summary['coverage']['ok'] and summary['manifest']['ok'] and summary['once'] and not summary['retries']
-          assert summary['timeoutMs'] == 31000 and summary['build'] == read('native-summary')['build']
-          for p in reflection:
-              assert isolated[p]['actual'] == 'PASS' and isolated[p]['pass'] == (2070 if 'imperative' in p else 2071), p
+          assert len(reflection) == 2
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
               for p in shadow:
@@ -976,14 +956,19 @@ jobs:
                       hit = 'null' if host == 'chromium' else 'Element node <div id="host">'
                       assert 'but got ' + hit in message, (host, p, row)
                       continue
-                  if host == 'chromium':
-                      continue
-                  if host == 'native' and p in reflection and row['actual'] == 'TIMEOUT':
-                      assert not row['failed'], (host, p, row)
-                      continue
-                  assert row['actual'] == 'PASS', (host, p, row)
                   if p in reflection:
-                      assert row['pass'] == isolated[p]['pass'], (host, p, row)
+                      expected = (1845 if host == 'chromium' else 2070) + int('imperative' not in p)
+                      # Keep the native driver timeout visible. The same unmodified
+                      # files must also complete via shadowReflectionPages on all hosts.
+                      if host == 'native' and row['actual'] == 'TIMEOUT':
+                          assert not row['failed'] and row['pass'] in (0, expected), (host, p, row)
+                          continue
+                      assert row['pass'] == expected, (host, p, row)
+                  if host != 'chromium' or p in reflection:
+                      assert row['actual'] == 'PASS', (host, p, row)
+              if host != 'chromium':
+                  regular = [p for p in shadow if p not in reflection and not p.endswith('/wheel-event-related-target.html')]
+                  assert sum(rows[p]['pass'] for p in regular) == 151, host
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
@@ -1193,6 +1178,7 @@ jobs:
         name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
@@ -1201,7 +1187,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
-          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadow locators)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
           checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)

@@ -332,6 +332,36 @@ export async function shadowReflection({page,reference}) {
     },declarative);
     console.log('shadow reflection',declarative,JSON.stringify(result));
     assert.deepEqual(result.failures,[]);
-    assert.equal(Object.values(result.counts).reduce((a,b) => a+b,0),(reference ? 1845 : 2070) + Number(declarative));
+    assert.deepEqual(result.counts,{
+      ariaActiveDescendantElement:225,ariaControlsElements:225,ariaDescribedByElements:225,
+      ariaDetailsElements:225,ariaErrorMessageElements:225,ariaFlowToElements:225,ariaLabelledByElements:225,
+      ...(!reference && {ariaOwnsElements:225}),commandForElement:15,popoverTargetElement:30,
+      interestForElement:15,form:150,list:15,htmlFor:30,control:15,...(declarative && {labels:1}),
+    });
+  }
+}
+
+// Run both pinned pages through the same loopback server as fontLoadingIdl.
+// This keeps a complete testharness result separate from the WPT driver.
+export async function shadowReflectionPages({page,reference},base) {
+  assert(process.env.WPT_SRC, 'Set WPT_SRC to the manifest checkout');
+  await page.addInitScript(() => {
+    window.reflectionReport = new Promise(resolve => {
+      document.addEventListener('load',e => {
+        if (!e.target.src?.endsWith('/resources/testharness.js')) return;
+        // Suppress only the results table, like the pinned WPT runner.
+        setup({output:false});
+        add_completion_callback((tests,status) => resolve({
+          status:status.status, count:tests.length, failures:tests.filter(t=>t.status).map(t=>t.name),
+        }));
+      },true);
+    });
+  });
+  for (const imperative of [true,false]) {
+    const name = imperative ? 'property-reflection-imperative-setup.html' : 'property-reflection.html';
+    await page.goto(base+'/shadow-dom/reference-target/tentative/'+name);
+    const result = await page.evaluate(() => window.reflectionReport);
+    console.log('shadow page',name,JSON.stringify(result));
+    assert.deepEqual(result,{status:0,count:(reference ? 1845 : 2070) + Number(!imperative),failures:[]});
   }
 }
