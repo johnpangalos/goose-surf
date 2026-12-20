@@ -208,6 +208,11 @@ recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
                 if same { known = true; if !on { ligs[j * 4] = 0; } }
             }
             if tag[0] == 'k' && tag[1] == 'e' && tag[2] == 'r' && tag[3] == 'n' { f.nokern = !on; known = true; }
+            if on && f.gpos > 0 && tag[0] == 'v' && tag[1] == 'h' && tag[2] == 'a' && tag[3] == 'l' {
+                f.vhal_at = es.looks.len;
+                find_lookups(es, f.gpos, "vhal", 1, 9);
+                f.vhal_n = es.looks.len - f.vhal_at;
+            }
             if on { for k in 4 { subs.push(tag[k]); if !known { ligs.push(tag[k]); } } }
         }
         if f.gsub > 0 {
