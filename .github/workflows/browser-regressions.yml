@@ -97,7 +97,7 @@ jobs:
             printf '#!/bin/sh\nexec node "$PWD/host/ks-serve.mjs" "$@"\n' > out/node-host
             chmod +x out/node-host
             node test/first-ci.mjs > out/pr-wpt/"$host"-first.txt 2>&1 || cat out/pr-wpt/"$host"-first.txt
-            node test/first-ci.mjs --ahem --disable-lcd-text --sizes > out/pr-wpt/"$host"-ahem.txt 2>&1 || cat out/pr-wpt/"$host"-ahem.txt
+            node test/first-ci.mjs --ahem --edits --disable-lcd-text --sizes > out/pr-wpt/"$host"-ahem.txt 2>&1 || cat out/pr-wpt/"$host"-ahem.txt
           done
           unset KS_HOST
           python3 - <<'PY'

@@ -1,3 +1,4 @@
+import { firstLineEdits } from './first-line-edits.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -115,6 +116,10 @@ try {
         if (div.textContent !== text) div.textContent = text;
       }, [width, text]);
       compare('reflow at ' + width + 'ch for ' + text, await image(), refs[i]);
+    }
+    if (process.argv.includes('--edits')) {
+      assert(controlled, '--edits requires --ahem');
+      await firstLineEdits({page, face, image, compare, name, failures});
     }
     const count = chromiumImages.size;
     console.log(name + ' passed ' + (count - (failures.length - before)) + '/' + count + ' first-line and inline paint references');
