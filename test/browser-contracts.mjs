@@ -266,7 +266,10 @@ export async function webglBufferTransfer({page}) {
     canvas.width = canvas.height = 8;
     const gl = canvas.getContext('webgl', {antialias:false, preserveDrawingBuffer:true});
     const t = gl.ARRAY_BUFFER, b = gl.createBuffer();
-    const values = [gl.isBuffer(b)];
+    let wrongObject;
+    try { gl.isBuffer({}); } catch (e) { wrongObject = e.name; }
+    const values = [wrongObject, gl.getBufferParameter(123, gl.BUFFER_SIZE),
+      gl.getError() === gl.INVALID_ENUM, gl.isBuffer(b)];
     gl.bindBuffer(t,b);
     values.push(gl.isBuffer(b), gl.getParameter(gl.ARRAY_BUFFER_BINDING) === b,
       gl.getBufferParameter(t, gl.BUFFER_SIZE), gl.getBufferParameter(t, gl.BUFFER_USAGE) === gl.STATIC_DRAW);
@@ -306,5 +309,6 @@ export async function webglBufferTransfer({page}) {
     values.push(gl.isBuffer(b), gl.getParameter(gl.ARRAY_BUFFER_BINDING) === null, gl.getError());
     return values;
   });
-  assert.deepEqual(result, [false,true,true,0,true,0,16,true,true,255,0,0,255,true,false,true,0]);
+  assert.deepEqual(result, ['TypeError',null,true,false,true,true,0,true,0,16,true,true,
+    255,0,0,255,true,false,true,0]);
 }
