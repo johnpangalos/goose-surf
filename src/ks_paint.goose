@@ -3471,6 +3471,24 @@ fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64
         } }
         return;
     }
+    if kx <= 1.0 && ky <= 1.0 && (kx != 1.0 || ky != 1.0) {
+        for y in py0..py1 {
+            let v = ((y as f64) - y0) * ky + ky / 2.0 - 0.5;
+            let fv = floor(v);
+            let row = m.at + max(0, min(m.h - 1, fv as! i64)) * m.w * 4;
+            let next_row = m.at + max(0, min(m.h - 1, (fv as! i64) + 1)) * m.w * 4;
+            let ty = v - fv;
+            for x in px0..px1 {
+                let u = ((x as f64) - x0) * kx + kx / 2.0 - 0.5;
+                let color, a = pixel_sample_grow(es, m, u, row, next_row, ty);
+                if a <= 0.0 { continue; }
+                var cover = alpha * a;
+                if round { cover = cover * shape_cov(shape, (x as f64) + 0.5, (y as f64) + 0.5); }
+                blend(es, x, y, color, cover);
+            }
+        }
+        return;
+    }
     for y in py0..py1 { for x in px0..px1 {
         let color, a = pixel_sample(es, m, ((x as f64) - x0) * kx, ((y as f64) - y0) * ky, kx, ky);
         if a <= 0.0 { continue; }
@@ -3478,6 +3496,28 @@ fn draw_pixels(es: Es&, img: i64, shape: const Shape&, x0: f64, y0: f64, x1: f64
         if round { cover = cover * shape_cov(shape, (x as f64) + 0.5, (y as f64) + 0.5); }
         blend(es, x, y, color, cover);
     } }
+}
+// The growing-image loop shares the vertical taps across a row and
+// calculates each horizontal tap once. Preserve the generic sampler's
+// arithmetic order and alpha normalization, including clamped edge taps.
+inline fn pixel_sample_grow(es: const Es&, m: Img, u: f64, row: i64, next_row: i64, ty: f64) -> i64, f64 {
+    let fu = floor(u);
+    let col = max(0, min(m.w - 1, fu as! i64)) * 4;
+    let next_col = max(0, min(m.w - 1, (fu as! i64) + 1)) * 4;
+    let tx = u - fu;
+    var r = 0.0; var g = 0.0; var b = 0.0; var a = 0.0; var n = 0.0;
+    for j in 2 { for i in 2 {
+        let at = (if j == 0 { row } else { next_row }) + (if i == 0 { col } else { next_col });
+        let wx = if i == 0 { 1.0 - tx } else { tx };
+        let wy = if j == 0 { 1.0 - ty } else { ty };
+        let k = wx * wy;
+        if k <= 0.0 { continue; }
+        let pa = k * (es.ipix[at + 3] as f64);
+        r += pa * (es.ipix[at] as f64); g += pa * (es.ipix[at + 1] as f64); b += pa * (es.ipix[at + 2] as f64); a += pa; n += k;
+    } }
+    if a <= 0.0 { return 0, 0.0; }
+    let color = (clamp8(r / a) << 24) | (clamp8(g / a) << 16) | (clamp8(b / a) << 8) | 255;
+    return color, a / (n * 255.0);
 }
 // Exact device-pixel alignment needs only one source pixel. Otherwise
 // average when shrinking and interpolate the four neighbours when growing.
