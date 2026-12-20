@@ -619,6 +619,48 @@ for (const scale of [1,1.25,1.5]) {
 }
 console.log('48 moving frames match full redraws across translucent canvases and overlapping effects');
 
+// Pair the ordinary and transformed image paths with the exact predecessor.
+function scaledImageReplay(engine, dpr) {
+  const layouts = [
+    [9,7,'auto','0','none'], [23,17,'auto','0','none'],
+    [23,7,'auto','0','none'], [9,17,'auto','0','none'],
+    [23,5,'auto','0','none'], [23,17,'pixelated','0','none'],
+    [23,17,'auto','5px','rotate(13deg)'], [23,17,'auto','0','scale(.91)'],
+    [23,17,'auto','0','translate(.25px,.5px)']
+  ];
+  const cmds = [{t:'commit',url:'https://fixture.invalid/',
+    metrics:{width:54,height:39,deviceScaleFactor:dpr},
+    html:`<!doctype html><style>
+      html{background:linear-gradient(37deg,#173861,#efbf21)}body{margin:0}
+      canvas{position:absolute;left:8px;top:7px;opacity:.81}
+    </style><canvas width=9 height=7></canvas><script>
+      const c=document.querySelector('canvas'),x=c.getContext('2d'),im=x.createImageData(9,7);
+      const alpha=[0,12,127,254,255];
+      for(let i=0;i<63;i++) im.data.set([(i*79)%256,(i*131)%256,(i*5)%256,alpha[(i*3)%5]],i*4);
+      x.putImageData(im,0,0);
+      function layout(w,h,rendering,radius,transform){
+        c.style.cssText='width:'+w+'px;height:'+h+'px;image-rendering:'+rendering+
+          ';border-radius:'+radius+';transform:'+transform;
+      }
+    </script>`}];
+  for (const [i,args] of layouts.entries()) {
+    cmds.push({t:'cdp',id:i*2+1,method:'Runtime.evaluate',params:{expression:'layout(...'+JSON.stringify(args)+')'}});
+    cmds.push({t:'cdp',id:i*2+2,method:'Page.captureScreenshot',params:{format:'png',skipPartial:true}});
+  }
+  const {images}=captureFrames(engine,cmds);
+  assert.equal(images.length,layouts.length);
+  assert(new Set(images).size>=6,'scaling and sampling controls must produce visibly distinct frames');
+  return images;
+}
+
+for (const dpr of [1,1.25,1.5]) {
+  const frames = scaledImageReplay('out/ks-engine',dpr);
+  if (process.env.BASE_ENGINE) {
+    assert.deepEqual(frames,scaledImageReplay(process.env.BASE_ENGINE,dpr),'scaled image pixel change at device scale '+dpr);
+  }
+}
+if (process.env.BASE_ENGINE) console.log('27 scaled-image captures match the exact pre-sampler build');
+
 if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
   const scale = 1.25;
   const engine = 'out/ks-engine';
