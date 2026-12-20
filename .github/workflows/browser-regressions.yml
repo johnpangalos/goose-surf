@@ -176,6 +176,13 @@ jobs:
         if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
+      - &driver_navigation
+        name: Check pending WPT input before page reuse
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+        run: node test/wpt-driver-navigation.mjs
       - &select_tests
         name: Generate the ordered pinned selection
         id: selection
@@ -1949,6 +1956,7 @@ jobs:
       - *wpt
       - *upstream
       - *runner_deps
+      - *driver_navigation
       - *shell_setup
       - *api
       - *timing
