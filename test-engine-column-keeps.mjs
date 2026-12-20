@@ -33,6 +33,13 @@ for (const h of [25,40]) {
       </style><main>${side==='before' ? a+kept : kept+b}</main>`]);
   }
 
+  for (const gap of [0,12]) for (const dir of ['ltr','rtl']) {
+    cases.push([`spanner ${dir} ${h} gap=${gap}`, `<!doctype html><style>
+        body {margin:0} main {width:${160+gap}px;columns:2;column-gap:${gap}px;direction:${dir}}
+        section {column-span:all;height:10px;background:#fab}
+      </style><main>${a+b}<section></section>${lead}</main>`]);
+  }
+
   // A break inside a cell fills the first fragment of the row and
   // its group. A break between rows can leave space below the group.
   for (const extra of [false,true]) {
