@@ -15,6 +15,7 @@ import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
+import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
@@ -6840,6 +6841,9 @@ T.sharedWorkers = async ({page,context}) => {
     })),['team',2,2,8]);
   } finally { await tab.close(); }
 };
+T.messageOwnership = fixture => messageOwnership(fixture, base);
+T.channelDelivery = fixture => channelDelivery(fixture, base);
+T.messageNavigation = fixture => messageNavigation(fixture, base);
 T.workerAtomics = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const result = await page.evaluate(async () => {
@@ -6860,7 +6864,12 @@ T.workerAtomics = async ({page}) => {
       Object.defineProperty(a, 'byteOffset', {value:0});
       const pending = Atomics.waitAsync(a, 1, 0, 500);
       const sent = Atomics.notify(new Int32Array(memory.buffer), 2);
-      pending.value.then(reply => postMessage({mismatch, immediate, waited, elapsed, sync, sent, reply}));
+      pending.value.then(async reply => {
+        const expires = Atomics.waitAsync(a, 1, 0, 10);
+        const settled = await expires.value;
+        const after = Atomics.notify(a, 1);
+        postMessage({mismatch, immediate, waited, elapsed, sync, sent, reply, async:expires.async, settled, after});
+      });
     `], {type:'text/javascript'}));
     const worker = new Worker(src);
     try {
@@ -6872,7 +6881,7 @@ T.workerAtomics = async ({page}) => {
   });
   const {elapsed, ...values} = result;
   assert.deepEqual(values, {main:'TypeError', mismatch:'not-equal', immediate:'timed-out',
-    waited:'timed-out', sync:true, sent:1, reply:'ok'});
+    waited:'timed-out', sync:true, sent:1, reply:'ok', async:true, settled:'timed-out', after:0});
   assert.ok(elapsed >= 25, '30 ms worker wait ended after ' + elapsed + ' ms');
 };
 T.mediaData = async ({page}) => {
@@ -15239,11 +15248,9 @@ T.structuredCloneErrorGraph = async ({page}) => {
     return { inputCause: error.cause?.reason ?? null, local, port, echo };
   });
   console.log('structured clone error graph', JSON.stringify(states));
-  if (!real) {
-    const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
-      errorAlias:true, cycle:true, enumerable:false};
-    assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
-  }
+  const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
+    errorAlias:true, cycle:true, enumerable:false};
+  assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
 };
 
 T.nestedWorkerReply = async ({page}) => {
