@@ -31,6 +31,12 @@ const cases = [
   ['layer fallback','@layer a,b; @layer a{div{margin:17px}} @layer b{div{margin:var(--edge,revert-layer)}}',
     edge('3px 4px'),() => document.querySelector('main').style.removeProperty('--edge'),
     '<main><div></div></main>','margin-top margin-left'],
+  ['inherit fallback','main{margin:9px 11px}div{margin:var(--edge,inherit)}',
+    edge('3px 4px'),() => document.querySelector('main').style.removeProperty('--edge'),
+    '<main><div></div></main>','margin-top margin-left'],
+  ['color fallback','main{color:red}div{color:var(--edge,green); background:currentColor}',
+    edge('blue'),() => document.querySelector('main').style.removeProperty('--edge'),
+    '<main><div></div></main>','color'],
   ['important shorthand',motion+'div{margin:var(--edge)!important}',
     edge('3px 4px'),() => document.querySelector('main').style.setProperty('--edge','7px 8px'),
     edge('7px 8px'),'margin-top margin-left padding-top'],
@@ -46,6 +52,10 @@ const cases = [
   ['invalid important',motion+'div{margin:var(--edge)!important}',
     edge('3px 4px'),() => document.querySelector('main').style.setProperty('--edge','red'),
     edge('red'),'margin-top margin-left padding-top'],
+  ['indirect attr','main{--edge:attr(data-edge px,3px)}div{margin:var(--edge)}',
+    '<main data-edge="21"><div></div></main>',
+    () => document.querySelector('main').removeAttribute('data-edge'),
+    '<main><div></div></main>','margin-top margin-left'],
   ['generated attr','div::before{content:attr(data-edge); padding-left:attr(data-edge px,2px)}',
     attr('3'),() => document.querySelector('div').setAttribute('data-edge','18'),
     attr('18'),'content padding-left','::before'],
@@ -59,6 +69,27 @@ const cases = [
     '<svg><rect width="30" height="30" stroke="green" stroke-width="var(--edge,2px)"/></svg>',
     'stroke-width'],
 ];
+
+// Initial and final computed longhands. Match both states independently
+// so a fresh page with the same incorrect cascade cannot hide an error.
+const expected = {
+  'border order': [['1px','1px','1px','1px','solid'],['1px','1px','1px','3px','dotted']],
+  'width order': [['1px','1px','1px','3px','dotted'],['2px','2px','2px','2px','dotted']],
+  'invalid after substitution': [['3px','4px'],['0px','0px']],
+  'missing fallback': [['3px','4px'],['21px','21px']],
+  'layer fallback': [['3px','4px'],['17px','17px']],
+  'inherit fallback': [['3px','4px'],['9px','11px']],
+  'color fallback': [['rgb(0, 0, 255)'],['rgb(0, 128, 0)']],
+  'important shorthand': [['3px','4px','20px'],['7px','8px','20px']],
+  'important typed attribute': [['3px','20px'],['7px','20px']],
+  'important plain': [['3px','4px','20px'],['7px','8px','20px']],
+  'remove important': [['3px','4px','20px'],['0px','60px','20px']],
+  'invalid important': [['3px','4px','20px'],['0px','0px','20px']],
+  'indirect attr': [['21px','21px'],['3px','3px']],
+  'generated attr': [['"3"','3px'],['"18"','18px']],
+  'transition': [['5px','5px'],['42px','42px']],
+  'svg stroke': [['7px'],['2px']],
+};
 
 export async function variableRestyles({page}) {
   await page.setViewportSize({width:size,height:size});
@@ -83,7 +114,14 @@ export async function variableRestyles({page}) {
     const fresh = await read();
     const target = await image();
     console.log(label,JSON.stringify({before,after,fresh,changed:!start.equals(changed),match:target.equals(changed)}));
-    if (!target.equals(changed) || JSON.stringify(after)!==JSON.stringify(fresh)) failures.push(label);
+    try {
+      assert.deepEqual([before,after],expected[label]);
+      assert.deepEqual(after,fresh);
+      assert(!start.equals(changed));
+      assert(target.equals(changed));
+    } catch (error) {
+      failures.push({label, message:error.message});
+    }
   }
   assert.deepEqual(failures,[]);
 }

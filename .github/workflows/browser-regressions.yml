@@ -1,7 +1,8 @@
 name: Variable restyles for the isolated work branch
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [bob/surf-close-50-ci]
 
 permissions:
   contents: read
@@ -98,12 +99,7 @@ jobs:
           unset KS_HOST
           node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/restyle-control.txt
           export TESTS="$PWD/out/pr-wpt/tests.json"
-          python3 - <<'PY'
-          import csv,json
-          paths=[r['path'] for r in csv.DictReader(open('docs/issue-wpt-6b154a0.tsv'),delimiter='\t') if r['issue']=='#50']
-          assert len(paths)==19
-          open('out/pr-wpt/tests.json','w').write(json.dumps(paths))
-          PY
+          python3 tools/layout-acceptance.py --variables --tests "$TESTS"
           export WORKERS=5
           run_group() {
             local host="$1" code=0
@@ -114,18 +110,12 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
-          python3 - <<'PY'
-          import json, pathlib
-          root=pathlib.Path('out/pr-wpt')
-          for host in ('node','native','chromium'):
-              rows=json.loads((root/(host+'.json')).read_text())
-              report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==19 and report['coverage']['ok'] and report['manifest']['ok']
-              assert report['once'] and report['retries']==0 and report['lostContext']==0
-              if host!='chromium':
-                  assert (root/(host+'-edits.txt')).stat().st_size
-                  assert all(r['actual']=='PASS' for p,r in rows.items() if 'variable-presentation-attribute' not in p)
-          PY
+          python3 tools/layout-acceptance.py --variables --results out/pr-wpt
+          for host in native node chromium; do
+            test "$(cat out/pr-wpt/"$host"-exit.txt)" = 0
+            grep -Eq '^ok +variableRestyles ' out/pr-wpt/"$host"-edits.txt
+            grep -Eq '^ok +variablePresentationStroke ' out/pr-wpt/"$host"-edits.txt
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
