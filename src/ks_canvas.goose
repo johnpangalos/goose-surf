@@ -801,7 +801,7 @@ fn cv_contains(es: const Es&, evenodd: bool, x: f64, y: f64) -> bool {
 // text(string, families, font, matrix or none): font is [size, weight,
 // italic, letter spacing, word spacing]. Returns [advance, ascent, descent,
 // left, top, right, bottom, x height], or with a matrix the outline as a path.
-fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
+fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Val) -> i64 {
     es.cv_num.clear();
     let ff, fn_ = cv_read(es, font);
     let mf, mn = cv_read(es, matrix);
@@ -876,12 +876,35 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
             if shared_bearing(es, shown, prev_cp, c) { pen -= 0.5 * size; }
             else if !nokern { pen += pair_px(es, shown, prev, g, size); }
         }
+        // A pair adjustment moves the boundary before this glyph. The
+        // previous selection must end at the same pen used for drawing.
+        if measure && i > used && pen != before {
+            el_set(es, l, 3 * (i - used - 1), v_num(pen));
+        }
         prev_cp = c;
         prev = if gsize == size { g } else { -1 };
         pf = shown;
         es.segs.clear();
         if !measure && g != 0 && c != 32 {
-            if mn == 6 {
+            if es.faces[shown].cblc > 0 {
+                // Bitmap strikes have no outline. Use the same decoded
+                // strike and pen origin as the DOM for metrics and paint.
+                let p = es.emojis[emoji_pic(es, shown, g)];
+                if p.img >= 0 && p.ppem > 0.0 {
+                    let image = es.imgs[p.img];
+                    let scale = gsize / p.ppem;
+                    let x = pen + p.left * scale;
+                    let y = -p.top * scale;
+                    x0 = min(x0, x); x1 = max(x1, x + (image.w as f64) * scale);
+                    y0 = min(y0, y); y1 = max(y1, y + (image.h as f64) * scale);
+                    if mn == 6 && images.k == VK_OBJ {
+                        el_push(es, images.r, v_int(p.img));
+                        el_push(es, images.r, v_int(image.w)); el_push(es, images.r, v_int(image.h));
+                        el_push(es, images.r, v_num(x)); el_push(es, images.r, v_num(y));
+                        el_push(es, images.r, v_num(scale));
+                    }
+                }
+            } else if mn == 6 {
                 let a = es.cv_num[mf]; let b = es.cv_num[mf + 1]; let cc = es.cv_num[mf + 2]; let d = es.cv_num[mf + 3];
                 glyph_outline(es, shown, g, a * k, b * k, -cc * k, -d * k, a * pen + es.cv_num[mf + 4], b * pen + es.cv_num[mf + 5], 0);
                 var lx = 0.0; var ly = 0.0;
@@ -902,12 +925,13 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val) -> i64 {
         pen += adv_px(es, shown, g, c, gsize) + sp;
         if c == 32 { pen += wsp; }
         if measure {
-            // Share a ligature's advance among its characters. The
-            // caller only consumes boundaries of whole graphemes.
+            // Carets can land inside a ligature. Also return the shaped
+            // glyph end so cluster drawing can retain the whole glyph.
             for u in used {
                 let edge = if u + 1 == used { pen } else { before + (pen - before) * ((u + 1) as f64) / (used as f64) };
                 el_push(es, l, v_num(edge));
                 el_push(es, l, v_int(es.bd_l[i - used + u]));
+                el_push(es, l, v_int(i));
             }
         }
     }
@@ -1079,7 +1103,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         return v_bool(cv_hit(es, a0, truthy(es, a1), a2.n, a3.n)), true;
     }
     if id == 1534 { // textPath(string, families, font, matrix)
-        return v_obj(cv_text(es, a0.r, a1.r, a2, a3)), true;
+        return v_obj(cv_text(es, a0.r, a1.r, a2, a3, arg(es, ab, argc, 4))), true;
     }
     if id == 1535 || id == 1536 { // getPixels or putPixels(bitmap, buffer, width of it, [x, y, from x, from y, width, height])
         let m = es.imgs[a0.n as! i64];

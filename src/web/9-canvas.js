@@ -367,10 +367,11 @@ const visualLayout = tm => {
   const items = [], order = [];
   let max = 0, prev = 0;
   for (const [start, end] of grs) {
-    const level = metrics[2 * start + 1], edge = metrics[2 * end - 2];
+    const level = metrics[3 * start + 1], edge = metrics[3 * (end - 1)];
+    const glyphEnd = metrics[3 * (end - 1) + 2];
     max = Math.max(max, level);
     order.push(items.length);
-    items.push({ start, end, text: text.slice(start, end), level, rtl: !!(level & 1), w: edge - prev });
+    items.push({ start, end, glyphEnd, text: text.slice(start, end), level, rtl: !!(level & 1), w: edge - prev });
     prev = edge;
   }
   // UAX #9 L2, at grapheme boundaries so a surrogate pair or a
@@ -392,7 +393,24 @@ const visualLayout = tm => {
     it.x = pen;
     pen += it.w;
   }
-  return (tm._vis = { grs, items, order, total: pen + left });
+  return (tm._vis = { items, order });
+};
+// A ligature can span multiple graphemes. Keep their individual carets,
+// but expose and redraw the joined glyph as one cluster.
+const shapedClusters = tm => {
+  const vis = visualLayout(tm);
+  if (vis.shaped) return vis.shaped;
+  const out = [];
+  for (const gi of vis.order) {
+    const it = vis.items[gi], last = out[out.length - 1];
+    if (last && last.end === it.start && last.glyphEnd > it.start) {
+      last.end = it.end;
+      last.glyphEnd = it.glyphEnd;
+      last.w += it.w;
+      last.text += it.text;
+    } else out.push({...it});
+  }
+  return vis.shaped = out;
 };
 const baselineOffset = (l, name) => ({ top: l[1], hanging: l[8], middle: (l[1] - l[2]) / 2, alphabetic: 0, ideographic: l[9], bottom: -l[2] }[name]);
 class TextCluster { constructor() { illegal(); } }
@@ -450,10 +468,8 @@ class TextMetrics {
       -d.actualBoundingBoxLeft, -d.actualBoundingBoxAscent,
       d.actualBoundingBoxLeft + d.actualBoundingBoxRight,
       d.actualBoundingBoxAscent + d.actualBoundingBoxDescent);
-    const vis = visualLayout(d);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const gi of vis.order) {
-      const it = vis.items[gi];
+    for (const it of shapedClusters(d)) {
       if (it.end <= start || it.start >= end) continue;
       const m = it.m || (it.m = $.textPath(it.text, d._families, d._font, null));
       if (m[5] > m[3] || m[6] > m[4]) {
@@ -507,10 +523,8 @@ class TextMetrics {
     const effAlign = align === 'start' ? (d._rtl ? 'right' : 'left') : align === 'end' ? (d._rtl ? 'left' : 'right') : align;
     const targetUp = baselineOffset(d._l, baseline);
     const cy = d._up - targetUp;
-    const vis = visualLayout(d);
     const out = [];
-    for (const gi of vis.order) {
-      const it = vis.items[gi];
+    for (const it of shapedClusters(d)) {
       if (it.end <= start || it.start >= end) continue;
       const cx = effAlign === 'right' ? it.x + it.w : effAlign === 'center' ? it.x + it.w / 2 : it.x;
       const tc = Object.create(TextCluster.prototype);
@@ -835,14 +849,27 @@ const textSetup = (c, text) => {
   const up = baselineOffset(l, s.baseline);
   return { text, families, font, l, left, up, rtl };
 };
+const paintText = (c, text, families, font, matrix, stroked) => {
+  const images = [], path = $.textPath(text, families, font, matrix, images);
+  if (path.length || !images.length) paintPath(c, stroked ? outline(c, path) : path, stroked ? c.s.stroke : c.s.fill, false);
+  if (c.canvas.id < 0) return;
+  // Draw color glyphs through the normal clipped image compositor, with
+  // the text transform (including maxWidth), opacity and shadows intact.
+  for (let i=0; i<images.length; i+=6) {
+    const id = images[i], w = images[i+1], h = images[i+2], scale = images[i+5];
+    const m = times(matrix, [scale,0,0,scale,images[i+3],images[i+4]]);
+    const inv = undo(m);
+    if (!inv) continue;
+    drawCanvas(c, box(m,0,0,w,h), [4,c.s.alpha,ops.indexOf(c.s.op),0,...inv,id,0,0,1,0,0,w,h,1], [], shadowOf(c.s));
+  }
+};
 const drawText = (x, text, px, py, room, stroked) => {
   const c = ctxOf(x), s = c.s;
   px = +px; py = +py;
   if (!finite([px, py]) || (room !== undefined && !Number.isFinite(room = +room))) return;
   if (room !== undefined && room <= 0) return;
   const t = textSetup(c, text), k = room !== undefined && t.l[0] > room ? room / t.l[0] : 1;
-  const path = $.textPath(t.text, t.families, t.font, times(s.m, [k, 0, 0, 1, px - t.left * k, py + t.up]));
-  paintPath(c, stroked ? outline(c, path) : path, stroked ? s.stroke : s.fill, false);
+  paintText(c, t.text, t.families, t.font, times(s.m, [k, 0, 0, 1, px - t.left * k, py + t.up]), stroked);
 };
 const drawTextCluster = (x, cluster, px, py, opts, stroked) => {
   const c = ctxOf(x), s = c.s;
@@ -858,8 +885,7 @@ const drawTextCluster = (x, cluster, px, py, opts, stroked) => {
   const effAlign = align === 'start' ? (d._rtl ? 'right' : 'left') : align === 'end' ? (d._rtl ? 'left' : 'right') : align;
   const left = effAlign === 'right' ? m[0] : effAlign === 'center' ? m[0] / 2 : 0;
   const up = baselineOffset(m, baseline);
-  const path = $.textPath(d.text, d._families, d._font, times(s.m, [1, 0, 0, 1, px + cx - left, py + cy + up]));
-  paintPath(c, stroked ? outline(c, path) : path, stroked ? s.stroke : s.fill, false);
+  paintText(c, d.text, d._families, d._font, times(s.m, [1, 0, 0, 1, px + cx - left, py + cy + up]), stroked);
 };
 const choice = (key, values) => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = str(v); if (values.includes(v)) ctxOf(this).s[key] = v; } });
 const numeric = (key, ok) => ({ get() { return ctxOf(this).s[key]; }, set(v) { v = Number(v); if (Number.isFinite(v) && ok(v)) ctxOf(this).s[key] = v; } });

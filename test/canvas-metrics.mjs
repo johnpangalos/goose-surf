@@ -35,6 +35,25 @@ function readCase({font,text,lang,spacing,word,align,baseline,kerning}) {
   const pixels = () => ctx.getImageData(0,0,320,80).data;
   const ink = pixels();
   const info = {width:metric.width,dom:dom.width,marker,x,bounds,base};
+  if (text === '😀') {
+    const other = document.createElement('canvas');
+    other.width=160; other.height=80;
+    const test=other.getContext('2d');
+    test.font=font;
+    test.beginPath(); test.rect(60,0,25,80); test.clip();
+    test.translate(60,0);
+    test.globalAlpha=0.5;
+    test.fillText(text,0,48);
+    const pixels=test.getImageData(0,0,160,80).data;
+    let left=160,right=0,peak=0,colored=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      if(!pixels[i+3]) continue;
+      const x=(i/4)%160;
+      left=Math.min(left,x); right=Math.max(right,x); peak=Math.max(peak,pixels[i+3]);
+      if(pixels[i]>pixels[i+2]+20) colored++;
+    }
+    info.clip=[left,right,peak,colored];
+  }
   const rect = r => [r.x,r.y,r.width,r.height];
   const methods = ['getTextClusters','getSelectionRects','getActualBoundingBox','getIndexFromOffset'];
   info.methods = methods.filter(k=>typeof metric[k] === 'function');
@@ -43,6 +62,8 @@ function readCase({font,text,lang,spacing,word,align,baseline,kerning}) {
     const error = f => { try { f(); return ''; } catch(e) { return e.name; } };
     info.invalid = methods.slice(0,3).map(name=>[error(()=>metric[name](-1,0)),error(()=>metric[name](0,text.length+1))]);
     info.full = [rect(metric.getActualBoundingBox(0,text.length)),metric.getSelectionRects(0,text.length).map(rect)];
+    if (text==='fi') info.inner = [metric.getIndexFromOffset(10),metric.getIndexFromOffset(13),
+      metric.getSelectionRects(0,1).map(rect),metric.getSelectionRects(1,2).map(rect)];
     info.parts = clusters.map(c=>{
       const box = rect(metric.getActualBoundingBox(c.start,c.end));
       const [r] = metric.getSelectionRects(c.start,c.end);
@@ -103,6 +124,7 @@ export async function canvasMetrics({page,reference},base) {
     fallback:{font:'25px Absent, Blocks',spacing:'2px',word:'5px',align:'center',baseline:'ideographic'},
     pair:{...sample,text:'AV'}, separate:{...sample,text:'AV',kerning:'none'},
     en:{...sample,text:'fi'}, tr:{...sample,text:'fi',lang:'tr'},
+    again:{...sample,text:'fi'}, glyph:{...sample,text:'😀'},
     mark:{...sample,text:'A\u0301B'}, markSpace:{...sample,text:'A\u0301B',spacing:'2px'},
     surrogate:{...sample,text:'A😀B'}, spaces:{...sample,text:'A V',spacing:'2px',word:'5px'},
   };
