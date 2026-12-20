@@ -7691,6 +7691,8 @@ Both single-write cases won all ten pairs. The separate effects seek-and-PNG sce
 
 [First exact-predecessor sampler A/B](https://github.com/mewhhaha/goose-surf/actions/runs/50609004441) compared `c08017d` against `a2075eb`. In five alternating pairs on this runner, median frame-5 scratch paint fell 4.6 → 2.8 ms for one pixel, 4.5 → 2.8 ms for the 36 × 49 write, and 4.6 → 2.8 ms for two writes. Total engine paint fell 5.5 → 3.7, 6.8 → 5.0 and 10.4 → 8.6 ms respectively. Damage bounds were unchanged and every paired decoded frame matched. The broader effects scene shifted 7.66 → 7.37 ms median seek-and-PNG, 13.39 → 13.25 ms p90 and 40,081 → 40,031 KiB median PSS. This is one runner, not an end-to-end conclusion. A repeat adds exact-parent pixel checks for fractional asymmetric image scaling, transparent edges, nearest-neighbor and mixed-scale controls.
 
+[The two-panel blur experiment](backdrop-rows.md) reduced direct effects paint in 19 of 20 pairs. Native effects capture and mask p90 varied across the two runners. The extra retained memory and mixed results led us to keep only the exact pixel checks.
+
 ### Weak-key collection control (#93)
 
 [The hosted weak-collection guard](https://github.com/mewhhaha/goose-surf/actions/runs/50607069779) settled at 6,258,515 live heap bytes after warmup and remained at that level for all subsequent measured batches. This confirms the weak-key regression control; it does not establish a bound for frame and page lifetimes. Those remain under the separate normal-versus-forced `frame_retention` workflow.

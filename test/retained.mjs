@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
+import { colors } from '../tools/reference-png.mjs';
 
 // A baseline engine must load the web bindings from its own revision.
 const assetsFor = engine => engine === process.env.BASE_ENGINE && process.env.BASE_ASSETS || 'out/assets';
@@ -199,7 +200,7 @@ assert.ok(edited[2][0]>edited[0][0]);
 assert.deepEqual(edited,layoutChanges('out/ks-engine',true,'',textEdits));
 console.log('10 text edits and element rectangles match fresh layout');
 
-function captureFrames(engine, commands) {
+function captureFrames(engine, commands, inspect) {
   const lines=execFileSync(engine,[assetsFor(engine)],{env:{},input:commands.map(x=>JSON.stringify(x)).join('\n')+'\n',
     timeout:30000,maxBuffer:16000000,encoding:'utf8'}).trim().split('\n').map(x=>JSON.parse(x));
   const images=[], modes=[], rasters=[];
@@ -210,6 +211,7 @@ function captureFrames(engine, commands) {
       rasters.push(line);
     }
     if(!line.result?.data)continue;
+    inspect?.(line.result.data,images.length);
     images.push(frameDigest(line.result.data));
   }
   return {images, modes, rasters};
@@ -661,7 +663,118 @@ for (const dpr of [1,1.25,1.5]) {
 }
 if (process.env.BASE_ENGINE) console.log('27 scaled-image captures match the exact pre-sampler build');
 
+// Revisit the same scene after changing what a panel samples. Always
+// compare with a separate forced pass. Track actual paint, since the PNG
+// encoder can still choose to replace every compressed band.
+function checkPanels(name, metrics, html, sequence, inspect) {
+  function capture(engine, full) {
+    const commands = [{t:'commit',url:'https://fixture.invalid/',html,metrics}];
+    const cdp = (method,params) => commands.push({t:'cdp',id:commands.length,method,params});
+    for (const step of sequence) {
+      if (typeof step !== 'string') {
+        if (step.t === 'commit') commands.push(step);
+        else cdp(step.method,step.params);
+        continue;
+      }
+      cdp('Runtime.evaluate',{expression:step+(full?';document.documentElement.toggleAttribute("data-force")':'')});
+      cdp('Page.captureScreenshot',{format:'png',skipPartial:full,reportRaster:true,
+        profileCast:true,profileRepaint:true,castViewport:{}});
+    }
+    const result = captureFrames(engine,commands,full ? inspect : undefined);
+    assert.equal(result.images.length,sequence.filter(s=>typeof s==='string').length,name);
+    assert.equal(result.rasters.length,result.images.length,name);
+    if (full) assert(result.rasters.every(r=>!r.paintPartial && r.damageBoundsPixels===r.viewportPixels),name);
+    return result;
+  }
+  const reference = capture('out/ks-engine',true);
+  const live = capture('out/ks-engine',false);
+  assert.deepEqual(live.images,reference.images,name);
+  if (process.env.BASE_ENGINE) assert.deepEqual(capture(process.env.BASE_ENGINE,false).images,reference.images,name);
+  return live;
+}
+
+function checkBackdropDependencies() {
+  const html = `<!doctype html><style>body{margin:0;background:#124365}
+    div,aside{position:absolute;width:138px;height:98px;border-radius:15px;top:42px}
+    #low{left:32px;background:linear-gradient(70deg,#f36,#3c3);opacity:.72}
+    #upper{left:70px;background:#83e;opacity:.68;mix-blend-mode:multiply;transform:rotate(6deg)}
+    aside{left:108px;top:62px;width:96px;height:64px;background:#0876;backdrop-filter:blur(3px) contrast(160%)}
+    </style><body><div id=low></div><div id=upper></div><aside></aside>
+    <script>const topLayer=document.querySelector('#upper'),panel=document.querySelector('aside');
+    const motion=document.querySelector('#low').animate({transform:['translateX(0px)','translateX(112px)']},
+      {duration:1000,fill:'both'});motion.pause();</script>`;
+  const edits = [
+    'motion.currentTime=0','motion.currentTime=400','motion.currentTime=0',
+    'document.body.style.background="#f6d582"','document.body.style.background="#124365"',
+    'topLayer.style.mixBlendMode="normal"','topLayer.style.mixBlendMode="multiply"',
+    'panel.style.backdropFilter="none"','panel.style.backdropFilter="blur(3px) contrast(160%)"',
+    'motion.currentTime=700','motion.currentTime=0'
+  ];
+  for (const dpr of [1,1.25,1.5]) {
+    const metrics = {width:320,height:192,deviceScaleFactor:dpr};
+    const width = 320*dpr;
+    let initial;
+    const {images,rasters} = checkPanels('overlap '+dpr,metrics,html,edits,(data,i)=>{
+      // Each edit must be visible specifically inside the overlap.
+      const rgb = colors(Buffer.from(data,'base64'),width,192*dpr);
+      if (!i) initial=rgb;
+      if (i%2===0) return;
+      for (let y=68*dpr;y<120*dpr;y++) {
+        const left = 3*(y*width+112*dpr), right = 3*(y*width+160*dpr);
+        if (!rgb.subarray(left,right).equals(initial.subarray(left,right))) return;
+      }
+      assert.fail('Invisible change under the panel: '+edits[i]);
+    });
+    assert(rasters[1].paintPartial && rasters[2].paintPartial);
+    for (let i=2;i<images.length;i+=2) assert.equal(images[i],images[0],edits[i]);
+  }
+
+  // Move a narrow translucent strip behind the panel. Exercise two
+  // 8192-pixel panels plus a third, one extra column, intersecting blur
+  // bounds, non-opaque input, clipping and changes in both scale directions.
+  const metrics = {width:512,height:224,deviceScaleFactor:1};
+  const seek = ms => 'window.action.currentTime='+ms;
+  for (const [name,left,w,h] of [
+    ['three',[20,180,340],128,64],['wide',[20],129,64],['overlap',[20,76],128,64],
+    ['alpha',[20],128,64],['clipped',[-8],128,64],['scale',[20],64,40]
+  ]) {
+    const scene = `<!doctype html><style>body{margin:0;background:#851}
+      div,aside{position:absolute}div{left:0;top:48px;width:428px;height:10px;
+      background:linear-gradient(90deg,#e43,#185,#679);opacity:.7}
+      aside{top:32px;width:${w}px;height:${h}px;
+      backdrop-filter:${name==='alpha'?'opacity(.5) blur(3px)':'blur(3px) contrast(160%)'};background:#0855}
+    </style><body><div></div>${left.map(x=>'<aside style="left:'+x+'px"></aside>').join('')}
+    <script>window.action=document.querySelector('div').animate(
+      {transform:['translateX(1px)','translateX(45px)']},{duration:1000,fill:'both'});
+      window.action.pause();</script>`;
+    const sequence = [], scales = name==='scale'?[1,1.5,.75,1]:[1];
+    for (const dpr of scales) {
+      if (sequence.length) sequence.push({method:'Emulation.setDeviceMetricsOverride',params:{...metrics,deviceScaleFactor:dpr,mobile:false}});
+      sequence.push(...[0,300,600,300].map(seek));
+    }
+    if (name==='three') {
+      sequence.push({method:'Kitesurf.disposeRenderer',params:{}},...[0,300,600].map(seek),
+        {t:'commit',url:'https://fixture.invalid/replaced',html:'<!doctype html><body style="background:teal">',metrics},
+        'document.body.offsetWidth');
+    }
+    const {images,rasters} = checkPanels(name,metrics,scene,sequence);
+    for (const [i,dpr] of scales.entries()) {
+      const k = i*4;
+      assert.equal(rasters[k].viewportPixels,512*224*dpr*dpr);
+      assert.notEqual(images[k+1],images[k+2]);
+      assert.equal(images[k+1],images[k+3]);
+      if (name==='three'||name==='scale') assert(rasters[k+2].paintPartial,name);
+    }
+    if (name==='three') {
+      assert.deepEqual(images.slice(4,7),images.slice(0,3));
+      assert.notEqual(images[7],images[6]);
+    }
+  }
+  console.log('Backdrop checks passed for 33 overlap frames and 40 strip, scale and reset frames');
+}
+
 if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
+  checkBackdropDependencies();
   const scale = 1.25;
   const engine = 'out/ks-engine';
   const original = compositedFrames(engine,scale,true);
