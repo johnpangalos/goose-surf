@@ -514,7 +514,14 @@ console.log('96 frames match full redraws under gradient masks and isolated back
 // A transformed canvas can have an opaque interior and translucent edges.
 // The backdrop must still show through those edges. Separately, moving
 // pixels behind a stationary blurred backdrop can change adjacent tiles.
-function compositedFrames(engine, scale, fresh, profile = false) {
+function compositedFrames(engine, scale, fresh, profile = false, effect = 'combined') {
+  const styles = {
+    combined:'backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;',
+    backdrop:'backdrop-filter:blur(3px) contrast(160%);',
+    blend:'mix-blend-mode:screen;',
+    flat:'',
+  };
+  assert(Object.hasOwn(styles,effect));
   const commands = [{t:'commit', url:'https://fixture.invalid/',
     metrics:{width:519,height:307,deviceScaleFactor:scale},
     html:`<!doctype html><style>
@@ -524,7 +531,7 @@ function compositedFrames(engine, scale, fresh, profile = false) {
       canvas{left:18px;top:16px;transform:translate(.25px,0) scale(.99)}
       b{top:43px;left:2px;width:62px;height:53px;border-radius:33%;background:#c72799}
       aside{left:104px;top:45px;width:110px;height:84px;border-radius:26px;
-            backdrop-filter:blur(3px) contrast(160%);mix-blend-mode:screen;background:#0876}
+            ${styles[effect]}background:#0876}
     </style>
     <div></div><canvas width="242" height="180"></canvas><b></b><aside></aside>
     <script>
@@ -541,9 +548,11 @@ function compositedFrames(engine, scale, fresh, profile = false) {
   const positions = [0,70,130,177,240,240,390,410,820,830,830,850,14,66,1000,0];
   const edits = {
     5:'ctx.clearRect(130,20,36,49);',
-    10:'document.querySelector("aside").style.backdropFilter="blur(1.5px)";'
   };
-  if (profile) {
+  if (effect === 'combined') {
+    edits[10] = 'document.querySelector("aside").style.backdropFilter="blur(1.5px)";';
+  }
+  if (profile && effect === 'combined') {
     positions.push(610, 160, 0);
     edits[16] = 'document.querySelector("aside").style.backdropFilter="none";';
     edits[18] = 'document.querySelector("aside").style.backdropFilter="blur(3px) contrast(160%)";';
@@ -558,8 +567,8 @@ function compositedFrames(engine, scale, fresh, profile = false) {
   }
   const {images,modes,rasters}=captureFrames(engine,commands);
   assert.equal(images.length,positions.length);
-  assert.ok(new Set(images).size>=14);
-  if (!fresh) assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
+  assert.ok(new Set(images).size >= (effect === 'combined' ? 14 : 8), effect + ' must animate');
+  if (!fresh && effect === 'combined') assert(modes.filter(Boolean).length>=8, 'expected partial redraws under group effects');
   if (profile) {
     assert.equal(rasters.length,positions.length);
     assert(rasters.every(r => Number.isInteger(r.paintTicks) && r.paintTicks >= 0
@@ -575,8 +584,8 @@ function compositedFrames(engine, scale, fresh, profile = false) {
       ['damageBoundsPixels','viewportPixels','rasterPayloadBytes','pngSavedBytes'].every(k => Number.isInteger(r[k]) && r[k] >= 0)
       && r.viewportPixels > 0 && r.damageBoundsPixels <= r.viewportPixels));
     if (fresh) assert(data.every(r => !r.paintPartial && r.damageBoundsPixels === r.viewportPixels));
-    else assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
-    console.log(JSON.stringify({profile:'composited-repaint',scale,fresh,data}));
+    else if (effect === 'combined') assert(data.some(r => r.paintPartial && r.damageBoundsPixels < r.viewportPixels));
+    console.log(JSON.stringify({profile:'composited-repaint',effect,scale,fresh,data}));
   }
   return images;
 }
@@ -595,4 +604,13 @@ if (process.env.PROFILE_COMPOSITED_REPAINT === '1') {
   assert.deepEqual(full.slice(0,original.length),original,'profiling must preserve reference pixels');
   assert.deepEqual(partial,full,'effect removal, reversal and restoration must match full redraw');
   console.log('19 profiled captures match full redraws including effect removal and reversal');
+  // Keep the sequence and geometry fixed while isolating the two
+  // backdrop-dependent effects. Compare each lane to its own pixels,
+  // not to a visually different fixture from another lane.
+  for (const effect of ['blend','backdrop','flat']) {
+    const before = compositedFrames(engine,scale,false,true,effect);
+    const fresh = compositedFrames(engine,scale,true,true,effect);
+    assert.deepEqual(before,fresh,effect + ': partial pixels differ from full redraw');
+    console.log(fresh.length,'profiled',effect,'captures match full redraws');
+  }
 }
