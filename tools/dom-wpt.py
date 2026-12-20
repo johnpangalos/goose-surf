@@ -99,6 +99,39 @@ def idl_interface(name):
     return name.removeprefix('Stringification of new ').split('(', 1)[0].split(' ', 1)[0]
 
 
+def idl_ledger(root):
+    """Separate the seven #67 IDL harness URLs from the query assertions."""
+    paths = [p for p in cases([67]) if '/idlharness.' in p]
+    rows = [['path', 'host', 'interface', 'failed', 'also_failed_in_chromium']]
+    reports = {h: json.loads((root / f'{h}.json').read_text()) for h in ('chromium', 'node', 'native')}
+    for path in paths:
+        reference = Counter((name, status) for name, status, _ in reports['chromium'][path]['failed'])
+        for host, report in reports.items():
+            if host == 'native' and '.https.' in path:
+                rows.append([path, host, 'UNRUN_HTTPS', '-', '-'])
+                continue
+            row = report[path]
+            if row['actual'] not in ('PASS', 'FAIL') or not (row['pass'] or row['failed']):
+                raise ValueError(f'{host} incomplete IDL run for {path}')
+            failures = Counter((name, status) for name, status, _ in row['failed'])
+            # Object stringification labels omit the interface. Pair them
+            # with the primary interface check from the same harness.
+            primary = {f'Stringification of {obj}': interface
+                       for name, _ in failures
+                       for interface, sep, obj in [name.partition(' must be primary interface of ')] if sep}
+            counts = Counter()
+            shared = Counter()
+            for key, count in failures.items():
+                interface = primary.get(key[0]) or idl_interface(key[0])
+                counts[interface] += count
+                shared[interface] += min(count, reference[key])
+            for interface in sorted(counts) or ['-']:
+                rows.append([path, host, interface, counts[interface],
+                             '-' if host == 'chromium' else shared[interface]])
+    with (root / 'dom-idl.tsv').open('w', newline='') as out:
+        csv.writer(out, delimiter='\t', lineterminator='\n').writerows(rows)
+
+
 def report(root, groups, templates=(), ledger=None):
     builds = {}
 
@@ -181,12 +214,16 @@ if __name__ == '__main__':
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--tests', type=Path)
     action.add_argument('--results', type=Path)
+    action.add_argument('--idl-results', type=Path, help='write dom-idl.tsv for the #67 IDL harnesses in a CI report')
     parser.add_argument('--ledger', type=Path, help='write per-file scores and named failure counts with --results')
     parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
     args = parser.parse_args()
     if args.ledger and not args.results:
         parser.error('--ledger requires --results')
+    if args.idl_results:
+        idl_ledger(args.idl_results)
+        raise SystemExit
     selected = cases(args.issue)
     templates = template_cases(args.templates)
     for path in templates:

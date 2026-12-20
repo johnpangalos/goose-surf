@@ -551,7 +551,9 @@ const solve = ({ name, a, how }) => {
   }
   if (!a.every(c => isN(c) && c.u === a[0].u)) return null;
   const u = a[0].u, v = a.map(c => c.v), rad = x => (u === 'deg' ? x * Math.PI / 180 : x), deg = x => N(x * 180 / Math.PI, 'deg');
-  if (u === '%' && pctBase !== 'percent' && !(name === 'progress' && !pctBase) && !['min', 'max', 'clamp', 'hypot'].includes(name)) return null;
+  // Like-unit percentages in progress() form a number even in a length
+  // expression. Mixed-unit arguments were retained by the check above.
+  if (u === '%' && pctBase !== 'percent' && !['min', 'max', 'clamp', 'hypot', 'progress'].includes(name)) return null;
   switch (name) {
     case 'min': case 'max': if (a.length === 1) return a[0]; if (u === '%' && pctBase !== 'percent') return null; return N(v.some(z => z !== z) ? NaN : Math[name](...v), u);
     case 'clamp': if (u === '%' && pctBase !== 'percent') return null; return N(v.some(z => z !== z) ? NaN : Math.max(v[0], Math.min(v[1], v[2])), u);
