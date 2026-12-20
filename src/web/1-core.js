@@ -515,7 +515,9 @@ const callHandler = (t, ev, fn) => {
     else if (r === false) ev.preventDefault();
   } catch (x) { report(x); }
 };
-K.invokeListener = (t, ev, cb, isHandler, inShadow) => {
+// The first argument gives incumbent() a fallback at this callback
+// boundary. It is independent of the realm used for exception reporting.
+K.invokeListener = (registrant, t, ev, cb, isHandler, inShadow) => {
   const before = K.currentEvent;
   if (!inShadow) K.currentEvent = ev;
   try {
@@ -557,7 +559,7 @@ const runListeners = (ev, t, capture, type, inShadow) => {
       const cb = l.handler ? handlerOf(t, type) : l.cb;
       if (!l.handler || typeof cb === 'function') {
         const invoke = $.eventListenerHook(cb);
-        if (invoke) invoke(t, ev, cb, !!l.handler, inShadow);
+        if (invoke) invoke(l.handler ? null : l.registrant, t, ev, cb, !!l.handler, inShadow);
       }
       if (timed) {
         const duration = K.now() - begin;
@@ -745,7 +747,7 @@ class EventTarget {
     } else capture = !!opts;
     if (cb === null || cb === undefined || (signal && signal.aborted) || inactiveTarget(t) || (K.left && t === G)) return;
     if (passive === null) passive = SCROLLS.has(key) && (t === G || (!!G.document && (t === G.document || t === G.document.body || t === G.document.documentElement)));
-    const l = { cb, capture, once, passive, gone: false };
+    const l = { cb, capture, once, passive, gone: false, registrant: K.realms ? $.incumbent() : G };
     addListener(t, key, l);
     if (signal) onAbort(signal, () => { if (!l.gone) removeListener(t, key, l); });
   }

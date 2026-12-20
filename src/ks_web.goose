@@ -900,6 +900,14 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
         while i >= 0 {
             let t = es.frames[i].tmpl;
             if !is_prelude(es, t) { return v_obj(realm_global(es, es.frames[i].world)), true; }
+            // For local postMessage only, stop at the listener invocation.
+            // A bound platform method has no page frame of its own. Use
+            // its registration global instead of the script dispatching
+            // the event. Ordinary page callbacks win above this boundary.
+            if a0.k == VK_OBJ && es.frames[i].fobj == a0.r {
+                let caller = arg(es, es.frames[i].args, es.frames[i].argc, 0);
+                if caller.k == VK_OBJ { return caller, true; }
+            }
             i -= 1;
         }
         return v_obj(es.realms[realm_now(es)].global), true;
