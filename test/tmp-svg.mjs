@@ -24,25 +24,26 @@ try{
  const endpoint=host?(await createInterface({input:host.stdout})[Symbol.asyncIterator]().next()).value.match(/ws:\/\/\S+/)[0]:null;
  const browser=host?await chromium.connectOverCDP(endpoint):await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true});
  try{
- const page=await browser.newPage({viewport:{width,height}});
- for(const [key,extra,body] of cases){
- const html='<!DOCTYPE html><style>@font-face{font-family:Ahem;src:url(data:font/ttf;base64,'+font+')}body{background:white;margin:8px 20px;font:20px/60px Ahem;color:transparent}#ink{'+def+extra+'}tspan{fill:transparent}</style>'+body;
- await page.setContent(html);
- await page.evaluate(()=>document.fonts.ready.then(()=>true));
- const rect=await page.evaluate(()=>Array.from(document.querySelectorAll('#ink,#ink *'),el=>{const b=el.getBoundingClientRect();return [b.x,b.y,b.width,b.height]}));
- const rgb=colors(await page.screenshot(),width,height);
- const rows=[];
- for(let y=0;y<height;y++){
-   const edges=[];let last=false;
-   for(let x=0;x<=width;x++){
-     const i=(y*width+x)*3;
-     const on=x<width&&rgb[i]<128&&rgb[i+1]<128&&rgb[i+2]>200;
-     if(on!==last)edges.push(x);
-     last=on;
+ const page = await browser.newPage({viewport:{width:800,height:600}});
+ async function pin(name){
+    const html=readFileSync(join(process.env.WPT_SRC,'css/css-text-decor',name),'utf8');
+    await page.setContent(html);
+    const rects=await page.evaluate(()=>Array.from(document.querySelectorAll('div'),el=>{const r=el.getBoundingClientRect();return [r.y,r.bottom]}));
+    return {rects,pixels:colors(await page.screenshot(),800,600)};
+ }
+ const test=await pin('text-decoration-color.html');
+ const ref=await pin('reference/text-decoration-color-ref.html');
+ function diff(a,b){
+   const rows={};
+   for(let j=0;j<a.length;j+=3){
+      if(a[j]==b[j]&&a[j+1]==b[j+1]&&a[j+2]==b[j+2])continue;
+      const y=Math.floor(j/(800*3)),key=y+' '+a.readUIntBE(j,3).toString(16)+' / '+b.readUIntBE(j,3).toString(16);
+      rows[key]=(rows[key]||0)+1;
    }
-   if(edges.length)rows.push([y,edges]);
+   return Object.entries(rows).sort((a,b)=>b[1]-a[1]).slice(0,12);
  }
- console.log(JSON.stringify({key,rect,hash:createHash('sha256').update(rgb).digest('hex').slice(0,10),rows}));
- }
+ console.log('ink',JSON.stringify([test.rects,ref.rects,diff(test.pixels,ref.pixels)]));
+ await page.addStyleTag({content:'div:last-of-type { text-decoration-color:black !important }'});
+ console.log('black control', JSON.stringify(diff(test.pixels,colors(await page.screenshot(),800,600))));
  }finally{await browser.close();}
 }finally{host?.kill()}

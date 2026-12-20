@@ -67,6 +67,8 @@ export async function decorationLines({page, reference}, base) {
   const atomic = await show(relative,'XX<span style="display:inline-block">XX</span>XX');
   stripe(atomic.rgb,52,4,[20,60],[100,140]);
 
+  // Both renderers round the pin's 2.7px to the nearest CSS pixel.
+  stripe((await show('text-decoration-thickness:2.7px')).rgb,52,3,[20,140]);
   const split = 'XX<span>XX</span>XX';
   stripe((await show('text-decoration-inset:10px 20px',split)).rgb,52,4,[30,120]);
   stripe((await show('text-decoration-inset:-9px -12px',split)).rgb,52,4,[11,152]);
@@ -98,6 +100,13 @@ export async function decorationLines({page, reference}, base) {
     const flat = await show(css), nested = await show(css,split);
     assert.deepEqual(nested.box,flat.box);
     assert(flat.rgb.some(v => v < 128) && nested.rgb.some(v => v < 128));
+    // Clip through a pattern, including part of a seven-pixel dot.
+    await page.setContent(sheet + `<div style="overflow:hidden;width:60px;height:90px;white-space:nowrap">
+      <span id="ink" style="${css}">XXXXXX</span></div>`);
+    const clipped = await capture();
+    const crop = Buffer.from(flat.rgb);
+    for (let y = 0; y < height; y++) crop.fill(255,(y*width+80)*3,(y+1)*width*3);
+    assert(clipped.rgb.equals(crop),style+' changed phase or drew past the clip');
     const equal = nested.rgb.equals(flat.rgb);
     console.log(style,'continuous across the span',equal);
     // Chromium also fails the pinned dotted-continuity reference.
