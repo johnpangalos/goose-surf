@@ -6220,7 +6220,9 @@ fn highlight_base(es: Es&, n: i64, base: i64, h: HighlightStyle) -> i64 {
     let dst = es.styles[ps].values;
     if h.st >= 0 {
         let src = es.styles[h.st].values;
-        if h.fg { es.cvals[dst + X_COLOR] = es.cvals[src + X_COLOR]; }
+        // An inherited currentColor resolves against this originating
+        // element. Only an explicit highlight color overrides that base.
+        if h.fg && h.recolor { es.cvals[dst + X_COLOR] = es.cvals[src + X_COLOR]; }
         if h.bg { es.cvals[dst + X_BACKGROUND_COLOR] = es.cvals[src + X_BACKGROUND_COLOR]; }
         if h.shadow { es.cvals[dst + X_TEXT_SHADOW] = es.cvals[src + X_TEXT_SHADOW]; }
         es.cvals[dst + X_TEXT_DECORATION_LINE] = es.cvals[src + X_TEXT_DECORATION_LINE];
@@ -6293,6 +6295,12 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
             es.cq_self = false;
             style_building = false;
             h.st = ps;
+        } else if h.st >= 0 && !h.recolor &&
+            (h.fg || h.bg && s_kw(es, h.st, X_BACKGROUND_COLOR) == W_CURRENTCOLOR) &&
+            s_color_own(es, h.st) != s_color_own(es, base) {
+            // The painter can share the ancestor's style only while
+            // currentColor still denotes the same color.
+            h.st = highlight_base(es, n, base, h);
         }
         es.hi_cached.insert((base << 32) + pe, es.hi_styles.len);
         es.hi_styles.push(h);

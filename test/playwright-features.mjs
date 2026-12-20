@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
+import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
 import { formattingSteps } from './edit-style.mjs';
 import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
 import { variableRestyles } from './variable-restyles.mjs';
@@ -324,6 +325,7 @@ T.scriptExecution = async ({page,context}) => {
 };
 
 Object.assign(T, domAcceptance(base));
+Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
 Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 
 T.listBoxArrows = async ({page}) => {
