@@ -39,13 +39,13 @@ for host in ('chromium', 'node', 'native'):
         if status != 'PASS' or case == fixed:
             print('#42', host, case, status, passed, str(row['reason'])[:160], str(failed[:1])[:180])
         if case == fixed:
-            assert status == 'PASS' and row['reason'].startswith('reftest [match]'), (host, row)
+            assert status == 'PASS' and row['reason'].startswith('reftest [match] byte-equal'), (host, row)
             continue
         count = counts.get(Path(case).name, 1)
-        if host == 'chromium' and status == 'FAIL' and ('wheel-event-' in case or 'visual-viewport' in case):
-            # The shell can start independent wheel transactions and deliver
-            # visual viewport completion in a different order. Require a
-            # complete assertion report even for these disagreements.
+        if (host == 'chromium' and status == 'FAIL' and 'wheel-event-transactions-' in case
+                and 'transaction-not-bound-to-scroll-frame' not in case):
+            # The eight shell disagreements concern the target of one or
+            # both CDP wheel commands. Require complete assertion reports.
             assert failed and passed + len(failed) == count, (case, row)
             assert all(f[1] == 'FAIL' for f in failed), (case, row)
             continue
