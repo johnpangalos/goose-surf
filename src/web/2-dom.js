@@ -23,7 +23,11 @@ const extract = (ns, qn, element) => {
 };
 // The nodes in a same-origin frame can be edited, cloned and observed
 // through the DOM methods of any other window sharing its tree.
-const treeState = K.treeState = embedder?.treeState || {ranges: [], iterators: [], editLog: null};
+// Keep the cross-realm brands on the existing treeState link. Additional
+// direct references to parent objects would prevent frame seed reuse.
+const treeState = K.treeState = embedder?.treeState || {
+  ranges: [], iterators: [], editLog: null, liveBrands: new WeakMap(), implementations: new WeakMap(),
+};
 const PREFIX = $.symbol('prefix');
 
 // -------------------------------------------------------------- documents
@@ -765,7 +769,11 @@ const htmlWith = (node, options) => {
 };
 const setHTML = (target, ctxEl, html) => {
   html = html === null ? '' : str(html);
-  const f = html === '' ? null : fragmentFrom(ctxEl, html);
+  // In the HTML root context even EOF inserts a head and body. Other
+  // contexts, including an XHTML document, can still skip an empty parse.
+  const parseRoot = html === '' && $.kind(ctxEl) === 1 && $.ns(ctxEl) === 0 &&
+    $.name(ctxEl) === 'html' && !isXML(docOf(ctxEl));
+  const f = html !== '' || parseRoot ? fragmentFrom(ctxEl, html) : null;
   if ($.kind(target) === 1 && $.name(target) === 'template' && $.ns(target) === 0) target = target.content;
   replaceAll(target, f);
   if (f && watchCustom() && !$.connected(target)) {
