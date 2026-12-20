@@ -2016,6 +2016,10 @@ fn nested_block(es: Es&, b: i64) -> bool {
     let n, _width = columns_used(es, q.st, es.slices[first].w - hedge(es, b));
     let fill, _f = kept_of(es, q.st, "column-fill", "-webkit-column-fill", "column-fill", false);
     let balance = fill < 0 || !str_eq_ascii(es, fill, "auto");
+    // The last outer fragment of a block-axis clip has no next
+    // fragmentainer. Its remaining inner flow overflows in place.
+    let clipped_end = !balance && q.out == 3 && q.parent >= 0 &&
+        visible_axis(es, q.parent, X_OVERFLOW_X) && lb_sl_n(es, es.boxes[q.parent]) == count;
     let child = es.boxes[q.first];
     let keep = !may_cut(es, q.first);
     let x = if lb_sl_n(es, child) > 0 { child.x + es.slices[lb_sl(es, child)].x } else { child.x };
@@ -2036,10 +2040,10 @@ fn nested_block(es: Es&, b: i64) -> bool {
         let limit = if last { 2001 } else { n };
         for j in limit {
             if h - at < 0.0001 || es.slices.len - base >= 2001 { break; }
-            let height = min(h - at, size);
+            let height = if last && clipped_end { h - at } else { min(h - at, size) };
             let advance = (j as f64) * row.pitch;
             let dx = x + piece.x + (if row.nested_flow > 0.0 { row.x + round(advance * 64.0) / 64.0 } else { advance });
-            es.slices.push(Slice { x: dx, y: piece.y, w: w, h: height, off: at, all: h });
+            es.slices.push(Slice { x: dx, y: piece.y, w: w, h: height, off: at, all: h, before_clip: piece.before_clip });
             es.slices[i].columns += 1;
             left = min(left, dx);
             right = max(right, dx + w);

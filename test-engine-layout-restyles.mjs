@@ -37,8 +37,8 @@ edit('overflow', `
   section.small { height: 20px }
   div { width: 96px; height: 80px; background: green }`,
   '<section><div></div></section>', '<section class="small"><div></div></section>');
-edit('counter', `
-  ol { margin: 0; padding-left: 64px }
+for (const direction of ['ltr','rtl']) edit('counter-'+direction, `
+  ol { margin: 0; direction: ${direction}; padding: 0 40px }
   li { height: 24px }
   li::marker { content: counter(list-item) "." }`,
   '<ol reversed><li>A</li><li>B</li><li>C</li></ol>',
@@ -57,14 +57,16 @@ const inspect = `(() => {
     case 'columns': main.querySelector('header').className = 'short'; break;
     case 'units':
     case 'overflow': main.querySelector('section').className = 'small'; break;
-    case 'counter': main.querySelectorAll('li')[1].setAttribute('value','9'); break;
+    case 'counter-ltr':
+    case 'counter-rtl': main.querySelectorAll('li')[1].setAttribute('value','9'); break;
   }
   return [before, read()];
 })()`;
 const failures = [];
 const viewport = {width: 256, height: 156};
 let initial, edited, seen = 0;
-for await (const row of capturePairs(cases, viewport, inspect, process.env.RUNTIME)) {
+// A standalone engine cannot resolve the host's fonts for the marker.
+for await (const row of capturePairs(cases, viewport, inspect, process.env.RUNTIME, {wptClient:true})) {
   const [label, state] = row.label.split(' ');
   seen++;
   if (state === 'initial') initial = row;
@@ -77,7 +79,7 @@ for await (const row of capturePairs(cases, viewport, inspect, process.env.RUNTI
       assert.deepEqual(edited.got[1], row.got[1], label);
       assert.deepEqual(edited.want[1], row.want[1], label);
       for (const host of ['actual', 'expected']) {
-        assert(!initial[host].equals(row[host]), label+' must change the image');
+        assert(!initial[host].equals(row[host]), label+' '+host+' must change the image');
         const diff = pixelDiff(edited[host], row[host], viewport.width, 'edited', 'fresh');
         assert.equal(diff.differentPixels, 0, label+' '+host+' '+JSON.stringify(diff));
       }
