@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import { gitRev, loadManifest } from './manifest.mjs';
-import { fragments, checkFragments, checkPrintedCase } from './print-fragments.mjs';
+import { fragments, checkFragments, checkPrintedCase, assertSamePages } from './print-fragments.mjs';
 
 const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
 const { chromium } = createRequire(deps + '/')('playwright-core');
@@ -82,14 +82,12 @@ async function print(browser, engine, file, name, source) {
       if (!reply.data || reply.stream) throw Error('Expected inline PDF data for ' + file);
       await writeFile(prefix + '-inline.pdf', Buffer.from(reply.data, 'base64'));
       const inline = await raster(name + '-inline');
-      if (sheets.length !== inline.length || sheets.some((image, i) => !image.equals(inline[i])))
-        throw Error('Inline PDF differs from streamed paper for ' + file);
+      assertSamePages(sheets, inline, name + ' inline vs streamed');
     } finally { await session.detach(); }
     if (html.includes('@page')) {
       await page.pdf({ path: prefix + '-css.pdf', preferCSSPageSize: true, printBackground: true });
       const css = await raster(name + '-css');
-      if (sheets.length !== css.length || sheets.some((image, i) => !image.equals(css[i])))
-        throw Error('CSS page output differs from explicit paper for ' + file);
+      assertSamePages(sheets, css, name + ' CSS vs explicit paper');
     }
     return sheets;
   } finally { await page.close(); }

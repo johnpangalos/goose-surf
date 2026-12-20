@@ -23,16 +23,45 @@ export const fragments = {
     <p>X</p><div></div><div></div><p>X</p>`,
 };
 
-// Return every vertical run of a colour in CSS pixels. The PPM header
-// comes from Poppler at 96 dpi, so dimensions include page margins.
-export function bands(image, x) {
-  const header = /^P6\s+(\d+)\s+(\d+)\s+255\n/.exec(image.toString('ascii',0,64));
+// Poppler produces binary RGB at 96 dpi, including page margins.
+function sheet(image) {
+  const header = /^P6\s+(\d+)\s+(\d+)\s+255\n/.exec(image.toString('ascii', 0, 64));
   if (!header) throw Error('Missing RGB sheet');
-  const width = Number(header[1]), height = Number(header[2]);
-  if (x < 0 || x >= width || image.length !== header[0].length + width*height*3) throw Error('Invalid sheet geometry');
+  const width = Number(header[1]), height = Number(header[2]), offset = header[0].length;
+  if (image.length !== offset + width * height * 3) throw Error('Invalid sheet geometry');
+  return {width, height, offset};
+}
+
+// Keep byte equality on the fast path. Report the location and extent
+// of any difference even when CI retains logs without the PDF files.
+export function assertSamePages(expected, actual, label) {
+  assert.equal(actual.length, expected.length, label + ' sheet count');
+  for (const [i, want] of expected.entries()) {
+    const got = actual[i];
+    if (want.equals(got)) continue;
+    const name = label + ' sheet ' + (i + 1);
+    const geometry = sheet(want);
+    assert.deepEqual(sheet(got), geometry, name + ' dimensions');
+    const {width, offset} = geometry;
+    let count = 0, first;
+    for (let at = offset; at < want.length; at += 3) {
+      if (want.readUIntBE(at, 3) === got.readUIntBE(at, 3)) continue;
+      const pixel = (at - offset) / 3;
+      first ??= [pixel % width, Math.floor(pixel / width)];
+      count++;
+    }
+    if (!count) assert.fail(name + ' header differs');
+    assert.fail(`${name} has ${count} differing ${count === 1 ? 'pixel' : 'pixels'} starting at (${first})`);
+  }
+}
+
+// Return every vertical run of a colour in CSS pixels.
+export function bands(image, x) {
+  const {width, height, offset} = sheet(image);
+  if (x < 0 || x >= width) throw Error('Sample outside sheet');
   const rows = [];
   for (let y=0; y<height; y++) {
-    const rgb = image.readUIntBE(header[0].length + (y*width+x)*3,3).toString(16).padStart(6,'0');
+    const rgb = image.readUIntBE(offset + (y*width+x)*3,3).toString(16).padStart(6,'0');
     if (rows.at(-1)?.[1] !== rgb) rows.push([y,rgb]);
   }
   return [width,height,rows];
