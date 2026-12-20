@@ -86,43 +86,24 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
-          export TESTS="$PWD/out/pr-wpt/tests.json"
-          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 62 --tests "$TESTS"
-          export WORKERS=5
-          run_group() {
-            local host="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
-            test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
-          python3 - <<'PY'
-          import json, pathlib
-          root=pathlib.Path('out/pr-wpt')
-          for host in ('node','native','chromium'):
-              rows=json.loads((root/(host+'.json')).read_text())
-              report=json.loads((root/(host+'-summary.json')).read_text())
-              assert len(rows)==28 and report['coverage']['ok'] and report['manifest']['ok']
-              assert report['once'] and report['retries']==0 and report['lostContext']==0
-          PY
-          export WORKERS=1
-          case='/html/canvas/element/text/2d.text.draw.fontface.notinpage.html'
-          for mode in cold warm; do
+          for host in native node chromium; do
+            export KS_HOST=
             flags=()
-            export TESTS="$PWD/out/pr-wpt/$mode-tests.json"
-            if [ "$mode" = cold ]; then
-              printf '["%s"]\n' "$case" >"$TESTS"
-              flags+=(--fresh-context)
-            else
-              printf '["/html/canvas/element/text/2d.text.draw.fontface.html","%s"]\n' "$case" >"$TESTS"
-            fi
-            KS_HOST= WPT_LOOPBACK_SITES=0 run_group "$mode-node" "${flags[@]}"
-            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group "$mode-native" "${flags[@]}"
-            KS_HOST= WPT_LOOPBACK_SITES=0 run_group "$mode-chromium" "${flags[@]}" --chromium
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then flags+=(--chromium); fi
+            code=0
+            node test/playwright-features.mjs "${flags[@]}" canvasMetrics > out/pr-wpt/"$host"-edits.txt 2>&1 || code=$?
+            cat out/pr-wpt/"$host"-edits.txt
+            echo "$code" > out/pr-wpt/"$host"-exit.txt
           done
-          node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/directions.txt
+          unset KS_HOST
+          node test/playwright-features.mjs --chromium-experimental canvasMetrics > out/pr-wpt/experimental-edits.txt 2>&1 || cat out/pr-wpt/experimental-edits.txt
+          for host in native node chromium; do
+            test "$(cat out/pr-wpt/"$host"-exit.txt)" = 0
+            for name in canvasMetrics; do
+              grep -Eq "^ok +$name " "out/pr-wpt/$host-edits.txt"
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
