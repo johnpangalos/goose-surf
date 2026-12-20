@@ -12,14 +12,14 @@ Shared failures can have different causes.
 | Issue | Node | Native | Chromium | Remaining acceptance checks |
 | --- | ---: | ---: | ---: | --- |
 | #37 | 1/9 | 1/9 | 0/9 | Separate baseline offsets and static positions from track serialization. The [direct Grid comparisons](grid-references.tsv) include identical pixels for the safe alignment miss. Replay all 53 and keep experimental lanes separate. |
-| #40 | — | — | — | [31/32 on both hosts at 6b154a0](issue-wpt-6b154a0.tsv). See the [inline fragment comparisons](inline-positioning.md) for split-inline hits, reflow, all 144 vertical positions and the shared tentative scroll result. |
+| #40 | — | — | — | [31/32 on both hosts at 6b154a0](issue-wpt-6b154a0.tsv). Recheck the shared tentative subpixel failure, split inline hit targets and the 144 vertical coordinates after reflow. |
 | #43 | 12/12 | 12/12 | 12/12 | See the [anchor invalidation checks](anchor-invalidation.md) for live rule, tree and animation edits against fresh pages and the wider 191-file run. |
 | #44 | — | — | — | [30/36 on both hosts at d1107fb](column-clips.tsv). Six misses passed Chromium, including positioned descendants in 114 and 115. Check fragment geometry before paint. Keep [print comparisons](print-differences.tsv) and PDF modes separate from screen results. |
 | #45 | 24/24 | 24/24 | 9/24 | Keep the Lato, bidi and resize controls. Compare the wider [line and text selection](text-layout.tsv) separately. |
 | #46 | 18/18 | 17/17 | 12/18 | Native omitted the HTTPS IDL test. The [ruby probe](issue-review.md#ruby-annotation-geometry-46) still reports different line and child positions. Compare both library versions and cold font selection. |
 | #47 | 37/37 | 37/37 | 18/37 | Keep reversed counter math and check dynamic marker geometry against fresh layout in both writing directions. |
 | #48 | 2/3 | 2/3 | 0/3 | Signed arithmetic is green. The shared calc-size Typed OM serialization miss needs separate used-value checks. Recheck all 20. |
-| #50 | — | — | — | Both hosts passed 18/19 at 6b154a0. Compare the shared SVG presentation attribute miss with a fresh restyle and retain attribute restrictions. |
+| #50 | — | — | — | Both hosts passed 18/19 at 6b154a0. See the [variable restyle checks](variable-restyles.md) for shorthand priority during animation, attribute dependencies and the HTML-namespace defaults. |
 | #52 | 0/3 | 0/3 | 0/3 | Two shared position harness errors and a shared serialization failure. Keep direct typed-position and identifier probes separate from harness completion. |
 | #55 | 7/9 | 7/9 | 4/9 | Shared outline invert and gradient cursor failures. Check declaration validity, computed values, box effects and quirks modes. Two historical quirks reference documents are controls. |
 | #62 | 10/10 | 9/10 | 10/10 | Native missed the unused font case. Separate cold and warm results and [Arabic/emoji ink](canvas-directions.tsv) from unsupported Chromium cluster APIs. |

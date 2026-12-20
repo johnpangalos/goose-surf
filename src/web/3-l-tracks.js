@@ -1,7 +1,7 @@
 // Text tracks of media elements, and their cues.
 const TRACK = $.symbol('text track');
 const indexed = (cls, list) => {
-  const o = Object.create(cls.prototype);
+  const o = cls === TextTrackList ? Reflect.construct(EventTarget, [], cls) : Object.create(cls.prototype);
   hide(o, TRACK, list);
   return new Proxy(o, {
     get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? t[TRACK][k] : Reflect.get(t, k, o)),
@@ -95,7 +95,7 @@ const cuesSorted = t => {
   updateActiveCues(t);
 };
 const parseVttTime = s => {
-  const m = /^(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})$/.exec(s.trim());
+  const m = /^(?:(\d+):)?([0-5]\d):([0-5]\d)\.(\d{3})$/.exec(s.trim());
   if (!m) return NaN;
   return (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
 };
@@ -183,24 +183,9 @@ for (const k of ['kind', 'label', 'language', 'id']) Object.defineProperty(TextT
 onHandlers(TextTrack.prototype, ['cuechange']);
 tag(TextTrack, 'TextTrack');
 const madeTrack = o => { const t = Reflect.construct(EventTarget, [], TextTrack), all = []; hide(t, TRACK, { all, cues: indexed(TextTrackCueList, all), active: indexed(TextTrackCueList, []), ...o }); return t; };
-const textTracksOf = media => {
-  if (!media[TRACK]) {
-    const o = Reflect.construct(EventTarget, [], TextTrackList);
-    hide(o, TRACK, []);
-    hide(media, TRACK, o);
-    hide(media, TRACKS, new Proxy(o, {
-      get: (t, k) => {
-        if (typeof k === 'string' && /^\d+$/.test(k)) return t[TRACK][k];
-        const v = Reflect.get(t, k, t);
-        return typeof v === 'function' && !(typeof k === 'string' && k.startsWith('on')) ? v.bind(t) : v;
-      },
-      has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t),
-      set: (t, k, v) => (typeof k === 'string' && /^\d+$/.test(k) ? false : Reflect.set(t, k, v, t)),
-    }));
-  }
-  return media[TRACKS];
-};
-const TRACKS = $.symbol('text tracks');
+// Register listeners and dispatch events on the same indexed object the
+// page sees. Binding methods to its backing object loses target identity.
+const textTracksOf = media => media[TRACK] || hide(media, TRACK, indexed(TextTrackList, []));
 subEvent('TrackEvent', Event, { track: null });
 // Element tracks precede script-added ones. Update the existing list so a
 // previously saved reference reflects DOM edits before addtrack is delivered.
