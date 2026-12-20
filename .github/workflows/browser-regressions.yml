@@ -21,7 +21,7 @@ jobs:
       - name: Install browser build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 poppler-utils qpdf
           npm ci --prefix examples
       - name: Build from source
         id: build
@@ -81,30 +81,49 @@ jobs:
           sudo apparmor_parser -r "$profile"
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
-          node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/insets.txt 2>&1 || cat out/pr-wpt/insets.txt
-          node test-engine-column-clips.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/clips.txt 2>&1 || cat out/pr-wpt/clips.txt
-          node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/restyles.txt 2>&1 || cat out/pr-wpt/restyles.txt
-          node tools/compare-canvas-directions.mjs examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/directions.tsv 2> out/pr-wpt/directions.txt || cat out/pr-wpt/directions.txt
           export KITESURF_TEST_DEPS=$PWD/examples
+          printf '%s\n' '#!/bin/bash' 'exec node host/ks-serve.mjs "$@"' >out/node-host
+          chmod +x out/node-host
+          for host in node native; do
+            export KS_HOST=out/node-host
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            CHROMIUM= node test/print-checks.mjs >out/pr-wpt/"$host"-paper.txt 2>&1 || cat out/pr-wpt/"$host"-paper.txt
+            for selection in breaks all; do
+              name=$host-$selection
+              CHROMIUM= node test/page-rules.mjs --$selection >out/pr-wpt/"$name".txt 2>&1 || cat out/pr-wpt/"$name".txt
+              root=$(awk 'NR==1 && $NF ~ /^out\/page-rules-/ {print $NF}' out/pr-wpt/"$name".txt)
+              if test -f "$root/goose.json"; then
+                cp "$root/goose.json" out/pr-wpt/"$name".json
+                node test/print-content.mjs "$root" --$selection >>out/pr-wpt/"$name".txt 2>&1 || cat out/pr-wpt/"$name".txt
+                python3 tools/compare-print.py "$root" >out/pr-wpt/"$name"-details.tsv
+              fi
+            done
+          done
+          unset KS_HOST
           for host in node native; do
             export KS_HOST=
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
-            node test/playwright-features.mjs canvasTextDirection canvasFontCache canvasFontDrawAfterLoad anchorMutationGeometry anchorInvalidation firstLineAfterReflow reversedCounterMath typedPositions identifierBoundaries fontSynthesisRendering rubyAnnotationGeometry fractionalScrollExtents variablePresentationStroke pinnedSelectionDecoration pinnedEmphasisRuby pinnedLatoFirstLine decorationSkipSpacesModes combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges staticSelectionDecoration selectionWaveOriginComparison inlineFragmentBounds listMarkerLayout columnFragments quirkLengths typedStyleValues anchorConstraints anchorFallback gridTrackFontUnits inlineEdgeBaselines > out/pr-wpt/"$host"-features.txt 2>&1 || cat out/pr-wpt/"$host"-features.txt
+            node test/playwright-features.mjs positionedInsets verticalFlow positionPrecision >out/pr-wpt/"$host"-vertical.txt 2>&1 || cat out/pr-wpt/"$host"-vertical.txt
           done
           unset KS_HOST
-          cat > out/measure.mjs <<'JS'
-          import {readFileSync} from 'node:fs';
-          import {capturePairs,pixelDiff} from '../tools/compare-layout.mjs';
-          const viewport = {width:800,height:600};
-          const cases = ['out-of-flow-in-multicolumn-114','out-of-flow-in-multicolumn-115','overflow-clip-015','overflow-clip-016','overflow-clip-017'].map(name => [name, readFileSync(process.env.WPT_SRC+'/css/css-break/'+name+'.html','utf8')]);
-          cases.push(['abspos-multicol-in-second-outer-clipped', readFileSync(process.env.WPT_SRC+'/css/css-multicol/abspos-multicol-in-second-outer-clipped.html', 'utf8')]);
-          const expr = `[...document.querySelectorAll('div')].map(e => [...e.getClientRects()].slice(0,5).map(r=>[r.x,r.y,r.width,r.height]))`;
-          for await (const {label,got,want,actual,expected} of capturePairs(cases,viewport,expr,undefined,{wptClient:true})) {
-            console.log(JSON.stringify({label,got,want,diff:pixelDiff(actual,expected,800)}));
-          }
-          JS
-          node out/measure.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/geometry.txt
-          python3 tools/layout-acceptance.py --tests out/pr-wpt/tests.json
+          find out/print-checks-* out/page-rules-* -name '*.pdf' -print0 | xargs -0 -n 1 qpdf --check >out/pr-wpt/structure.txt 2>&1 || tail -n 20 out/pr-wpt/structure.txt
+          for suite in vertical-insets grid grid-fractions grid-ratios subgrid absolute-ratios; do
+            node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
+          done
+          python3 - <<'PY'
+          import csv, json
+          from pathlib import Path
+          folders = ('grid-tracks','grid-alignment','text-layout','position-area','inline-edge-alignment')
+          paths = set()
+          for folder in folders:
+              with open('docs/'+folder+'.tsv') as f:
+                  paths.update(r['path'] for r in csv.DictReader(f,delimiter='\t'))
+          upstream = json.loads(Path('.kitesurf-wpt-ci/tests/wpt-tests.json').read_text())
+          paths.update(p for p in upstream if p.startswith('/css/css-grid/'))
+          paths = sorted(p for p in paths if '.https.' not in p and 'security' not in p)
+          Path('out/pr-wpt/tests.json').write_text(json.dumps(paths))
+          print(len(paths), 'wider layout checks')
+          PY
           export TESTS="$PWD/out/pr-wpt/tests.json"
           export WORKERS=5
           run_group() {
@@ -115,88 +134,32 @@ jobs:
           }
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
           python3 - <<'PY'
           import csv,json
-          with open('docs/canvas-text-rechecks.tsv') as f:
-              paths = sorted({r['path'] for r in csv.DictReader(f,delimiter='\t')})
-          assert len(paths) == 113
-          open('out/pr-wpt/canvas-tests.json','w').write(json.dumps(paths))
-          PY
-          export TESTS=$PWD/out/pr-wpt/canvas-tests.json
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group canvas-node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group canvas-native
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group canvas-chromium --chromium
-          export WORKERS=1
-          fixture=/html/canvas/element/text/2d.text.draw.fontface
-          echo "[\"$fixture.notinpage.html\"]" > out/pr-wpt/cold-tests.json
-          echo "[\"$fixture.html\", \"$fixture.notinpage.html\"]" > out/pr-wpt/warm-tests.json
-          for mode in cold warm; do
-            export TESTS=$PWD/out/pr-wpt/$mode-tests.json
-            extra=()
-            if [ "$mode" = cold ]; then extra=(--fresh-context); fi
-            KS_HOST= WPT_LOOPBACK_SITES=0 run_group $mode-node "${extra[@]}"
-            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group $mode-native "${extra[@]}"
-            KS_HOST= WPT_LOOPBACK_SITES=0 run_group $mode-chromium --chromium "${extra[@]}"
-          done
-          for suite in column-overflow column-floats nested-columns grid-area column-keeps column-sections flex-columns lane-breaks inline-groups inline-metrics ruby; do
-            node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
-          done
-      - name: Compare the full decoration selection with the recorded baseline
-        env:
-          WPT_SRC: ${{ github.workspace }}/.wpt-ci
-          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
-          ONCE: '1'
-          WORKERS: '5'
-          TIMEOUT: '31000'
-          VERIFY_MANIFEST: '1'
-        run: |
-          python3 - <<'PY'
-          import csv
-          import json
           from pathlib import Path
-          with open('docs/text-decoration.tsv') as f:
-              rows = list(csv.DictReader(f, delimiter='\t'))
-          paths = {r['path'] for r in rows}
-          assert len(paths) == len(rows) == 387
-          assert all(p.startswith('/css/css-text-decor/') for p in paths)
-          Path('out/pr-wpt/full-decoration-tests.json').write_text(json.dumps(sorted(paths)))
-          PY
-          export TESTS="$PWD/out/pr-wpt/full-decoration-tests.json"
-          run_group() {
-            local host="$1" code=0
-            RESULTS="$PWD/out/pr-wpt/full-decoration-$host.json" \
-              SUMMARY="$PWD/out/pr-wpt/full-decoration-$host-summary.json" \
-              node test/wpt-suite.mjs --list || code=$?
-            test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
-          python3 - <<'PY'
-          import csv
-          import json
-          from pathlib import Path
-          root = Path('out/pr-wpt')
-          with open('docs/text-decoration.tsv') as f:
-              baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
-          previous_misses = set(['/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html', '/css/css-text-decor/text-decoration-color.html', '/css/css-text-decor/text-decoration-dotted-002.html', '/css/css-text-decor/text-decoration-thickness-length-rounding-002.html', '/css/css-text-decor/text-emphasis-color-001.xht', '/css/css-text-decor/text-emphasis-line-height-001z.html', '/css/css-text-decor/text-emphasis-punctuation-3.html', '/css/css-text-decor/text-emphasis-ruby-001.html', '/css/css-text-decor/text-emphasis-ruby-002.html', '/css/css-text-decor/text-emphasis-ruby-003.html', '/css/css-text-decor/text-emphasis-ruby-003a.html', '/css/css-text-decor/text-emphasis-ruby-004.html', '/css/css-text-decor/text-emphasis-ruby-004a.html', '/css/css-text-decor/text-emphasis-style-002.html', '/css/css-text-decor/text-emphasis-style-007.html', '/css/css-text-decor/text-emphasis-style-008.html', '/css/css-text-decor/text-emphasis-style-010.html', '/css/css-text-decor/text-emphasis-style-012.html', '/css/css-text-decor/text-emphasis-style-016.html', '/css/css-text-decor/text-emphasis-style-021.html'])
+          root=Path('out/pr-wpt')
           for host in ('node','native'):
-              results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
-              summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
-              assert results.keys() == baseline.keys() and summary['coverage']['ok']
-              misses = {p for p,r in results.items() if r['actual']!='PASS'}
-              print(host, 'passes', 387-len(misses), 'lost', sorted(misses-previous_misses))
-              assert misses <= previous_misses
+              report=json.loads((root/(host+'.json')).read_text())
+              summary=json.loads((root/(host+'-summary.json')).read_text())
+              assert summary['coverage']['ok'] and summary['manifest']['ok']
+              for name,commit in [('grid-tracks','be99b96'),('grid-alignment','01e46ec'),('text-layout','263f373'),('position-area','f6b3f53'),('inline-edge-alignment','8c79751')]:
+                  with open('docs/'+name+'.tsv') as f:
+                      rows={r['path']:r[commit+' '+('Node' if host=='node' else host)] for r in csv.DictReader(f,delimiter='\t')}
+                  old={p for p in rows if rows[p]=='PASS'}
+                  new={p for p in rows if report[p]['actual']=='PASS'}
+                  print(host,name,len(new),len(rows),'lost',sorted(old-new))
+              paper=(root/(host+'-paper.txt')).read_text()
+              assert '15/15 exact' in paper and '1/1 expected differences' in paper, paper[-800:]
+              for group,count in [('all',180),('breaks',70)]:
+                  data=json.loads((root/(host+'-'+group+'.json')).read_text())
+                  assert len(data)==count
+                  lost=[p for p,d in data.items() if not d['match']]
+                  print(host,group,len(data)-len(lost),lost)
+                  assert len(lost) <= (3 if group=='all' else 0)
           PY
-      - name: Check direct comparisons
-        run: |
-          python3 tools/layout-acceptance.py --results out/pr-wpt
-          grep -F '24/24 advances' out/pr-wpt/directions.txt
-          grep -F '6 edits match' out/pr-wpt/restyles.txt
-          grep -F 'all passed' out/pr-wpt/node-features.txt
-          grep -F 'all passed' out/pr-wpt/native-features.txt
-          grep -F '40 positioned column origins' out/pr-wpt/insets.txt
-          grep -F '48/48' out/pr-wpt/clips.txt
+          grep -F '144 vertical positions' out/pr-wpt/vertical-insets.txt
+          grep -F 'all passed' out/pr-wpt/node-vertical.txt
+          grep -F 'all passed' out/pr-wpt/native-vertical.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
