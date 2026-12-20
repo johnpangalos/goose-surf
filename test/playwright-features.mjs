@@ -259,6 +259,14 @@ const server = createServer(async (q, r) => {
   if (MODULES[pathname] !== undefined) return send(pathname.endsWith('.json') ? 'application/json' : 'text/javascript', MODULES[pathname]);
   if (/^\/Liberation(Mono|Sans)-Regular\.ttf$/.test(pathname))
     return send('font/ttf', await readFile(new URL('../fonts' + pathname, import.meta.url)));
+  if (pathname === '/timed-text.vtt') return send('text/vtt', [
+    'WEBVTT',
+    'first\n00:00.000 --> 00:01.250\nstart',
+    'seconds\n00:60.000 --> 01:03.000\ninvalid seconds',
+    'minutes\n60:00.000 --> 60:03.000\ninvalid minutes',
+    'hours\n1:00:00.000 --> 1:00:03.000\nshort hours',
+    'last\n01:00:00.000 --> 01:00:02.500\nend',
+  ].join('\n\n') + '\n');
   if (pathname === '/timed.css') return send('text/css','body{color:navy}');
   if (pathname === '/404') return send('text/html', 'nope', 404);
   if (PAGES[pathname]) return send('text/html', PAGES[pathname]);
@@ -12388,6 +12396,46 @@ T.focusAndAccessKey = async ({ page }) => {
     inp.blur();
     return [afterFocus, fr.contentDocument.activeElement.tagName];
   }), [['fr', 'adopted'], 'BODY']);
+};
+T.timedTextEvents = async ({page}) => {
+  await page.goto(base + '/two');
+  const result = await page.evaluate(async () => {
+    const video = document.createElement('video');
+    const list = video.textTracks;
+    const el = document.createElement('track');
+    el.kind = 'metadata';
+    el.id = 'chapters';
+    el.src = '/timed-text.vtt';
+    const events = [];
+    const observed = type => new Promise(resolve => {
+      list.addEventListener(type, function(e) {
+        events.push([type, this === list, e.target === list, e.currentTarget === list,
+          type === 'change' || e.track === el.track]);
+        resolve();
+      }, {once:true});
+    });
+    const added = observed('addtrack'), changed = observed('change');
+    const loaded = new Promise((resolve, reject) => {
+      el.onload = () => resolve();
+      el.onerror = () => reject(Error('failed local VTT load'));
+    });
+    video.appendChild(el);
+    el.track.mode = 'hidden';
+    await Promise.all([added,changed,loaded]);
+    const cues = Array.from(el.track.cues, cue => [cue.id,cue.startTime,cue.endTime,cue.text]);
+    const stable = [list === video.textTracks, list.constructor === TextTrackList,
+      list.getTrackById === list.getTrackById, list.getTrackById('chapters') === el.track];
+    const removed = observed('removetrack');
+    el.remove();
+    await removed;
+    return {events,cues,stable,length:list.length};
+  });
+  console.log('local timed text', JSON.stringify(result));
+  assert.deepEqual(result, {
+    events:['addtrack','change','removetrack'].map(type => [type,true,true,true,true]),
+    cues:[['first',0,1.25,'start'],['hours',3600,3603,'short hours'],['last',3600,3602.5,'end']],
+    stable:[true,true,true,true], length:0,
+  });
 };
 T.mediaTrackLifecycle = async ({page}) => {
   const values = await page.evaluate(async () => {
