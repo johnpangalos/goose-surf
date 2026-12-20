@@ -160,6 +160,7 @@ jobs:
           mkdir -p out/pr-wpt
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
+          python3 tools/dom-wpt.py --issue 67 --tests out/pr-wpt/query-tests.json
           python3 - <<'PY'
           import json
           import os
@@ -357,6 +358,16 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 301
+          # #67 expands the existing six cases. The separate USVString fixture
+          # also requires a working WebRTC data channel.
+          query_path = path.with_name('query-tests.json')
+          queries = json.loads(query_path.read_text())
+          queries.remove('/html/dom/usvstring-reflection.https.html')
+          queries.extend('/dom/nodes/' + kind + '-getElementsByTagNameNS.html'
+                         for kind in ('Document', 'Element'))
+          assert len(queries) == len(set(queries)) == 45
+          query_path.write_text(json.dumps(queries))
+          selected.extend(p for p in queries if p not in selected)
           # #45: first-line, bidi, quirks and related text properties.
           text_lines = [row.split('\t')[1]
                         for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -430,6 +441,11 @@ jobs:
           results = json.loads((root / (host + '.json')).read_text())
           summary = json.loads((root / (host + '-summary.json')).read_text())
           assert set(results) == expected and summary['coverage']['ok']
+          queries = json.loads((root / 'query-tests.json').read_text())
+          behavior = [p for p in queries if '/idlharness.' not in p]
+          assert len(behavior) == 38
+          bad = {p: results[p]['actual'] for p in behavior if results[p]['actual'] != 'PASS'}
+          assert not bad, bad
           for name in ('selection-originating-decoration-color', 'selection-originating-underline-order'):
               row = results['/css/css-pseudo/' + name + '.html']
               assert row['actual'] == 'PASS', (name, row)
@@ -626,7 +642,8 @@ jobs:
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
           assert len(shadow) == 7
           cases.extend(shadow)
-          display_ui = [p for p in selected if p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
+          queries = json.loads((root / 'query-tests.json').read_text())
+          display_ui = [p for p in selected if p not in queries and p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
           assert len(display_ui) == 12  # #45 adds display-first-line and two quirks cases.
           cases.extend(display_ui)
           grid = [p for p in selected if p.startswith('/css/css-grid/')]
@@ -636,9 +653,7 @@ jobs:
           assert len(form_custom) == 11
           cases.extend(form_custom)
           cases.append('/custom-elements/HTMLElement-attachInternals.html')
-          adoption = [p for p in selected if p.startswith('/dom/nodes/') or p.endswith('/custom-attrs.html')]
-          assert len(adoption) == 6
-          cases.extend(adoption)
+          cases.extend(queries)
           highlight = [p for p in selected if p.startswith('/css/css-pseudo/selection-originating-')]
           assert len(highlight) == 2
           cases.extend(highlight)
@@ -766,6 +781,7 @@ jobs:
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
           PY
+          python3 tools/dom-wpt.py --idl-results out/pr-wpt
       - name: Save Chromium report from the default branch
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -826,14 +842,17 @@ jobs:
           set -o pipefail
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
+          checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          rc=0
           for host in node native chromium; do
             export KS_HOST=
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
-            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log"
-            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log"; done
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log" || rc=1
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log" || rc=1; done
           done
+          exit "$rc"
       - name: Verify the complete original list-counter selection
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         env:

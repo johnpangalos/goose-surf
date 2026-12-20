@@ -70,6 +70,107 @@ export function domAcceptance(base) {
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
     },
 
+    async namespaceCollections({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const frame = document.querySelector('iframe'), child = frame.contentDocument;
+        const root = child.createElement('section');
+        child.body.append(root);
+        const make = (doc, ns, id) => {
+          const el = doc.createElementNS(ns,'item');
+          el.id = id;
+          el.className = 'hit';
+          return el;
+        };
+        const a = make(child,null,'a'), b = make(child,'null','b'), c = make(child,'urn:one|two','c');
+        root.append(a,b,c);
+        const plain = root.getElementsByTagNameNS(null,'item');
+        const literal = root.getElementsByTagNameNS('null','item');
+        const empty = root.getElementsByTagNameNS({toString:() => ''},'item');
+        const custom = root.getElementsByTagNameNS('urn:one|two','item');
+        const other = root.getElementsByTagNameNS('urn:one','two|item');
+        const top = document.getElementsByTagNameNS('urn:one|two','item');
+        const live = root.getElementsByClassName('hit'), snapshot = root.querySelectorAll('.hit');
+        const ids = list => Array.from(list, el => el.id).join('');
+        const read = () => [plain,literal,empty,custom,other,top,live,snapshot,root.querySelectorAll('.hit')].map(ids);
+        const before = read();
+        document.body.append(document.adoptNode(root));
+        c.before(make(document,null,'d'));
+        a.remove();
+        const adopted = read();
+        frame.remove();
+        root.prepend(make(document,'null','e'));
+        return [before,adopted,read(),root.ownerDocument === document];
+      });
+      console.log('namespace collections', JSON.stringify(result));
+      assert.deepEqual(result, [
+        ['a','b','a','c','','','abc','abc','abc'],
+        ['d','b','d','c','','c','bdc','abc','bdc'],
+        ['d','eb','d','c','','c','ebdc','abc','ebdc'],true,
+      ]);
+    },
+
+    async namespaceReceivers({page}) {
+      await page.goto(base + '/frames');
+      const result = await page.evaluate(() => {
+        const doc = frames[0].document, root = doc.createElement('section');
+        const child = doc.createElementNS('urn:child','p:item');
+        root.append(child);
+        const conversions = [];
+        const arg = {toString() { conversions.push('converted'); return 'item'; }};
+        const proto = Element.prototype;
+        const errors = ['getElementsByTagName','getElementsByTagNameNS','getElementsByClassName'].map(name => {
+          try { proto[name].call(doc,arg,arg); return false; }
+          catch (e) { return e instanceof TypeError; }
+        });
+        const query = proto.getElementsByTagNameNS;
+        const at = query.call(root,{toString(){ conversions.push('namespace'); return 'urn:child'; }},arg);
+        const values = [];
+        root.setAttributeNS({toString:() => ''},'data-part',{toString(){ values.push('set'); return 'value'; }});
+        const attr = root.getAttributeNodeNS(null,'data-part');
+        return {errors,conversions,found:at.item(0) === child,prefix:child.prefix,
+                values,attribute:[root.dataset.part,attr?.value,attr?.namespaceURI === null]};
+      });
+      console.log('namespace receivers', JSON.stringify(result));
+      assert.deepEqual(result,{errors:[true,true,true],conversions:['namespace','converted'],
+        found:true,prefix:'p',values:['set'],attribute:['value','value',true]});
+    },
+
+    async adoptedTagQueries({page}) {
+      await page.setContent('<!doctype html><section></section>');
+      const result = await page.evaluate(() => {
+        const doc = document.implementation.createDocument(null,'root'), root = document.querySelector('section');
+        const ns = 'http://www.w3.org/1999/xhtml';
+        root.append(document.createElementNS(ns,'a'), document.createElementNS(ns,'A'));
+        const html = root.getElementsByTagName('A');
+        const names = list => Array.from(list,e => e.localName).join('');
+        const before = names(html);
+        doc.documentElement.append(doc.adoptNode(root));
+        const xml = root.getElementsByTagName('A');
+        const during = [names(html),names(xml)];
+        root.prepend(doc.createElementNS(ns,'A'));
+        document.body.append(document.adoptNode(root));
+        return [before,during,names(html),names(xml),names(root.getElementsByTagName('A'))];
+      });
+      assert.deepEqual(result,['a',['a','A'],'a','AA','a']);
+    },
+
+    async slottedTextChanges({page}) {
+      await page.setContent('<!doctype html><div lang=en><span dir=auto>start</span></div>');
+      const result = await page.evaluate(() => {
+        const host = document.querySelector('div'), text = host.firstElementChild;
+        host.attachShadow({mode:'open'}).innerHTML = '<slot></slot>';
+        const read = () => [text.matches(':lang(en)'),text.matches(':lang(fr)'),getComputedStyle(text).direction,text.innerText];
+        const before = read();
+        host.lang = 'fr';
+        text.firstChild.data = 'אבג';
+        const edited = read();
+        text.textContent = 'end';
+        return [before,edited,read()];
+      });
+      assert.deepEqual(result,[[true,false,'ltr','start'],[false,true,'rtl','אבג'],[false,true,'ltr','end']]);
+    },
+
     async emptyHtmlContext({page}) {
       const result = await page.evaluate(() => {
         const root = document.createElement('html');
