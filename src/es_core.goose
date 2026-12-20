@@ -1532,6 +1532,7 @@ root struct Es {
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
+    scene_rows: u8[>..] = [], // one bounded opaque surface for negotiated scroll strips
     idat_crc: i64 = -1,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     png_b64: u8[>..] = [], png_b64_ok: bool = false,

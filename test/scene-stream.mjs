@@ -6,9 +6,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { colors } from '../tools/reference-png.mjs';
 
 const bytes = s => Buffer.from(s,'base64');
-const missingImage = key => Buffer.concat([Buffer.from([1,0,0,0,2]), key]).toString('base64');
+export const missingImage = key => Buffer.concat([Buffer.from([1,0,0,0,2]), key]).toString('base64');
 
-const fields = (...words) => Buffer.from(new Uint32Array(words).buffer);
+export const fields = (...words) => Buffer.from(new Uint32Array(words).buffer);
 
 async function player(send) {
   const {sha256,bytes:total,abi,wireVersion,retainedFrames} = await send('getSceneHostManifest');
@@ -25,8 +25,12 @@ async function player(send) {
   const wasm = Buffer.concat(chunks);
   assert.equal(wasm.length,total);
   assert.equal(createHash('sha256').update(wasm).digest('hex'),sha256);
+  return scenePlayer(wasm);
+}
+
+export async function scenePlayer(wasm) {
   const {instance:{exports:e}} = await WebAssembly.instantiate(wasm);
-  return (op,...parts) => {
+  const play = (op,...parts) => {
     const data=Buffer.concat(parts), ptr=e.ks_alloc(data.length);
     assert(ptr || !data.length);
     new Uint8Array(e.memory.buffer,ptr,data.length).set(data);
@@ -37,6 +41,8 @@ async function player(send) {
     e.ks_free(off,n);
     return out;
   };
+  play.memory = e.memory;
+  return play;
 }
 
 function rawRgb(data,w,h) {

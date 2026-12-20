@@ -5620,7 +5620,7 @@ stale acknowledgments, loss of a base frame, navigation and detach.
 
 Clients can get the [Goose player](src/scene_host.goose) through
 `Kitesurf.getSceneHostManifest` and `Kitesurf.readSceneHost`.
-The build compiles it directly to WebAssembly. The 59,167-byte module
+The build compiles it directly to WebAssembly. The 67,349-byte module
 has no runtime imports. It decodes the image batches Goose emits, keeps
 one image and one retained frame, and returns PNG, premultiplied RGBA or
 a terminal preview using colored half blocks. The test fetches the player
@@ -5632,8 +5632,9 @@ Moving a 48 × 26 box on an 800 × 520 page reduced the image batch from
 14,628 to 2,885 bytes before base64 encoding. Kitesurf's ABI 4 player
 decoded the patch and the replacement full scene to the same RGB pixels as
 a fresh screenshot. The wire version is 18. The recorder sends the
-composited pixels in a single image fill. Vector paths, separate glyph
-runs, terminal-specific layout and scroll-shift deltas remain unsupported.
+composited pixels in a single image fill. See [vertical scroll strips](docs/scene-strips.md)
+for the opt-in stream extension and recovery checks. Vector paths,
+separate glyph runs and terminal-specific layout remain unsupported.
 
 When a label changes length, the painter now compares the unchanged
 glyphs at both ends of the paint list. The [nine-run comparison](docs/scene-capture.json)
