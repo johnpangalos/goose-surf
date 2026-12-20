@@ -102,7 +102,7 @@ async function check(ws) {
   await attach();
   const call = (method,params) => send(method,params,session);
   const scene = (m,p) => call('Kitesurf.'+m,p);
-  const viewport = w => call('Emulation.setDeviceMetricsOverride',{width:w,height,deviceScaleFactor:1,mobile:false});
+  const viewport = (w,h=height) => call('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:false});
   const evalPage = async expression => {
     const r = await call('Runtime.evaluate',{expression,returnByValue:true});
     assert(!r.exceptionDetails,expression);
@@ -126,8 +126,8 @@ async function check(ws) {
     'e161ff9282f88b15b2f510776557f054c67a3a094bb38389a5429f7c32225c02');
   const report = {host:native?'native':'node',commit:process.env.GITHUB_SHA,manifest,
     referenceBytes:ref?.length, runs:[]};
-  const start = async (opt,profile=false) => {
-    const r = await scene('startSceneStream',{width,height,fps:60,allowPartial:true,
+  const start = async (opt,profile=false,h=height) => {
+    const r = await scene('startSceneStream',{width,height:h,fps:60,allowPartial:true,
       ...(opt ? {verticalScrollStrips:1} : {}),...(profile ? {profileStages:true} : {})});
     assert.deepEqual(r,opt ? {heartbeatMs:1000,verticalScrollStrips:1} : {heartbeatMs:1000});
   };
@@ -139,10 +139,10 @@ async function check(ws) {
     assert.equal(frame.type,type,'unexpected scene frame for seq '+frame.seq);
     return frame;
   };
-  const screenshot = async (w=width) => {
-    const rgb = colors(b64((await call('Page.captureScreenshot')).data),w,height);
-    const expected = Buffer.alloc(w*height*4+8,255);
-    fields(w,height).copy(expected);
+  const screenshot = async (w=width,h=height) => {
+    const rgb = colors(b64((await call('Page.captureScreenshot')).data),w,h);
+    const expected = Buffer.alloc(w*h*4+8,255);
+    fields(w,h).copy(expected);
     for (let i=0,j=8;i<rgb.length;i+=3,j+=4) {
       expected[j]=rgb[i]; expected[j+1]=rgb[i+1]; expected[j+2]=rgb[i+2];
     }
@@ -150,7 +150,7 @@ async function check(ws) {
   };
   function replay(play,frame,base,expected,dy=0) {
     const {seq,type,packet,batch} = frame;
-    const args = type === 6 ? fields(seq,base,0,dy,0,dy>0 ? height-dy : 0,1) :
+    const args = type === 6 ? fields(seq,base,0,dy,0,dy>0 ? expected.readUInt32LE(4)-dy : 0,1) :
       type === 5 ? fields(seq,base,packet.readInt32LE(11),packet.readInt32LE(15),1) : fields(seq,1);
     if (type===6) {
       assert.equal(packet.readInt32LE(15),dy);
@@ -158,12 +158,14 @@ async function check(ws) {
     }
     if (type!==3) assert.equal(packet.readUInt32LE(type===6 ? 11 : 27),base);
     const sceneBytes = packet.subarray(type===6 ? 19 : type===5 ? 31 : 11);
+    const cpu = process.threadCpuUsage();
     const begin = performance.now();
     play(1,batch);
     const pixels = play(type===6 ? 17 : type===5 ? 16 : 15,args,sceneBytes);
     const elapsed = performance.now()-begin;
+    const {user,system} = process.threadCpuUsage(cpu);
     assert(pixels.equals(expected),'fresh screenshot mismatch on frame '+seq);
-    return elapsed;
+    return {ms:elapsed,cpuUs:user+system};
   }
   const scroll = async y => assert.equal(await evalPage('scrollTo(0,'+y+');scrollY'),y);
   const edit = text => evalPage('document.querySelectorAll("b")[4].textContent='+JSON.stringify(text));
@@ -186,10 +188,10 @@ async function check(ws) {
       const frame = await receive(type);
       assert.equal(Number.isFinite(frame.encodeMs),profile);
       const dy = type===6 ? scrolls[i]-scrolls[i-1] : 0;
-      const replayMs = replay(play,frame,base,gold[i],dy);
-      const referenceMs = reference ? replay(reference,frame,base,gold[i]) : undefined;
+      const {ms:replayMs,cpuUs:replayCpuUs} = replay(play,frame,base,gold[i],dy);
+      const referenceMs = reference ? replay(reference,frame,base,gold[i]).ms : undefined;
       stats.frames.push({type,dy,seq:frame.seq,resourceBytes:frame.batch.length,encodeMs:frame.encodeMs,
-        replayMs,referenceMs,pssKiB:pss(host.pid)});
+        replayMs,replayCpuUs,referenceMs,pssKiB:pss(host.pid)});
       base = frame.seq;
     }
     await ack(base);
@@ -280,6 +282,32 @@ async function check(ws) {
   await start(true);
   frame = await receive(3);
   replay(play,frame,null,gold[0]);
+  // A complete screenshot immediately after a strip must not use the
+  // old compressed rows. It also consumes the ticket for the next scroll.
+  const restoredSeq = frame.seq;
+  await scroll(9);
+  await ack(restoredSeq);
+  frame = await receive(6);
+  replay(play,frame,restoredSeq,gold[2],9);
+  assert((await screenshot()).equals(gold[2]));
+  await scroll(33);
+  await ack(frame.seq);
+  frame = await receive(3);
+  replay(play,frame,null,gold[3]);
+  await scene('stopSceneStream');
+
+  // Four rows of text on a short viewport exceed the conservative
+  // strip budget. Even with an exact overlap the sender must use full.
+  await viewport(width,240);
+  await reset();
+  const initial = await screenshot(width,240);
+  await start(true,false,240);
+  frame = await receive(3);
+  replay(play,frame,null,initial);
+  await scroll(96);
+  await ack(frame.seq);
+  frame = await receive(3);
+  replay(play,frame,null,await screenshot(width,240));
   await scene('stopSceneStream');
   await send('Target.closeTarget',{targetId});
   report.recovery = 'passed';

@@ -7716,6 +7716,24 @@ fn encode_span_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: boo
     }
     return local;
 }
+fn prepare_span_row(es: Es&) {
+    let row_stride = es.pw * 3 + 1;
+    if es.scan_row.len != row_stride || es.scan_row_bg != es.span_bg {
+        es.scan_row.resize(row_stride, 0);
+        es.scan_row[0] = 0;
+        span_rgb(es.scan_row, 1, es.span_bg, es.pw, row_stride, 1);
+        es.scan_row_bg = es.span_bg;
+    }
+}
+fn clear_png_bands(es: Es&) {
+    es.png_bands.clear();
+    es.png_saved.clear();
+    es.png_b64.clear();
+    es.png_b64_ok = false;
+    es.tile_band_slot.clear();
+    es.tile_rows.clear();
+    es.tile_bits.clear();
+}
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
     let row_stride = stride + 1;
@@ -7734,12 +7752,7 @@ fn png_bands(es: Es&) {
         empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
     }
     if es.span_ready && keep {
-        if es.scan_row.len != row_stride || es.scan_row_bg != es.span_bg {
-            es.scan_row.resize(row_stride, 0);
-            es.scan_row[0] = 0;
-            span_rgb(es.scan_row, 1, es.span_bg, es.pw, row_stride, 1);
-            es.scan_row_bg = es.span_bg;
-        }
+        prepare_span_row(es);
         if bucket_spans {
             let sn = es.spans.len as! i32;
             for b in count { band_lo[b] = sn; band_hi[b] = 0; }
@@ -7757,13 +7770,7 @@ fn png_bands(es: Es&) {
         }
     }
     if !prev {
-        es.png_bands.clear();
-        es.png_saved.clear();
-        es.png_b64.clear();
-        es.png_b64_ok = false;
-        es.tile_band_slot.clear();
-        es.tile_rows.clear();
-        es.tile_bits.clear();
+        clear_png_bands(es);
     }
     let align_bands = keep && count >= 2;
     es.zout.clear();
@@ -7956,15 +7963,20 @@ fn png_deflate(es: Es&) {
 // Store the same filter-zero RGB rows used by the image encoder. Work in
 // band-sized scratch space. On reverse scroll visit the bottom band first
 // so overwriting a destination never destroys a later comparison source.
-fn scene_scroll_rows(es: Es&, dy: i64) -> bool {
+fn scene_scroll_rows(es: Es&, dy: i64, compare_bands: bool) -> bool, i64, i64 {
     let stride = es.pw * 3 + 1;
     let n = stride * es.ph;
-    if n > 4194304 { es.scene_rows.clear(); return false; }
+    if n > 4194304 { es.scene_rows.clear(); return false, -1, 0; }
     let shift = max(dy, -dy);
-    var same = shift > 0 && shift <= 96 && shift < es.ph && es.scene_rows.len == n && es.png_saved.len > 0;
-    es.scene_rows.resize(n, 0);
     let rows = band_rows(stride - 1);
     let count = (es.ph + rows - 1) / rows;
+    var same = shift > 0 && shift <= 96 && shift < es.ph && es.scene_rows.len == n;
+    // After a strip the raw rows are current but no full PNG bands exist.
+    // Locate changes against those rows for the first stationary edit.
+    var first = if compare_bands && es.scene_rows.len == n { count } else { -1 };
+    var last: i64 = 0;
+    if es.span_ready { prepare_span_row(es); }
+    es.scene_rows.resize(n, 0);
     for i in count {
         let start = (if dy < 0 { count - i - 1 } else { i }) * rows;
         let end = min(start + rows, es.ph);
@@ -7978,44 +7990,56 @@ fn scene_scroll_rows(es: Es&, dy: i64) -> bool {
         }
         let lo = max(start, -dy);
         let hi = min(end, es.ph - dy);
-        if same && lo < hi {
+        if (same || first >= 0) && lo < hi {
             let bytes = (hi - lo) * stride;
-            same = match_length(es.zin[..], es.scene_rows[..], (lo-start)*stride, (lo+dy)*stride, bytes, 0) == bytes;
+            if match_length(es.zin[..], es.scene_rows[..], (lo-start)*stride, (lo+dy)*stride, bytes, 0) != bytes {
+                same = false;
+                if first >= 0 { first = min(first, i); last = i + 1; }
+            }
         }
         es.scene_rows[start*stride..end*stride].copy_from(es.zin[..]);
     }
-    if !same { return false; }
-    // png_saved still owns the complete frame. Keep it as the fallback
-    // when the new batch would not pay for the extended frame header.
+    return same, first, last;
+}
+fn scene_encode_strip(es: Es&, dy: i64) -> bool {
+    let stride = es.pw * 3 + 1;
+    let n = es.scene_rows.len;
+    let shift = max(dy, -dy);
     let at = if dy > 0 { n - shift * stride } else { 0 };
     let strip = es.scene_rows[at..at + shift * stride];
-    es.zout.resize(2);
+    es.zout.clear();
+    es.zout.push(0x78);
+    es.zout.push(0x01);
     band_dictionary(es, strip.len + 1);
     encode_band_fast(es, strip, es.zhash_base, stride, true);
     es.zhash_base += strip.len + 1;
     put32(es, adler32(strip));
-    if es.zout.len + 12 >= es.png_saved.len {
-        es.zout.clear();
-        es.zout.append(es.png_saved[..]);
-        return false;
-    }
+    // png_bands uses stored or fixed Huffman blocks. A match covers at
+    // most 258 bytes and costs at least 7 length + 5 distance bits. Thus
+    // a full stream needs at least n / 172 bytes. Reserve 12 bytes for
+    // the longer envelope and base64 rounding. Otherwise build the full PNG.
+    if es.zout.len + 12 >= n / 172 { return false; }
+    clear_png_bands(es);
     es.idat_crc = -1;
-    es.png_b64_ok = false;
     return true;
 }
 // Every band starts a new Deflate block at a byte boundary without
 // references to earlier rows. A receiver holding the preceding frame
 // can use just the consecutive bands covering this frame's edits.
-fn scene_band_range(es: Es&) -> i64, i64 {
-    if !es.frame_partial || es.png_bands.len < 2 { return 0, es.ph; }
+fn scene_band_range(es: Es&, first_hint: i64, last_hint: i64) -> i64, i64 {
+    if es.png_bands.len < 2 { return 0, es.ph; }
     let stride = 3 * es.pw;
     let rows = band_rows(stride);
-    var first = es.png_bands.len;
-    var last: i64 = 0;
-    for i in es.png_bands.len {
-        if rows_changed(es, i * rows, (i + 1) * rows) {
-            first = min(first, i);
-            last = i + 1;
+    var first = first_hint;
+    var last = last_hint;
+    if first < 0 {
+        if !es.frame_partial { return 0, es.ph; }
+        first = es.png_bands.len;
+        for i in es.png_bands.len {
+            if rows_changed(es, i * rows, (i + 1) * rows) {
+                first = min(first, i);
+                last = i + 1;
+            }
         }
     }
     if last == 0 { return 0, 0; }
@@ -8400,23 +8424,34 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         } else { webp_encode(es, es.fa.len > 0); }
     }
     else if ticket >= 0 {
-        png_deflate(es);
-        if es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
-            es.scene_capture = ticket;
-            let dy = param_num(es, p, "sceneShift", 0.0) as! i64;
-            if region && dy == 0 {
-                let t, h1 = scene_band_range(es);
+        let cacheable = es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph);
+        let retain = cacheable && s == 1.0 && param_true(es, p, "sceneRetain");
+        let dy = param_num(es, p, "sceneShift", 0.0) as! i64;
+        let rebuild = region && retain && dy == 0 && es.png_bands.len == 0;
+        var first: i64 = -1;
+        var last: i64 = 0;
+        if region && retain && (dy != 0 || rebuild) {
+            let same, lo, hi = scene_scroll_rows(es, dy, rebuild);
+            first = lo;
+            last = hi;
+            shifted = same && scene_encode_strip(es, dy);
+        }
+        if shifted {
+            top = if dy > 0 { es.ph - dy } else { 0 };
+            height = max(dy, -dy);
+        } else {
+            png_deflate(es);
+            if cacheable && region && dy == 0 {
+                let t, h1 = scene_band_range(es, first, last);
                 top = t;
                 height = h1;
             }
-            if s == 1.0 && param_true(es, p, "sceneRetain") {
-                if height > 0 && scene_scroll_rows(es, if region { dy } else { 0 }) {
-                    top = if dy > 0 { es.ph - dy } else { 0 };
-                    height = max(dy, -dy);
-                    shifted = true;
-                }
-            } else { es.scene_rows.clear(); }
+            if retain && (!region || (dy == 0 && !rebuild)) && height > 0 {
+                let _same, _lo, _hi = scene_scroll_rows(es, 0, false);
+            }
         }
+        if cacheable { es.scene_capture = ticket; }
+        if !retain { es.scene_rows.clear(); }
     }
     else { png_deflate(es); }
     if es.scene_capture < 0 { es.scene_rows.clear(); }
