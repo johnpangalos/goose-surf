@@ -14363,18 +14363,22 @@ T.fractionalScrollExtents = async ({page}) => {
         box.style.height = height;
         box.scrollTo(box.scrollWidth, box.scrollHeight);
         const r = box.getBoundingClientRect();
-        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop]);
+        results.push([px, height, r.width, r.height, box.scrollLeft, box.scrollTop,
+          box.scrollWidth - box.clientWidth, box.scrollHeight - box.clientHeight]);
       }
     }
     return results;
   });
-  for (const [px, height, w, h, left, top] of rows) {
+  for (const [px, height, w, h, left, top, integerX, integerY] of rows) {
     assert(Math.abs(w-px) <= 1/64);
     assert.equal(h, height === 'auto' ? 50 : w);
-    // Chromium snaps the compositor offset to an integer CSS pixel.
-    const extent = size => real ? Math.round(50-size) : 50-size;
-    assert.equal(left, extent(w));
-    assert.equal(top, extent(h));
+    // Chromium's clamped offsets follow its integer client and scroll
+    // metrics, which are rounded separately (including on half pixels).
+    assert.equal(left, real ? integerX : 50 - w);
+    assert.equal(top, real ? integerY : 50 - h);
+    if (height === 'auto') assert.equal(top,0);
+    else assert(left > 0 && top > 0);
+
   }
 };
 
