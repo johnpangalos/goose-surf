@@ -468,9 +468,10 @@ class TextMetrics {
       -d.actualBoundingBoxLeft, -d.actualBoundingBoxAscent,
       d.actualBoundingBoxLeft + d.actualBoundingBoxRight,
       d.actualBoundingBoxAscent + d.actualBoundingBoxDescent);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    let firstX, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const it of shapedClusters(d)) {
       if (it.end <= start || it.start >= end) continue;
+      if (firstX === undefined) firstX = it.x;
       const m = it.m || (it.m = $.textPath(it.text, d._families, d._font, null));
       if (m[5] > m[3] || m[6] > m[4]) {
         x0 = Math.min(x0, it.x + m[3]);
@@ -479,7 +480,8 @@ class TextMetrics {
         y1 = Math.max(y1, m[6] + d._up);
       }
     }
-    if (!Number.isFinite(x0)) return new DOMRectReadOnly(0, 0, 0, 0);
+    // A space has no ink but still has an origin within the run.
+    if (!Number.isFinite(x0)) return new DOMRectReadOnly(firstX ?? 0, d._up, 0, 0);
     return new DOMRectReadOnly(x0, y0, x1 - x0, y1 - y0);
   }
   getIndexFromOffset(x) {

@@ -26,7 +26,7 @@ function readCase({font,text,lang,spacing,word,align,baseline,kerning}) {
   const dom = span.getBoundingClientRect();
   const marker = document.querySelector('i').getBoundingClientRect().top;
   const metric = ctx.measureText(text);
-  const bounds = [-metric.actualBoundingBoxLeft,-metric.actualBoundingBoxAscent,
+  const bounds = [0-metric.actualBoundingBoxLeft,0-metric.actualBoundingBoxAscent,
     metric.actualBoundingBoxRight,metric.actualBoundingBoxDescent];
   const base = [metric.alphabeticBaseline,metric.ideographicBaseline,
     metric.fontBoundingBoxAscent,metric.fontBoundingBoxDescent];
@@ -112,10 +112,87 @@ function ink(rgb,top) {
   return [l,t,r,b,count];
 }
 
-export async function canvasMetrics({page,reference},base) {
+// Advances measured with the pinned files, including kerning before V.
+// Each item is a drawable cluster, which can contain several UTF-16 units.
+const advances = {
+  blocks:[25,25,25], ideo:[25,25,25], spaced:[27,32,27], fallback:[27,32,27],
+  pair:[25,27], separate:[27,27], en:[23], tr:[14,10], again:[23], glyph:[50],
+  mark:[27,26], markSpace:[29,28], surrogate:[27,50,26], spaces:[28,16,29],
+};
+function checkMetrics(name,opts,r,reference,experimental) {
+  const widths = advances[name];
+  const width = widths.reduce((a,b)=>a+b,0);
+  const origin = opts.align === 'center' ? -width/2 : 0;
+  const [alpha,ideo,ascent,descent] = r.base;
+  const [left,top,right,bottom] = r.bounds;
+  assert.deepEqual([r.dom,r.width],[width,width],name+' advances');
+  assert.ok(r.domInk[4]>0 && r.canvasInk[4]>0,name+' ink');
+  // DOM and canvas use different rasterizers. Align the baselines and
+  // allow one device pixel at each hinted edge of the painted glyphs.
+  for(let i=0;i<4;i++) {
+    const dom = r.domInk[i] - (i%2 ? r.marker : 8);
+    const drawn = r.canvasInk[i] - (i%2 ? 48-alpha : r.x+origin);
+    assert.ok(Math.abs(dom-drawn)<=1,name+' edge '+i+' '+dom+' vs '+drawn);
+  }
+  if (opts.font.includes('Blocks')) {
+    const under = opts.baseline === 'ideographic';
+    assert.deepEqual(r.base,under?[5,0,25,0]:[0,-5,20,5],name);
+    assert.deepEqual(r.bounds,[origin,-20-alpha,origin+width-(opts.spacing==='2px'?2:0),5-alpha],name);
+    assert.deepEqual(r.canvasInk,[r.x+left,48+top,r.x+right,48+bottom,1250],name);
+  } else {
+    assert.ok(Math.abs(ideo+9)<1 && alpha===0,name+' alphabetic origin');
+    // Color glyph bounds describe the bitmap strike with transparent
+    // padding. Nonempty pixels must still lie inside the reported box.
+    const bitmap = opts.text.includes('😀');
+    const gaps = [r.canvasInk[0]-r.x-left,r.canvasInk[1]-48-top,
+      r.x+right-r.canvasInk[2],48+bottom-r.canvasInk[3]];
+    assert.ok(gaps.every(x=>x>=-1 && x<=(bitmap?6:1)), name+' bounds '+gaps);
+  }
+  if (name==='glyph') {
+    const [l,h,peak,count] = r.clip;
+    assert.ok(l>=60 && h===84 && peak>=127 && peak<=128 && count>100,'transformed color glyph '+r.clip);
+  }
+  const methods = ['getTextClusters','getSelectionRects','getActualBoundingBox','getIndexFromOffset'];
+  const proposals = !reference || experimental;
+  assert.deepEqual(r.methods,proposals?methods:[],name+' tentative support');
+  if (!proposals) return;
+  assert.deepEqual(r.invalid,Array(3).fill(['TypeError','IndexSizeError']),name);
+  assert.deepEqual(r.full,[[left,top,right-left,bottom-top],[[origin,-ascent,width,ascent+descent]]],name);
+  assert.equal(r.parts.length,widths.length,name);
+  const ligature = opts.text==='fi' && opts.lang==='en';
+  const runs = ligature ? [{segment:'fi',index:0}] : [...new Intl.Segmenter(opts.lang).segment(opts.text)];
+  assert.equal(r.parts.length,runs.length,name);
+  let pen = origin;
+  for(const [i,[text,start,end,x,y,rect,box,offsets]] of r.parts.entries()) {
+    const w=widths[i],run=runs[i];
+    assert.deepEqual([start,end],[run.index,run.index+run.segment.length],name+' source range');
+    if (!reference) assert.equal(text,run.segment);
+    assert.deepEqual([x,y],[pen+(opts.align==='center'?w/2:0),0],name);
+    assert.deepEqual(rect,[pen,-ascent,w,ascent+descent],name+' selection');
+    assert.deepEqual(offsets,[start,start,ligature?1:end,end],name+' offset to index');
+    if (run.segment===' ') assert.deepEqual(box,[pen,-alpha || 0,0,0],name+' space');
+    else {
+      assert.ok(box[2]>0 && box[3]>0 && box[0]>=left-1 && box[0]+box[2]<=right+1 &&
+        box[1]>=top-1 && box[1]+box[3]<=bottom+1,name+' ink '+box);
+    }
+    pen+=w;
+  }
+  if (opts.text==='fi') {
+    const split = ligature ? width/2 : widths[0];
+    assert.deepEqual(r.inner,[1,1,[[0,-ascent,split,ascent+descent]],
+      [[split,-ascent,width-split,ascent+descent]]],name+' internal carets');
+  }
+  assert.equal(r.diff,0,name+' draw clusters vs whole run');
+}
+
+export async function canvasMetrics({page,reference},base,experimental) {
   await page.setViewportSize({width:320,height:160});
   await page.goto(base+'/canvas-metrics');
-  console.log('ready',JSON.stringify(await page.evaluate(ready)));
+  const phases = await page.evaluate(ready);
+  console.log('ready',JSON.stringify(phases));
+  const green = [0,255,0,255];
+  assert.deepEqual(phases,[false,['67px CanvasTest',1,true],['25px Blocks',1,true],
+    ['40px Sample',1,true],Array(4).fill(green),Array(6).fill(green)]);
   const defaults = {font:'25px Blocks', text:'A B', lang:'en', spacing:'0px', word:'0px',
     align:'left', baseline:'alphabetic',kerning:'normal'};
   const sample = {font:'40px Sample'};
@@ -129,9 +206,11 @@ export async function canvasMetrics({page,reference},base) {
     surrogate:{...sample,text:'A😀B'}, spaces:{...sample,text:'A V',spacing:'2px',word:'5px'},
   };
   for(const [name,opts] of Object.entries(cases)) {
-    const result = await page.evaluate(readCase,{...defaults,...opts});
+    const input = {...defaults,...opts};
+    const result = await page.evaluate(readCase,input);
     const rgb = colors(await page.screenshot(),320,160);
     result.domInk = ink(rgb,0); result.canvasInk = ink(rgb,80);
     console.log('metric',name,JSON.stringify(result));
+    checkMetrics(name,input,result,reference,experimental);
   }
 }

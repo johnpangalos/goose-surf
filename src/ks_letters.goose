@@ -16,14 +16,18 @@ fn dotted_i_lang(es: Es&, lang: i64) -> bool {
 }
 // Does any style ask for a feature of its font?
 fn feats_look(es: Es&) {
-    es.feats_lang = dotted_i_lang(es, es.doc_lang);
-    let lang = atom(es, "lang");
-    let xml_lang = atom(es, "xml:lang");
-    for i in es.attrs.len {
-        let a = es.attrs[i];
-        if (a.name == lang || a.name == xml_lang) && dotted_i_lang(es, a.val) {
-            es.feats_lang = true;
-            break;
+    // A reusable flow pass only changes dimensions or text. Avoid
+    // walking attributes again on every size read during a resize.
+    if !es.flow_reuse {
+        es.feats_lang = dotted_i_lang(es, es.doc_lang);
+        let lang = atom(es, "lang");
+        let xml_lang = atom(es, "xml:lang");
+        for i in es.attrs.len {
+            let a = es.attrs[i];
+            if (a.name == lang || a.name == xml_lang) && dotted_i_lang(es, a.val) {
+                es.feats_lang = true;
+                break;
+            }
         }
     }
     es.feats_used = es.feats_lang;
