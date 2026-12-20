@@ -52,7 +52,17 @@ async function wasmTrace(received) {
     const module = value instanceof W.Module ? value : value.module;
     log.push(module ? new Uint8Array(W.Module.customSections(module,'x')[0])[0] :
       value === true ? 'valid' : value instanceof W.Instance ? 'instance' : 'unexpected');
+    if (name === 'existing') continue;
+    const marker = new Error('options');
+    let phase = 'throw';
+    try {
+      const pending = call({get builtins() { throw marker; }});
+      phase = 'reject';
+      if (pending === false) log.push(false);
+      else { await pending; log.push('resolved'); }
+    } catch (error) { log.push(error === marker ? phase : error.name); }
   }
+  try { W.validate({}); } catch (error) { traces.badSource = error.name; }
   const local = {growth:growth.map(item => item.checks),traces};
   if (received) return local;
   const worker = new Worker('/wasm-contract-worker.js');
@@ -75,5 +85,12 @@ export async function wasmJsApi({page},base) {
   console.log('Wasm JS API',JSON.stringify({local,worker}));
   const checks = [true,true,'RangeError','RangeError',true,true,true,true,131072,true,7,0,'kept',null];
   assert.deepEqual(local.growth,[checks,checks]);
+  const trace = ['builtins','constants','return',7,'reject'];
+  assert.deepEqual(local.traces,{
+    module:['builtins','constants','return',7,'throw'],
+    validate:['builtins','constants','return','valid',false], compile:trace,
+    instantiate:trace, existing:['return','instance'], compileStreaming:trace, instantiateStreaming:trace,
+    badSource:'TypeError',
+  });
   assert.deepEqual(worker,local);
 }

@@ -834,6 +834,23 @@ jobs:
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
+          # Keep #82's ordinary JS results separate from proposal coverage
+          # and from the three historical URLs with harness prerequisites.
+          wasm = {p for p in chromium if p.startswith('/wasm/')}
+          core = {p for p in wasm if p.startswith('/wasm/core/')}
+          tentative = {p for p in wasm if '.tentative.' in p}
+          window = '/wasm/serialization/module/nested-worker-success.any.html'
+          standard = wasm - core - tentative - {window}
+          assert (len(standard), len(tentative), len(core)) == (19, 23, 2)
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for name, group, expected in [('standard', standard, 237), ('tentative', tentative, 125)]:
+                  files = sum(rows[p]['actual'] == 'PASS' for p in group)
+                  passes = sum(rows[p]['pass'] for p in group)
+                  print('#82', host, name, files, '/', len(group), 'files', passes, '/', expected, 'assertions')
+                  if name == 'standard' or host != 'chromium':
+                      assert (files, passes) == (len(group), expected)
+              for p in sorted(core | {window}):
+                  print('#82', host, p, rows[p]['actual'], rows[p]['pass'])
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
