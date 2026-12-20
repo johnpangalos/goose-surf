@@ -18,7 +18,9 @@ on:
       - 'src/**'
       - 'host/**'
       - 'test/**'
+      - 'test-engine-editing.mjs'
       - 'examples/package*.json'
+      - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
       - 'tools/check-timing.py'
       - 'tools/bench-browser.mjs'
@@ -500,12 +502,25 @@ jobs:
                               ('other/keeping-attributes-at-joining-elements.tentative.html?method=backspace', 112),
                               ('other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete', 112),
                               ('plaintext-only/insertLineBreak.html?white-space=normal', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre-line', 147),
                               ('plaintext-only/insertLineBreak.html?white-space=pre-wrap', 147),
                               ('run/caret-navigation-after-removing-line-break.html', 2),
+                              ('run/undo-redo.html', 69),
+                              ('run/undo-redo-after-mutation.html', 7),
+                              ('run/insert-list-items-in-table-cell.html', 112),
                               ('run/delete-list-items-in-table-cell.html', 36),
                               ('run/delete-to-make-editing-host-empty.html', 12)):
               row = results['/editing/' + name]
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          for mode in ('nowrap', 'pre', 'pre-line', 'pre-wrap'):
+              for command in ('insertParagraph', 'insertText'):
+                  name = f'/editing/other/insertparagraph-with-white-space-style.tentative.html?white-space={mode}&command={command}'
+                  row = results[name]
+                  assert row['actual'] == 'PASS' and row['pass'] == 138, (name, row)
+          ordered = results['/editing/run/insertorderedlist.html?1001-last']
+          assert ordered['pass'] >= 644 and ordered['pass'] + len(ordered['failed']) == 761
+          assert not any(name.endswith(' compare innerHTML') for name, _, _ in ordered['failed'])
           for name, count in (('form-associated-callback-order', 6),
                               ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),

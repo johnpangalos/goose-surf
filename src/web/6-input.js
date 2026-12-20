@@ -1611,7 +1611,7 @@ K.editing = (ask, c, or) => {
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
-const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
+const editCommand = (c, v, byKey = false) => { try { return commands().execCommand(c, false, v, undefined, byKey); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
   const n = $.focus();
@@ -1678,7 +1678,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;

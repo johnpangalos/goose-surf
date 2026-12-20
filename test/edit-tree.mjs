@@ -78,7 +78,7 @@ export async function editingTreeSteps({page}) {
   ].map(([op,html,point]) => [op,true,html,point,point]));
 }
 
-export async function editingListJoin({page}) {
+export async function editingListJoin({page,reference}) {
   await editor(page);
   const rows = await page.evaluate(() => {
     const host = document.getElementById('editor'), sel = getSelection(), rows = [];
@@ -106,6 +106,33 @@ export async function editingListJoin({page}) {
       return [[true,list,text+':0',text+':3',true],
         [true,'<div data-keep="1">'+list+'</div>','0.'+text+':0','0.'+text+':3',true]];
     });
+  }));
+
+  // The two formatted inline breaks in insert-list-items-in-table-cell
+  // have a different result in Chromium 159. It duplicates "d" in the
+  // first item. Keep the WPT tree and the original text on Goose.
+  const lines = await page.evaluate(() => {
+    const host = document.getElementById('editor'), sel = getSelection(), rows = [];
+    for (const cmd of ['insertOrderedList','insertUnorderedList']) {
+      for (const firstOnly of [false,true]) {
+        host.innerHTML = '<table><tbody><tr><td>f<b>s<br>d</b>f</td><td>b</td></tr></tbody></table>';
+        host.focus();
+        const cell = host.querySelector('td');
+        sel.setBaseAndExtent(cell.firstChild,0,firstOnly ? cell.querySelector('b').firstChild : cell.lastChild,1);
+        rows.push([document.execCommand(cmd),...snapshot()]);
+      }
+    }
+    return rows;
+  });
+  console.log('edit cell lines',JSON.stringify(lines));
+  const table = html => '<table><tbody><tr><td>'+html+'</td><td>b</td></tr></tbody></table>';
+  assert.deepEqual(lines,['ol','ul'].flatMap(tag => {
+    const list = '<'+tag+'><li>f<b>s'+(reference ? '<br>d' : '')+'</b></li>';
+    const end = '</'+tag+'>';
+    return [
+      [true,table(list+'<li><b>d</b>f</li>'+end),'0.0.0.0.0.0.0:0',reference ? '0.0.0.0.0.1:0' : '0.0.0.0.0.1.1:1'],
+      [true,table(list+end+'<b>d</b>f'),'0.0.0.0.0.0.0:0','0.0.0.0.0.0.1.0:1'],
+    ];
   }));
 }
 
@@ -148,13 +175,16 @@ export async function editingSelectionChange({page}) {
 
   // event.html expects a different final target but installs no handler
   // that changes the selection. Actually move it during a keyboard edit.
-  for (const [key,type,html,point] of [
-    ['X','insertText','baXr','0:3'],
-    ['Backspace','deleteContentBackward','br','0:1'],
-    ['Enter','insertParagraph','ba<div>r</div>','1.0:0'],
+  for (const [key,type,offset,html,point,cancel=false] of [
+    ['X','insertText',2,'baXr','0:3'],
+    ['X','insertText',2,'bar','0:2',true],
+    ['Backspace','deleteContentBackward',2,'br','0:1'],
+    ['Enter','insertParagraph',0,'<div><br></div>bar','1:0'],
+    ['Enter','insertParagraph',2,'ba<div>r</div>','1.0:0'],
+    ['Enter','insertParagraph',3,'bar<div><br></div>','1:0'],
   ]) {
     await editor(page);
-    await page.evaluate(() => {
+    await page.evaluate(({offset,cancel}) => {
       const from = document.createElement('div'), to = document.getElementById('editor');
       from.id = 'source';
       from.contentEditable = 'true';
@@ -168,14 +198,16 @@ export async function editingSelectionChange({page}) {
         const [range] = e.getTargetRanges();
         changes.push([e.type,e.target.id,e.inputType,range.startContainer === from.firstChild,range.endOffset]);
         to.focus();
-        getSelection().collapse(to.firstChild,2);
+        getSelection().collapse(to.firstChild,offset);
+        if (cancel) e.preventDefault();
       };
       document.oninput = e => changes.push([e.type,e.target.id,e.inputType]);
-    });
+    },{offset,cancel});
     await page.keyboard.press(key);
     const observed = await page.evaluate(() => [changes,document.getElementById('source').innerHTML,...snapshot()]);
     console.log('edit target',key,JSON.stringify(observed));
-    assert.deepEqual(observed,[[['beforeinput','source',type,true,1],['input','editor',type]],
-      'foo',html,point,point]);
+    const events = [['beforeinput','source',type,true,1]];
+    if (!cancel) events.push(['input','editor',type]);
+    assert.deepEqual(observed,[events,'foo',html,point,point]);
   }
 }
