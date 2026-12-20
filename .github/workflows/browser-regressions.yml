@@ -84,7 +84,7 @@ jobs:
           for host in node native; do
             export KS_HOST=out/node-host CHROMIUM=
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve CHROMIUM="$shell"; fi
-            node test/print-checks.mjs >out/pr-wpt/"$host"-paper.txt 2>&1 || rc=1
+            node test/print-checks.mjs --check-pdf >out/pr-wpt/"$host"-paper.txt 2>&1 || rc=1
             tail -n 8 out/pr-wpt/"$host"-paper.txt
             root=$(awk 'NR==1 {print $NF}' out/pr-wpt/"$host"-paper.txt)
             mkdir -p out/pr-wpt/"$host"-pdf

@@ -23,12 +23,12 @@ for (const h of [25,40]) {
 
   // The image, break and client rectangles must agree even when an
   // avoid group is represented by a single unit in the outer flow.
-  for (const side of ['before','after']) for (const gap of [0,12]) {
+  for (const side of ['before','after']) for (const gap of [0,12]) for (const positioned of [false,true]) {
     const forced = block(side==='before' ? 3 : 2, 'break-'+side+':column');
-    const edge = '<aside style="position:absolute"></aside>';
+    const edge = positioned ? '<aside style="position:absolute"></aside>' : '';
     const item = '<section>'+forced+'</section>';
     const kept = '<section style="break-inside:avoid">'+(side==='before' ? edge+item : item+edge)+'</section>';
-    cases.push([`kept group ${side} ${h} gap=${gap}`, `<!doctype html><style>
+    cases.push([`kept group ${side} ${h} gap=${gap} positioned=${positioned}`, `<!doctype html><style>
         body {margin:0} main {width:${160+gap}px;columns:2;column-fill:auto;column-gap:${gap}px;height:${3*h}px}
       </style><main>${side==='before' ? a+kept : kept+b}</main>`]);
   }
@@ -38,6 +38,14 @@ for (const h of [25,40]) {
         body {margin:0} main {width:${160+gap}px;columns:2;column-gap:${gap}px;direction:${dir}}
         section {column-span:all;height:10px;background:#fab}
       </style><main>${a+b}<section></section>${lead}</main>`]);
+  }
+
+  // The first child of a nested fragmentation context must not
+  // start a new column in its parent.
+  for (const barrier of ['columns:1', 'overflow:hidden', 'contain:layout']) {
+    cases.push([`inner boundary ${h} ${barrier}`, `<!doctype html><style>
+      body {margin:0} main {width:160px;columns:2;column-fill:auto;column-gap:0;height:${3*h}px}
+    </style><main>${a}<section style="break-inside:avoid;${barrier}">${block(3,'break-before:column')}</section></main>`]);
   }
 
   // A break inside a cell fills the first fragment of the row and

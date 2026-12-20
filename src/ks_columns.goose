@@ -320,7 +320,13 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             es.cut_units[m].avoid_before = avoid_start;
             es.cut_units[m].avoid_after = avoid_end;
             if force_start { es.cut_units[m].forced = true; }
-            if force_end { es.cut_next = true; }
+            if force_end {
+                es.cut_next = true;
+                // The in-flow content is finished, but a following
+                // positioned child still has a static position in the
+                // new column. Keep the empty continuation for geometry.
+                if es.boxes[x.last].out >= 3 { es.b_ext[bx_ext_at(es, c)].column_tail = true; }
+            }
         }
         // A nested column set establishes a formatting context, but
         // its whole height is not a minimum for the enclosing columns.
@@ -2466,7 +2472,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             z = max(z, cut_column(es, fy + x.h + table_rowspacing(es, table)));
         }
     }
-    if cut && x.ext >= 0 && es.b_ext[x.ext].column_tail {
+    if x.ext >= 0 && es.b_ext[x.ext].column_tail && (cut ||
+        x.kind == BX_BLOCK && x.last >= 0 && es.boxes[x.last].out >= 3) {
         z = max(z, cut_column(es, fy + x.h));
     }
     if cut && x.ext >= 0 && es.b_ext[x.ext].col_end > 0.0 {

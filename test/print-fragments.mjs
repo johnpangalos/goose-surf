@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 // Independent controls. Equality with a reference alone cannot detect
 // identical missing pages, blank ink or a missing forced break on both sides.
 const style = `<!doctype html><style>
@@ -34,4 +36,61 @@ export function bands(image, x) {
     if (rows.at(-1)?.[1] !== rgb) rows.push([y,rgb]);
   }
   return [width,height,rows];
+}
+
+const white='ffffff', blue='0000ff', green='008000', purple='800080', gold='ffd700';
+export function checkFragments(engine, key, sheets) {
+  const actual = sheets.map(page => bands(page,120));
+  const square = rows => [400,400,rows];
+  console.log(engine, key, 'sheet bands', JSON.stringify(actual));
+  if (key === 'trim') {
+    const ink = sheets.map(page => bands(page,10));
+    console.log(engine,key,'ink bands',JSON.stringify(ink));
+    // Chromium 159 emits an extra blank page at this exact-fit boundary
+    // and shifts Ahem by one pixel. Keep the discrepancy in the report.
+    if (engine === 'chromium' && actual.length === 3) {
+      assert.deepEqual(actual[2],square([[0,white]]));
+      assert(sheets[2].subarray(-400*400*3).every(c => c===255));
+      console.log(engine, 'extra blank sheet after trimmed text');
+    } else assert.equal(actual.length,2);
+    assert.deepEqual(actual.slice(0,2),[square([[0,'ffff00'],[20,blue]]),square([[0,blue],[380,'ffff00']])]);
+    if (engine === 'goose') {
+      assert.deepEqual(ink,[square([[0,'000000'],[20,blue]]),square([[0,blue],[380,'000000']])]);
+    }
+    return;
+  }
+  const expected = key === 'avoid'
+    ? [[[0,blue],[260,white]], [[0,blue],[80,green],[200,white]]]
+    : [[[0,blue],[80,white]], [[0,green],[120,white]]];
+  assert.deepEqual(actual,expected.map(square),key+' break');
+}
+
+// Check the painted extents independently of the link rel=match pairing.
+// These samples are away from labels and cross each repeated table section.
+export function checkPrintedCase(engine, path, sheets) {
+  const sample = (color, x=120) => sheets.map(page => {
+    const [,height,rows] = bands(page,x);
+    return rows.flatMap(([y,rgb],i) => rgb===color ? [[y,(rows[i+1]?.[0] ?? height)-y]] : []);
+  });
+  const check = (label,actual,expected) => {
+    console.log(engine,path,label,JSON.stringify(actual));
+    if (engine==='goose') assert.deepEqual(actual,expected,path+' '+label);
+  };
+  if (path.endsWith('avoid-multicol-001-print.html')) {
+    check('green columns',sample(green),[[[48,192]],[[48,192]]]);
+  } else if (path.endsWith('row-flex-fragmentation-063-print.html')) {
+    // Six 48px flex rows, each with two 4px purple borders.
+    const rows = [[96,163],[48,115,182],[48]];
+    check('row borders',sample(purple),rows.map(line => line.flatMap(y => [[y,4],[y+44,4]])));
+  } else if (path.includes('table-fragmentation-003')) {
+    const clone = /003[cd]-/.test(path);
+    check('headers',sample(blue),[96,clone?84:48,clone?84:48].map(y=>[[y,24]]));
+    check('footers',sample(purple),(clone?[180,180,168]:[216,216,144]).map(y=>[[y,24]]));
+    check('cell',sample(gold),clone ? [[[156,12]],[[120,48]],[[120,12]]] : [[[156,48]],[[84,120]],[[84,24]]]);
+  } else if (path.endsWith('transform-024-print.html')) {
+    const colors = ['ffff00','ffc0cb','00ffff','ffefd5','808000'];
+    check('transformed panels',colors.map((color,i)=>sample(color,740)[i]),colors.map(()=>[[48,960]]));
+  } else if (path.includes('/text-box-trim/')) {
+    check('trimmed block',sample('ffff00'),[[[100,300]],[[0,path.endsWith('001-print.html') ? 180 : 200]]]);
+  }
 }

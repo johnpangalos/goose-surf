@@ -6,15 +6,30 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fragments, bands } from './print-fragments.mjs';
+import assert from 'node:assert/strict';
+import { gitRev, loadManifest } from './manifest.mjs';
+import { fragments, checkFragments, checkPrintedCase } from './print-fragments.mjs';
 
 const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
 const { chromium } = createRequire(deps + '/')('playwright-core');
 const root = process.env.WPT_SRC ?? join(homedir(), '.cache/kitesurf-wpt/src');
+assert.equal(gitRev(root), loadManifest().revisions.wpt, 'Use the pinned WPT checkout');
 const cases = (await readFile(new URL('../docs/rendering-checks.tsv', import.meta.url), 'utf8'))
   .split('\n').map(line => line.split('\t')[0])
   .filter(path => /^\/css\/(css-break|css-inline|printing)\/.*-print\.html$/.test(path));
 if (cases.length !== 16) throw Error('Check the print selection, expected 16 fixtures');
+const inventory = (await readFile(new URL('../docs/issue-wpt-6b154a0.tsv', import.meta.url), 'utf8'))
+  .split('\n').filter(row => row.startsWith('#44\t')).map(row => row.split('\t')[1]);
+const paper = inventory.filter(path => path.endsWith('-print.html'));
+assert.equal(paper.length,15);
+assert.deepEqual(cases.filter(path => paper.includes(path)).sort(),paper.sort());
+// Use the recorded count for each positive pair, independently of
+// agreement between an implementation and its own reference.
+const counts = new Map((await readFile(new URL('../docs/fragmentation-print.tsv', import.meta.url),'utf8'))
+  .trim().split('\n').slice(1).map(row => {
+    const fields = row.split('\t');
+    return [fields[0], Number(fields[8].split('/')[0])];
+  }));
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
@@ -72,6 +87,7 @@ async function print(browser, file, name, source) {
 
 async function raster(name) {
   const prefix = join(out, name);
+  if (process.argv.includes('--check-pdf')) execFileSync('qpdf',['--check', prefix+'.pdf']);
   execFileSync('pdftoppm', ['-r', '96', prefix + '.pdf', prefix]);
   const images = (await readdir(out)).filter(f => f.startsWith(name + '-') && /^\d+\.ppm$/.test(f.slice(name.length + 1)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -185,7 +201,7 @@ async function check(browser, engine) {
   try {
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, key, engine+'-'+key, source);
-      console.log(engine,key,JSON.stringify(sheets.map(s=>[bands(s,120),bands(s,10)])));
+      checkFragments(engine, key, sheets);
     }
     await artwork(browser, engine);
     for (const path of cases) {
@@ -208,6 +224,11 @@ async function check(browser, engine) {
         console.log(name, test.length + '/' + ref.length, changes.length ? 'different as expected' : 'unexpected match');
         continue;
       }
+      assert(paper.includes(path), 'Unknown print pair '+path);
+      const count = path.includes('/text-box-trim/') ? 2 : counts.get(path);
+      assert.equal(test.length,count,name+' fixture page count');
+      assert.equal(ref.length,count,name+' reference page count');
+      checkPrintedCase(engine, path, test);
       positives++;
       if (test.length === ref.length) counts++;
       if (!changes.length) exact++;
@@ -220,7 +241,8 @@ async function check(browser, engine) {
   } finally { await browser.close(); }
 }
 
-const host = spawn(process.env.KS_HOST || 'out/ks-serve', ['--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const command = process.argv.includes('--node') ? [process.execPath, 'host/ks-serve.mjs'] : [process.env.KS_HOST || 'out/ks-serve'];
+const host = spawn(command[0], [...command.slice(1),'--port','0'], { stdio: ['ignore', 'pipe', 'inherit'] });
 try {
   const lines = createInterface({ input: host.stdout });
   const first = await lines[Symbol.asyncIterator]().next();
@@ -228,4 +250,8 @@ try {
   if (!endpoint) throw Error('No browser endpoint from host');
   await check(await chromium.connectOverCDP(endpoint), 'goose');
 } finally { host.kill(); }
-if (process.env.CHROMIUM) await check(await chromium.launch({ executablePath: process.env.CHROMIUM }), 'chromium');
+if (process.env.CHROMIUM) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox:true });
+  assert.equal(browser.version(),'159.0.8154.6');
+  await check(browser,'chromium');
+}
