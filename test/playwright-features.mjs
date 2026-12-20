@@ -19,6 +19,7 @@ import {
 } from './browser-contracts.mjs';
 import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
 import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
+import { rubyMetrics } from './ruby-metrics.mjs';
 import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
 import { numericStages } from './numeric-stages.mjs';
 import { displayModes, displayReferences } from './display-modes.mjs';
@@ -12966,6 +12967,7 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.rubyMetrics = options => rubyMetrics(options,base);
 T.rubyAnnotationGeometry = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0; font: 16px/normal "Liberation Serif", serif; }
