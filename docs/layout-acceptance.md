@@ -81,13 +81,13 @@ the extra clipping paths. Chromium results use the default shell.
 | #43 | 12/12 | 12/12 | Includes all three Kitesurf-expected passes. Anchor removal and invalidation are checked independently. |
 | #44 | 15/15 | 12/15 | Screen files only. The six clipping recoveries are additional tests. |
 | #45 | 24/24 | 9/24 | Both Kitesurf-expected files pass. First-line width changes also pass `firstLineAfterReflow`. |
-| #46 | 17/17 | 12/17 | The run used Ubuntu 24.04 with ICU 74. The separate ICU 78 build is untested. Bare RTC display and plain RT line placement remain diagnostic. |
+| #46 | 17/17 | 12/17 | The run used Ubuntu 24.04 with ICU 74. The [font and ruby comparison](ruby-metrics.md) also covers ICU 78, face selection and painted annotations. |
 | #47 | 37/37 | 18/37 | `reversedCounterMath` separately checks explicit seeds, omission, zero, hidden and boxless content. |
 | #48 | 19/20 | 8/20 | All six expected passes retained. The shared calc-size file passes 18/19 assertions. The extra parentheses affect serialization. The [numeric checks](numeric-stages.md) verify the intrinsic widths and cover all 20 paths. |
 | #50 | 15/16 | 9/16 | The shared file passes 37/48 in Goose and 34/48 in Chromium. All 11 Goose misses concern defaults on HTML-namespace rectangles. The four SVG attribute checks pass. |
 | #52 | 6/10 | 1/10 | See the [CSSOM checks](cssom-acceptance.md) for keyword and receiver fixes, three fixture errors and the remaining outline serialization assertion. |
-| #55 | 41/43 | 23/43 | Shared 15 outline and three gradient-cursor misses. Neither browser accepts those cursor declarations. |
-| #62 | 27/28 | 11/28 | In separate single-worker runs all three engines failed the unused-font test cold and passed both files with the loading fixture first. Chromium lacks the tentative cluster method in its default configuration. |
+| #55 | 41/43 | 23/43 | Shared 15 outline and three gradient-cursor misses. [Mode and resize checks](display-modes.md) cover all 45 original URLs. |
+| #62 | 27/28 | 11/28 | In separate single-worker runs all three engines failed the unused-font test cold and passed both files with the loading fixture first. [Matched ink and cluster checks](canvas-metrics.md) separate standard and experimental Chromium. |
 
 The 387-file decoration run kept every previous pass. For #123 all
 16 misses also fail Chromium. For #124 the color, dotted and rounding
@@ -151,6 +151,9 @@ column origin, shorthand substitution with mixed units, and clip resize.
 The [new vertical test](../test-engine-vertical-insets.mjs) matched all
 144 positions and hit targets after changing direction and inline size.
 These are fresh controls, separate from the historical 144 positions.
+
+See the [#44 follow-up](fragmentation-acceptance.md) for the new forced-break
+controls and measurements at page edges.
 
 Both hosts passed all 15 positive print pairs from #44 in sheet counts
 and 96 dpi page images. The extra mismatch reference differed as expected.

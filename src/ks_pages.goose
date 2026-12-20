@@ -56,6 +56,7 @@ recursive fn page_names(es: Es&, b: i64, inherited: i64, key: i64, vertical: boo
     if box.ifc || box.cut || box.vertical_stack != vertical ||
         (box.kind != BX_BLOCK && box.kind != BX_FLEX && box.kind != BX_GRID) { return; }
     var first = true;
+    var last_forced = false;
     var c: i64 = box.first;
     while c >= 0 {
         let x = es.boxes[c];
@@ -63,16 +64,19 @@ recursive fn page_names(es: Es&, b: i64, inherited: i64, key: i64, vertical: boo
             page_names(es, c, name, key, vertical);
             if box.kind == BX_BLOCK && first {
                 es.page_boxes[b].first_name = es.page_boxes[c].first_name;
-                if box.anon { es.page_boxes[b].force_before = es.page_boxes[c].force_before; }
+                if es.page_boxes[c].force_before && (box.anon || propagates_breaks(es, b)) { es.page_boxes[b].force_before = true; }
                 first = false;
             }
             if box.kind == BX_BLOCK {
                 es.page_boxes[b].last_name = es.page_boxes[c].last_name;
-                if box.anon { es.page_boxes[b].force_after = es.page_boxes[c].force_after; }
+                last_forced = es.page_boxes[c].force_after;
             }
         }
         c = x.next;
     }
+    // Only the final in-flow child can pass on its break-after.
+    // Preserve any break already requested by the parent itself.
+    if last_forced && (box.anon || propagates_breaks(es, b)) { es.page_boxes[b].force_after = true; }
     // Breaks apply to the entire row, even when requested by its last
     // item. Each item in a column forms a separate boundary. Pass the
     // outer edges up so a nested flexbox can break before its own border.

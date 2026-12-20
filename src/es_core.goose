@@ -298,6 +298,9 @@ struct Job { kind: i32, trace: i32 = 0, a: Val, b: Val, c: Val, d: i64 = 0 }
 // A script and its nested functions form one unit. All of its absolute
 // operands refer to templates, constants and reductions in that same unit.
 struct ScriptMark {
+    // Each compilation owns its binding snapshots, including those shared
+    // by sibling closures. These floors also cover holes after script packing.
+    debug_scopes: i64, debug_binds: i64,
     literals: i64, tmpl: i64, code: i64, wide: i64, constants: i64,
     reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
 }
@@ -595,6 +598,7 @@ struct Face {
     avg: f64 = 0.0, span: f64 = 0.0, // in ems, the width of a character on average and of the box they all fit in
     cff: i64 = 0, cff_chars: i64 = 0, cff_global: i64 = 0, cff_own: i64 = -1, cff_fds: i64 = 0, cff_pick: i64 = 0,
     chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
+    vhal_at: i64 = 0, vhal_n: i64 = 0,
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
     wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
@@ -606,7 +610,7 @@ struct Face {
     horizontal: BaseAxis = BaseAxis {}, vertical: BaseAxis = BaseAxis {},
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, italic: bool, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
+struct WebFont { family: i64, lo: f64, hi: f64, slant: i64, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
 // A font file of the system's, and a picture that stands for a character.
 struct FileFace { name: i64, index: i64, face: i64 }
 struct Emoji { img: i64 = -1, left: f64 = 0.0, top: f64 = 0.0, ppem: f64 = 1.0 }
@@ -683,6 +687,7 @@ struct BoxExt {
     ruby_under: bool = false,         // annotation below a nested base
     mark_before: f32 = 0.0,           // emphasis outside the ruby annotation stack
     mark_after: f32 = 0.0,
+    ruby_leading: f32 = 0.0,          // unused leading below the last line
     ruby_rise: f32 = 0.0,             // ascent already reserved for nested annotations
     ruby_tabs: bool = false,          // a preserved tab in this base or a nested base
     tab_origin: f32 = 0.0,            // inline distance from the outer line's start
@@ -1531,6 +1536,7 @@ root struct Es {
     span_image_count: i64 = 0, span_images: SpanImage[>..] = [],
     span_bg: i64 = 0, span_width: i64 = 0, span_height: i64 = 0,
     scene_capture: i64 = -1, // which capture owns the saved PNG bands
+    scene_rows: u8[>..] = [], // one bounded opaque surface for negotiated scroll strips
     idat_crc: i64 = -1,
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     png_b64: u8[>..] = [], png_b64_ok: bool = false,
@@ -1564,6 +1570,7 @@ root struct Es {
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     falls: dictionary<i64, i64> = dictionary<i64, i64> {}, falls_asked: dictionary<i64, i64> = dictionary<i64, i64> {}, fall_list: FileFace[>..] = [], file_faces: FileFace[>..] = [], emojis: Emoji[>..] = [], emoji_at: dictionary<i64, i64> = dictionary<i64, i64> {}, feats_used: bool = false,
+    feats_lang: bool = false,
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
     group_caption_styles: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_lent: i64[>..] = [], line_blank: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, schars: SChar[>..] = [], slist: f64[>..] = [], sspans: i64[>..] = [], svg_sp: bool = false, svg_names: i64[>..] = [],
@@ -3818,6 +3825,7 @@ fn env_copy(es: Es&, e: i64) -> i64 {
 
 fn script_mark(es: const Es&, start: i64) -> ScriptMark {
     return ScriptMark {
+        debug_scopes: es.debug_scopes.len, debug_binds: es.debug_binds.len,
         tmpl: es.tmpls.len, code: es.code.len, wide: es.wide_code.len,
         constants: es.consts.len, reductions: es.reductions.len, marks: es.mark_pc.len,
         src: start, files: es.srcs.len, literals: es.script_literals.len, refs: es.script_refs.len,

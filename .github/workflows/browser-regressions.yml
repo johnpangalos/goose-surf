@@ -11,6 +11,7 @@ on:
       - 'test/scorecard-manifest.json'
       - 'tools/chromium-oracle-cache.py'
       - 'docs/issue-wpt-6b154a0.tsv'
+      - 'docs/dom-acceptance.tsv'
   pull_request:
     paths:
       - '.github/workflows/browser-regressions.yml'
@@ -18,9 +19,18 @@ on:
       - 'src/**'
       - 'host/**'
       - 'test/**'
+      - 'test-engine-editing.mjs'
+      - 'test-engine-column-keeps.mjs'
+      - 'docs/fragmentation-print.tsv'
+      - 'docs/rendering-checks.tsv'
       - 'examples/package*.json'
+      - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
       - 'tools/check-timing.py'
+      - 'tools/check-grid.py'
+      - 'test-engine-grid*.mjs'
+      - 'docs/grid-alignment.tsv'
+      - 'tools/check-scroll.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
       - 'tools/probe-browser-aot.sh'
@@ -29,6 +39,7 @@ on:
       - 'tools/browser-issues.py'
       - 'docs/worker-script-checks.tsv'
       - 'docs/issue-wpt-6b154a0.tsv'
+      - 'docs/dom-acceptance.tsv'
       - 'docs/text-decoration.tsv'
   workflow_dispatch:
     inputs:
@@ -118,6 +129,19 @@ jobs:
           KS_HOST: out/ks-serve
         run: node test/playwright-features.mjs events resourceTiming messageEventPorts xmlGeneratedPrefixes scrollEndReentrant scrollEndInLocalFrame scrollEndWheelInExternalFrame textareaReplacementNewlines requiredRadioValidity radioValidityBrowserComparison combinedUprightEmphasisPixels selectionDecorationMoves rubyBaseDecoration blurredDecorationShadow nestedDecorationOrder decorationInsetBoxEdges scrollNonFiniteOffsets typedPositions identifierBoundaries screencast castViewport castLifecycle canvasTextDirection canvasFontCache canvasFontDrawAfterLoad autoButtonValiditySelectors defaultButtonFormOwner implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay anchorInvalidation debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
 
+      - &scene_stream
+        name: Verify scene streams, exact vertical strips and recovery on both hosts
+        env:
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+        run: |
+          set -o pipefail
+          for mode in node native; do
+            export KS_HOST=
+            if [ "$mode" = native ]; then export KS_HOST=out/ks-serve; fi
+            timeout 60s node test/playwright-features.mjs sceneStream | tee "out/scene-$mode.log"
+            grep -Eq '^ok +sceneStream ' "out/scene-$mode.log"
+            timeout 120s node test/scene-strips.mjs
+          done
       - &startup
         name: Compare debugger target startup on both Goose hosts
         run: |
@@ -168,6 +192,13 @@ jobs:
         if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
+      - &driver_navigation
+        name: Check pending WPT input before page reuse
+        if: ${{ !cancelled() && steps.wpt_deps.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+        run: node test/wpt-driver-navigation.mjs
       - &select_tests
         name: Generate the ordered pinned selection
         id: selection
@@ -183,8 +214,15 @@ jobs:
           mkdir -p out/pr-wpt
           python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv \
             --issue 42 --issue 66 --issue 68 --issue 75 --issue 78 --tests out/pr-wpt/tests.json
+          python3 tools/dom-wpt.py --issue 66 --templates "$WPT_SRC" --tests out/parser-tests.json
           python3 tools/dom-wpt.py --issue 67 --tests out/query-tests.json
+          python3 tools/dom-wpt.py --issue 69 --tests out/shadow-tests.json
           python3 tools/dom-wpt.py --issue 70 --tests out/form-tests.json
+          python3 tools/dom-wpt.py --issue 22 --tests out/input-tests.json
+          python3 tools/dom-wpt.py --issue 63 --tests out/selection-tests.json
+          python3 tools/dom-wpt.py --issue 64 --tests out/edit-tree.json
+          python3 tools/dom-wpt.py --issue 65 --tests out/edit-style.json
+          python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
           python3 - <<'PY'
           import json
           import os
@@ -371,6 +409,39 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # #37: keep the nine original paths above, then add the remaining
+          # 44 and the 36 sizing controls from the same ledger.
+          import csv
+          with Path('docs/grid-alignment.tsv').open() as source:
+              grid = [row['path'] for row in csv.DictReader(source, delimiter='\t')
+                      if row['alpha 1 issue'] in ('#36', '#37')]
+          assert len(grid) == len(set(grid)) == 89
+          assert len(set(grid) & set(selected)) == 9
+          selected.extend(p for p in grid if p not in selected)
+          # Keep the original combined wheel resize control too.
+          resize = wheel + 'target-resize.html'
+          assert resize in selected
+          selected.extend(resize + '?include=passive-' + value for value in ('false', 'true'))
+          selected.append('/css/cssom-view/add-background-attachment-fixed-during-smooth-scroll.html')
+          # #63 adds the iframe parent and declared variants. Keep both
+          # existing mode-less diagnostics and leave dir-manual.html manual.
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == len(set(selection)) == 40
+          assert len(set(selection) - set(selected)) == 34
+          selected.extend(p for p in selection if p not in selected)
+          # #82 also includes tentative function and GC types, and rejection
+          # of module storage as notification data. Keep all historical URLs.
+          wasm = [row.split('\t')[1]
+                  for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                  if row.startswith('#82\t')]
+          assert len(wasm) == len(set(wasm)) == 45
+          selected.extend(p for p in wasm if p not in selected)
+          # Keep the archived #78 URLs and add the two parent tests and
+          # the declared worker variants from the DOM selection.
+          messages = json.loads(Path('out/message-tests.json').read_text())
+          assert len(messages) == len(set(messages)) == 31
+          assert len(set(messages) - set(selected)) == 4
+          selected.extend(p for p in messages if p not in selected)
           # #67 expands the existing six cases. The separate USVString fixture
           # also requires a working WebRTC data channel.
           query_path = Path('out/query-tests.json')
@@ -389,11 +460,19 @@ jobs:
           text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(selected)
           selected.extend(case for case in text_lines if case not in enrolled)
+          # Page references need paginated output. Run the remaining
+          # #44 files through the ordinary screen runner on all hosts.
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == len(set(columns)) == 15
+          columns.append('/css/css-break/break-between-force-000.html')
+          selected.extend(p for p in columns if p not in selected)
           assert set(text_lines) <= set(selected)
           font_ruby = [row.split('\t')[1]
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.append('/css/css-ruby/line-spacing-on-edges.tentative.html')
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
               'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
@@ -401,35 +480,42 @@ jobs:
           enrolled = set(selected)
           selected.extend(case for case in font_ruby if case not in enrolled)
           assert set(font_ruby) <= set(selected)
-          # #64: isolate tree changes, caret endpoints, and input events.
-          selected.extend('/editing/' + case for case in (
-              'event.html',
-              'other/insert-paragraph-in-void-element.tentative.html',
-              'other/keeping-attributes-at-joining-elements.tentative.html?method=backspace',
-              'other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete',
-              'plaintext-only/insertLineBreak.html?white-space=normal',
-              'plaintext-only/insertLineBreak.html?white-space=pre-wrap',
-              'run/caret-navigation-after-removing-line-break.html',
-              'run/delete-list-items-in-table-cell.html',
-              'run/delete-to-make-editing-host-empty.html',
-              'run/insert-list-items-in-table-cell.html',
-              'run/fontsize.html?1-1000',
-              'run/fontsize.html?1001-2000',
-              'run/fontsize.html?2001-last',
-              'run/insertimage.html',
-              # #65: keep the full formatBlock corpus visible across slices.
-              'run/formatblock.html?1-1000',
-              'run/formatblock.html?1001-2000',
-              'run/formatblock.html?2001-3000',
-              'run/formatblock.html?3001-4000',
-              'run/formatblock.html?4001-5000',
-              'run/formatblock.html?5001-last',
-              'other/exec-command-with-text-editor.tentative.html?type=password',
-              'other/exec-command-with-text-editor.tentative.html?type=text',
-              'other/exec-command-with-text-editor.tentative.html?type=textarea',
-              'run/multitest.html?8001-9000',
-              'run/multitest.html?9001-last',
-          ))
+          # #64 includes the full insertion, deletion and list slices.
+          edits = json.loads(Path('out/edit-tree.json').read_text())
+          assert len(edits) == len(set(edits)) == 53
+          selected.extend(edits)
+          # #65 covers every formatting slice and all ten multi-command slices.
+          formats = json.loads(Path('out/edit-style.json').read_text())
+          assert len(formats) == len(set(formats)) == 49
+          selected.extend(formats)
+          # #55 includes two standalone reference pages. displayReferences
+          # renders both directly instead of waiting for testharness timeouts.
+          display = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')]
+          assert len(display) == len(set(display)) == 45
+          display.remove('/quirks/body-fills-html-quirk-ref2.html')
+          display.remove('/quirks/reference/green-100px-square-no-red.html')
+          selected.extend(p for p in display if p not in selected)
+          # #62 expands the ten existing canvas text checks to the original list.
+          text = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                  if row.startswith('#62\t')]
+          assert len(text) == len(set(text)) == 28
+          selected.extend(p for p in text if p not in selected)
+          inputs = json.loads(Path('out/input-tests.json').read_text())
+          assert len(inputs) == len(set(inputs)) == 10
+          selected.extend(p for p in inputs if p not in selected)
+          # The historical template sample shares one file with #66.
+          parsing = json.loads(Path('out/parser-tests.json').read_text())
+          assert len(parsing) == len(set(parsing)) == 93 and len(set(parsing) & set(selected)) == 18
+          selected.extend(p for p in parsing if p not in selected)
+          crypto = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                    if row.startswith('#83\t')]
+          assert len(crypto) == len(set(crypto)) == 17
+          selected.extend(crypto)
+          # Keep the original seven cases in their established positions.
+          shadow = json.loads(Path('out/shadow-tests.json').read_text())
+          assert len(shadow) == len(set(shadow)) == 22 and len(set(shadow) & set(selected)) == 7
+          selected.extend(p for p in shadow if p not in selected)
           # #52. Add the other seven files to the two position tests and serialize-values.
           cssom = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                    if row.startswith('#52\t')]
@@ -502,7 +588,27 @@ jobs:
               assert row['actual'] == 'PASS', (name, row)
           capital = results['/css/css-text/text-transform/text-transform-capitalize-033.html']
           assert capital['actual'] == 'PASS', capital
-          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances'):
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == 15
+          for path in columns + ['/css/css-break/break-between-force-000.html']:
+              assert results[path]['actual'] == 'PASS', (host, path, results[path])
+          # The native loopback broker omits the HTTPS IDL URL. The
+          # fontLoadingIdl control runs the same source on all three hosts.
+          fonts = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                   if row.startswith('#46\t')]
+          idl = '/css/css-font-loading/idlharness.https.html'
+          assert len(fonts) == 18 and idl in fonts
+          if host == 'native':
+              fonts.remove(idl)
+          for path in fonts:
+              row = results[path]
+              assert row['actual'] == 'PASS' and row['pass'] > 0 and not row['failed'], (host, path, row)
+          assert sum(results[p]['pass'] for p in fonts) == (983 if host == 'native' else 1130)
+          spacing = results['/css/css-ruby/line-spacing-on-edges.tentative.html']
+          assert spacing['actual'] == 'PASS' and spacing['pass'] == 3, spacing
+          for name in ('font-synthesis-weight-webfont-bold', 'synthetic-bold-does-not-widen-advances',
+                       'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only'):
               row = results['/css/css-fonts/' + name + '.html']
               assert row['actual'] == 'PASS', (name, row)
           print(host, dict(collections.Counter(row['actual'] for row in results.values())))
@@ -511,9 +617,9 @@ jobs:
           assert all(row['pass'] > 0 for row in scroll_variants.values() if row['actual'] == 'PASS'), 'Empty scrollend variant reported as PASS'
           print(host, 'scrollend variant passes', sum(row['actual'] == 'PASS' for row in scroll_variants.values()), '/ 21')
           wheel_variants = {p: row for p, row in results.items() if '/wheel-event-transactions-' in p and '?include=' in p}
-          assert len(wheel_variants) == 5, sorted(wheel_variants)
+          assert len(wheel_variants) == 7, sorted(wheel_variants)
           assert all(row['pass'] > 0 for row in wheel_variants.values() if row['actual'] == 'PASS'), 'Empty wheel transaction variant reported as PASS'
-          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 5')
+          print(host, 'wheel transaction variant passes', sum(row['actual'] == 'PASS' for row in wheel_variants.values()), '/ 7')
           # Compare the four shared misses with Chromium below, including the experimental combobox.
           forms = json.loads(Path('out/form-tests.json').read_text())
           shared = {'resets.html', 'button-type.html', 'select-as-listbox-default-styles.tentative.html',
@@ -535,12 +641,27 @@ jobs:
                               ('other/keeping-attributes-at-joining-elements.tentative.html?method=backspace', 112),
                               ('other/keeping-attributes-at-joining-elements.tentative.html?method=forwarddelete', 112),
                               ('plaintext-only/insertLineBreak.html?white-space=normal', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre', 147),
+                              ('plaintext-only/insertLineBreak.html?white-space=pre-line', 147),
                               ('plaintext-only/insertLineBreak.html?white-space=pre-wrap', 147),
                               ('run/caret-navigation-after-removing-line-break.html', 2),
+                              ('run/undo-redo.html', 69),
+                              ('run/undo-redo-after-mutation.html', 7),
+                              ('run/insert-list-items-in-table-cell.html', 112),
                               ('run/delete-list-items-in-table-cell.html', 36),
                               ('run/delete-to-make-editing-host-empty.html', 12)):
               row = results['/editing/' + name]
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
+          for mode in ('nowrap', 'pre', 'pre-line', 'pre-wrap'):
+              for command in ('insertParagraph', 'insertText'):
+                  name = f'/editing/other/insertparagraph-with-white-space-style.tentative.html?white-space={mode}&command={command}'
+                  row = results[name]
+                  assert row['actual'] == 'PASS' and row['pass'] == 138, (name, row)
+          ordered = results['/editing/run/insertorderedlist.html?1001-last']
+          assert ordered['pass'] >= 644 and ordered['pass'] + len(ordered['failed']) == 761
+          assert not any(name.endswith(' compare innerHTML') for name, _, _ in ordered['failed'])
+          indent = results['/editing/run/indent.html']
+          assert indent['pass'] >= 1326 and indent['pass'] + len(indent['failed']) == 1329
           for name, count in (('form-associated-callback-order', 6),
                               ('form-associated-callback-form-attribute-removal', 3),
                               ('form-disabled-callback', 10), ('form-disabled-legend', 6),
@@ -555,17 +676,22 @@ jobs:
                               ('memory/constructor-types.tentative', 3), ('table/type.tentative', 4),
                               ('memory/type.tentative', 6), ('tag/type.tentative', 3),
                               ('jspi/js-promise-integration', 13), ('jspi/notraps', 3), ('jspi/rejects', 5),
-                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13)):
+                              ('exception/getArg.tentative', 5), ('global/type.tentative', 13),
+                              ('function/call.tentative', 2), ('function/constructor.tentative', 11),
+                              ('function/table.tentative', 1), ('function/type.tentative', 2)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/jsapi/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           for name, count in (('serialization/module/serialization-via-idb', 2),
+                              ('serialization/module/serialization-via-notifications-api', 2),
                               ('webapi/historical', 1)):
               for suffix in ('', '.worker'):
                   row = results['/wasm/' + name + '.any' + suffix + '.html']
                   assert row['actual'] == 'PASS' and row['pass'] == count, (name, suffix, row)
           nested = results['/wasm/serialization/module/nested-worker-success.any.worker.html']
           assert nested['actual'] == 'PASS' and nested['pass'] == 1, nested
+          gc = results['/wasm/jsapi/gc/exported-object.tentative.any.html']
+          assert gc['actual'] == 'PASS' and gc['pass'] == 19, gc
           for name in ('worker-post-after-close', 'worker'):
               row = results['/webmessaging/message-channels/' + name + '.any.worker.html']
               assert row['actual'] == 'PASS' and row['pass'] == 1, (name, row)
@@ -585,16 +711,26 @@ jobs:
               row = results[timing_base + name + '.html']
               assert row['actual'] == 'PASS' and row['pass'] == count, (name, row)
           canvas = {p: row for p, row in results.items() if p.startswith('/html/canvas/element/text/')}
-          assert len(canvas) == 10
-          print(host, 'canvas files/total assertions',
-                sum(row['actual'] == 'PASS' for row in canvas.values()), '/ 10,',
-                sum(row['pass'] for row in canvas.values()), '/ 11')
-          stable_canvas = {p:r for p,r in canvas.items() if not p.endswith('/2d.text.draw.fontface.notinpage.html')}
-          assert len(stable_canvas) == 9
-          assert all(row['actual'] == 'PASS' for row in stable_canvas.values()), {
-              p:row['actual'] for p,row in stable_canvas.items() if row['actual'] != 'PASS'
-          }
-          assert sum(row['pass'] for row in stable_canvas.values()) == 10
+          assert len(canvas) == 28
+          cold = '/html/canvas/element/text/2d.text.draw.fontface.notinpage.html'
+          # The unused face may already be cached. Only the isolated
+          # cold first-pixel failure is shared. canvasMetrics awaits the
+          # same face explicitly and requires every sample to be green.
+          row = canvas[cold]
+          if row['actual'] == 'FAIL':
+              assert row['failed'] == [['@font-face fonts should work even if they are not used in the page',
+                      'FAIL', 'assert_approx_equals: Red channel of the pixel at (5, 5) expected 0 +/- 2 but got 255']], (host, row)
+          else:
+              assert row['actual'] == 'PASS' and row['pass'] == 1, (host, row)
+          print(host, 'canvas first-use font', row)
+          for tentative, files, assertions in [(False, 11, 12), (True, 16, 95)]:
+              group = {p:r for p,r in canvas.items() if p != cold and ('.tentative.' in p) == tentative}
+              assert len(group) == files
+              assert all(r['actual'] == 'PASS' and r['pass'] > 0 for r in group.values()), {
+                  p:r for p,r in group.items() if r['actual'] != 'PASS' or not r['pass']
+              }
+              assert sum(r['pass'] for r in group.values()) == assertions
+              print(host, 'tentative' if tentative else 'standard', 'canvas files', files, 'assertions', assertions)
           # Keep the upstream selection diagnostic until repeated runs
           # establish which case varied; the direct font tests still gate CI.
           decor = {p: row for p, row in results.items() if p.startswith('/css/css-text-decor/')}
@@ -669,28 +805,28 @@ jobs:
           VERIFY_MANIFEST: '1'
         run: |
           export CHROMIUM=/opt/goose-surf-ci-chromium/chrome-headless-shell
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium radioValidityBrowserComparison selectionDecorationMoves blurredDecorationShadow implicitSubmitRealButton imageSubmitCoordinates customControlFormEntries customControlValidity customControlParserAndId malformedTableFormOwner customControlResetOrder transformCacheTargetGeometry staticSelectionDecoration selectionWaveOriginComparison reversedCounterMath anchorMutationGeometry structuredCloneErrorGraph nestedWorkerReply firstLineAfterReflow rubyAnnotationGeometry fontSynthesisRendering inspectorSourceRanges inspectorLiveCascadeComparison inspectorDomMutations inspectorCssFull inspectorGeometryAndOverlay
           KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium pinnedLatoFirstLine pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison editingMixedCommandsComparison
           # Compare only startup on the headless shell; the tab-specific
           # target-start checks require a full browser.
-          startup_rc=0
-          timeout 25s node test/target-start.mjs --chromium || startup_rc=$?
-          echo "Chromium debugger startup status: $startup_rc"
-          debugger_rc=0
-          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks || debugger_rc=$?
-          echo "Chromium debugger regression status: $debugger_rc"
+          timeout 25s node test/target-start.mjs --chromium
+          KITESURF_TEST_DEPS="$PWD/examples" node test/playwright-features.mjs --chromium debuggerPauses debuggerSources debuggerBreakpointsAndStepping debuggerSiblingClosures debuggerScopesAndEval debuggerSourcesAndAsyncStacks
+          # The runner's full Chrome supplies a tab strip. Use its existing
+          # sandbox and report the version separately from the pinned shell.
+          google-chrome --version
+          CHROMIUM="$(command -v google-chrome)" timeout 25s node test/target-start.mjs --chromium --tabs
           export RESULTS="$PWD/out/pr-wpt/chromium.json" SUMMARY="$PWD/out/pr-wpt/chromium-summary.json"
           python3 - <<'PY'
           import json
           from pathlib import Path
           root = Path('out/pr-wpt')
-          cases = ['/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html',
-                   '/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
+          cases = ['/dom/events/relatedTarget.window.html', '/hr-time/idlharness.any.html',
                    '/hr-time/idlharness.any.worker.html', '/navigation-timing/idlharness.window.html']
           selected = json.loads((root / 'tests.json').read_text())
-          wheel = [p for p in selected if '/wheel-event-transactions-' in p and '?include=' in p]
-          assert len(wheel) == 5
-          cases.extend(wheel)
+          scroll = [p for p in selected if p.startswith('/dom/events/scrolling/')]
+          assert len(scroll) == 36
+          cases.extend(scroll)
+          cases.append('/css/cssom-view/add-background-attachment-fixed-during-smooth-scroll.html')
           decor = [p for p in selected if p.startswith('/css/css-text-decor/')]
           assert len(decor) == 28  # Three #45 parsing fixtures share this directory.
           cases.extend(decor)
@@ -700,30 +836,41 @@ jobs:
           cases.extend(forms)
           cases.extend(p for p in selected if p.startswith(('/css/css-values/', '/css/css-typed-om/',
                                                            '/css/cssom/', '/css/css-syntax/')))
-          selection = [p for p in selected if p.startswith('/selection/')]
-          assert len(selection) == 8
+          selection = json.loads(Path('out/selection-tests.json').read_text())
+          assert len(selection) == 40
+          (root / 'selection-tests.json').write_text(json.dumps(selection))
           cases.extend(selection)
+          inputs = json.loads(Path('out/input-tests.json').read_text())
+          (root / 'input-tests.json').write_text(json.dumps(inputs))
+          cases.extend(inputs)
+          mode_less = [p for p in selected if p.startswith('/selection/') and p not in selection]
+          assert len(mode_less) == 2
+          cases.extend(mode_less)
           editing = [p for p in selected if p.startswith('/editing/')]
-          assert len(editing) == 25
+          assert len(editing) == 102
           cases.extend(editing)
           timing = [p for p in selected if p.startswith('/web-animations/')]
           assert len(timing) == 9
           cases.extend(timing)
           canvas = [p for p in selected if p.startswith('/html/canvas/element/text/')]
-          assert len(canvas) == 10
+          assert len(canvas) == 28
           cases.extend(canvas)
           shadow = [p for p in selected if p.startswith('/shadow-dom/')]
-          assert len(shadow) == 7
+          assert len(shadow) == 22 and set(shadow) == set(json.loads(Path('out/shadow-tests.json').read_text()))
+          (root / 'shadow-tests.json').write_text(json.dumps(shadow))
           cases.extend(shadow)
           # Only the Chromium comparison publishes this subset. Other jobs
           # publish the identical full selection and their own results.
           queries = json.loads(Path('out/query-tests.json').read_text())
           (root / 'query-tests.json').write_text(json.dumps(queries))
-          display_ui = [p for p in selected if p not in queries and p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/'))]
-          assert len(display_ui) == 12  # #45 adds display-first-line and two quirks cases.
+          display = {row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')}
+          display_ui = [p for p in selected if p not in queries and
+                        (p in display or p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/')))]
+          assert len(display_ui) == 46  # 43 #55 tests and three #45 cases.
           cases.extend(display_ui)
-          grid = [p for p in selected if p.startswith('/css/css-grid/')]
-          assert len(grid) == 9
+          grid = [p for p in selected if p.startswith(('/css/css-grid/', '/css/css-gaps/'))]
+          assert len(grid) == 89
           cases.extend(grid)
           form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
           assert len(form_custom) == 11
@@ -734,7 +881,7 @@ jobs:
           assert len(highlight) == 2
           cases.extend(highlight)
           wasm = [p for p in selected if p.startswith('/wasm/')]
-          assert len(wasm) == 34
+          assert len(wasm) == 45
           cases.extend(wasm)
           lists = [row.split('\t')[1]
                    for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
@@ -753,30 +900,39 @@ jobs:
           text_lines.append('/css/css-text/text-transform/text-transform-capitalize-033.html')
           enrolled = set(cases)
           cases.extend(case for case in text_lines if case not in enrolled)
+          # Page references need paginated output. Run the remaining
+          # #44 files through the ordinary screen runner on all hosts.
+          columns = [row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#44\t') and not row.split('\t')[1].endswith('-print.html')]
+          assert len(columns) == len(set(columns)) == 15
+          columns.append('/css/css-break/break-between-force-000.html')
+          cases.extend(p for p in columns if p not in cases)
           font_ruby = [row.split('\t')[1]
                        for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
                        if row.startswith('#46\t')]
           assert len(font_ruby) == len(set(font_ruby)) == 18
+          font_ruby.append('/css/css-ruby/line-spacing-on-edges.tentative.html')
           font_ruby.extend('/css/css-fonts/' + name + '.html' for name in (
               'synthetic-bold-does-not-widen-advances', 'font-synthesis-weight-webfont-bold',
               'font-synthesis-style-first-line', 'font-synthesis-style-oblique-only',
           ))
           enrolled = set(cases)
           cases.extend(case for case in font_ruby if case not in enrolled)
-          # #78: deterministic structured clone and message delivery.
-          clone = [
-              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.html',
-              '/html/infrastructure/safe-passing-of-structured-data/messagechannel.any.worker.html',
-              '/html/infrastructure/safe-passing-of-structured-data/window-postmessage.window.html',
-              '/html/webappapis/structured-clone/structured-clone.any.html',
-              '/html/webappapis/structured-clone/structured-clone.any.worker.html',
-              '/webmessaging/broadcastchannel/ordering.html',
-              '/webmessaging/message-channels/cross-document.html',
-              '/workers/semantics/structured-clone/dedicated.html',
-          ]
-          clone.extend('/webmessaging/message-channels/' + name + '.any.worker.html'
-                       for name in ('worker-post-after-close', 'worker'))
-          cases.extend(clone)
+          # Keep the per-host pass counts for the complete #78 selection.
+          import csv
+          with Path('docs/dom-acceptance.tsv').open() as source:
+              messages = {row['path']:row for row in csv.DictReader(source, delimiter='\t')
+                          if row['issue'] == '#78'}
+          assert list(messages) == json.loads(Path('out/message-tests.json').read_text())
+          (root / 'message-tests.json').write_text(json.dumps(messages))
+          cases.extend(messages)
+          with Path('docs/dom-acceptance.tsv').open() as source:
+              parsing = {row['path']:row for row in csv.DictReader(source, delimiter='\t')
+                         if row['issue'] in ('#66', 'template')}
+          assert list(parsing) == json.loads(Path('out/parser-tests.json').read_text())
+          (root / 'parser-tests.json').write_text(json.dumps(parsing))
+          cases.extend(parsing)
+          cases.extend(p for p in selected if p.startswith('/WebCryptoAPI/'))
           assert len(cases) == len(set(cases))
           assert set(cases) <= set(selected)
           (root / 'chromium-tests.json').write_text(json.dumps(cases))
@@ -848,6 +1004,178 @@ jobs:
           assert set(chromium) == set(read('chromium-tests'))
           assert read('chromium-summary')['coverage']['ok']
           goose_results = {host: read(host) for host in ('node', 'native')}
+          parsing = read('parser-tests')
+          release = [p for p, baseline in parsing.items() if baseline['issue'] == '#66']
+          templates = [p for p in parsing if p.startswith('/html/semantics/scripting-1/the-template-element/')]
+          assert len(release) == 18 and len(templates) == 76 and set(parsing) == set(release + templates)
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              for path, baseline in parsing.items():
+                  row = rows[path]
+                  floor, size = map(int, baseline[host + '_score'].split('/'))
+                  # The empty-root follow-up fixed one more case after the ledger.
+                  if host != 'chromium' and path == '/html/syntax/parsing/html5lib_url.html?file=tests_innerHTML_1':
+                      floor = size
+                  assert row['actual'] in ('PASS', 'FAIL') and row['pass'] >= floor, (host, path, row['actual'], row['pass'])
+                  assert row['pass'] + len(row['failed']) == size, (host, path, size)
+                  if floor == size:
+                      assert row['actual'] == 'PASS', (host, path)
+              for name, group in (('#66', release), ('separate templates', templates)):
+                  passes = sum(rows[p]['actual'] == 'PASS' for p in group)
+                  count = sum(rows[p]['pass'] for p in group)
+                  total = count + sum(len(rows[p]['failed']) for p in group)
+                  print(host, name, f'{passes}/{len(group)} files, {count}/{total} assertions')
+          shadow = read('shadow-tests')
+          assert len(shadow) == len(set(shadow)) == 22
+          reflection = {p for p in shadow if p.startswith('/shadow-dom/reference-target/')}
+          assert len(reflection) == 2
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
+              for p in shadow:
+                  row = rows[p]
+                  print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
+                  if p.endswith('/wheel-event-related-target.html') and row['actual'] != 'PASS':
+                      # shadowWheelOrigin proves the initial hit is already the host.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 1, (host, p, row)
+                      _, status, message = row['failed'][0]
+                      assert status == 'FAIL' and 'relatedTarget before mouse is over shadow host' in message, (host, p, row)
+                      hit = 'null' if host == 'chromium' else 'Element node <div id="host">'
+                      assert 'but got ' + hit in message, (host, p, row)
+                      continue
+                  if p in reflection:
+                      expected = (1845 if host == 'chromium' else 2070) + int('imperative' not in p)
+                      # Keep the native driver timeout visible. The same unmodified
+                      # files must also complete via shadowReflectionPages on all hosts.
+                      if host == 'native' and row['actual'] == 'TIMEOUT':
+                          assert not row['failed'] and row['pass'] in (0, expected), (host, p, row)
+                          continue
+                      assert row['pass'] == expected, (host, p, row)
+                  if host != 'chromium' or p in reflection:
+                      assert row['actual'] == 'PASS', (host, p, row)
+              if host != 'chromium':
+                  regular = [p for p in shadow if p not in reflection and not p.endswith('/wheel-event-related-target.html')]
+                  assert sum(rows[p]['pass'] for p in regular) == 151, host
+          messages = read('message-tests')
+          for host, rows in {**goose_results, 'chromium': chromium}.items():
+              passed = assertions = 0
+              for path, baseline in messages.items():
+                  if host == 'native' and '.https.' in path:
+                      assert path not in rows
+                      continue
+                  row = rows[path]
+                  if baseline[host] == 'PASS':
+                      count = int(baseline[host + '_score'].split('/')[0])
+                      assert row['actual'] == 'PASS' and row['pass'] == count, (host, path, row)
+                      passed += 1
+                      assertions += count
+                  else:
+                      print('#78', host, path, row['actual'], row['pass'], str(row['failed'])[:250])
+                      # A rejected shared buffer must not mask a stuck local wait.
+                      if host == 'node' and 'atomics-wait-async' in path:
+                          if row['actual'] == 'PASS':
+                              assert row['pass'] == 2, row
+                          else:
+                              assert row['actual'] == 'FAIL' and row['pass'] == len(row['failed']) == 1, row
+                              name, status, reason = row['failed'][0]
+                              assert 'notification' in name and status == 'FAIL' and 'DataCloneError' in reason, row
+              print('#78', host, 'preserved', passed, 'files and', assertions, 'assertions')
+              assert (passed, assertions) == {'node':(27,933), 'native':(20,910), 'chromium':(26,927)}[host]
+          # #63 counts the two reftests separately from testharness assertions.
+          from collections import Counter
+          selection = set(read('selection-tests'))
+          carets = {f'/selection/caret/collapse-pre-linestart-{n}.html' for n in (1, 2)}
+          assert len(selection) == 40 and carets <= selection
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for case in carets:
+                  row = rows[case]
+                  assert row['actual'] == 'PASS' and (row['reason'] or '').startswith('reftest [match] byte-equal'), (case, host, row)
+              passes, total = 0, 0
+              for case in selection - carets:
+                  row = rows[case]
+                  count = row['pass'] + len(row['failed'])
+                  assert row['actual'] in ('PASS', 'FAIL') and count > 0, (case, host, row)
+                  assert count == chromium[case]['pass'] + len(chromium[case]['failed']), (case, host, count)
+                  failures = Counter((name, status) for name, status, _ in row['failed'])
+                  shared = Counter((name, status) for name, status, _ in chromium[case]['failed'])
+                  assert not failures - shared, (host, case, failures - shared)
+                  passes += row['pass']
+                  total += count
+              assert total == 541, (host, total)
+              print('#63', host, 'two byte-equal references and', passes, 'passing assertions')
+              if host != 'chromium':
+                  assert passes >= 528, host
+          # #22 checks every named target-range failure, including
+          # duplicate names. Keep the ordinary typing and textInput tests green.
+          inputs = read('input-tests')
+          assert len(inputs) == len(set(inputs)) == 10
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              passes = total = 0
+              for case in inputs:
+                  row = rows[case]
+                  count = row['pass'] + len(row['failed'])
+                  assert row['actual'] in ('PASS', 'FAIL') and count > 0, (case, host, row)
+                  assert count == chromium[case]['pass'] + len(chromium[case]['failed']), (case, host, count)
+                  failures = Counter((name, status) for name, status, _ in row['failed'])
+                  reference = Counter((name, status) for name, status, _ in chromium[case]['failed'])
+                  assert not failures - reference, (host, case, failures - reference)
+                  if host != 'chromium' and 'get-target-ranges' not in case:
+                      assert row['actual'] == 'PASS', (case, host, row)
+                  passes += row['pass']
+                  total += count
+              print('#22', host, passes, '/', total, 'input assertions')
+              assert total == 1927 and (host == 'chromium' or passes >= 1767), host
+          # Keep #82's ordinary JS results separate from proposal coverage
+          # and from the three historical URLs with harness prerequisites.
+          wasm = {p for p in chromium if p.startswith('/wasm/')}
+          core = {p for p in wasm if p.startswith('/wasm/core/')}
+          tentative = {p for p in wasm if '.tentative.' in p}
+          window = '/wasm/serialization/module/nested-worker-success.any.html'
+          standard = wasm - core - tentative - {window}
+          assert (len(standard), len(tentative), len(core)) == (19, 23, 2)
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              for name, group, expected in [('standard', standard, 237), ('tentative', tentative, 125)]:
+                  files = sum(rows[p]['actual'] == 'PASS' for p in group)
+                  passes = sum(rows[p]['pass'] for p in group)
+                  print('#82', host, name, files, '/', len(group), 'files', passes, '/', expected, 'assertions')
+                  if name == 'standard' or host != 'chromium':
+                      assert (files, passes) == (len(group), expected)
+              for p in sorted(core | {window}):
+                  print('#82', host, p, rows[p]['actual'], rows[p]['pass'])
+          display = {row.split('\t')[1] for row in Path('docs/issue-wpt-6b154a0.tsv').read_text().splitlines()
+                     if row.startswith('#55\t')} & chromium.keys()
+          assert len(display) == 43
+          for host, rows in goose_results.items():
+              assert sum(rows[p]['pass'] for p in display) >= 3587, host
+          crypto = {p for p in chromium if p.startswith('/WebCryptoAPI/')}
+          optional = {p for p in crypto if '/modern-algos/' in p}
+          assert (len(crypto), len(optional)) == (17, 11)
+          for host, rows in {**goose_results, 'chromium':chromium}.items():
+              present = crypto & rows.keys()
+              assert present == {p for p in crypto if host != 'native' or '.https.' not in p}
+              for case in sorted(present):
+                  row = rows[case]
+                  print('#83', host, case, row['actual'], row['pass'], len(row['failed']), str(row['failed'][:1])[:160])
+                  if case in optional:
+                      # Optional algorithms vary by provider. A complete comparison
+                      # still requires measured assertions.
+                      assert row['actual'] in ('PASS', 'FAIL') and row['pass'] + len(row['failed']) > 0, (host, case, row)
+                      continue
+                  if host == 'native' and case.endswith('/historical.any.worker.html'):
+                      # localhost is trustworthy. The fixture assumes an insecure origin.
+                      assert row['actual'] == 'FAIL' and len(row['failed']) == 3, row
+                      assert all(name.startswith('Non-secure context') and result == 'FAIL'
+                                 for name, result, _ in row['failed']), row
+                      continue
+                  assert row['actual'] == 'PASS' and row['pass'] > 0 and not row['failed'], (host, case, row)
+                  if 'getRandomValues' in case:
+                      assert row['pass'] == 39
+                  if 'algorithm-discards-context' in case:
+                      assert row['pass'] == 13
+                  if 'idlharness' in case:
+                      assert row['pass'] == 82
+                  if 'historical' in case:
+                      assert row['pass'] == 3
+              print('#83', host, 'optional only', dict(Counter(rows[p]['actual'] for p in present & optional)),
+                    'HTTPS omitted', len(crypto - present))
           for case, reference in sorted(chromium.items()):
               print(case)
               print('  Chromium:', reference['actual'], 'passing assertions:', reference['pass'])
@@ -863,8 +1191,19 @@ jobs:
                         'shared:', json.dumps(sorted(failed & reference_failed)),
                         'only Goose:', json.dumps(sorted(failed - reference_failed)),
                         'only Chromium:', json.dumps(sorted(reference_failed - failed)))
+                  if case in display:
+                      assert row['actual'] in ('PASS', 'FAIL'), (host, case, row)
+                      assert row['pass'] > 0 or (row['reason'] or '').startswith('reftest [match] byte-equal'), (host, case, row)
+                      assert failed <= reference_failed, (host, case, failed - reference_failed)
+                      if row['actual'] == 'FAIL':
+                          limits = {'canonical-order-outline-sub-properties-001.html': 15, 'cursor-computed.html': 3}
+                          assert 0 < len(row['failed']) <= limits.get(Path(case).name, 0), (host, case, row)
           PY
+          python3 tools/check-grid.py out/pr-wpt
+          python3 tools/check-scroll.py out/pr-wpt
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
+          python3 tools/dom-wpt.py --edit-results out/pr-wpt
+          python3 tools/dom-wpt.py --style-results out/pr-wpt
       - name: Save Chromium report from the default branch
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chromium_oracle.outcome == 'success' && steps.comparison.outcome == 'success' && steps.chromium_key.outputs.key != '' && steps.chromium_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -883,6 +1222,11 @@ jobs:
           checks+=(timedTextEvents mediaTrackLifecycle)
           checks+=(resourceTiming timingAcrossGlobals frameHistoryEvents)
           checks+=(optionalPlatformApis)
+          checks+=(digests hkdf symmetricCrypto aesModes cryptoCapabilities webCryptoGlobals webCryptoProviders)
+          checks+=(debuggerScriptIdentity asyncStacks isolatedWorlds)
+          checks+=(inspectorViewport nodeTraces domHighlight styleSources styleTracking)
+          checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
+          checks+=(messageOwnership channelDelivery messageNavigation workerAtomics transferredPortRealms postedMessages detachedMessages)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -891,6 +1235,19 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/browser-contracts-$host.log"
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/browser-contracts-$host.log"; done
           done
+          # The packaged native adapter is optional. Omit just crypto.so
+          # from a sibling copy and leave the verified build unchanged.
+          isolated="$(mktemp -d "$RUNNER_TEMP/crypto.XXXXXX")"
+          cp -R out/ks-serve out/ks-engine out/assets "$isolated/"
+          mkdir "$isolated/ks-modules"
+          for module in out/ks-modules/*.so; do
+            if [ "$module" != out/ks-modules/crypto.so ]; then cp "$module" "$isolated/ks-modules/"; fi
+          done
+          libcrypto="$(ldconfig -p | awk '$1=="libcrypto.so.3" && !found++ {print $NF}')"
+          stat -Lc '#83 module %n %s bytes' out/ks-modules/crypto.so "$libcrypto"
+          KS_HOST="$isolated/ks-serve" TEST_WITHOUT_CRYPTO_MODULE=1 timeout 45s \
+            node test/playwright-features.mjs digests webCryptoGlobals webCryptoProviders | tee out/pr-wpt/no-crypto-module.log
+          for check in digests webCryptoGlobals webCryptoProviders; do grep -Eq "^ok +$check " out/pr-wpt/no-crypto-module.log; done
       - &timing
         name: Check performance timeline and clock assertions on all three hosts
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
@@ -903,34 +1260,99 @@ jobs:
         name: Check layout fixes against pinned Chromium and fresh rendering
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(variablePresentationStroke fractionalScrollExtents canvasTextDirection variableRestyles numericStages cssomValues)
+          checks=(rubyMetrics fontLoadingIdl)
+          checks+=(decorationLines pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison)
+          checks+=(gridDeclarations gridInterpolation gridCapabilities gridTrackFontUnits gridLines)
+          lanes=(gridLaneReversal gridLaneOpenings gridLaneDistances)
+          checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages cssomValues displayModes displayReferences)
+          checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
+          checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
+          checks+=(emphasisMarks)
           for host in node native chromium; do
             export KS_HOST=
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
-            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
-            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
+            active=("${checks[@]}")
+            if [ "$host" != chromium ]; then active+=("${lanes[@]}"); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${active[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
+            for check in "${active[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
           done
+          # Compare Grid Lanes and TextMetrics separately in the experimental shell.
+          experimental=(canvasMetrics gridCapabilities "${lanes[@]}")
+          timeout 35s node test/playwright-features.mjs --chromium-experimental "${experimental[@]}" | tee out/pr-wpt/canvas-experimental.log
+          for check in "${experimental[@]}"; do grep -Eq "^ok +$check " out/pr-wpt/canvas-experimental.log; done
+          timeout 60s node test/grid-references.mjs --check-grid --node | tee out/pr-wpt/grid-node.tsv
+          KS_HOST=out/ks-serve timeout 60s node test/grid-references.mjs --check-grid | tee out/pr-wpt/grid-native.tsv
+          timeout 100s node test-engine-grid-baselines.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-fractions.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-ratios.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test/decoration.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
+      - &paper
+        name: Compare column breaks, page fragments and both PDF transfer modes
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+          VERIFY_MANIFEST: '1'
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+          timeout 100s node test-engine-column-keeps.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          CHROMIUM= timeout 120s node test/print-checks.mjs --node --check-pdf | tee out/pr-wpt/print-node.log
+          KS_HOST=out/ks-serve timeout 180s node test/print-checks.mjs --check-pdf | tee out/pr-wpt/print-native.log
+      - &html_parser
+        name: Compare pinned html5lib documents and fragments
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.wpt.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/examples
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          mkdir -p out/pr-wpt
+          for host in node native chromium; do
+            export KS_HOST=
+            args=()
+            if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
+            if [ "$host" = chromium ]; then args+=(--chromium); fi
+            log="out/pr-wpt/html-parser-$host.log"
+            timeout 100s node test/html-parser.mjs --check-pinned "${args[@]}" | tee "$log"
+          done
       - &dom
         name: Verify DOM receiver, editing and frame contracts
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
+          WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
+          checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(frameMoves frameReplacement frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
+          checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
+          checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
+          checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
+          checks+=(editingTreeSteps editingListJoin editingSelectionChange keyboard editableAndUndo formattingSteps)
           rc=0
           for host in node native chromium; do
             export KS_HOST=
@@ -940,6 +1362,7 @@ jobs:
             timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/dom-contracts-$host.log" || rc=1
             for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/dom-contracts-$host.log" || rc=1; done
           done
+          timeout 100s node test-engine-editing.mjs examples/node_modules/playwright-core "$CHROMIUM" || rc=1
           exit "$rc"
       - &forms
         name: Verify validation, submission and control geometry against pinned Chromium
@@ -1061,21 +1484,41 @@ jobs:
           root = Path('out/pr-wpt')
           with open('docs/text-decoration.tsv') as f:
               baseline = {r['path']: r for r in csv.DictReader(f, delimiter='\t')}
+          emphasis = {p for p in baseline if Path(p).name.startswith('text-emphasis-')}
+          assert len(emphasis) == 144
           focused = {p for p in json.loads((root / 'tests.json').read_text())
                      if p.startswith('/css/css-text-decor/')}
           focused.discard('/css/css-text-decor/invalidation/selection-pseudo-with-decoration-invalidation-001.html')
           focused = {p for p in focused if '/text-decoration-skip-spaces-' not in p}
           assert len(focused) == 16 and focused <= baseline.keys()  # Includes #45 vertical-lr emphasis.
+          # Preserve each a4bf496 pass plus dotted continuity. A new pass
+          # cannot cancel an unrelated regression in the aggregate count.
+          lines = {p for p in baseline if not Path(p).name.startswith('text-emphasis-')}
+          disagreements = {'/css/css-text-decor/' + p for p in (
+              'invalidation/selection-pseudo-with-decoration-invalidation-001.html',
+              'text-decoration-color.html', 'text-decoration-thickness-length-rounding-002.html')}
+          assert len(lines) == 243 and disagreements <= lines
           for host, column in (('node', '2a779e6 Node'), ('native', '2a779e6 native')):
               results = json.loads((root / ('full-decoration-' + host + '.json')).read_text())
               summary = json.loads((root / ('full-decoration-' + host + '-summary.json')).read_text())
               assert results.keys() == baseline.keys() and summary['coverage']['ok']
               passes = {p for p, r in results.items() if r['actual'] == 'PASS'}
+              # Keep the recorded emphasis baseline and subsequent gains by URL.
+              marks = {p for p in emphasis if baseline[p][column] == 'PASS'}
+              marks.add('/css/css-text-decor/text-emphasis-color-001.xht')
+              marks.add('/css/css-text-decor/text-emphasis-line-height-001z.html')
+              assert len(marks) == 130 and marks <= emphasis
+              print(host, 'emphasis passes', len(passes & emphasis), '/ 144')
+              assert marks <= passes, sorted(marks - passes)
               previous = {p for p, r in baseline.items() if r[column] == 'PASS'}
               print(host, 'decoration passes', len(passes), '/ 387')
               print(host, 'new passes', json.dumps(sorted(passes - previous)))
               print(host, 'lost passes', json.dumps(sorted(previous - passes)))
               assert focused <= passes, sorted(focused - passes)
+              required = previous | (lines - disagreements) | {'/css/css-text-decor/text-emphasis-color-001.xht'}
+              assert len(required) == 369
+              assert required <= passes, sorted(required - passes)
+              assert len(required | marks) == 370  # Both URL sets above must pass.
           PY
       - &retained
         name: Compare retained effects with exact full redraws
@@ -1396,6 +1839,38 @@ jobs:
             done
           done
           KS_HOST= timeout 60s node test/playwright-features.mjs --chromium webgl webgl2 webglBufferTransfer webglPixelTransfer
+      - &playwright_source
+        name: Check out the scorecard Playwright tests
+        if: ${{ !cancelled() && steps.wpt_runner.outcome == 'success' && steps.build.outcome == 'success' }}
+        id: playwright_source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: microsoft/playwright
+          ref: e3950d9c140d007bd52853b45813c6274b24e36f
+          path: .playwright-ci
+          persist-credentials: false
+      - &playwright_fill
+        name: Verify fill, history and shadow typing with the pinned Playwright suite
+        if: ${{ !cancelled() && steps.playwright_source.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/.playwright-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          npm_config_ignore_scripts: 'true'
+        run: |
+          git -C "$PLAYWRIGHT_SRC" apply "$KITESURF_SRC/scripts/patches/playwright/0001-kitesurf-page-fixtures.patch"
+          npm ci --prefix "$PLAYWRIGHT_SRC" --no-fund --no-audit
+          npm run build --prefix "$PLAYWRIGHT_SRC"
+          timeout 240s node test/playwright-fill.mjs
+      - &playwright_frames
+        name: Verify pinned frame evaluation and refusal cleanup on both hosts and Chromium
+        if: ${{ !cancelled() && steps.playwright_source.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/.playwright-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          timeout 180s node test/playwright-frames.mjs
+          timeout 150s node test/playwright-refusal.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1584,10 +2059,13 @@ jobs:
       - *wpt
       - *upstream
       - *runner_deps
+      - *driver_navigation
       - *shell_setup
       - *api
       - *timing
       - *layout
+      - *paper
+      - *html_parser
       - *dom
       - *forms
       - *listboxes
@@ -1617,11 +2095,16 @@ jobs:
       - *gc
       - *node_regressions
       - *native_regressions
+      - *scene_stream
       - *startup
       - *lato
       - *counters
       - *decorations
       - *retained
+      - *shell_setup
+      - *playwright_source
+      - *playwright_fill
+      - *playwright_frames
       - *report_attempt
       - *send_report
 
@@ -1654,7 +2137,7 @@ jobs:
               if parallel and name in active and not job['outputs'].get('attempt', '').isdigit():
                   raise SystemExit('Missing producer attempt: ' + name)
           PY
-      - name: Check out the IDL report tool and pinned issue list
+      - name: Check out the report tools and pinned issue list
         if: *parallel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -1663,6 +2146,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dom-wpt.py
+            /tools/check-grid.py
+            /docs/grid-alignment.tsv
+            /tools/check-scroll.py
             /docs/issue-wpt-6b154a0.tsv
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: *parallel

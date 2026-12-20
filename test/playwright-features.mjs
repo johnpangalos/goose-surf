@@ -3,7 +3,15 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
+import { debuggerScriptIdentity } from './debugger-scripts.mjs';
+import { inspectorViewport } from './inspector-viewport.mjs';
+import * as shadowMutations from './shadow-mutations.mjs';
 import { domAcceptance } from './dom-acceptance.mjs';
+import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
+import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
+import { formattingSteps } from './edit-style.mjs';
+import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
 import { variableRestyles } from './variable-restyles.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
@@ -14,8 +22,18 @@ import {
   browserCapabilities, contractModules, debuggerSessionBreakpoints, inspectorDetachedSubtree,
   liveNavigationTiming, mediaCapabilityReporting, moduleAttributeOrder, moduleGraphOrder, navigationPage, webglBufferTransfer,
 } from './browser-contracts.mjs';
+import { messageOwnership, channelDelivery, messageNavigation } from './messaging-contracts.mjs';
+import { webCryptoGlobals, webCryptoProviders, cryptoWorker } from './webcrypto-contracts.mjs';
+import { wasmJsApi, wasmWorker } from './wasm-contracts.mjs';
+import { emphasisMarks } from './emphasis-marks.mjs';
+import { rubyMetrics, fontLoadingIdl } from './ruby-metrics.mjs';
+import { canvasMetricsPage, canvasMetrics } from './canvas-metrics.mjs';
+import { decorationLines } from './decoration-lines.mjs';
 import { cssomValues } from './cssom-acceptance.mjs';
 import { numericStages } from './numeric-stages.mjs';
+import { scrollResnap, scrollDispatch, scrollWheelRetarget, scrollViewport, scrollGestures, scrollPinch } from './scroll-events.mjs';
+import { gridDeclarations, gridInterpolation, gridCapabilities } from './grid-contracts.mjs';
+import { displayModes, displayReferences } from './display-modes.mjs';
 import { sceneStream } from './scene-stream.mjs';
 import { nestedActivation, nestedEventGlobals, eventTimeAndHandlers, shadowEventActivation } from './event-globals.mjs';
 import { timingAcrossGlobals, timingWorker } from './timing-resources.mjs';
@@ -37,6 +55,7 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  '/canvas-metrics': canvasMetricsPage,
   '/navigation-entry': navigationPage,
   '/malformed-table-form': `<!doctype html><script>
     customElements.define('test-table-control', class extends HTMLElement {
@@ -120,6 +139,8 @@ log.push('end'); window.done = true</script>
 };
 const MODULES = {
   ...contractModules,
+  '/webcrypto-contract-worker.js': cryptoWorker,
+  '/wasm-contract-worker.js': wasmWorker,
   '/timing-worker.js': timingWorker,
   '/mod/lib.js': `export let n = 1; export const inc = () => { n++; }; export default 40 + 2; const a = 'A'; export { a };`,
   '/mod/star.js': `export * from './lib.js'; export * as lib from './lib.js'; export { a as again } from './lib.js'; export var own = 1;`,
@@ -138,6 +159,14 @@ const server = createServer(async (q, r) => {
   const body = (await q.setEncoding('utf8').toArray()).join('');
   const send = (type, text, status = 200, h = {}) => { r.writeHead(status, { 'content-type': type, ...h }); r.end(text); };
   if (process.env.WPT_SRC && [
+    '/css/css-font-loading/idlharness.https.html',
+    '/shadow-dom/reference-target/tentative/property-reflection.html',
+    '/shadow-dom/reference-target/tentative/property-reflection-imperative-setup.html',
+    '/shadow-dom/reference-target/tentative/resources/property-reflection-helper.js',
+    '/html/resources/common.js', '/wai-aria/scripts/aria-utils.js',
+    '/resources/testdriver.js', '/resources/testdriver-actions.js', '/resources/testdriver-vendor.js',
+    '/resources/testharness.js', '/resources/testharnessreport.js', '/resources/WebIDLParser.js', '/resources/idlharness.js',
+    '/interfaces/css-font-loading.idl', '/interfaces/dom.idl', '/interfaces/html.idl', '/interfaces/cssom.idl',
     '/css/css-text-decor/text-emphasis-style-002.html',
     '/css/css-text-decor/text-emphasis-style-008.html',
     '/css/css-text-decor/reference/text-emphasis-style-002-ref.html',
@@ -146,13 +175,19 @@ const server = createServer(async (q, r) => {
     '/css/css-text-decor/invalidation/reference/selection-pseudo-with-decoration-invalidation-001-ref.html',
     '/common/reftest-wait.js', '/common/rendering-utils.js',
   ].includes(pathname)) {
-    return send(pathname.endsWith('.js') ? 'text/javascript' : 'text/html',
-      await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
+    // Match WPT's tools/serve/serve.py WebIDL parser alias.
+    const file = pathname === '/resources/WebIDLParser.js' ? 'resources/webidl2/lib/webidl2.js' : pathname.slice(1);
+    const type = pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.idl') ? 'text/plain' : 'text/html';
+    return send(type, await readFile(join(process.env.WPT_SRC, file)));
   }
+  if (process.env.WPT_SRC && pathname === '/fonts/mplus-1p-regular.woff')
+    return send('font/woff', await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
   if (process.env.WPT_SRC && (pathname === '/fonts/Lato-Medium.ttf' ||
+      pathname === '/fonts/noto/cjk/NotoSansCJKjp-Regular-subset-halt.otf' ||
+      pathname === '/fonts/Ahem.ttf' || pathname === '/fonts/CanvasTest.ttf' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line.html' ||
       pathname === '/css/css-fonts/font-synthesis-style-first-line-ref.html')) {
-    return send(pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
+    return send(pathname.endsWith('.otf') ? 'font/otf' : pathname.endsWith('.ttf') ? 'font/ttf' : 'text/html',
       await readFile(join(process.env.WPT_SRC, pathname.slice(1))));
   }
   if (pathname === '/local-worker/nested-child.js') return send('text/javascript',
@@ -290,7 +325,9 @@ T.moduleAttributeOrder = fixture => moduleAttributeOrder(fixture, base);
 T.moduleGraphOrder = fixture => moduleGraphOrder(fixture, base);
 T.browserCapabilities = fixture => browserCapabilities(fixture, base);
 T.inspectorDetachedSubtree = inspectorDetachedSubtree;
+T.inspectorViewport = inspectorViewport;
 T.liveNavigationTiming = fixture => liveNavigationTiming(fixture, base);
+T.debuggerScriptIdentity = fixture => debuggerScriptIdentity(fixture, base);
 T.debuggerSessionBreakpoints = debuggerSessionBreakpoints;
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);
@@ -313,7 +350,11 @@ T.scriptExecution = async ({page,context}) => {
   await session.detach();
 };
 
-Object.assign(T, domAcceptance(base));
+Object.assign(T, domAcceptance(base), shadowMutations);
+T.shadowReflectionPages = options => shadowMutations.shadowReflectionPages(options,base);
+Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
+Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
+Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
 
 T.listBoxArrows = async ({page}) => {
   await page.setContent('<!doctype html><select multiple size=4>' +
@@ -2471,6 +2512,7 @@ if (process.env.KS_BROTLI === '1' || only.includes('woff2')) {
 
 // A first canvas draw can use an available face without waiting for a task.
 // A cold draw must start the load but use fallback metrics for that draw.
+T.canvasMetrics = options => canvasMetrics(options,base,experimental);
 T.canvasTextDirection = async ({page}) => {
   await page.setContent(`<!doctype html><style>span{font:32px Arial;white-space:pre}</style>
     <span></span><canvas width="320" height="60"></canvas>`);
@@ -5207,6 +5249,7 @@ T.verticalFlow = async ({page}) => {
     abs:[130,20],popover:[0,0,0,0]});
 };
 
+T.wasmJsApi = fixture => wasmJsApi(fixture, base);
 T.wasmModules = async ({page}) => {
   const values = await page.evaluate(async () => {
     const W = WebAssembly;
@@ -6461,6 +6504,18 @@ T.collation = async ({page}) => {
 };
 T.cssomValues = cssomValues;
 T.numericStages = numericStages;
+T.decorationLines = options => decorationLines(options,base);
+T.gridDeclarations = gridDeclarations;
+T.gridInterpolation = gridInterpolation;
+T.gridCapabilities = fixture => gridCapabilities(fixture, experimental);
+T.displayModes = displayModes;
+T.displayReferences = displayReferences;
+T.scrollResnap = scrollResnap;
+T.scrollDispatch = scrollDispatch;
+T.scrollWheelRetarget = scrollWheelRetarget;
+T.scrollViewport = scrollViewport;
+T.scrollGestures = scrollGestures;
+T.scrollPinch = scrollPinch;
 T.numericFormats = async ({page}) => {
   const values = () => {
     const format = new Intl.NumberFormat('en-US', {signDisplay:'always', roundingMode:'halfEven',
@@ -6681,6 +6736,8 @@ T.hkdf = async ({page}) => {
   assert.deepEqual(values,[expected,expected.slice(0,32),'AES-GCM','InvalidAccessError','OperationError','SyntaxError']);
 };
 
+T.webCryptoProviders = fixture => webCryptoProviders(fixture, base);
+T.webCryptoGlobals = fixture => webCryptoGlobals(fixture, base);
 T.cryptoCapabilities = async ({page}) => {
   await page.goto(base);
   if (real && !await page.evaluate(() => typeof SubtleCrypto.supports === 'function')) return;
@@ -6834,6 +6891,9 @@ T.sharedWorkers = async ({page,context}) => {
     })),['team',2,2,8]);
   } finally { await tab.close(); }
 };
+T.messageOwnership = fixture => messageOwnership(fixture, base);
+T.channelDelivery = fixture => channelDelivery(fixture, base);
+T.messageNavigation = fixture => messageNavigation(fixture, base);
 T.workerAtomics = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const result = await page.evaluate(async () => {
@@ -6854,7 +6914,12 @@ T.workerAtomics = async ({page}) => {
       Object.defineProperty(a, 'byteOffset', {value:0});
       const pending = Atomics.waitAsync(a, 1, 0, 500);
       const sent = Atomics.notify(new Int32Array(memory.buffer), 2);
-      pending.value.then(reply => postMessage({mismatch, immediate, waited, elapsed, sync, sent, reply}));
+      pending.value.then(async reply => {
+        const expires = Atomics.waitAsync(a, 1, 0, 10);
+        const settled = await expires.value;
+        const after = Atomics.notify(a, 1);
+        postMessage({mismatch, immediate, waited, elapsed, sync, sent, reply, async:expires.async, settled, after});
+      });
     `], {type:'text/javascript'}));
     const worker = new Worker(src);
     try {
@@ -6866,7 +6931,7 @@ T.workerAtomics = async ({page}) => {
   });
   const {elapsed, ...values} = result;
   assert.deepEqual(values, {main:'TypeError', mismatch:'not-equal', immediate:'timed-out',
-    waited:'timed-out', sync:true, sent:1, reply:'ok'});
+    waited:'timed-out', sync:true, sent:1, reply:'ok', async:true, settled:'timed-out', after:0});
   assert.ok(elapsed >= 25, '30 ms worker wait ended after ' + elapsed + ' ms');
 };
 T.mediaData = async ({page}) => {
@@ -11147,6 +11212,8 @@ T.detachedMessages = async ({page}) => {
   });
   assert.deepEqual(log, ['active']);
 };
+T.frameMoves = options => frameMoves(options,base);
+T.frameReplacement = options => frameReplacement(options,base);
 T.frameNodeAdoption = async ({page,context}) => {
   await page.goto(base + '/');
   const c = await context.newCDPSession(page);
@@ -11174,6 +11241,8 @@ T.frameNodeAdoption = async ({page,context}) => {
   assert.equal(next[0].id, frames[0].id);
   assert.notEqual(next[0].loaderId, frames[0].loaderId);
   assert.equal(next[1].loaderId, frames[1].loaderId);
+  await assert.rejects(c.send('DOM.describeNode', {objectId:result.objectId}),
+    /Protocol error \(DOM.describeNode\): Cannot find context with specified id/);
   await assert.rejects(c.send('DOM.resolveNode', {backendNodeId:node.backendNodeId, executionContextId}));
   await page.evaluate(() => window[0].frameElement.remove());
   assert.deepEqual(await page.evaluate(() => [length, window[0].name]), [1, 'second']);
@@ -12944,6 +13013,8 @@ T.optionalPlatformApis = async ({ page }) => {
   }
 };
 
+T.fontLoadingIdl = options => fontLoadingIdl(options,base);
+T.rubyMetrics = options => rubyMetrics(options,base);
 T.rubyAnnotationGeometry = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     body { margin: 0; font: 16px/normal "Liberation Serif", serif; }
@@ -12989,6 +13060,11 @@ T.rubyAnnotationGeometry = async ({page}) => {
   assert.equal(result.zero.annotation[3],0,'the child can overflow the zero-size annotation');
   assert(result.rt.annotation[3] > 0 && result.rt.annotation[3] < 20,
     'the regular annotation bounds use the font, not the child height');
+  assert.deepEqual([result.rt.height,result.rt.baselines,result.rt.annotation,result.rt.children],
+    [24,[20],[0,0,42,9],[[0,-13,42,20]]]);
+  assert.deepEqual([result.zero.height,result.zero.baselines,result.zero.annotation,result.zero.children],
+    [24,[20],[0,7,42,0],[[0,-13,42,20]]]);
+  assert.deepEqual(result.tall.children,[[0,-4,42,20],[0,44,42,20],[0,92,42,20]]);
   assert.deepEqual(result.tall.baselines,[29,77,125],'explicit leading keeps repeated baselines 48px apart');
 };
 
@@ -13036,6 +13112,16 @@ T.pinnedSelectionDecoration = async ({page}) => {
     actual:actual.state, reference:reference.state, actualBands:actual.bands, referenceBands:reference.bands, differing,
     explicitBands:explicit.bands, explicitMatches:explicit.rgb.equals(actual.rgb),
   }));
+  assert.deepEqual(actual.state.bounds,reference.state.bounds,'moving the selection preserves the paragraph box');
+  assert.equal(actual.bands[1].yellow,reference.bands[1].yellow,'equal highlight coverage');
+  if (!real) {
+    // currentColor falls back to the originating decoration. The test
+    // instead introduces explicit black waves in the highlight itself.
+    assert.equal(actual.bands[1].green,0);
+    assert(reference.bands[1].green > 0);
+    assert.equal(differing[1],reference.bands[1].green);
+    assert.equal(actual.bands[1].black-reference.bands[1].black,differing[1]);
+  }
   assert.equal(differing[0],0,'the moved selection leaves no stale decoration pixels in the first paragraph');
   assert.deepEqual(actual.state.selected,reference.state.selected,'the final selection has the same bounds');
   assert(explicit.rgb.equals(actual.rgb), 'explicit highlight color recolors the full originating wave, including the end');
@@ -13330,6 +13416,8 @@ T.editingMixedCommandsComparison = async ({page}) => {
     }
   }
 };
+
+T.emphasisMarks = options => emphasisMarks(options,base);
 
 T.pinnedEmphasisRuby = async ({page}) => {
   const width = 800, height = 220;
@@ -13702,6 +13790,13 @@ T.inspectorDomMutations = async ({ page, context }) => {
     assert.ok(find(hostNode.shadowRoots[0], 'secret-node'));
     assert.equal(tplNode.templateContent?.nodeName, '#document-fragment');
     assert.ok(ifrNode.contentDocument);
+    const frameChild = find(ifrNode.contentDocument, 'inside');
+    assert.ok(frameChild);
+    const bound = [p1Node, frameChild, find(hostNode, 'secret-node')];
+    const pushed = await c.send('DOM.pushNodesByBackendIdsToFrontend', {
+      backendNodeIds:bound.map(n => n.backendNodeId),
+    });
+    assert.deepEqual(pushed.nodeIds, bound.map(n => n.nodeId));
     assert.ok(p1Node.pseudoElements?.some(x => x.pseudoType === 'before'));
 
     // describeNode with depth: 0 must not expand shadow root children.
@@ -13744,6 +13839,9 @@ T.inspectorDomMutations = async ({ page, context }) => {
       ev.inserted.some(e => e.node?.nodeName === 'SPAN') &&
       ev.removed.length >= 1 &&
       ev.shadowPush.some(e => e.root?.shadowRootType === 'open'));
+
+    const insertion = ev.inserted.find(e => e.node.nodeName === 'SPAN');
+    assert.ok(ev.removed.some(e => e.nodeId === insertion.node.nodeId && e.parentNodeId === insertion.parentNodeId));
 
     // Inspected node ($0) clears on navigation.
     const { root: r2 } = await c.send('DOM.getDocument', { depth: 1 });
@@ -13838,12 +13936,40 @@ T.inspectorCssFull = async ({ page, context }) => {
     const sms = await c.send('CSS.getMatchedStylesForNode', { nodeId: shadowSpan.nodeId });
     assert.ok(sms.matchedCSSRules.some(m => m.rule.origin === 'regular' && m.rule.selectorList.text === '.in'));
 
+    const sources = [];
+    for (const {rule} of authored) {
+      const prop = rule.style.cssProperties.find(p => p.range && ['letter-spacing','opacity','border-width'].includes(p.name));
+      if (!prop) continue;
+      const {text} = await c.send('CSS.getStyleSheetText', {styleSheetId:rule.styleSheetId});
+      const r = prop.range;
+      const header = added.find(h => h.styleSheetId === rule.styleSheetId);
+      sources.push([header?.isConstructed ? 'constructed' : header?.sourceURL ? new URL(header.sourceURL).pathname : null,
+        r.startLine, r.startColumn, text.split('\n')[r.startLine].slice(r.startColumn,r.endColumn)]);
+    }
+    const shorthand = authored.find(m => m.rule.scopes?.length).rule.style;
+    const sides = shorthand.cssProperties.filter(p => p.name.startsWith('padding-')).map(p => [p.name,p.value]);
+    console.log('Inspector sheet order', JSON.stringify({sources,sides}));
+    assert.deepEqual(sources, [
+      ['/imp.css',0,7,'letter-spacing: 2px;'],
+      ['/linked.css',1,7,'opacity: 0.9;'],
+      ['constructed',0,7,'border-width: 2px;'],
+    ]);
+    assert.deepEqual(sides, ['top','right','bottom','left'].map(side => ['padding-' + side,'4px']));
+
     // Constructed sheet replaceSync updates getStyleSheetText.
     const constructedHeader = added.find(h => h.isConstructed);
     assert.ok(constructedHeader);
     await page.evaluate(() => document.adoptedStyleSheets[0].replaceSync('.box { border-width: 7px; }'));
     const updatedConstructed = await c.send('CSS.getStyleSheetText', { styleSheetId: constructedHeader.styleSheetId });
     assert.match(updatedConstructed.text, /7px/);
+
+    const imported = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'letter-spacing')).rule;
+    await c.send('CSS.setStyleTexts', { edits: [{styleSheetId:imported.styleSheetId,
+      range:imported.style.range, text:' letter-spacing: 6px; '}] });
+    const spacing = await page.evaluate(() => getComputedStyle(target).letterSpacing);
+    const {text:edited} = await c.send('CSS.getStyleSheetText',{styleSheetId:imported.styleSheetId});
+    assert.equal(spacing, '6px');
+    assert.equal(edited, '.box { letter-spacing: 6px; }');
 
     // Live edits: setStyleTexts, addRule, createStyleSheet, forcePseudoState.
     const opacityRule = authored.find(m => m.rule.style.cssProperties.some(p => p.name === 'opacity')).rule;
@@ -13859,6 +13985,26 @@ T.inspectorCssFull = async ({ page, context }) => {
     assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), '9');
     await c.send('CSS.forcePseudoState', { nodeId: target.nodeId, forcedPseudoClasses: [] });
     assert.equal(await page.evaluate(() => getComputedStyle(target).zIndex), 'auto');
+
+    await page.evaluate(() => {
+      document.adoptedStyleSheets = [4,5].map(value => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('.box { word-spacing: ' + value + 'px; }');
+        return sheet;
+      });
+    });
+    const order = async () => {
+      const result = await c.send('CSS.getMatchedStylesForNode',{nodeId:target.nodeId});
+      const rules = result.matchedCSSRules.flatMap(({rule}) => rule.style.cssProperties
+        .filter(p => p.range && p.name === 'word-spacing').map(p => p.value));
+      return [rules, await page.evaluate(() => getComputedStyle(target).wordSpacing)];
+    };
+    const before = await order();
+    await page.evaluate(() => { document.adoptedStyleSheets = [...document.adoptedStyleSheets].reverse(); });
+    const after = await order();
+    console.log('Inspector adopted order', JSON.stringify({before,after}));
+    assert.deepEqual(before, [['4px','5px'],'5px']);
+    assert.deepEqual(after, [['5px','4px'],'4px']);
   } finally {
     await c.detach();
     srv.close();
@@ -13998,7 +14144,7 @@ T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
     const appP = waitScript('step-test.js');
     await runner.send('Runtime.evaluate', { expression: vendorSrc });
     await runner.send('Runtime.evaluate', { expression: appSrc });
-    await vendorP;
+    const vendorScript = await vendorP;
     const appScript = await appP;
     assert.ok(appScript, 'step-test.js not reported via scriptParsed');
 
@@ -14040,6 +14186,7 @@ T.debuggerBreakpointsAndStepping = async ({ page, context }) => {
       await dbg.send('Debugger.stepInto');
       ev = await pauseP;
       assert.notEqual(ev.callFrames[0].url, 'vendor-lib.js');
+      assert.notEqual(ev.callFrames[0].location.scriptId, vendorScript.scriptId);
     }
     assert.equal(ev.callFrames[0].functionName, 'helper');
     // stepOut leaves helper back to runLoop/arrow.
@@ -15233,11 +15380,9 @@ T.structuredCloneErrorGraph = async ({page}) => {
     return { inputCause: error.cause?.reason ?? null, local, port, echo };
   });
   console.log('structured clone error graph', JSON.stringify(states));
-  if (!real) {
-    const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
-      errorAlias:true, cycle:true, enumerable:false};
-    assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
-  }
+  const expected = {type:true, message:'outer', cause:'inner', causeAlias:true,
+    errorAlias:true, cycle:true, enumerable:false};
+  assert.deepEqual(states, {inputCause:'inner', local:expected, port:expected, echo:expected});
 };
 
 T.nestedWorkerReply = async ({page}) => {

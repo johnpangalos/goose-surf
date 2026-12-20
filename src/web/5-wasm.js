@@ -51,21 +51,27 @@ const bufferSource = (v, what) => {
   if (v !== null && typeof v === 'object' && isBuffer(v)) return [v, 0, $.bufferLength(v)];
   throw new TypeError(`${what}: Argument 0 must be a buffer source`);
 };
+const wasmCopy = (v, what) => { const [b, from, n] = bufferSource(v, what); const out = new G.ArrayBuffer(n); $.bytesCopy(b, from, out, 0, n); return [out, 0, n]; };
+// Option getters run user code. Snapshot the supplied bytes first, but
+// preserve the direct synchronous validation path when no options are given.
+const moduleInput = (bytes, options, what) =>
+  options === undefined ? bufferSource(bytes, what) : wasmCopy(bytes, what);
 const parseCompileOptions = (options, what) => {
   if (options === undefined) return { jsString: false, constNs: null };
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) throw new TypeError(`${what}: compileOptions must be an object`);
   let jsString = false, constNs = null;
-  if (options.builtins !== undefined) {
-    const b = options.builtins;
-    if (b === null || typeof b !== 'object' || typeof b[Symbol.iterator] !== 'function') throw new TypeError(`${what}: builtins must be iterable`);
-    for (const item of b) {
+  const builtins = options.builtins;
+  if (builtins !== undefined) {
+    if (builtins === null || typeof builtins !== 'object') throw new TypeError(`${what}: builtins must be iterable`);
+    for (const item of builtins) {
       if (typeof item !== 'string') throw new TypeError(`${what}: builtin name must be a string`);
       if (item === 'js-string') jsString = true;
     }
   }
-  if (options.importedStringConstants !== undefined) {
-    if (typeof options.importedStringConstants !== 'string') throw new TypeError(`${what}: importedStringConstants must be a string`);
-    constNs = options.importedStringConstants;
+  const constants = options.importedStringConstants;
+  if (constants !== undefined) {
+    if (typeof constants !== 'string') throw new TypeError(`${what}: importedStringConstants must be a string`);
+    constNs = constants;
   }
   return { jsString, constNs };
 };
@@ -175,7 +181,7 @@ const AbstractModuleSource = class AbstractModuleSource { constructor() { throw 
 Object.defineProperty(AbstractModuleSource.prototype, Symbol.toStringTag, { get: { toStringTag() { return wasmIs(this, 'Module') ? 'WebAssembly.Module' : undefined; } }.toStringTag, configurable: true });
 const Module = class Module extends AbstractModuleSource {
   constructor(bytes, compileOptions = undefined) {
-    const l = bufferSource(bytes, 'WebAssembly.Module()');
+    const l = moduleInput(bytes, compileOptions, 'WebAssembly.Module()');
     const meta = compileModuleMeta(l, 'WebAssembly.Module()', compileOptions);
     const o = Object.create(new.target.prototype);
     hide(o, WASM, { kind: 'Module', ...meta });
@@ -600,7 +606,6 @@ $.wasmHooks(
 );
 
 // ---- the namespace
-const wasmCopy = (v, what) => { const [b, from, n] = bufferSource(v, what); const out = new G.ArrayBuffer(n); $.bytesCopy(b, from, out, 0, n); return [out, 0, n]; };
 const later = f => new Promise((yes, no) => setTimeout(() => { try { yes(f()); } catch (e) { no(e); } }, 0));
 const wasmBody = (source, what) => Promise.resolve(source).then(r => {
   if (!(r instanceof Response)) throw new TypeError(`${what}: Argument 0 must be a Response or a Promise for one`);
@@ -610,10 +615,14 @@ const wasmBody = (source, what) => Promise.resolve(source).then(r => {
 });
 const NAMESPACE = {
   validate(bytes, compileOptions) {
-    const l = bufferSource(bytes, 'WebAssembly.validate()');
+    const l = moduleInput(bytes, compileOptions, 'WebAssembly.validate()');
     if (l[2] === 0) return false;
     if (compileOptions === undefined) return $.wasmModule(...l, true);
-    const opts = parseCompileOptions(compileOptions, 'WebAssembly.validate()');
+    // A bad buffer source still throws above. Failed option processing
+    // makes the validation result false, including a throwing getter.
+    let opts;
+    try { opts = parseCompileOptions(compileOptions, 'WebAssembly.validate()'); }
+    catch { return false; }
     const id = $.wasmModule(...l);
     if (typeof id === 'string') return false;
     try { resolveBuiltins(id, opts, 'WebAssembly.validate()'); return true; } catch { return false; }

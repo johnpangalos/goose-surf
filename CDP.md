@@ -83,8 +83,12 @@ With `Target.setAutoAttach` and `waitForDebuggerOnStart`, the browser
 holds a new page’s first navigation or a dedicated worker’s first script
 until each waiting client sends `Runtime.runIfWaitingForDebugger` or
 detaches. A late auto-attaching client that arrives while startup is
-still held also joins the pause; an already-started target keeps
-running. `Target.setDiscoverTargets`, `Target.setAutoAttach` and
+still held also joins the pause. The pinned Chromium shell reports
+`waitingForDebugger: false` to this late client. Goose keeps the extra
+wait so that every opted-in client can finish setup. Clients arriving
+after the first navigation see a running target on both.
+
+`Target.setDiscoverTargets`, `Target.setAutoAttach` and
 `Target.getTargets` honor CDP `TargetFilter` arrays and include
 dedicated worker targets alongside pages. A filter uses its first
 matching entry. An empty list selects nothing. With no explicit filter,
@@ -111,6 +115,10 @@ when an emulating client disconnects. Window identifiers distinguish
 separate headless windows. The bounds still describe a fixed viewport.
 Run `CHROMIUM=/path/to/chrome node test/target-start.mjs --chromium --tabs`
 with full Chrome for the tab comparison. The shell lacks a tab strip.
+The [browser workflow](.github/workflows/browser-regressions.yml) uses
+the pinned 159.0.8154.6 shell for debugger and worker startup checks.
+It logs the runner's full Chrome version separately for tab activation,
+focus and visibility.
 
 ### Asynchronous call stacks
 
@@ -241,12 +249,13 @@ and collection.
 
 Enable `DOM`, then `Overlay`. `DOM.highlightNode` and `Overlay.highlightNode`
 accept a node handle and a `highlightConfig` with content, padding, border and
-margin colors; `Overlay.highlightQuad`, `Overlay.highlightRect` and
+margin colors. `Overlay.highlightQuad`, `Overlay.highlightRect` and
 `Overlay.highlightFrame` highlight arbitrary quads, rectangles and frames.
-`DOM.getBoxModel`, `DOM.getContentQuads` and
-`Overlay.getHighlightObjectForTest` report transformed 8-point viewport quads
-for rotated, scaled and nested-frame boxes. Use `hideHighlight` in either
-domain to remove an active highlight.
+`DOM.getBoxModel` and `DOM.getContentQuads` return four transformed corners
+as eight coordinates in layout viewport CSS pixels. Frame offsets are
+already included. `Overlay.getHighlightObjectForTest` returns paths in visual
+viewport coordinates. It subtracts the visual viewport offset and applies
+page scale. Use `hideHighlight` in either domain to remove an active highlight.
 
 Ordinary screenshots and screencasts omit inspector paint, and capturing with
 `includeOverlay: true` invalidates partial-raster framebuffer reuse so overlay
@@ -288,6 +297,10 @@ Editing rules via CSSOM on an inline sheet emits `CSS.styleSheetChanged` while
 preserving the original source text; replacing a constructed sheet with
 `replaceSync` updates its inspected text and emits `CSS.styleSheetChanged`.
 Replacing an inline `<style>` element’s `textContent` retires the old ID.
+Imported rules precede their importing sheet in a source-order tie. Changing
+the order of `adoptedStyleSheets` changes the matching order even when the
+same sheets and IDs remain registered. Read ranges against the text of the
+individual sheet identified by the rule. Lines and columns start at zero.
 
 `CSS.getMatchedStylesForNode` reports user-agent, author and inspector rules
 in native cascade order (origin, shadow scoping, `@layer`, specificity,
@@ -299,6 +312,19 @@ in native cascade order (origin, shadow scoping, `@layer`, specificity,
 `CSS.addRule`, `CSS.createStyleSheet` and `CSS.forcePseudoState`. The
 [inspector checks](test/playwright-features.mjs) verify both hosts against
 Chromium.
+
+### Local inspector coverage for #98
+
+The [browser workflow](.github/workflows/browser-regressions.yml) runs
+these checks on the Node and native hosts and Chromium 159.0.8154.6.
+The table includes Goose extensions outside the pinned command list above.
+
+| Commands and options | Coverage and limits |
+| --- | --- |
+| `DOM.getDocument`, `DOM.getFlattenedDocument`, `DOM.describeNode` with `depth` and `pierce`, `DOM.pushNodesByBackendIdsToFrontend` with `backendNodeIds` | Check identity in the document, a local frame and a shadow tree. `inspectorDomMutations`, `inspectorDetachedSubtree` and `nodeTraces` check creation, edits, subtree removal and selection cleanup on navigation. `DOM.copyTo` and `DOM.setOuterHTML` are unsupported. |
+| `CSS.getMatchedStylesForNode` with `nodeId`, `CSS.getStyleSheetText` with `styleSheetId`, `CSS.setStyleTexts` with `edits` containing ID, range and text | `inspectorCssFull`, `inspectorSourceRanges`, `inspectorLiveCascadeComparison` and `styleSources` check the matched rules, shorthand expansion and live edits. The fixtures use local authored sources. `CSS.getMediaQueries` and `CSS.setMediaText` are unsupported. |
+| `CSS.trackComputedStyleUpdatesForNode` with `nodeId`, `Overlay.highlightNode` and `Overlay.getHighlightObjectForTest` | `styleTracking`, `domHighlight`, `inspectorGeometryAndOverlay` and [`inspectorViewport`](test/inspector-viewport.mjs) check updates, rotation, scroll, a width change and 2× zoom. The test object supplies box paths. It omits detailed element information, grid overlays and rulers. `Overlay.setShowViewportSizeOnResize` is acknowledged without effect. |
+| `Page.captureScreenshot` and `Page.startScreencast` with `format: "png"` | While a highlight is active the ordinary screenshot and screencast must match an unmarked image. Only Goose uses the opt-in `includeOverlay` extension. It paints the requesting session’s highlight. |
 
 ## Compiled scripts
 
@@ -362,7 +388,10 @@ Use `setBreakpointsActive` for breakpoints and `debugger` statements,
 pauses and while stepping. The [debugger tests](test/playwright-features.mjs)
 verify breakpoints, stepping, live scopes, `evaluateOnCallFrame`,
 `setVariableValue`, blackboxing, worker debugging, multi-client detach
-and promise rejections against Chromium.
+and promise rejections against Chromium. The two-client
+[breakpoint check](test/browser-contracts.mjs) verifies that the second
+client can still read a local after the first detaches. Detaching the
+last debugger lets the caller finish without an explicit resume.
 
 Goose reports up to 64 synchronous frames. Promise rejection classification
 uses handlers already attached when the throw or `reject` call occurs.
@@ -378,6 +407,19 @@ verify classic scripts, ES modules, dynamic `eval` / `new Function`,
 dedicated worker scripts (including `importScripts`), `scriptFailedToParse`,
 SHA-256 digests, UTF-16 lengths, session behavior and navigation against
 Chromium.
+
+The [script identity check](test/debugger-scripts.mjs) evaluates the same
+source in a local frame and its parent, checks a parse failure and follows
+a fetch callback across a frame message. It repeats the evaluation after
+navigation. Each context gets a distinct script ID. For a script with
+multiple standalone `//# sourceURL=` directives, the host uses the last
+label in the final 512 UTF-16 units and reports `hasSourceURL`. These
+labels affect debugger metadata only. A worker and its `importScripts`
+dependency retain their own source text and zero-based positions.
+The import comparison uses a same-origin loopback worker. Standalone
+`data:` workers support startup and manual attachment. Their opaque
+origin is not a usable base for Goose's `importScripts` loader, so a
+helper URL can fail to resolve before any script notification.
 
 Each document or worker keeps up to 128 recent scripts and modules for
 late attachment, up to 1,048,576 UTF-16 units total. While attached, the
@@ -425,7 +467,8 @@ registered a callback receives its events while Runtime is enabled. Removing
 a binding stops event delivery and leaves the function in the current page.
 The [context binding test](test/playwright-features.mjs) checks the callback
 IDs, navigation and removal. Within a session, one registration per name is
-supported. Named worlds still share the same isolated global overlay.
+supported per world. The [isolatedWorlds check](test/playwright-features.mjs)
+verifies that two named worlds keep separate bindings and globals.
 
 ## Custom object previews
 
@@ -538,9 +581,11 @@ and insecure or frameless document contexts remain outside this subset.
 Input composition supports replacement, selection, cancellation and commit
 in editable input and textarea controls. Rich text composition is outside
 this subset. Synthetic scrolling delivers wheel deltas at the requested
-coordinates and can repeat them. It does not simulate inertia, speed,
-overscroll or touch physics. Input suppression ends when its session
-detaches. Direct text insertion still works while events are suppressed.
+coordinates and can repeat them. Each repeat sends one wheel delta
+regardless of speed. CSS overscroll containment can stop chaining at an
+edge. There is no elastic overscroll, momentum or fling simulation.
+Input suppression ends when its session detaches. Direct text insertion
+still works while events are suppressed.
 
 For text drags, enable `Input.setInterceptDrags` before moving the
 pressed mouse. A successful `dragstart` sends `Input.dragIntercepted`
@@ -565,8 +610,11 @@ are outside this subset.
 
 `Input.dispatchTouchEvent` accepts individual contacts and batches. The
 engine tracks each identifier and its original hit target through movement,
-release and cancellation. A single contact can scroll or tap. Multi-touch
-delivers events without synthesizing pinch zoom.
+release and cancellation. A single contact can scroll or tap. Moving
+two contacts apart or together can zoom the visual viewport after the
+30 CSS pixel threshold. This raw touch path differs from the touch source
+of `Input.synthesizePinchGesture` described above. After a pan or pinch,
+`Page.getLayoutMetrics` and subsequent input use the new visible corner.
 
 [Script emulation](test/playwright-features.mjs) covers parser scripts,
 dynamic script elements, inline event attributes, noscript markup and

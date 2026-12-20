@@ -42,6 +42,22 @@ the historical #12 list. The [existing frame notes](../ROADMAP.md#nested-frames-
 describe the prior gains. These counts are read-only triage of existing
 reports. They do not establish policy or isolation correctness.
 
+### Refused frame lifecycle (#12)
+
+With the same built Playwright checkout and environment as the frame
+evaluation checks, run `node test/playwright-refusal.mjs`. The observer
+uses only Playwright's existing local denied-frame case. The test checks
+one parent console refusal, removal of the node and child frame before
+navigation, and one successful load of the local title page. The workflow
+archives `out/pr-wpt/refusal-{node,native,chromium}.json` and the matching
+summaries with the other Playwright results. A skip or retry fails this check.
+
+The original 27-path ledger contains file statuses only. Its runner JSON
+was unavailable for subtest comparison. The native runner used loopback
+routing and omitted HTTPS. User activation and PDF viewer prerequisites
+remain unverified. The lifecycle check does not establish policy coverage
+or independent isolation review.
+
 ## Hosted results
 
 [Actions 50613677925](https://github.com/mewhhaha/goose-surf/actions/runs/50613677925)
@@ -88,7 +104,7 @@ HTTPS URLs are omitted from run denominators.
 | #77 | 42/44 | 42/44 | 42/44 | All 26 [worker URLs](worker-script-checks.tsv) pass the same 56 assertions in each browser. Both text-module MIME files have ten common failures and four more on Goose involving line breaks in the MIME value. HTTP header validation stays intact. |
 | #83 | 2/3 | 6/6 | 6/6 | Both globals pass all 39 random-value assertions. Node and Chromium pass 82 IDL assertions per global and 13 context-disposal checks. The historical worker expects a non-secure context. Native uses trusted loopback, so its three failures do not justify hiding secure APIs there. |
 
-The WebAssembly checks in the shared workflow cover 34 URLs. Both Goose
+The earlier WebAssembly checks in the shared workflow covered 34 URLs. Both Goose
 hosts passed all 31 runnable constructor, JS API, storage and transfer
 files outside the two core growth files. The pinned
 [nested worker source](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/wasm/serialization/module/nested-worker-success.any.js)
@@ -126,7 +142,8 @@ The first 85 URLs produced the same per-issue counts as before.
   cascade, geometry and overlays. See [supported options](../CDP.md).
   The separate full Chrome tab diagnostic exited 1 before opening a
   browser because the runner could not start its sandbox. Both Goose
-  hosts passed their tab checks. Full Chrome remains unverified.
+  hosts passed their tab checks. The [#97 startup comparison](../CDP.md#debugger-startup)
+  now runs the tab check separately in the runner's sandboxed full Chrome.
 - **#73 and #74** With modules, native media passed 15/16 files and
   Node 17/19. Chromium stayed at 14/19. Active cues passed 6/6 on both
   Goose hosts. Type reporting increased from 19 to 32 passing assertions
@@ -181,6 +198,40 @@ KS_HOST=out/ks-serve node test/playwright-features.mjs moduleAttributeOrder modu
 KS_HOST= node test/playwright-features.mjs --chromium moduleAttributeOrder moduleGraphOrder
 python3 tools/browser-issues.py scripts out/scripts --run
 python3 tools/browser-issues.py loopback out/loopback --run
+```
+
+## WebAssembly JS API checks for #82
+
+The [browser workflow](../.github/workflows/browser-regressions.yml) selects
+all 45 original URLs at WPT `ed5a113c628a2fe255aad1861b2b6e6c230b1817`.
+The shared API step runs the [small module fixture](../test/wasm-contracts.mjs)
+and four existing regressions on both Goose hosts and Chromium 159.0.8154.6.
+
+| Acceptance check | Evidence |
+| --- | --- |
+| Growth and recovery | The page and worker instantiate small 32-bit and 64-bit modules. Each memory and table starts at one and has maximum two. A request exceeding that declared maximum returns −1 from Wasm and throws `RangeError` from JS. A subsequent grow by one succeeds, keeps existing data and initializes the new page and entry. `browserCapabilities` also checks JS growth on both address types. |
+| Conversion order, results and types | `wasmJsApi` checks each option getter once, in order, and verifies the original custom-section byte even when a getter edits the source. Instantiation from a compiled module skips the compile options. The constructor and multi-value WPTs run in both globals. The tentative files check exception arguments, function, global, memory, table and tag types, and GC exports. |
+| Settlement, cloning and storage | The JSPI files exercise fulfillment and rejection. The local worker instantiates both cloned modules. The nested worker case checks another hop. IndexedDB and notification data must reject module storage with `DataCloneError` and stop reading later properties. `wasmModules`, `wasmValidation`, `wasmCalls` and `wasmExceptions` retain validation, decoding, call and exception coverage. |
+
+If a compile-option getter throws, the constructor rethrows the same
+error and the asynchronous operations reject with it. Validation returns
+false. A non-buffer source still throws `TypeError`.
+
+The gate counts 19 standard files (237 assertions) separately from 23
+tentative files (125 assertions). Chromium lacks several proposed reflection
+interfaces. The two historical core growth URLs and the undeclared window
+variant of the nested worker test remain visible in the report as described
+above. The small fixture checks supported sizes independently. Allocation
+limits, sandbox policy and the direct validation path without options are
+unchanged.
+
+With the environment below, run the focused checks locally.
+
+```bash
+checks=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
+KS_HOST= node test/playwright-features.mjs "${checks[@]}"
+KS_HOST=out/ks-serve node test/playwright-features.mjs "${checks[@]}"
+KS_HOST= node test/playwright-features.mjs --chromium "${checks[@]}"
 ```
 
 ## Reproduction

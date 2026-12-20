@@ -1125,7 +1125,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 if clips {
                     let ck = es.boxes[c].kind;
                     if ck != BX_TEXT && ck != BX_INLINE && ck != BX_BR {
-                        let under = if bpb == 0.0 && bbb == 0.0 && !is_bfc(es, b) { 0.0 } else { bx_mb(es, c) };
+                        let under = if bpb == 0.0 && bbb == 0.0 && !is_bfc(es, b) { 0.0 } else { trailing_margin(es, b, c) };
                         d = max(d, by + es.boxes[c].y + es.boxes[c].h + under + bpb);
                         r = max(r, bx + es.boxes[c].x + es.boxes[c].w + bx_mr(es, c) + bpr);
                         es.ext_l = min(es.ext_l, bx + es.boxes[c].x - bx_ml(es, c) - bpl);
@@ -4552,6 +4552,22 @@ fn field_origin(es: const Es&, q: const LBox&, axis: i64) -> f64 {
     if axis != 0 { return q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node); }
     return q.ax + lb_bl(es, q) + lb_pl(es, q) - nd_sx(es, q.node);
 }
+// Textarea rows bypass inline layout. Share the extra leading between
+// paint, scroll extents and caret hit tests. An over mark can occupy the
+// previous row's trailing leading, except at the top of the editor.
+fn area_emphasis(es: Es&, q: const LBox&, lh: f64) -> f64, f64, f64 {
+    let st = q.st;
+    if !es.has_emphasis || q.ctl != CT_AREA || !has_emphasis_mark(es, st, false) { return 0.0, 0.0, 0.0; }
+    let fs = s_fs(es, st);
+    let face = style_face(es, st);
+    let asc = face_asc(es, face, fs);
+    let baseline = asc + floor((lh - asc - face_desc(es, face, fs)) * 0.5);
+    let top = baseline - fs * es.faces[face].em;
+    if emphasis_below_or_left(es, st, false) {
+        return 0.0, 0.0, max(0.0, floor(top + 1.5 * fs - lh + 0.5));
+    }
+    return max(0.0, floor(0.5 * fs - top + 0.5)), max(0.0, floor(1.5 * fs - lh + 0.5)), 0.0;
+}
 // Hit tests, caret positions and ranges share wrapping, alignment and
 // password masking. A negative start requests a hit test.
 fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) -> i64 {
@@ -4570,6 +4586,7 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
     let pointer = if axis == 0 { x } else if axis == 2 { -y } else { y };
     let wrap = area_wrap(es,q,w);
     let lh = line_height(es, st);
+    let first, more, below = area_emphasis(es, q, lh);
     let h = face_asc(es, face, fs) + face_desc(es, face, fs);
     let mark = es.rect_out.len;
     var top = q.ay + lb_bt(es, q) + lb_pt(es, q) - nd_sy(es, q.node);
@@ -4586,8 +4603,10 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             e = last;
             next = following;
         }
+        if e > s { top += if s == 0 { first } else { more }; }
+        let bottom = top + lh + (if e > s { below } else { 0.0 });
         let hit = offset < 0;
-        let here = if hit { next > z.len || y < top + lh }
+        let here = if hit { next > z.len || y < bottom }
             else { offset < next && (limit > s || limit == offset && offset >= s) };
         if here {
             let lo = start + s;
@@ -4652,7 +4671,7 @@ fn control_position(es: Es&, b: i64, x: f64, y: f64, offset: i64, limit: i64) ->
             if limit <= next { break; }
         }
         if next <= s { break; }
-        top += lh;
+        top = bottom;
         s = next;
     }
     if es.rect_out.len > mark { rects_out(es, b, mark); }
@@ -4816,6 +4835,7 @@ fn area_layout(es: Es&, b: i64) {
     let z = es.strs[v];
     let lo = control_text(es,q.st,v,false);
     let lh = line_height(es,q.st);
+    let first, more, below = area_emphasis(es, q, lh);
     let rtl = s_kw(es,q.st,X_DIRECTION) == W_RTL;
     let inset = if rtl { lb_pr(es,q) } else { lb_pl(es,q) };
     var sw = cw; var sh = lb_pt(es,q);
@@ -4830,7 +4850,11 @@ fn area_layout(es: Es&, b: i64) {
             sw = max(sw, floor(inset + advance + 0.5));
         }
         sh += lh;
-        if end > start { last_text = sh; }
+        if end > start {
+            sh += if start == 0 { first } else { more };
+            last_text = sh;
+            sh += below;
+        }
         start = next;
     }
     // Text may extend below a short line box into the bottom padding.
@@ -6562,8 +6586,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         var sw = lb_sw(es, x);
         var sh = lb_sh(es, x);
-        if n == doc_element(es) { sw = es.doc_w; sh = es.doc_h; }
-        else if vertical_field { sw = cw; }
+        // Viewport metrics were returned above for the scrolling element.
+        // In quirks mode the root itself can have a different scroll area.
+        if vertical_field { sw = cw; }
         else if field { sh = ch; }
         else if x.ctl != CT_AREA && (!clips_content(es, b) || x.kind == BX_REPL) {
             let mr, mb = visible_extent(es, b);
@@ -6659,16 +6684,19 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
         mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
     }
     if x.kind == BX_REPL { return mr, mb; }
+    // An absolutely positioned descendant contributes only when its
+    // containing block lies inside the box being measured.
+    let inside = positioned(es, b) || holds_fixed(es, b);
     var c = x.first;
     while c >= 0 {
         let k = es.boxes[c];
-        if k.out != 4 {
-            let r, d = content_extent(es, c);
+        if k.out != 4 && (k.out != 3 || inside) {
+            let r, d = content_extent(es, c, false, inside);
             mr = max(mr, r);
             mb = max(mb, d);
             if k.out < 3 && k.kind != BX_TEXT && k.kind != BX_INLINE && k.kind != BX_BR {
                 mr = max(mr, x.ax + k.x + k.w + lb_mr(es, k) + lb_pr(es, x));
-                var under = lb_mb(es, k);
+                var under = trailing_margin(es, b, c);
                 // a margin that collapses through the bottom is outside
                 if lb_pb(es, x) == 0.0 && lb_bb(es, x) == 0.0 && !is_bfc(es, b) { under = 0.0; }
                 mb = max(mb, x.ay + lb_cdy(es, x) + k.y + k.h + under + lb_pb(es, x));
@@ -6679,7 +6707,7 @@ fn visible_extent(es: const Es&, b: i64) -> f64, f64 {
     return mr, mb;
 }
 // How far b's contents reach (document coordinates).
-recursive fn content_extent(es: const Es&, b: i64, continuous: bool = false) -> f64, f64 {
+recursive fn content_extent(es: const Es&, b: i64, continuous: bool, inside: bool = false) -> f64, f64 {
     let x = es.boxes[b];
     var w = x.w; var h = x.h;
     if continuous {
@@ -6702,10 +6730,11 @@ recursive fn content_extent(es: const Es&, b: i64, continuous: bool = false) -> 
         mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
     }
     if x.kind == BX_REPL { return mr, mb; }
+    let contains = inside || positioned(es, b) || holds_fixed(es, b);
     var c = x.first;
     while c >= 0 {
-        if es.boxes[c].out != 4 && (!continuous || es.boxes[c].out < 3) {
-            let r, d = content_extent(es, c, continuous);
+        if es.boxes[c].out < 3 || es.boxes[c].out == 3 && !continuous && contains {
+            let r, d = content_extent(es, c, continuous, contains);
             mr = max(mr, r);
             mb = max(mb, d);
         }

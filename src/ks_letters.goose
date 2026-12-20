@@ -6,9 +6,31 @@ import dictionary;
 
 // ------------------------------------------------------------ features of fonts
 const FEAT_PROPS: const u8[:][10] = ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "font"];
+// Match canvas textSetup for languages where a common Latin ligature
+// can obscure the distinction between dotted and dotless i.
+fn dotted_i_lang(es: Es&, lang: i64) -> bool {
+    if lang < 0 { return false; }
+    return lang_matches(es, lang, atom(es, "tr")) || lang_matches(es, lang, atom(es, "az")) ||
+        lang_matches(es, lang, atom(es, "crh")) || lang_matches(es, lang, atom(es, "tt")) ||
+        lang_matches(es, lang, atom(es, "ba"));
+}
 // Does any style ask for a feature of its font?
 fn feats_look(es: Es&) {
-    es.feats_used = false;
+    // A reusable flow pass only changes dimensions or text. Avoid
+    // walking attributes again on every size read during a resize.
+    if !es.flow_reuse {
+        es.feats_lang = dotted_i_lang(es, es.doc_lang);
+        let lang = atom(es, "lang");
+        let xml_lang = atom(es, "xml:lang");
+        for i in es.attrs.len {
+            let a = es.attrs[i];
+            if (a.name == lang || a.name == xml_lang) && dotted_i_lang(es, a.val) {
+                es.feats_lang = true;
+                break;
+            }
+        }
+    }
+    es.feats_used = es.feats_lang;
     es.feat_of.clear();
     es.caps_st.clear();
     var names: i64[10] = [0; 10];
@@ -83,6 +105,10 @@ fn feat_spec(es: Es&, st: i64, face: i64) -> i64 {
     var out: u8[>..] = [];
     var v, w = kept_of(es, st, "font-kerning", "font", "font", true);
     if v >= 0 && w == 0 && str_holds(es, v, "none") { feat_put(out, "kern", false); }
+    if es.feats_lang && dotted_i_lang(es, element_lang(es, es.styles[st].node)) {
+        feat_put(out, "liga", false);
+        feat_put(out, "clig", false);
+    }
     v, w = kept_of(es, st, "font-variant-ligatures", "font-variant", "font", true);
     if v >= 0 && w < 2 {
         if str_eq_ascii(es, v, "none") || str_holds(es, v, "no-common") { feat_put(out, "liga", false); feat_put(out, "clig", false); }
@@ -182,6 +208,11 @@ recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
                 if same { known = true; if !on { ligs[j * 4] = 0; } }
             }
             if tag[0] == 'k' && tag[1] == 'e' && tag[2] == 'r' && tag[3] == 'n' { f.nokern = !on; known = true; }
+            if on && f.gpos > 0 && tag[0] == 'v' && tag[1] == 'h' && tag[2] == 'a' && tag[3] == 'l' {
+                f.vhal_at = es.looks.len;
+                find_lookups(es, f.gpos, "vhal", 1, 9);
+                f.vhal_n = es.looks.len - f.vhal_at;
+            }
             if on { for k in 4 { subs.push(tag[k]); if !known { ligs.push(tag[k]); } } }
         }
         if f.gsub > 0 {

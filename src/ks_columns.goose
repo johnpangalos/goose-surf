@@ -63,24 +63,52 @@ fn columns_intrinsic(es: Es&, b: i64, lo: f64, hi: f64) -> f64, f64 {
     if w >= 0.0 { return min(w, lo), max(w, hi) * k + gap * (k - 1.0); }
     return lo * k + gap * (k - 1.0), hi * k + gap * (k - 1.0);
 }
+fn forces_column(es: Es&, v: i64) -> bool {
+    return v >= 0 && (str_eq_ascii(es, v, "column") || str_eq_ascii(es, v, "always") || str_eq_ascii(es, v, "all"));
+}
+fn avoids_column(es: Es&, v: i64) -> bool {
+    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
+}
 fn says_column(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:]) -> bool {
     let s, _w = kept_of(es, st, a, b, c, false);
-    return s >= 0 && (str_eq_ascii(es, s, "column") || str_eq_ascii(es, s, "always") || str_eq_ascii(es, s, "all"));
+    return forces_column(es, s);
 }
 fn column_avoid(es: Es&, st: i64, prop: const u8[:], alias: const u8[:]) -> bool {
     if !es.styles[st].broken { return false; }
     let v, _owner = kept_of(es, st, prop, alias, "", false);
-    return v >= 0 && (str_eq_ascii(es, v, "avoid") || str_eq_ascii(es, v, "avoid-column"));
+    return avoids_column(es, v);
 }
-// A block represented by a single cut unit still inherits edge
-// constraints from its first and last in-flow descendants.
-fn column_edge_avoid(es: Es&, b: i64, before: bool) -> bool {
+// A forced break on the first or last child belongs to the outer
+// sibling boundary. Keep independent fragmentation contexts local.
+fn propagates_breaks(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.kind != BX_BLOCK || x.ifc || x.inl || x.out != 0 { return false; }
+    if x.anon { return true; }
+    if x.st < 0 || in_columns(es, b) || column_monolith(es, b) { return false; }
+    let contain = sv(es, x.st, X_CONTAIN);
+    if contain.k != CV_STR && (contain.k != CV_KW || contain.s == W_NONE) { return true; }
+    return !(s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") ||
+        s_says(es, x.st, X_CONTAIN, "content"));
+}
+// A kept block contributes one cut unit. Walk down its in-flow edge
+// once, since a forced break deeper in the chain outranks an avoid.
+fn column_edge_break(es: Es&, b: i64, before: bool, descendants: bool) -> bool, bool {
     var c = b;
+    var avoid = false;
+    var force = descendants;
     while c >= 0 {
         let q = es.boxes[c];
-        if !q.anon && q.st >= 0 && (if before { column_avoid(es, q.st, "break-before", "-webkit-column-break-before") }
-            else { column_avoid(es, q.st, "break-after", "-webkit-column-break-after") }) { return true; }
+        if !q.anon && q.st >= 0 && es.styles[q.st].broken {
+            let v, _owner = if before { kept_of(es, q.st, "break-before", "-webkit-column-break-before", "", false) }
+                else { kept_of(es, q.st, "break-after", "-webkit-column-break-after", "", false) };
+            if avoids_column(es, v) { avoid = true; }
+            // cut_box handles the box's own request, including
+            // suppression at internal boundaries of flex rows.
+            if c != b && force && forces_column(es, v) { return avoid, true; }
+        }
         if q.ifc || q.kind == BX_FLEX || q.kind == BX_GRID || q.kind == BX_REPL { break; }
+        force = force && propagates_breaks(es, c);
+        if avoid && !force { break; }
         var child = q.first;
         c = -1;
         while child >= 0 {
@@ -91,7 +119,11 @@ fn column_edge_avoid(es: Es&, b: i64, before: bool) -> bool {
             child = es.boxes[child].next;
         }
     }
-    return false;
+    return avoid, false;
+}
+fn column_edge_avoid(es: Es&, b: i64, before: bool) -> bool {
+    let avoid, _force = column_edge_break(es, b, before, false);
+    return avoid;
 }
 fn spans_columns(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
@@ -288,8 +320,18 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             if fixed && column_independent_float(es, c) { es.cut_units[m].soft = true; }
         }
         if x.first >= 0 && !es.cut_units[m].whole {
-            es.cut_units[m].avoid_before = column_edge_avoid(es, c, true);
-            es.cut_units[m].avoid_after = column_edge_avoid(es, c, false);
+            let avoid_start, force_start = column_edge_break(es, c, true, true);
+            let avoid_end, force_end = column_edge_break(es, c, false, true);
+            es.cut_units[m].avoid_before = avoid_start;
+            es.cut_units[m].avoid_after = avoid_end;
+            if force_start { es.cut_units[m].forced = true; }
+            if force_end {
+                es.cut_next = true;
+                // The in-flow content is finished, but a following
+                // positioned child still has a static position in the
+                // new column. Keep the empty continuation for geometry.
+                if es.boxes[x.last].out >= 3 { es.b_ext[bx_ext_at(es, c)].column_tail = true; }
+            }
         }
         // A nested column set establishes a formatting context, but
         // its whole height is not a minimum for the enclosing columns.
@@ -2435,7 +2477,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             z = max(z, cut_column(es, fy + x.h + table_rowspacing(es, table)));
         }
     }
-    if cut && x.ext >= 0 && es.b_ext[x.ext].column_tail {
+    if x.ext >= 0 && es.b_ext[x.ext].column_tail && (cut ||
+        x.kind == BX_BLOCK && x.last >= 0 && es.boxes[x.last].out >= 3) {
         z = max(z, cut_column(es, fy + x.h));
     }
     if cut && x.ext >= 0 && es.b_ext[x.ext].col_end > 0.0 {

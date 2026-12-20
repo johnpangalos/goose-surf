@@ -124,6 +124,27 @@ const legacyUnits = (p, value) => {
   if (p === 'clip') return value.replace(/^rect\(([^()]*)\)$/i, (_,v) => 'rect(' + v.replace(legacyNumber,'$1$2px') + ')');
   return value.includes('(') ? value : value.replace(legacyNumber,'$1$2px');
 };
+// The CSSOM map is also the source for the next unrelated inline edit.
+// Preserve hashless colors accepted by the quirks-mode layout parser.
+// Only the color longhands and border-color accept this quirk.
+const legacyColor = /^(?:color|background-color|border(?:-(?:top|right|bottom|left))?-color)$/;
+const legacyColors = text => {
+  const tokens = CSSV.tokenize(text);
+  if (tokens.length > 4) return text;
+  let out = '', pos = 0;
+  for (const t of tokens) {
+    let hex;
+    if (t.t === 'i' && /^(?:[\da-f]{3}|[\da-f]{6})$/i.test(t.v)) hex = t.v;
+    else if ((t.t === 'n' || t.t === 'd') && t.int && text[t.s] !== '-') {
+      const digits = String(t.n) + (t.u || '');
+      if (/^[\da-f]{1,6}$/i.test(digits)) hex = digits.padStart(6,'0');
+    }
+    if (!hex) continue;
+    out += text.slice(pos,t.s) + '#' + hex;
+    pos = t.e;
+  }
+  return out + text.slice(pos);
+};
 let fromSeq = 0;
 const declare = (map, name, text, imp, append, source) => {
   const custom = name.startsWith('--'), p = custom ? name : CSSP.resolveName(name);
@@ -169,7 +190,12 @@ const declare = (map, name, text, imp, append, source) => {
     else map.set(p, { v: text, imp, from: null, seq: ++fromSeq });
     return true;
   }
-  const r = CSSP.parse(name, text);
+  let r = CSSP.parse(name, text);
+  if (!r && source && legacyColor.test(p) &&
+      (source === true ? $.quirks() : source.ownerDocument?.compatMode === 'BackCompat')) {
+    const normalized = legacyColors(text);
+    if (normalized !== text) r = CSSP.parse(name, normalized);
+  }
   if (!r) return false;
   invalidateLines(map);
   const put = (l, e) => { e.seq = ++fromSeq; if (append) { const o = entry(map,l); if (o && o.imp && !imp) return; map.delete(l); } map.set(l, e); };
@@ -980,6 +1006,16 @@ const finish = (el, p, v, pe, keyframe = false) => {
 const WHOLE = { 'text-transform': / |full-/, 'text-overflow': /["']| /, 'min-width': /^fit-content\(/, 'max-width': /^fit-content\(/, 'min-height': /^fit-content\(/, 'max-height': /^fit-content\(/ };
 const CLAMPED_NATIVE = new Set(['fill-opacity', 'stroke-opacity', 'stop-opacity', 'flood-opacity', 'stroke-miterlimit', 'r', 'rx', 'ry']);
 const customs = el => { return [...new Set($.customs(el))].filter(n => $.style(el, n, '') !== ''); };
+// Only Grid Lanes accepts intrinsic sizes in an auto-repeat. Match each
+// complete track against <fixed-size> so an intrinsic minmax() bound
+// paired with a length or percentage stays valid in ordinary Grid.
+const intrinsicAutoRepeat = raw => raw.includes('(') && CSSV.tokenize(raw).some(t => {
+  if (t.t !== 'f' || t.l !== 'repeat') return false;
+  const count = t.a[0]?.l;
+  if (count !== 'auto-fill' && count !== 'auto-fit') return false;
+  const fixed = CSSV.production('fixed-size');
+  return t.a.slice(2).some(track => track.t !== '[' && !CSSV.matchAll(fixed, [track]));
+});
 const get = (el, name, pe, plain) => {
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);
@@ -1052,7 +1088,7 @@ const get = (el, name, pe, plain) => {
       const disp = get(el, 'display', pe);
       if (disp !== 'grid-lanes' && disp !== 'inline-grid-lanes' && disp !== 'inline grid-lanes') {
         const raw = $.style(el, p, pe);
-        if (/\brepeat\(\s*auto-(?:fill|fit)\s*,[^)]*\b(?:auto|min-content|max-content|fit-content)\b/i.test(raw)) return 'none';
+        if (intrinsicAutoRepeat(raw)) return 'none';
       }
     }
   }

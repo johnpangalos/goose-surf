@@ -1930,7 +1930,11 @@ const GRID = ['grid-template-rows', 'grid-template-columns', 'grid-template-area
 const templateText = g => {
   const [rows, cols, areas] = GRID.map(g);
   if (areas === 'none') return rows === 'none' && cols === 'none' ? 'none' : `${rows} / ${cols}`;
-  if (/repeat\(|subgrid/.test(rows) || rows === 'none' || /repeat\(|subgrid/.test(cols)) return '';
+  // Only a top-level keyword or function excludes the area form.
+  // A bracketed line name such as [subgrid-start] is an identifier.
+  const incompatible = list => tokenize(list).some(t =>
+    (t.t === 'i' && t.l === 'subgrid') || (t.t === 'f' && t.l === 'repeat'));
+  if (rows === 'none' || incompatible(rows) || incompatible(cols)) return '';
   const parts = splitTop(rows), strs = tokenize(areas).filter(t => t.t === 's').map(t => CSSV.strText(t.v)), out = [];
   let n = 0;
   for (const p of parts) { if (p[0] === '[') { out.push(p); continue; } if (n >= strs.length) return ''; out.push(strs[n++]); if (p !== 'auto') out.push(p); }

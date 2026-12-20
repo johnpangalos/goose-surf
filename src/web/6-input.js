@@ -146,17 +146,22 @@ const usedScrollPadding = (style, side, size) => {
   if (c) return Math.max(0, +c[1] * size / 100 + (c[2] === '-' ? -c[3] : +c[3]));
   return Math.max(0, (parseFloat(v) || 0) * (v.endsWith('%') ? size / 100 : 1));
 };
+// Layout changes keep the previously snapped box on each mandatory axis.
+// Reuse it only if it is still eligible in the current snap search.
+const snapTargets = new WeakMap();
 // Resolve physical snap positions in the scrollport's coordinate space.
 // Nested scrollers own their descendants. Oversized snap areas allow free
 // movement while the entire snapport remains inside the area.
-const snapPosition = (el, root, x, y, css = getComputedStyle(el)) => {
+const snapPosition = (el, root, x, y, css, resnap = false) => {
   const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
+  if (strictness !== 'mandatory') snapTargets.delete(el);
   if (!axis || axis === 'none') return [x,y];
   const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
   const size = [m[0],m[1]];
   const current = root ? [G.scrollX,G.scrollY] : [m[7],m[6]];
   const vertical = css.writingMode.startsWith('vertical');
   const requested = [x,y], result = [x,y], best = [Infinity,Infinity];
+  const previous = resnap && snapTargets.get(el), targets = [];
   const start = ['left','top'], end = ['right','bottom'];
   const lo = start.map((s,i) => usedScrollPadding(css,s,size[i]));
   const hi = end.map((s,i) => size[i]-usedScrollPadding(css,s,size[i]));
@@ -182,12 +187,17 @@ const snapPosition = (el, root, x, y, css = getComputedStyle(el)) => {
       const reverse = block ? css.writingMode === 'vertical-rl' : css.direction === 'rtl';
       const target = b > a ? Math.min(b,Math.max(a,requested[i])) :
         mode === 'center' ? (a+b)/2 : (mode === 'end') !== reverse ? b : a;
-      const distance = Math.abs(target-requested[i]);
+      const distance = previous && previous[i] === child ? -1 : Math.abs(target-requested[i]);
       if (distance < best[i] && (strictness === 'mandatory' || distance <= size[i]/3)) {
         best[i] = distance;
+        targets[i] = child;
         result[i] = Math.round(target);
       }
     }
+  }
+  if (strictness === 'mandatory') {
+    snapTargets.set(el,targets);
+    K.hasSnap = true;
   }
   return result;
 };
@@ -197,19 +207,28 @@ K.snapCheck = () => {
   const v = $.renderVersion();
   if (v === snapCheckedVersion) return;
   snapCheckedVersion = v;
+  const hadSnap = K.hasSnap;
+  K.hasSnap = false;
   const walk = root => {
     const all = [root, ...$.query(root, '*', true)];
     for (const el of all) {
-      if (!$.rects(el).length) continue;
       const isRoot = el === document.documentElement;
-      if (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x'))) continue;
-      if (scrollMotions.has(isRoot ? document : el)) continue;
-      const st = getComputedStyle(el).scrollSnapType || 'none';
-      if (!st.includes('mandatory')) continue;
+      if (!$.rects(el).length || (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x')))) {
+        if (hadSnap) snapTargets.delete(el);
+        continue;
+      }
+      const t = isRoot ? document : el;
+      const css = getComputedStyle(el);
+      if (!css.scrollSnapType?.includes('mandatory')) {
+        if (hadSnap) snapTargets.delete(el);
+        continue;
+      }
+      K.hasSnap = true;
+      if (scrollMotions.has(t) || K.touching?.scrolled.has(t)) continue;
       const m = $.metrics(el, 'scrollport');
       const cx = isRoot ? G.scrollX : m[7], cy = isRoot ? G.scrollY : m[6];
-      const [sx, sy] = snapPosition(el, isRoot, cx, cy);
-      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) K.scroll(isRoot ? document : el, sx, sy);
+      const [sx, sy] = snapPosition(el, isRoot, cx, cy, css, true);
+      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) applyScroll(t,sx,sy);
     }
   };
   walk(document.documentElement);
@@ -451,12 +470,40 @@ const orderedTabStops = stops => {
   return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
 };
 
+// A shadow host or slot owns a separate focus navigation scope. Order
+// positive tabindex values within that scope, then splice it at the
+// owner's position. Only walk distributed children, or fallback if empty.
+const scopedTabStops = (nodes, tree) => {
+  const pending = nodes.slice().reverse(), entries = [], scopes = new Map();
+  while (pending.length) {
+    const n = pending.pop();
+    if ($.kind(n) !== 1) continue;
+    tree.push(n);
+    const sr = $.shadow(n, false);
+    if (sr || (isSlot(n) && isRoot($.root(n)))) {
+      if (parseInt($.attr(n, 'tabindex')) < 0) continue;
+      const assigned = sr ? [] : slotted(n);
+      const children = assigned.length ? assigned : $.kids(sr || n, true);
+      const stops = scopedTabStops(children, tree);
+      if (!delegates(n) && isTabStop(n)) stops.unshift(n);
+      if (stops.length) {
+        scopes.set(n, stops);
+        entries.push(n);
+      }
+    } else {
+      if (isTabStop(n)) entries.push(n);
+      for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
+    }
+  }
+  return orderedTabStops(entries).flatMap(n => scopes.get(n) || [n]);
+};
+
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
-  const tree = $.query(document, '*', true), stops = tree.filter(isTabStop);
-  const available = new Set(stops), groupTarget = new Map();
-  let order = orderedTabStops(stops);
+  const tree = K.shadows ? [] : $.query(document, '*', true);
+  let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
+  const available = new Set(order), groupTarget = new Map();
   if (backward) order.reverse();
   let start = order.indexOf(current);
   // A programmatically or pointer-focused negative tabindex is not in the
@@ -862,7 +909,7 @@ const restoreEditSelection = (host, point) => {
 // A deletion can be a supported command even when there is nothing to
 // remove. Keep that distinct from failure and from an actual edit.
 const unchangedDeletion = {};
-const recordEdit = (host, inputType, act) => {
+const recordEdit = (host, inputType, act, compositionGroup = null) => {
   if (!host || treeState.editLog) return act();
   const h = historyOf(host), start = editSelection(host);
   const changes = [];
@@ -870,6 +917,10 @@ const recordEdit = (host, inputType, act) => {
   let result;
   try { result = act(); } finally { treeState.editLog = null; }
   if (!changes.length) {
+    // Committing the last provisional value can move only the selection.
+    // Redo must restore the committed caret.
+    if (compositionGroup && h.group === compositionGroup && h.undo.length)
+      h.undo[h.undo.length - 1].end = editSelection(host);
     if (result === false || !inputType.startsWith('delete')) return result;
     // At the host boundary a backwards search may finish at an ancestor
     // of the original text. Keep the caret in its original formatting.
@@ -881,13 +932,19 @@ const recordEdit = (host, inputType, act) => {
   }
   const end = editSelection(host), prev = h.undo[h.undo.length - 1];
   const typing = inputType === 'insertText';
-  if (typing && h.group === inputType && prev?.end && start &&
-      start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so) {
+  // Provisional IME replacements share one undo entry even when the
+  // IME selects a subrange between updates. Never combine two sessions.
+  const continuation = typing && h.group === inputType && prev?.end && start &&
+    start.sc === start.ec && start.so === start.eo && start.sc === prev.end.sc && start.so === prev.end.so;
+  if (continuation || (compositionGroup && h.group === compositionGroup && prev)) {
     // Bound the cost of joining a long typing run. Undo rewrites a
     // span at a time instead of copying the entire text node per key.
     for (const change of changes) {
       const last = prev.changes[prev.changes.length - 1];
-      if (last.offset !== undefined && change.offset !== undefined && last.target === change.target &&
+      if (compositionGroup && change.offset !== undefined && last.target === change.target &&
+          last.offset === change.offset && !last.split && !change.split && last.value === change.old)
+        last.value = change.value;
+      else if (last.offset !== undefined && change.offset !== undefined && last.target === change.target &&
           last.old === '' && change.old === '' && last.offset + last.value.length === change.offset &&
           last.value.length + change.value.length <= 256) last.value += change.value;
       else prev.changes.push(change);
@@ -898,7 +955,7 @@ const recordEdit = (host, inputType, act) => {
     if (h.undo.length > 100) h.undo.shift();
   }
   h.redo.length = 0;
-  h.group = typing ? inputType : null;
+  h.group = typing ? inputType : compositionGroup;
   return result;
 };
 const replayEdit = (host, entry, redo) => {
@@ -955,6 +1012,10 @@ const recordControlUndo = (n, inputType) => {
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
 };
+const editTargets = r => r ? [new G.StaticRange({
+  startContainer: r.startContainer, startOffset: r.startOffset,
+  endContainer: r.endContainer, endOffset: r.endOffset
+})] : [];
 const runHistory = (n, redo, fromExec = false) => {
   const inputType = redo ? 'historyRedo' : 'historyUndo';
   if (isEditable(n)) {
@@ -979,6 +1040,7 @@ const runHistory = (n, redo, fromExec = false) => {
   const h = historyOf(host);
   const from = redo ? h.redo : h.undo, to = redo ? h.undo : h.redo;
   if (fromExec && !from.length) return false;
+  // History operations restore a selection but have no target ranges.
   if (!fromExec && !fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
   h.group = null;
   if (from.length) {
@@ -1433,13 +1495,20 @@ const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data, targetRanges = null, fromExec = false) => {
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
-  const ranges = targetRanges ?? [new G.StaticRange({ startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset })];
+  const ranges = targetRanges ?? editTargets(r);
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType, targetRanges: ranges }))) return;
   const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
   if (!fromExec && typed !== null && !fire(host, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: typed }))) return;
+  // beforeinput describes the original range. A listener can move the
+  // selection to another editor before the edit, history entry and input.
   r = selRange0();
-  if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
-  const result = recordEdit(host, inputType, () => act(r));
+  if (!r) return;
+  const target = K.richHost(r.startContainer);
+  if (!target || target !== K.richHost(r.endContainer) || !$.connected(target) || docOf(target) !== document) return;
+  if (target !== host && (target !== richHost($.focus()) || $.root(target) !== $.root(host) ||
+      plainHost(target) !== plainHost(host))) return;
+  host = target;
+  const result = recordEdit(host, inputType, () => act(r, host));
   if (result === false) return;
   // Keep the typing notification for a completely empty rich editor.
   // A caret at the edge of existing content only receives beforeinput.
@@ -1479,20 +1548,91 @@ const compositionEvent = (n,type,data) => fire(n,new CompositionEvent(type,{
 const endComposition = () => {
   const c = composing;
   composing = null;
-  if (c) compositionEvent(c.n,'compositionend',c.text);
+  if (c) compositionEvent(c.host || c.n,'compositionend',c.text);
+};
+// The replacement extent is a live DOM range. It is independent of the
+// selection shown inside the provisional text and stays in this editor.
+const composeRich = (n, host, p, commit) => {
+  const previous = composing, text = p.text;
+  if (!previous && !text) return true;
+  let r = previous?.range || selRange0();
+  if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
+    const run = textRun(host, true, true);
+    const start = runPoint(run, p.replacementStart, false);
+    const end = p.replacementStart === p.replacementEnd ? start : runPoint(run, p.replacementEnd, true);
+    if (start && end) r = newRange(start[0],start[1],end[0],end[1]);
+    else if (run.text.length) return false;
+  }
+  const valid = () => {
+    if (r && $.focus() === n && $.connected(host) && docOf(host) === document &&
+        K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host) return true;
+    if (composing?.n === n) endComposition();
+    return false;
+  };
+  if (!valid()) return false;
+  if (r !== selRange0()) selected(theSelection, r);
+  if (!previous) compositionEvent(host,'compositionstart',r.toString());
+  if (!valid()) return false;
+  const c = composing = { n, host, text, group: previous?.group || {} };
+  compositionEvent(host,'compositionupdate',text);
+  if (composing !== c || !valid()) return false;
+  const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
+  fire(host,new InputEvent('beforeinput',{...init,data:text,targetRanges:editTargets(r)}));
+  if (composing !== c || !valid()) return false;
+  const applied = recordEdit(host, init.inputType, () => {
+    const node = r.startContainer, start = r.startOffset;
+    if (node === r.endContainer && $.kind(node) === 3 && (text || start || r.endOffset < node.length)) {
+      replaceData(node,start,r.endOffset-start,text);
+      c.range = newRange(node,start,node,start+text.length);
+    } else {
+      // Let the editing commands retain formatting and line placeholders
+      // when a replacement crosses wrappers or clears the last character.
+      selected(theSelection,r);
+      if (plainHost(host)) insertRich(r,text);
+      else if (!editCommand('inserttext',text)) return false;
+      if (!text) return;
+      const end = selRange0();
+      if (!end) return false;
+      const run = textRun(host,true,true);
+      const at = runPlace(run,end.endContainer,end.endOffset);
+      const point = at >= text.length && runPoint(run,at-text.length,false);
+      if (!point) return false;
+      c.range = newRange(point[0],point[1],end.endContainer,end.endOffset);
+    }
+    const position = k => Math.min(text.length, Math.max(0, k ?? text.length));
+    const a = position(p.selectionStart), b = Math.max(a,position(p.selectionEnd));
+    const first = c.range.startContainer, offset = c.range.startOffset;
+    if (first === c.range.endContainer && $.kind(first) === 3)
+      selected(theSelection,newRange(first,offset+a,first,offset+b));
+  },c.group);
+  if (applied === false) {
+    if (composing === c) endComposition();
+    return false;
+  }
+  revealCaret(host);
+  fire(host,new InputEvent('input',{...init,data:text || previous?.text || null}));
+  if (composing === c && (commit || !text)) endComposition();
+  return true;
 };
 K.composition = (p,commit = false) => {
   const n = $.focus();
-  if (!n || !isEditable(n) || $.attr(n,'readonly') !== null || $.disabled(n)) return false;
+  if (!n) return false;
   if (composing && composing.n !== n) endComposition();
+  if (!isEditable(n)) {
+    const host = richHost(n);
+    return !!host && composeRich(n,host,p,commit);
+  }
+  if ($.attr(n,'readonly') !== null || $.disabled(n)) return false;
   let {start,end} = composing || editRange(n);
   if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
     start = Math.min(n.value.length,p.replacementStart);
     end = Math.min(n.value.length,p.replacementEnd);
   }
   const text = $.name(n) === 'input' ? p.text.replace(/[\r\n]+/g,'') : p.text;
-  if (!composing) {
-    if (!text) return true;
+  const initial = !composing;
+  if (!text && initial) return true;
+  caret(n,start,end);
+  if (initial) {
     compositionEvent(n,'compositionstart',n.value.slice(start,end));
     if ($.focus() !== n) return false;
   }
@@ -1502,6 +1642,7 @@ K.composition = (p,commit = false) => {
   const init = {bubbles:true, composed:true, inputType:'insertCompositionText', isComposing:true};
   fire(n,new InputEvent('beforeinput',{...init,data:text}));
   if (composing !== c) return false;
+  if (initial) recordControlUndo(n,init.inputType);
   $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
   editValueRanges(n, start, end, text.length);
   hide(n,DIRTY,true); hide(n,EDITED,true);
@@ -1517,8 +1658,8 @@ K.insertText = text => {
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }
   const h = richHost(n);
-  if (h) editRich(h, r => {
-    if (plainHost(h) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
+  if (h) editRich(h, (r, host) => {
+    if (plainHost(host) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
   }, 'insertText', text);
 };
 const deleteText = (n, back, word, fromExec = false) => {
@@ -1538,10 +1679,10 @@ const deleteText = (n, back, word, fromExec = false) => {
   if (!r0 || !$.contains(h, r0.startContainer)) r0 = placeCaretStart(h);
   const targetRange = plainHost(h) ? null : computeDeleteTargetRange(h, r0, back, word);
   const inputType = word ? (back ? 'deleteWordBackward' : 'deleteWordForward') : (back ? 'deleteContentBackward' : 'deleteContentForward');
-  editRich(h, r => {
+  editRich(h, (r, host) => {
     if (word && r.collapsed) theSelection.modify('extend', back ? 'backward' : 'forward', 'word');
     const cur = selRange0() || r;
-    if (!plainHost(h)) return deleteRich(h, cur, back, word);
+    if (!plainHost(host)) return deleteRich(host, cur, back, word);
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
@@ -1604,7 +1745,7 @@ K.editing = (ask, c, or) => {
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
-const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
+const editCommand = (c, v, byKey = false) => { try { return commands().execCommand(c, false, v, undefined, byKey); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
   const n = $.focus();
@@ -1671,7 +1812,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
@@ -2297,7 +2438,9 @@ K.mouse = (p, hosted = false) => {
     }
     clearTimeout(wheelTxn.timer);
     wheelTxn.timer = setTimeout(() => { wheelTxn = null; K.wheelActive = false; }, 500);
-    if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
+    // The transaction target remains fixed while the hit can change as
+    // the content scrolls underneath the pointer.
+    if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { relatedTarget: t, deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
     scrollFrom(wt, dx, dy);
   }
@@ -2370,6 +2513,7 @@ K.touch = p => {
     }
   } else if (p.type === 'touchMove') {
     const changed = [], targets = new Set();
+    const beforeX = visual.x, beforeY = visual.y;
     let dx = 0, dy = 0, single;
     for (let i=0;i<pts.length;i++) {
       const pt = pts[i], id = pt.id ?? i, q = g.points.get(id);
@@ -2408,13 +2552,15 @@ K.touch = p => {
           g.pinchDist = dist;
           const scale = Math.max(1, Math.min(4, visual.scale * factor));
           const [width, height] = vp();
-          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+          // Contacts are in layout coordinates. Apply the zoom around
+          // their midpoint relative to the visible corner exactly once.
+          const mx = (a.x + b.x) / 2 - visual.x, my = (a.y + b.y) / 2 - visual.y;
           const shift = 1 - visual.scale / scale;
           const clamp = (offset, anchor, size) => Math.max(0, Math.min(size - size / scale, offset + Math.round(anchor * shift)));
           const left = clamp(visual.x, mx, width), top = clamp(visual.y, my, height);
           const resized = scale !== visual.scale, moved = left !== visual.x || top !== visual.y;
           visual.scale = scale;
-  K.zoomScale = scale; visual.x = left; visual.y = top;
+          K.zoomScale = scale; visual.x = left; visual.y = top;
           if (resized) fireSimple(G.visualViewport, 'resize');
           if (moved) { g.vvScrolled = true; fireSimple(G.visualViewport, 'scroll'); }
         }
@@ -2424,6 +2570,12 @@ K.touch = p => {
       if (!single.canceled) touchPointer(single,'pointercancel');
       single.canceled = true;
       scrollFrom(single.t,dx,dy,g);
+    }
+    // The next CDP contact is relative to the new visible corner. Keep
+    // the drag delta independent of the pan that this move just caused.
+    if (visual.x !== beforeX || visual.y !== beforeY) for (const q of g.points.values()) {
+      q.x += visual.x - beforeX;
+      q.y += visual.y - beforeY;
     }
   } else if (p.type === 'touchCancel') {
     const changed = [], targets = new Set();
@@ -2456,7 +2608,8 @@ K.touch = p => {
 K.setFiles = (n, files) => { hide(n, FILES, files.map(f => makeFile(f.bytes, f.name, f.type || '', Date.now(), f.path))); toggleInput(n); };
 // A desktop pinch is cancellable at the anchor. Deliver one wheel
 // update and finish the gesture synchronously, without a momentum phase.
-K.viewportZoom = ({x=0, y=0, factor, absolute, touch}) => {
+K.viewportZoom = ({x=0, y=0, factor, absolute, touch, read}) => {
+  if (read) return visual;
   if (touch) {
     // Match the desktop touch path. The page handles two contacts,
     // without automatically turning their motion into desktop zoom.

@@ -833,18 +833,7 @@ fn mark_offset(es: Es&, box: i64, under: bool) -> f64 {
     while b >= 0 {
         let q = es.boxes[b];
         if q.ruby == 3 { break; }
-        if q.ruby == 2 {
-            let host = es.boxes[q.parent].st;
-            var t = q.next;
-            var index: i64 = 0;
-            var prev = false;
-            while t >= 0 {
-                prev = ruby_side(es, host, t, index, prev);
-                if prev == under { offset += s_fs(es, ruby_text_style(es, t)); }
-                index += 1;
-                t = es.boxes[t].next;
-            }
-        }
+        if q.ruby == 2 { offset += ruby_mark_offset(es, b, under); }
         b = q.parent;
     }
     return offset;
@@ -856,14 +845,19 @@ fn emphasis_sesame(es: Es&, x: f64, y: f64, size: f64, color: i64, alpha: f64, o
     let start = path_start(es);
     // Rotate the narrow oval 45 degrees around the mark's center.
     let c = 0.70710678118 * es.p_s;
-    es.pm = [c, c, -c, c, dev_x(es, x), dev_y(es, y)];
+    // Match glyph rasterization's quarter-pixel phases. Subpixel
+    // accumulation in a long run must not change the shape's coverage.
+    let cx = floor(dev_x(es, x) * 4.0 + 0.5) * 0.25;
+    let cy = floor(dev_y(es, y) * 4.0 + 0.5) * 0.25;
+    es.pm = [c, c, -c, c, cx, cy];
     path_ellipse(es, 0.0, 0.0, size * 0.25, size * 0.11);
     if open { path_ellipse(es, 0.0, 0.0, -size * 0.18, size * 0.057); }
     es.pm = old;
     let ink = (color & 0xFFFFFF00) | r0((color & 255) as f64 * alpha) as! i64;
-    fill_path(es, start, ink, dev_x(es, x - size * 0.5), dev_y(es, y - size * 0.5), size * es.p_s);
+    let side = size * es.p_s;
+    fill_path(es, start, ink, cx - side * 0.5, cy - side * 0.5, side);
 }
-fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
+fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
     let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
     if value < 0 || str_eq_ascii(es, value, "none") { return; }
     let mark = es.ltext.len;
@@ -871,32 +865,27 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
     let len = es.ltext.len - mark;
     if len == 0 { return; }
     let ink = emphasis_color(es, st, color);
-    let pos, _kind = kept_of(es, st, "text-emphasis-position", "-webkit-text-emphasis-position", "text-emphasis-position", true);
-    let left = vertical && pos >= 0 && has_word(es, pos, "left");
-    let under = !vertical && emphasis_under(es, st, pos);
+    let side = emphasis_below_or_left(es, st, vertical);
+    let left = vertical && side;
+    let under = !vertical && side;
     let fs = s_fs(es, st);
     let size = fs / 2.0;
     let face = style_face(es, st);
     let width = text_width(es, face, size, 0.0, mark, len);
-    let shown_mark, glyph, _used, code = next_glyph(es, face, mark, mark + len, false);
+    let shown_mark, _glyph, _used, _code = next_glyph(es, face, mark, mark + len, false);
     let above = fs * es.faces[face].em;
-    let offset = if lay_has_ruby { mark_offset(es, f.box, under || left) } else { 0.0 };
+    let offset = if lay_has_ruby { mark_offset(es, box, side) } else { 0.0 };
     let base = if under { floor(y + fs - above + above * 0.5 + 0.45) + offset }
         else { y - ceil(above) - face_desc(es, face, size) - offset };
     let mid = x + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
     let mx = mid + (if left { -1.0 } else { 1.0 }) * (0.75 * fs + offset) - width * 0.5;
     let orient = if vertical { text_orientation(es, st) } else { -1 };
-    var combine_sesame = false;
-    if vertical && orient >= 0 && glyph == 0 && len == 1 && (code == 0xFE45 || code == 0xFE46) {
-        let combine, _style = kept_of(es, st, "text-combine-upright", "-webkit-text-combine", "", true);
-        combine_sesame = combine >= 0 && str_eq_ascii(es, combine, "all");
-    }
     let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
     var pen = if vertical { y } else { x };
     var prev: i64 = -1;
     var pf: i64 = -1;
-    var i = f.s as i64;
-    let end = i + f.n;
+    var i = lo;
+    let end = i + n;
     while i < end {
         // A grapheme takes one mark even when it needs multiple glyphs.
         let at_start = i;
@@ -916,12 +905,6 @@ fn draw_emphasis(es: Es&, st: i64, f: Frag, x: f64, y: f64, color: i64, alpha: f
         }
         if pen - spacing <= start || !emphasis_eligible(first) { continue; }
         let center = (start + pen - spacing) * 0.5;
-        if combine_sesame {
-            // A combined upright run needs a visible mark even when the
-            // surrounding text face does not provide the sesame glyph.
-            emphasis_sesame(es, mx + width * 0.5, center, size, ink, alpha, code == 0xFE46);
-            continue;
-        }
         if vertical && orient < 0 {
             let at = if left { x - floor(fs - above * 0.5 + 0.45) - offset } else { x + ceil(above) + face_desc(es, face, size) + offset };
             draw_glyph_run(es, st, mark, len, center - width * 0.5, at, ink, alpha, 0.0, true, size);
@@ -962,8 +945,23 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         var by = base;
         var dx = if up { 0.0 - dev_y(es, 0.0 - pen) } else if down { dev_y(es, pen) } else { dev_x(es, pen) };
         let advance = adv_px(es, shown, g, if g == orig { c } else { -1 }, fs);
-        let cell = if upright { upright_advance(es, shown, g, fs) } else { advance };
+        var cell = advance;
+        var shift = 0.0;
+        if upright { cell, shift = upright_cell(es, shown, g, fs); }
         if !upright || !is_unseen(c) { pen += cell + sp; }
+        // Keep missing sesame glyphs visible in both the emphasis layer
+        // and ordinary text (including ruby). Use the same advance and
+        // baseline as a font glyph, without changing the shaped run.
+        if g == 0 && (c == 0xFE45 || c == 0xFE46) {
+            let center = pen - sp - cell * 0.5;
+            let middle = (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
+            if down {
+                emphasis_sesame(es, y + (if up { -middle } else { middle }), if up { -center } else { center }, fs, color, alpha, c == 0xFE46);
+            } else {
+                emphasis_sesame(es, center, y - middle, fs, color, alpha, c == 0xFE46);
+            }
+            continue;
+        }
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         if es.record_spans && (a != 1.0 || es.cm_on || es.faces[shown].cblc > 0) { es.span_failed = true; return; }
         if upright {
@@ -971,7 +969,7 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
             let desc = face_desc(es, shown, fs);
             let middle = y + (face_asc(es, face, fs) - face_desc(es, face, fs)) * 0.5;
             dx = dev_x(es, middle - advance * 0.5);
-            by = r0(dev_y(es, pen - sp - (cell - asc + desc) * 0.5)) as! i64;
+            by = r0(dev_y(es, pen - sp + shift - (cell - asc + desc) * 0.5)) as! i64;
         }
         if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a, down && !upright, up); continue; }
         let q = floor(dx * 4.0 + 0.5);
@@ -1595,6 +1593,9 @@ fn draw_control_run(es: Es&, b: i64, lo: i64, n: i64, offset: i64, at: f64, widt
     }
     let axis = field_axis(es, q);
     draw_glyph_run(es, st, lo, n, if axis == 2 { -at } else { at }, y, c, 1.0, 0.0, axis != 0);
+    if es.has_emphasis && q.ctl == CT_AREA && n > 0 {
+        draw_emphasis(es, st, b, lo, n, at, y, c, 1.0, false);
+    }
 }
 // The colour behind selected text.
 const CHOSEN: i64 = 0x3390FFFF;
@@ -1879,14 +1880,16 @@ fn draw_control(es: Es&, b: i64) {
         var y = q.ay + lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs) + floor((lh - face_asc(es, face, fs) - face_desc(es, face, fs)) / 2.0);
         let wrap = area_wrap(es,q,w);
         let left = x - nd_sx(es,n);
+        let first, more, below = area_emphasis(es, q, lh);
         y -= nd_sy(es,n);
         var s: i64 = 0;
         var row_at = area_rows(es,st,lo,z.len,wrap);
         while s <= z.len && y - lh < q.ay + q.h {
             let e, next = area_line(es, st, lo, s, z.len, wrap, row_at);
             if row_at >= 0 { row_at += 1; }
-            if y + lh > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c, e == next, z.len, para); }
-            y += lh;
+            if e > s { y += if s == 0 { first } else { more }; }
+            if y + lh + below > q.ay { draw_control_line(es, b, lo + s, e - s, s, left, w, y, c, e == next, z.len, para); }
+            y += lh + (if e > s { below } else { 0.0 });
             if next <= s { break; }
             s = next;
         }
@@ -2428,6 +2431,42 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
     }
     return -1;
 }
+// HTML runs and SVG text chunks use the same CSS inset grammar. A
+// percentage needs the width of the entire decoration before clipping.
+fn deco_inset_tokens(es: Es&, value: i64) -> VTok, VTok {
+    if str_eq_ascii(es, value, "auto") {
+        let auto = VTok { t: VT_IDENT, s: W_AUTO };
+        return auto, auto;
+    }
+    let mark = es.vt.len;
+    let s = es.strs[value];
+    css_tokens(es, s.start, s.start + s.len);
+    var a = VTok { t: VT_NUM };
+    var b = a;
+    if es.vt.len > mark && es.vt.len <= mark + 2 {
+        a = es.vt[mark];
+        b = es.vt[es.vt.len - 1];
+    }
+    es.vt.resize(mark);
+    return a, b;
+}
+fn deco_inset_lengths(es: Es&, st: i64, t1: VTok, t2: VTok, span: f64) -> f64, f64 {
+    let fs = s_fs(es, st);
+    let zoom = st_zoom(es, st);
+    if t1.t == VT_IDENT && t1.s == W_AUTO {
+        let auto = min(2.0 * zoom, max(zoom, fs / 20.0));
+        return auto, auto;
+    }
+    let old = es.cx_st;
+    let old_zoom = es.cx_zoom;
+    es.cx_st = st;
+    es.cx_zoom = zoom;
+    let a = css_finite(css_calc_tok(es, t1, fs, span));
+    let b = css_finite(css_calc_tok(es, t2, fs, span));
+    es.cx_st = old;
+    es.cx_zoom = old_zoom;
+    return a, b;
+}
 fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i64) -> f64, f64 {
     if es.styles[st].vars < 0 { return 0.0, 0.0; }
     let prop = atom(es, "text-decoration-inset");
@@ -2469,43 +2508,25 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
     }
     if !left && !right { return 0.0, 0.0; }
 
-    let fs = s_fs(es, st);
-    let zoom = st_zoom(es, st);
-    var a = min(2.0 * zoom, max(zoom, fs / 20.0));
-    var z = a;
-    if !str_eq_ascii(es, v.s, "auto") {
-        let mark = es.vt.len;
-        let s = es.strs[v.s];
-        css_tokens(es, s.start, s.start + s.len);
-        if es.vt.len <= mark || es.vt.len > mark + 2 { es.vt.resize(mark); return 0.0, 0.0; }
-        let t1 = es.vt[mark];
-        let t2 = es.vt[es.vt.len - 1];
-        // For slice, percentages use the combined width of all lines.
-        // Clone gives each line its own independent decoration.
-        var span = wide;
-        if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
-            var i = prev;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
-            i = next;
-            while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
-            // The decorating inline's own padding and borders are not
-            // painted, but they are part of the percentage basis.
-            let q = es.boxes[owner];
-            if q.kind == BX_INLINE {
-                if turn == 0 { span += lb_pl(es, q) + lb_pr(es, q) + lb_bl(es, q) + lb_br(es, q); }
-                else { span += lb_pt(es, q) + lb_pb(es, q) + lb_bt(es, q) + lb_bb(es, q); }
-            }
+    let t1, t2 = deco_inset_tokens(es, v.s);
+    // For slice, percentages use the combined width of all lines.
+    // Clone gives each line its own independent decoration.
+    var span = wide;
+    if t1.t == VT_FUNC || t2.t == VT_FUNC || t1.s == U_PCT || t2.s == U_PCT {
+        var i = prev;
+        while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, -1, owner); }
+        i = next;
+        while i >= 0 && (!clone || es.frags[i].base == first.base) { span += deco_span(es.frags[i], turn); i = deco_neighbour(es, i, 1, owner); }
+        // The decorating inline's own padding and borders are not
+        // painted, but they are part of the percentage basis.
+        let q = es.boxes[owner];
+        if q.kind == BX_INLINE {
+            if turn == 0 { span += lb_pl(es, q) + lb_pr(es, q) + lb_bl(es, q) + lb_br(es, q); }
+            else { span += lb_pt(es, q) + lb_pb(es, q) + lb_bt(es, q) + lb_bb(es, q); }
         }
-        let old = es.cx_st;
-        let old_zoom = es.cx_zoom;
-        es.cx_st = st;
-        es.cx_zoom = zoom;
-        a = css_finite(css_calc_tok(es, t1, fs, span));
-        z = css_finite(css_calc_tok(es, t2, fs, span));
-        es.cx_st = old;
-        es.cx_zoom = old_zoom;
-        es.vt.resize(mark);
     }
+    let l, r = deco_inset_lengths(es, st, t1, t2, span);
+    var a = l; var z = r;
     if rtl { let t = a; a = z; z = t; }
     if !left { a = 0.0; }
     if !right { z = 0.0; }
@@ -2674,16 +2695,22 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         // Propagated decorations restart at the nearest block. Keep
         // the ancestor's color and style, but use the local font metrics.
         let metrics = if line_style >= 0 { line_style } else { st };
-        let size = s_fs(es, metrics) * es.p_s;
+        let font_size = s_fs(es, metrics);
+        let size = font_size * es.p_s;
         let face = style_face(es, metrics);
         let fnt = es.faces[face];
         let thickness = s_kw(es, st, X_TEXT_DECORATION_THICKNESS);
         let use_thickness = thickness >= 0 && str_eq_ascii(es, thickness, "from-font") &&
             fnt.has_underline_pos && fnt.underline_th > 0 && fnt.upem > 0.0;
         var font_position = false;
-        if turn == 0 && (want & 1) != 0 && fnt.has_underline_pos && fnt.upem > 0.0 {
+        var under = false;
+        if turn == 0 && (want & 1) != 0 {
             let pos, _style = kept_of(es, st, "text-underline-position", "", "", true);
-            font_position = pos >= 0 && has_word(es, pos, "from-font");
+            // Explicit offsets have a CSS-defined reference edge.
+            // Leave automatic offsets on the existing UA placement path.
+            let offset = sv(es, st, X_TEXT_UNDERLINE_OFFSET);
+            under = pos >= 0 && has_word(es, pos, "under") && (offset.k == CV_LEN || offset.k == CV_CALC);
+            font_position = pos >= 0 && fnt.has_underline_pos && fnt.upem > 0.0 && has_word(es, pos, "from-font");
         }
         var pos_delta = 0.0;
         var th_delta = 0.0;
@@ -2694,7 +2721,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         }
         let default_th = if use_thickness { max(1.0, r0(((fnt.underline_th as f64) + th_delta) * size / fnt.upem)) }
             else { max(1.0, size / 10.0) };
-        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, size, default_th, true);
+        let th = deco_length(es, st, X_TEXT_DECORATION_THICKNESS, font_size, default_th, true);
         // A propagated underline stays on the decorating baseline even
         // when an inline descendant raises or lowers its own text.
         var shift = 0.0;
@@ -2721,8 +2748,8 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             if r != 0.0 { x1 = r0(x1); }
         }
         if x1 <= x0 { return; }
-        var wave_origin = x0;
-        if turn == 0 && owner >= 0 && style == atom(es, "wavy") {
+        var pattern_origin = x0;
+        if turn == 0 && owner >= 0 && (style == W_DOTTED || style == atom(es, "wavy")) {
             let root = ifc_root(es, f.box);
             var decorating = owner;
             // Anonymous text or inline continuations can share the
@@ -2730,10 +2757,12 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
             while es.boxes[decorating].parent >= 0 && es.boxes[es.boxes[decorating].parent].st == st {
                 decorating = es.boxes[decorating].parent;
             }
-            if root >= 0 && es.boxes[root].st == st { decorating = root; }
+            // Adjacent inline fragments use a common coordinate system
+            // even when a descendant splits the decorating inline.
+            if root >= 0 && (es.boxes[root].st == st || es.boxes[decorating].kind == BX_INLINE) { decorating = root; }
             let decor_box = es.boxes[decorating];
             if decor_box.kind != BX_INLINE && decor_box.kind != BX_TEXT {
-                wave_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
+                pattern_origin = deco_device(es, decor_box.ax + lb_bl(es, decor_box) + lb_pl(es, decor_box), turn);
             }
         }
         if owner >= 0 && turn == 0 {
@@ -2797,12 +2826,17 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         if (want & 1) != 0 {
             var auto = if central { 0.0 } else { max(1.0, ceil_f(th / 2.0)) };
             var font_offset = 0.0;
-            if font_position {
+            if under {
+                // Start below the decorating font's descent, then apply
+                // the specified offset relative to that edge.
+                font_offset = face_desc(es, face, font_size) * es.p_s + 1.0;
+                auto = 0.0;
+            } else if font_position {
                 // post measures the top of the line above the baseline.
                 font_offset = -((fnt.underline_pos as f64) + pos_delta) * size / fnt.upem;
                 auto = 0.0;
             }
-            let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, size, auto, false);
+            let offset = deco_length(es, st, X_TEXT_UNDERLINE_OFFSET, font_size, auto, false);
             let y = if right { center - edge - offset - th } else if central { center + edge + offset } else { base + font_offset + offset };
             es.gaps.clear();
             if s_kw(es, st, X_TEXT_DECORATION_SKIP_INK) != W_NONE {
@@ -2812,14 +2846,14 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
                     ink_gaps(es, g, x + deco_start(g, turn) - deco_start(f, turn), top, top + th, min(th, 13.0), turn);
                 }
             }
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, wave_origin, spaces[..]);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { -1.0 } else { 1.0 }, turn, pattern_origin, spaces[..]);
         }
         es.gaps.clear();
         if (want & 2) != 0 {
             let y = if right { center + edge } else if central { center - edge - th } else { base - asc - max(1.0, floor(th)) };
-            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, wave_origin, spaces[..]);
+            draw_deco(es, style, x0, x1, floor(y + 0.5), th, c, if right { 1.0 } else { -1.0 }, turn, pattern_origin, spaces[..]);
         }
-        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, wave_origin, spaces[..]); }
+        if (want & 4) != 0 { draw_deco(es, style, x0, x1, floor((if central { center } else { base - asc / 3.0 }) - th / 2.0 + 0.5), th, c, 0.0, turn, pattern_origin, spaces[..]); }
     }
 }
 // Is the fragment after fi more of the same text on its line?
@@ -2829,12 +2863,13 @@ fn frag_goes_on(es: const Es&, fi: i64, turn: i64) -> bool {
     return a.k == 1 && b.k == 1 && a.cut < 0 && b.cut < 0 && a.box == b.box && a.base == b.base && abs_f(deco_start(a, turn) + deco_span(a, turn) - deco_start(b, turn)) < 0.01;
 }
 // A length of a decoration in pixels of the device.
-fn deco_length(es: Es&, st: i64, p: i64, size: f64, other: f64, least: bool) -> f64 {
+fn deco_length(es: Es&, st: i64, p: i64, font_size: f64, other: f64, least: bool) -> f64 {
     let v = sv(es, st, p);
     if v.k != CV_LEN && v.k != CV_CALC { return other; }
-    let d = r0(s_len(es, st, p, s_fs(es, st)) * es.p_s);
+    // Percentages use the decorating box's font. A nested block
+    // establishes its own metrics while an inline keeps the parent's.
+    let d = r0(s_len(es, st, p, font_size) * es.p_s);
     if least { return max(1.0, d); }
-    let _s = size;
     return d;
 }
 // Where the letters of a fragment cross the band from y0 to y1 under their
@@ -2867,7 +2902,9 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
             var ax = es.segs[j]; var ay = es.segs[j + 1]; var bx = es.segs[j + 2]; var by = es.segs[j + 3];
             j += 4;
             if ay > by { let tx = ax; ax = bx; bx = tx; let ty = ay; ay = by; by = ty; }
-            if by < y0 || ay > y1 { continue; }
+            // A contour touching the line but not crossing its interior
+            // leaves no ink to skip.
+            if by <= y0 || ay >= y1 { continue; }
             if ay < y0 { ax += (bx - ax) * (y0 - ay) / (by - ay); ay = y0; }
             if by > y1 { bx = ax + (bx - ax) * (y1 - ay) / (by - ay); }
             lo = min(lo, min(ax, bx));
@@ -2878,7 +2915,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
     es.segs.clear();
 }
 // One line of a decoration, without the parts in es.gaps.
-fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64, spaces: const f64[:]) {
+fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, pattern_origin: f64, spaces: const f64[:]) {
     var from = x0;
     var i: i64 = 0;
     var j: i64 = 0;
@@ -2893,7 +2930,7 @@ fn draw_deco(es: Es&, style: i64, x0: f64, x1: f64, y: f64, th: f64, c: i64, sid
         } else if ink {
             to = min(x1, es.gaps[i]); next = min(x1, es.gaps[i + 1]); i += 2;
         }
-        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn, wave_origin); }
+        if to > from { deco_part(es, style, x0, x1, from, to, y, th, c, side, turn, pattern_origin); }
         from = max(from, next);
     }
 }
@@ -2902,20 +2939,31 @@ fn deco_shape(es: Es&, s: const Shape&, c: i64, turn: i64) {
     else if turn > 0 { let rotated = Shape { x0: -s.y1, y0: s.x0, x1: -s.y0, y1: s.x1 }; fill_shape(es, rotated, c, 1.0); }
     else { let rotated = Shape { x0: s.y0, y0: -s.x1, x1: s.y1, y1: -s.x0 }; fill_shape(es, rotated, c, 1.0); }
 }
-fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, wave_origin: f64) {
+fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, th: f64, c: i64, side: f64, turn: i64, pattern_origin: f64) {
     let t = max(1.0, floor(th));
     if style == W_DOTTED || style == W_DASHED {
         var on = t;
         var off = t;
         if style == W_DASHED { if t >= 3.0 { on = t * 2.0; } else { on = t * 3.0; off = t * 2.0; } }
-        // as many as fit, spread out
+        // One horizontal dotted decoration has a fixed period, including
+        // across inline boundaries and ink gaps. Start at the first dot
+        // that could touch this slice rather than replaying the prefix.
+        let continuous = turn == 0 && style == W_DOTTED;
         let least = max(1.0, floor((x1 - x0 + off) / (on + off)));
-        if least > 1.0 {
+        if !continuous && least > 1.0 {
             let wide = (x1 - x0 - least * on) / (least - 1.0);
             let tight = (x1 - x0 - (least + 1.0) * on) / least;
             if tight <= 0.0 || abs_f(wide - off) < abs_f(tight - off) { off = wide; } else { off = tight; }
         }
-        var p = x0;
+        let pitch = on + max(off, 0.5);
+        var p = if continuous { pattern_origin + floor((from - pattern_origin) / pitch) * pitch } else { x0 };
+        // A round dot crossing a cut still has one centre. Clip each
+        // half to the current run so translucent edges paint once.
+        let left = es.cx0; let right = es.cx1;
+        if continuous && t > 3.0 {
+            es.cx0 = max(left, r0(from) as! i64);
+            es.cx1 = min(right, r0(to) as! i64);
+        }
         while p < to {
             let a = max(p, from);
             let z = min(p + on, to);
@@ -2928,8 +2976,9 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
                 }
                 else { let s = Shape { x0: a, y0: y, x1: z, y1: y + t }; deco_shape(es, s, c, turn); }
             }
-            p += on + max(off, 0.5);
+            p += pitch;
         }
+        es.cx0 = left; es.cx1 = right;
         return;
     }
     if style == atom(es, "wavy") {
@@ -2939,7 +2988,7 @@ fn deco_part(es: Es&, style: i64, x0: f64, x1: f64, from: f64, to: f64, y: f64, 
         let mid = y + w / 2.0 + side * (w + 1.0);
         var px = floor(from);
         while px < to {
-            let at = px + 0.5 - wave_origin;
+            let at = px + 0.5 - pattern_origin;
             let u = at - floor(at / (step * 2.0)) * step * 2.0;
             var a = 0.0;
             var z = 1.0;
@@ -3153,7 +3202,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
             draw_lines(es, d.f, pen, false, turn);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
             draw_lines(es, d.f, pen, true, turn);
-            if es.has_emphasis { draw_emphasis(es, text_st, f, q.ax + f.base, y, text_col, alpha, true); }
+            if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, q.ax + f.base, y, text_col, alpha, true); }
             return;
         }
         // justified spaces and letters carry their own widths
@@ -3161,7 +3210,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         draw_text_shadows(es, f, x, q.ay + f.base, d.f);
         draw_lines(es, d.f, x, false);
         draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
-        if es.has_emphasis { draw_emphasis(es, text_st, f, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
+        if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
         draw_lines(es, d.f, x, true);
         return;
     }
@@ -5565,6 +5614,7 @@ fn sync_raster_layers(es: Es&) {
 }
 fn release_raster(es: Es&) {
     es.scene_capture = -1;
+    es.scene_rows.clear();
     es.frame_direct = false;
     es.frame_ready = false;
     es.frame_partial = false;
@@ -7666,6 +7716,24 @@ fn encode_span_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: boo
     }
     return local;
 }
+fn prepare_span_row(es: Es&) {
+    let row_stride = es.pw * 3 + 1;
+    if es.scan_row.len != row_stride || es.scan_row_bg != es.span_bg {
+        es.scan_row.resize(row_stride, 0);
+        es.scan_row[0] = 0;
+        span_rgb(es.scan_row, 1, es.span_bg, es.pw, row_stride, 1);
+        es.scan_row_bg = es.span_bg;
+    }
+}
+fn clear_png_bands(es: Es&) {
+    es.png_bands.clear();
+    es.png_saved.clear();
+    es.png_b64.clear();
+    es.png_b64_ok = false;
+    es.tile_band_slot.clear();
+    es.tile_rows.clear();
+    es.tile_bits.clear();
+}
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
     let row_stride = stride + 1;
@@ -7684,12 +7752,7 @@ fn png_bands(es: Es&) {
         empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
     }
     if es.span_ready && keep {
-        if es.scan_row.len != row_stride || es.scan_row_bg != es.span_bg {
-            es.scan_row.resize(row_stride, 0);
-            es.scan_row[0] = 0;
-            span_rgb(es.scan_row, 1, es.span_bg, es.pw, row_stride, 1);
-            es.scan_row_bg = es.span_bg;
-        }
+        prepare_span_row(es);
         if bucket_spans {
             let sn = es.spans.len as! i32;
             for b in count { band_lo[b] = sn; band_hi[b] = 0; }
@@ -7707,13 +7770,7 @@ fn png_bands(es: Es&) {
         }
     }
     if !prev {
-        es.png_bands.clear();
-        es.png_saved.clear();
-        es.png_b64.clear();
-        es.png_b64_ok = false;
-        es.tile_band_slot.clear();
-        es.tile_rows.clear();
-        es.tile_bits.clear();
+        clear_png_bands(es);
     }
     let align_bands = keep && count >= 2;
     es.zout.clear();
@@ -7903,19 +7960,86 @@ fn png_deflate(es: Es&) {
     if b.n > 0 { put_bits(es, b, 0, 8 - b.n); }
     put32(es, sum);
 }
+// Store the same filter-zero RGB rows used by the image encoder. Work in
+// band-sized scratch space. On reverse scroll visit the bottom band first
+// so overwriting a destination never destroys a later comparison source.
+fn scene_scroll_rows(es: Es&, dy: i64, compare_bands: bool) -> bool, i64, i64 {
+    let stride = es.pw * 3 + 1;
+    let n = stride * es.ph;
+    if n > 4194304 { es.scene_rows.clear(); return false, -1, 0; }
+    let shift = max(dy, -dy);
+    let rows = band_rows(stride - 1);
+    let count = (es.ph + rows - 1) / rows;
+    var same = shift > 0 && shift <= 96 && shift < es.ph && es.scene_rows.len == n;
+    // After a strip the raw rows are current but no full PNG bands exist.
+    // Locate changes against those rows for the first stationary edit.
+    var first = if compare_bands && es.scene_rows.len == n { count } else { -1 };
+    var last: i64 = 0;
+    if es.span_ready { prepare_span_row(es); }
+    es.scene_rows.resize(n, 0);
+    for i in count {
+        let start = (if dy < 0 { count - i - 1 } else { i }) * rows;
+        let end = min(start + rows, es.ph);
+        es.zin.clear();
+        if es.span_ready { span_rows(es, start, end, stride); }
+        else {
+            for y in start..end {
+                es.zin.push(0);
+                es.zin.append(es.fb[y * (stride-1)..(y+1) * (stride-1)]);
+            }
+        }
+        let lo = max(start, -dy);
+        let hi = min(end, es.ph - dy);
+        if (same || first >= 0) && lo < hi {
+            let bytes = (hi - lo) * stride;
+            if match_length(es.zin[..], es.scene_rows[..], (lo-start)*stride, (lo+dy)*stride, bytes, 0) != bytes {
+                same = false;
+                if first >= 0 { first = min(first, i); last = i + 1; }
+            }
+        }
+        es.scene_rows[start*stride..end*stride].copy_from(es.zin[..]);
+    }
+    return same, first, last;
+}
+fn scene_encode_strip(es: Es&, dy: i64) -> bool {
+    let stride = es.pw * 3 + 1;
+    let n = es.scene_rows.len;
+    let shift = max(dy, -dy);
+    let at = if dy > 0 { n - shift * stride } else { 0 };
+    let strip = es.scene_rows[at..at + shift * stride];
+    es.zout.clear();
+    es.zout.push(0x78);
+    es.zout.push(0x01);
+    band_dictionary(es, strip.len + 1);
+    encode_band_fast(es, strip, es.zhash_base, stride, true);
+    es.zhash_base += strip.len + 1;
+    put32(es, adler32(strip));
+    // png_bands uses stored or fixed Huffman blocks. A match covers at
+    // most 258 bytes and costs at least 7 length + 5 distance bits. Thus
+    // a full stream needs at least n / 172 bytes. Reserve 12 bytes for
+    // the longer envelope and base64 rounding. Otherwise build the full PNG.
+    if es.zout.len + 12 >= n / 172 { return false; }
+    clear_png_bands(es);
+    es.idat_crc = -1;
+    return true;
+}
 // Every band starts a new Deflate block at a byte boundary without
 // references to earlier rows. A receiver holding the preceding frame
 // can use just the consecutive bands covering this frame's edits.
-fn scene_band_range(es: Es&) -> i64, i64 {
-    if !es.frame_partial || es.png_bands.len < 2 { return 0, es.ph; }
+fn scene_band_range(es: Es&, first_hint: i64, last_hint: i64) -> i64, i64 {
+    if es.png_bands.len < 2 { return 0, es.ph; }
     let stride = 3 * es.pw;
     let rows = band_rows(stride);
-    var first = es.png_bands.len;
-    var last: i64 = 0;
-    for i in es.png_bands.len {
-        if rows_changed(es, i * rows, (i + 1) * rows) {
-            first = min(first, i);
-            last = i + 1;
+    var first = first_hint;
+    var last = last_hint;
+    if first < 0 {
+        if !es.frame_partial { return 0, es.ph; }
+        first = es.png_bands.len;
+        for i in es.png_bands.len {
+            if rows_changed(es, i * rows, (i + 1) * rows) {
+                first = min(first, i);
+                last = i + 1;
+            }
         }
     }
     if last == 0 { return 0, 0; }
@@ -8188,7 +8312,8 @@ fn paint_overlay(es: Es&, rects: Val) {
     }
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
-    let profile = param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ;
+    let profile = (param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ) ||
+        (param_true(es, p, "profileScene") && param_num(es, p, "sceneTicket", -1.0) >= 0.0);
     let begin = if profile { page_ticks(es) } else { 0 };
     let repaint_profile = profile && param_true(es, p, "profileRepaint");
     if es.hi_used {
@@ -8289,6 +8414,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let paint_partial = es.frame_partial;
     var top: i64 = 0;
     var height = es.ph;
+    var shifted = false;
     if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
     else if webp {
         // Chromium reserves quality 100 and an absent quality for VP8L.
@@ -8298,17 +8424,37 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         } else { webp_encode(es, es.fa.len > 0); }
     }
     else if ticket >= 0 {
-        png_deflate(es);
-        if es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
-            es.scene_capture = ticket;
-            if region {
-                let t, h1 = scene_band_range(es);
+        let cacheable = es.frame_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph);
+        let retain = cacheable && s == 1.0 && param_true(es, p, "sceneRetain");
+        let dy = param_num(es, p, "sceneShift", 0.0) as! i64;
+        let rebuild = region && retain && dy == 0 && es.png_bands.len == 0;
+        var first: i64 = -1;
+        var last: i64 = 0;
+        if region && retain && (dy != 0 || rebuild) {
+            let same, lo, hi = scene_scroll_rows(es, dy, rebuild);
+            first = lo;
+            last = hi;
+            shifted = same && scene_encode_strip(es, dy);
+        }
+        if shifted {
+            top = if dy > 0 { es.ph - dy } else { 0 };
+            height = max(dy, -dy);
+        } else {
+            png_deflate(es);
+            if cacheable && region && dy == 0 {
+                let t, h1 = scene_band_range(es, first, last);
                 top = t;
                 height = h1;
             }
+            if retain && (!region || (dy == 0 && !rebuild)) && height > 0 {
+                let _same, _lo, _hi = scene_scroll_rows(es, 0, false);
+            }
         }
+        if cacheable { es.scene_capture = ticket; }
+        if !retain { es.scene_rows.clear(); }
     }
     else { png_deflate(es); }
+    if es.scene_capture < 0 { es.scene_rows.clear(); }
     let encoded = if profile { page_ticks(es) } else { 0 };
     // Keep the image response data-only for the native transport.
     if param_true(es, p, "reportRaster") {
@@ -8354,6 +8500,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         if ticket >= 0 {
             out(es, ",\"sceneTop\":"); out_int(es, top);
             out(es, ",\"sceneHeight\":"); out_int(es, height);
+            if shifted { out(es, ",\"sceneShifted\":true"); }
         }
         out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
         out(es, "\"}\n");
