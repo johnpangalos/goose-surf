@@ -12,6 +12,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { refusalId } from './frame-refusal.mjs';
 import { buildIds, detectCoverage, verifySuiteManifest, writeTsv } from './manifest.mjs';
 
 const playwright = process.env.PLAYWRIGHT_SRC ?? join(homedir(), '.cache/kitesurf-pw/src');
@@ -23,6 +24,9 @@ const expectations = json(join(upstream, 'tests/pw-expectations.json'));
 const words = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
 
+const refusal = flags.includes('--refusal-lifecycle');
+if (refusal && (words.length !== 1 || words[0] !== refusalId || !process.env.RESULTS))
+  throw new Error('--refusal-lifecycle requires only the pinned refusal case and a RESULTS path');
 const native = process.env.KS_HOST;
 const reference = flags.includes('--chromium');
 if (reference && (native || !process.env.CHROMIUM || !process.env.RESULTS))
@@ -103,6 +107,14 @@ if (shell) {
   if (!prepared.includes(marker)) throw new Error('Review headless shell detection in the pinned Kitesurf fixture');
   prepared = prepared.replace(marker, marker.replace('false', 'true'));
 }
+const lifecycle = join(out, 'refusal.json');
+if (refusal) {
+  const marker = 'await use(page);';
+  if (prepared.split(marker).length !== 2) throw new Error('Review the pinned page fixture lifecycle');
+  const observer = fileURLToPath(new URL('./frame-refusal.mjs', import.meta.url));
+  prepared = `import { observeRefusal } from ${JSON.stringify(observer)};\n` +
+    prepared.replace(marker, `await observeRefusal(page, server, use, ${JSON.stringify(lifecycle)});`);
+}
 writeFileSync(fixture, prepared);
 const config = join(out, 'config.ts');
 writeFileSync(config, `import base from ${JSON.stringify(join(tests, 'kitesurf/playwright.config.ts'))};
@@ -137,6 +149,7 @@ const walk = (suite, path) => {
     if (status === 'passed') { if (retries > 0) retryPass++; else firstAttemptPass++; }
     if (error && /context was destroyed|target closed|browser has been closed/i.test(error)) lostContext++;
     results[id] = { status, error, ms: last?.duration, retries, theirs: expectations[id]?.expected ?? 'PASS' };
+    if (refusal && id === refusalId && existsSync(lifecycle)) results[id].lifecycle = json(lifecycle);
   }
 };
 for (const s of json(report).suites ?? []) walk(s, []);
