@@ -785,7 +785,12 @@ const fragmentFrom = (ctxEl, html) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
   const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
   if (K.xmlDocs && isXML(d)) K.parseXML(html, f, el);
-  else $.parse(f, el ? $.name(el) : 'body', html, el ? $.ns(el) : 0, !(el && $.name(el) === 'template' && $.ns(el) === 0) && !docInfo(d) && K.may('scripts'));
+  else {
+    const name = el ? $.name(el) : 'body', ns = el ? $.ns(el) : 0;
+    const info = docInfo(d);
+    const scripts = !(name === 'template' && ns === 0) && !info && K.may('scripts');
+    $.parse(f, name, html, ns, scripts, info ? !!info.quirks : undefined);
+  }
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);

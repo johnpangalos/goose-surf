@@ -2678,9 +2678,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let ns = arg(es, ab, argc, 3);
             var nsi: i64 = 0;
             if ns.k == VK_NUM { nsi = ns.n as! i64; }
-            // Fragment parsing uses the owning window's scripting flag.
+            // Detached documents have their own compatibility mode. Pass
+            // it to this parse without changing the active page's mode.
+            let mode = arg(es, ab, argc, 5);
+            let quirks = if mode.k == VK_BOOL { truthy(es, mode) } else { es.doc_quirks };
             let scripts = argc < 5 || truthy(es, arg(es, ab, argc, 4));
-            return v_bool(html_parse(es, web_str(es, a2), n, ctx, nsi, es.doc_quirks, scripts)), true;
+            return v_bool(html_parse(es, web_str(es, a2), n, ctx, nsi, quirks, scripts)), true;
         },
         1424 => {
             let l = sel_compile(es, web_str(es, a1));
