@@ -227,6 +227,76 @@ export function domAcceptance(base) {
         ['start','end','dir','InvalidStateError','',null,null], ...common]);
     },
 
+    async nestedListState({page}) {
+      await page.setContent('<!doctype html><div contenteditable></div>');
+      const result = await page.evaluate(() => {
+        const editor = document.querySelector('div'), sel = getSelection();
+        const results = [];
+        for (const [from,command] of [['ul','insertOrderedList'],['ol','insertUnorderedList']]) {
+          for (const end of ['<li>baz</li>','baz']) {
+            const load = html => {
+              editor.innerHTML = html;
+              editor.focus();
+              const [outer,inner] = editor.querySelectorAll('li');
+              sel.setBaseAndExtent(outer.firstChild,0,inner.firstChild,3);
+            };
+            const state = () => [document.queryCommandState(command),document.queryCommandIndeterm(command),
+              document.queryCommandValue(command),sel.anchorOffset,sel.focusOffset,sel.getRangeAt(0).toString()];
+            load('<'+from+'><li>foo<'+from+'><li>bar</li></'+from+'>'+end+'</'+from+'>');
+            const before = state();
+            const ok = document.execCommand(command);
+            const html = editor.innerHTML, after = state();
+            load(html);
+            results.push([before,ok,after,html,state()]);
+          }
+        }
+        return results;
+      });
+      console.log('nested list states', JSON.stringify(result));
+      // Pinned fixtures disagree about the state of the same nested
+      // markup before and after a command. Require consistent answers.
+      for (const [i,[before,ok,after,html,reparsed]] of result.entries()) {
+        const tag = i < 2 ? 'ol' : 'ul', old = i < 2 ? 'ul' : 'ol';
+        const tail = i % 2 ? 'baz</li></'+tag+'>' :
+          '</li></'+tag+'><'+old+'><li>baz</li></'+old+'>';
+        assert.equal(ok,true);
+        assert.equal(html,'<'+tag+'><li>foo<'+tag+'><li>bar</li></'+tag+'>'+tail);
+        assert.deepEqual(before,[false,false,'false',0,3,'foobar']);
+        assert.deepEqual(after,[after[0],false,String(after[0]),0,3,'foobar']);
+        assert.deepEqual(after,reparsed);
+      }
+    },
+
+    async formattingEdge({page}) {
+      await page.setContent('<!doctype html><div contenteditable></div>');
+      const result = await page.evaluate(() => {
+        const editor = document.querySelector('div'), sel = getSelection();
+        const cases = [];
+        for (const [a,ao,b,bo] of [[0,2,1,1],[1,2,2,1],[0,2,2,1],[1,0,1,2],[1,1,0,2]]) {
+          editor.innerHTML = 'abc<span contenteditable="false">def</span>ghi';
+          editor.focus();
+          const protectedNode = editor.querySelector('span'), text = protectedNode.firstChild;
+          const node = i => i === 1 ? text : editor.childNodes[i];
+          sel.setBaseAndExtent(node(a),ao,node(b),bo);
+          const enabled = document.queryCommandEnabled('bold');
+          const ok = document.execCommand('bold');
+          cases.push([enabled,ok,editor.innerHTML,protectedNode === editor.querySelector('span'),
+            text === protectedNode.firstChild,sel.getRangeAt(0).toString(),
+            sel.anchorOffset,sel.focusNode === protectedNode,sel.focusOffset]);
+        }
+        return cases;
+      });
+      console.log('formatting edges', JSON.stringify(result));
+      const span = '<span contenteditable="false">def</span>', initial = 'abc'+span+'ghi';
+      assert.deepEqual(result,[
+        [true,true,'ab<b>c</b>'+span+'ghi',true,true,'c',0,true,0],
+        [false,false,initial,true,true,'fg',2,false,1],
+        [true,true,'ab<b>c</b>'+span+'<b>g</b>hi',true,true,'cdefg',0,false,1],
+        [false,false,initial,true,true,'de',0,false,2],
+        [false,false,initial,true,true,'cd',1,false,2],
+      ]);
+    },
+
     async singleLineReplacement({page}) {
       await page.setContent('<!doctype html><form><input name=q></form>');
       const rows = await page.evaluate(() => {
