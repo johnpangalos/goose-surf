@@ -73,7 +73,6 @@ const drainResourceOverflow = () => {
       if (resourceOverflow.length >= pending) break;
     }
   } finally {
-    dropped.resource += resourceOverflow.length;
     resourceOverflow.length = 0;
     overflowPending = false;
   }
@@ -82,16 +81,14 @@ const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhtt
   ['font','css'],['script','script'],['module','script'],['fetch','fetch']]);
 const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize) => {
   const deferred = overflowPending || resourceCount >= resourceLimit;
-  if (!deferred) resourceCount++;
-  else if (!overflowPending) {
-    overflowPending = true;
-    setTimeout(drainResourceOverflow, 0);
-  }
+  const scheduleDrain = deferred && !overflowPending;
   const queued = deferred && resourceOverflow.length < RESOURCE_OVERFLOW_LIMIT;
-  if (deferred && !queued) {
+  if (deferred) {
+    // Count each miss of the primary buffer once, even if a full-event
+    // handler later makes room and recovers the entry.
     dropped.resource++;
-    if (!perfObservers.size) return;
-  }
+    if (!queued && !perfObservers.size) return;
+  } else resourceCount++;
   const entry = K.entry('PerformanceResourceTiming', {
     name, entryType:'resource', initiatorType, startTime, duration:responseEnd-startTime,
     fetchStart:startTime, responseStart:local ? responseStart : 0, responseEnd,
@@ -105,6 +102,11 @@ const publishResource = (name, initiatorType, startTime, responseStart, response
     connectStart:0, connectEnd:0, secureConnectionStart:0,
   }, deferred);
   if (queued) resourceOverflow.push(entry);
+  // Queue observer delivery before dispatching the full-buffer event.
+  if (scheduleDrain) {
+    overflowPending = true;
+    setTimeout(drainResourceOverflow, 0);
+  }
 };
 K.recordResource = (initiatorType, name, startTime, r) => {
   if (!/^https?:/i.test(name)) return;
@@ -143,9 +145,7 @@ const tellObservers = () => {
   for (const o of [...perfObservers]) {
     const list = o._q;
     o._q = [];
-    const force = o._force;
-    o._force = false;
-    if (!list.length && !force) continue;
+    if (!list.length) continue;
     const l = Object.create(PerformanceObserverEntryList.prototype);
     hide(l, PERF, byStart(list));
     const opts = o._needsDropped ? { droppedEntriesCount: droppedFor(o) } : {};
@@ -179,7 +179,7 @@ class PerformanceObserver {
     need(1, arguments, "'PerformanceObserver'");
     if (typeof callback !== 'function') throw new TypeError("Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.");
     hide(this, '_cb', callback); hide(this, '_q', []); hide(this, '_types', new Set()); hide(this, '_mode', '');
-    hide(this, '_needsDropped', false); hide(this, '_force', false);
+    hide(this, '_needsDropped', false);
   }
   observe(options = {}) {
     if (!this?._types) throw new TypeError('Illegal invocation');
@@ -207,12 +207,11 @@ class PerformanceObserver {
       if (buffered) {
         const old = picked(allEntries(), undefined, type);
         if (old.length) { this._q.push(...old); tellSoon(); }
-        else if ((dropped[type] || 0) > 0) { this._force = true; tellSoon(); }
       }
     }
     perfObservers.add(this);
   }
-  disconnect() { if (!this?._types) throw new TypeError('Illegal invocation'); perfObservers.delete(this); this._q = []; this._types.clear(); this._needsDropped = false; this._force = false; }
+  disconnect() { if (!this?._types) throw new TypeError('Illegal invocation'); perfObservers.delete(this); this._q = []; this._types.clear(); this._needsDropped = false; }
   takeRecords() { if (!this?._types) throw new TypeError('Illegal invocation'); const q = this._q; this._q = []; return byStart(q); }
 }
 Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get() { return supportedTypes(); }, enumerable: true, configurable: true });
