@@ -1260,6 +1260,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(frameMoves frameReplacement frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
           checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)
@@ -1752,6 +1753,14 @@ jobs:
           npm ci --prefix "$PLAYWRIGHT_SRC" --no-fund --no-audit
           npm run build --prefix "$PLAYWRIGHT_SRC"
           timeout 240s node test/playwright-fill.mjs
+      - &playwright_frames
+        name: Verify all pinned frame-evaluate cases on both hosts and Chromium
+        if: ${{ !cancelled() && steps.playwright_source.outcome == 'success' && steps.shell_setup.outcome == 'success' }}
+        env:
+          PLAYWRIGHT_SRC: ${{ github.workspace }}/.playwright-ci
+          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: timeout 180s node test/playwright-frames.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -1979,8 +1988,10 @@ jobs:
       - *counters
       - *decorations
       - *retained
+      - *shell_setup
       - *playwright_source
       - *playwright_fill
+      - *playwright_frames
       - *report_attempt
       - *send_report
 
