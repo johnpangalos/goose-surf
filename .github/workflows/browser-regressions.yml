@@ -676,6 +676,14 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
+          # Measure the two large native reflection fixtures in isolation.
+          # Keep the five-worker outcomes and the same 31s limit separately.
+          if [ "$WPT_HOST_KIND" != node ]; then
+            KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 WORKERS=1 \
+              TESTS="$PWD/out/shadow-tests.json" RESULTS="$PWD/out/pr-wpt/shadow-reflection-native.json" \
+              SUMMARY="$PWD/out/pr-wpt/shadow-reflection-native-summary.json" \
+              node test/wpt-suite.mjs --list /shadow-dom/reference-target/
+          fi
       - &shell_setup
         name: Install the pinned Chromium shell
         id: shell_setup
@@ -910,11 +918,27 @@ jobs:
           goose_results = {host: read(host) for host in ('node', 'native')}
           shadow = read('shadow-tests')
           assert len(shadow) == len(set(shadow)) == 22
+          reflection = {p for p in shadow if p.startswith('/shadow-dom/reference-target/')}
+          isolated = read('shadow-reflection-native')
+          summary = read('shadow-reflection-native-summary')
+          assert len(reflection) == 2 and set(isolated) == reflection
+          assert summary['coverage']['ok'] and summary['manifest']['ok'] and summary['once'] and not summary['retries']
+          assert summary['timeoutMs'] == 31000 and summary['build'] == read('native-summary')['build']
+          for p in reflection:
+              assert isolated[p]['actual'] == 'PASS' and isolated[p]['pass'] == (2070 if 'imperative' in p else 2071), p
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               print('#69', host, sum(rows[p]['actual'] == 'PASS' for p in shadow), 'of', len(shadow), 'files')
               for p in shadow:
                   row = rows[p]
                   print('#69', host, p, row['actual'], row['pass'], len(row['failed']))
+                  if host == 'chromium' or p.endswith('/wheel-event-related-target.html'):
+                      continue
+                  if host == 'native' and p in reflection and row['actual'] == 'TIMEOUT':
+                      assert not row['failed'], (host, p, row)
+                      continue
+                  assert row['actual'] == 'PASS', (host, p, row)
+                  if p in reflection:
+                      assert row['pass'] == isolated[p]['pass'], (host, p, row)
           messages = read('message-tests')
           for host, rows in {**goose_results, 'chromium': chromium}.items():
               passed = assertions = 0
