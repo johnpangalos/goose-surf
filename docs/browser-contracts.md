@@ -64,7 +64,53 @@ files outside the two core growth files. The pinned
 only declares worker variants. The worker passes and the window times out
 on all three browsers. Both Goose hosts pass 64/66 memory64 and 31/33
 table64 assertions. Each last pair gives an array of permitted answers
-to a [runner comparing one scalar](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/wasm/core/js/async_index.js#L358).
+to a [runner comparing one scalar](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/wasm/core/js/harness/async_index.js#L358).
 Chromium shares the table failures and times out on the memory file.
 Keep the four failures in reports and check ordinary bounded growth
 and recovery independently.
+
+## Reproduction
+
+Run in a Linux checkout with the [browser dependencies](native.md#checking-the-build)
+and the [pinned runner and WPT checkout](../test/scorecard-manifest.json).
+Set `CHROMIUM` to the Playwright headless shell, `WPT_SRC` to the WPT
+checkout and `KITESURF_SRC` to the runner checkout. For a build with
+no video or graphics module, use `KS_VIDEO=0 KS_WEBGL2=0 bash build.sh --browser`.
+
+```bash
+export KITESURF_TEST_DEPS="$PWD/examples"
+node test/performance-timeline.mjs
+checks=(liveNavigationTiming frameHistoryEvents browserCapabilities
+        debuggerSessionBreakpoints inspectorDetachedSubtree moduleAttributeOrder
+        mediaCapabilityReporting webglBufferTransfer)
+KS_HOST= node test/playwright-features.mjs "${checks[@]}"
+KS_HOST=out/ks-serve node test/playwright-features.mjs "${checks[@]}"
+KS_HOST= node test/playwright-features.mjs --chromium "${checks[@]}"
+node test/target-start.mjs --node
+KS_HOST=out/ks-serve node test/target-start.mjs
+node test/target-start.mjs --chromium
+for group in named loopback runtime; do
+  python3 tools/browser-issues.py "$group" "out/browser-checks/$group" --run
+done
+```
+
+`--run` requires a fresh results directory. The tool checks the browser
+version, pinned manifests, run coverage and retry counts. It compares
+failures by assertion name and status. It prints at most four examples
+per group and retains the complete JSON. Use `--compare` to recheck
+saved reports. With no flag it writes just the selected URLs.
+
+For the optional paths, install the [media](native.md#local-video) and
+[graphics](native.md#software-webgl) dependencies. Use a build with
+OpenH264, libvpx, libaom and Mesa for these commands.
+
+```bash
+KS_VIDEO=1 KS_WEBGL2=1 bash build.sh --browser
+for KS_HOST in '' out/ks-serve; do
+  KS_HOST="$KS_HOST" node test/playwright-features.mjs webgl webgl2 \
+    webglBufferTransfer webglPressure webglLifetime mediaCapabilityReporting
+done
+KS_HOST=out/ks-serve node test/video-playback.mjs --webm
+KS_HOST=out/ks-serve node test/video-codecs.mjs
+python3 tools/browser-issues.py modules out/browser-checks/modules --run
+```
