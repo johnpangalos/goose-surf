@@ -20,18 +20,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install native build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
-      - name: Measure unchanged browser build
-        env:
-          KS_BUILD_TIMINGS: '1'
+      - name: Identify the runner and install the static Wasm inspector
         run: |
           uname -m
           lscpu | grep -E '^(Model name|CPU\(s\)):'
-          clang --version
-          time bash build.sh --browser
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wabt
       - name: Compile the actual browser engine with direct Goose Wasm and wtime
         run: |
           bash -n tools/probe-browser-aot.sh

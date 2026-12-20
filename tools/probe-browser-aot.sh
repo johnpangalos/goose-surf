@@ -24,6 +24,10 @@ phase() {
   printf '%s\t%s\t%s\t%s\n' "$name" "$rc" "$((finish - start))" "$bytes" | tee -a "$log"
   return "$rc"
 }
+pinned=goose-to-wasm-v2026.6-1-linux-x64
+fetch "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-1/$pinned.tar.gz" "$probe/pinned.tar.gz" \
+  1f2dcceaa84f865474ee9132c1b1c127cf4fa4c28247e99399d32848ccf148d6
+tar -xf "$probe/pinned.tar.gz" -C "$probe"
 goose=goose-to-wasm-v2026.6-10-linux-x64
 fetch "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-10/$goose.tar.gz" "$probe/goose.tar.gz" \
   b82c4d414c970dad8f34e13b17707ba4d6f62cafcc01210b85fed7e30bb405a3
@@ -32,17 +36,30 @@ fetch https://github.com/mewhhaha/wtime/releases/download/v0.18.4/wtime-aot-v0.1
 mkdir "$probe/wtime"
 tar -xf "$probe/goose.tar.gz" -C "$probe"
 tar -xf "$probe/wtime.tar.gz" -C "$probe/wtime"
-wasm="$probe/browser-engine.wasm"
-elf="$probe/browser-engine.elf"
-compiler="$probe/$goose/bin/goosew"
 aot="$probe/wtime/wtime-aot"
-# Measure the newest compiler on the native path too as a stage control.
-phase goose-latest-to-c "$probe/browser-engine.c" "$compiler" src/ks_engine.goose --target native \
-  -O2 --stack-reserve 64G -o "$probe/browser-engine.c" || true
-phase goose-latest-to-wasm "$wasm" "$compiler" src/ks_engine.goose --target wasm-direct \
-  --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 -O2 -o "$wasm"
-test -s "$wasm"
-phase wtime-aot-elf "$elf" "$aot" "$wasm" --backend x64 -o "$elf"
-test -s "$elf"
-file "$elf"
-echo 'Compile probe succeeded. The candidate was not run and is not approved to replace the sandboxed engine.'
+# Compare identical inputs and flags. Keep each artifact in its own path;
+# inventory the unresolved ABI statically, without loading candidate code.
+status=0
+for version in pinned latest; do
+  compiler="$probe/$goose/bin/goosew"
+  if [[ $version == pinned ]]; then compiler="$probe/$pinned/bin/goosew"; fi
+  prefix="$probe/$version"
+  phase "goose-$version-to-c" "$prefix.c" "$compiler" src/ks_engine.goose --target native \
+    -O2 --stack-reserve 64G -o "$prefix.c" || status=$?
+  if ! test -s "$prefix.c" && [[ $status == 0 ]]; then status=1; fi
+  phase "goose-$version-to-wasm" "$prefix.wasm" "$compiler" src/ks_engine.goose --target wasm-direct \
+    --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 -O2 -o "$prefix.wasm" || { status=$?; continue; }
+  test -s "$prefix.wasm"
+  if command -v wasm-objdump >/dev/null; then
+    wasm-objdump -x "$prefix.wasm" | awk '/^Import\[/{show=1} /^Function\[/{show=0} show'
+  fi
+  for format in elf so; do
+    flags=(--backend x64)
+    if [[ $format == so ]]; then flags+=(--cdylib); fi
+    phase "wtime-$version-$format" "$prefix.$format" "$aot" "$prefix.wasm" "${flags[@]}" -o "$prefix.$format" || { status=$?; continue; }
+    test -s "$prefix.$format"
+    file "$prefix.$format"
+  done
+done
+echo "Compile-only probe complete. No candidate was loaded or run."
+exit "$status"
