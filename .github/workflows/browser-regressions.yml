@@ -102,6 +102,9 @@ jobs:
                   return list(csv.DictReader(f,delimiter='\t'))
           selected = {r['path'] for r in read('column-clips')}
           assert len(selected)==36
+          wide = {r['path'] for f in ('column-fragmentation','flex-fragmentation') for r in read(f)}
+          assert len(wide) == 721
+          selected.update(wide)
           selected.update(r['path'] for r in read('issue-wpt-6b154a0') if r['issue'] in '#37 #40 #43 #44 #45 #46 #47 #48 #50 #52 #55 #62'.split() and '.https.' not in r['path'] and '-print.' not in r['path'] and 'attr-security' not in r['path'] and r['path'] not in {'/quirks/body-fills-html-quirk-ref2.html','/quirks/reference/green-100px-square-no-red.html'})
           Path('out/pr-wpt/tests.json').write_text(json.dumps(sorted(selected)))
           PY
@@ -116,6 +119,9 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
           KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          for suite in column-overflow column-floats nested-columns grid-area column-keeps column-sections; do
+            node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" > out/pr-wpt/"$suite".txt 2>&1 || cat out/pr-wpt/"$suite".txt
+          done
       - name: Compare the full decoration selection with the recorded baseline
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
@@ -162,6 +168,10 @@ jobs:
               print(host, 'passes', 387-len(misses), 'lost', sorted(misses-previous_misses))
               assert misses <= previous_misses
           PY
+      - name: Check direct comparisons
+        run: |
+          grep -F '32 positioned column origins' out/pr-wpt/insets.txt
+          grep -F '48/48' out/pr-wpt/clips.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
