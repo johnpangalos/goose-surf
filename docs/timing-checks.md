@@ -57,3 +57,7 @@ python3 tools/check-timing.py out/timing-75
 
 Use a fresh results directory for each run. The tool saves each host's
 JSON and summary alongside the exact URL selection.
+
+## Merge review
+
+The main-baseline run repeats the page and worker checks, validating that the buffered delivery changes coexist with the newer navigation timing and debugger work in #126. The public clock, origin policy and overflow capacity remain unchanged; the three shared IDL dependency failures stay visible.
