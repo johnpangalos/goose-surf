@@ -55,6 +55,14 @@ for (const direction of ['ltr','rtl']) {
     '<ol reversed><li>A</li><li class="high">B</li><li>C</li></ol>');
 }
 
+edit('marker-vertical', `
+  ol { margin: 0; padding: 36px 0 0; writing-mode: vertical-rl; counter-reset: step 4 }
+  li { inline-size: 70px; block-size: 24px; counter-increment: step -1 }
+  li.high { counter-set: step 9 }
+  li::marker { color: green; content: counter(step) "." }`,
+  '<ol><li>A</li><li>B</li><li>C</li></ol>',
+  '<ol><li>A</li><li class="high">B</li><li>C</li></ol>');
+
 const inspect = `(() => {
   const main = document.querySelector('main');
   const read = () => [...main.querySelectorAll('*')].map(e => {
@@ -69,7 +77,8 @@ const inspect = `(() => {
     case 'units':
     case 'overflow': main.querySelector('section').className = 'small'; break;
     case 'marker-ltr':
-    case 'marker-rtl': main.querySelectorAll('li')[1].className = 'high'; break;
+    case 'marker-rtl':
+    case 'marker-vertical': main.querySelectorAll('li')[1].className = 'high'; break;
     case 'counter-ltr':
     case 'counter-rtl': main.querySelectorAll('li')[1].setAttribute('value','9'); break;
   }
