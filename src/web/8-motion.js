@@ -3938,7 +3938,10 @@ K.motionSoon = () => {
     if (st.start === null || st.hold !== null || !st.effect || !st.rate) continue;
     if (st.driven) continue;
     clockDriven = true;
-    const local = animNow(st), t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration, end = animEnd(st);
+    // This loop already has the document timeline timestamp and excludes
+    // held effects. Sample that clock once for all document effects.
+    const local = st.timeline === timeline ? (now - st.start) * st.rate : animNow(st);
+    const t = st.effect[MOTION].timing, d = t.duration === 'auto' ? 0 : t.duration, end = animEnd(st);
     let next = st.rate > 0 ? (local < t.delay ? t.delay : st.kind === 'css' && d >= 16 ? Math.min(end, t.delay + (Math.floor((local - t.delay) / d + 1e-9) + 1) * d) : end) : 0;
     due = Math.min(due, Math.max(0, (next - local) / st.rate));
   }

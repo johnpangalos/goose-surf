@@ -838,7 +838,7 @@ jobs:
       - name: Check out animation A/B baseline
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 6dd35235b8902a55fce40069b1c9d03664ea3f26
+          ref: c57a3b2ae7e6c27047e537023d8a5af5172a0c52
           path: .anim-baseline
           persist-credentials: false
       - name: Build animation A/B baseline from source
