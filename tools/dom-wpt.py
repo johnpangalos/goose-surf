@@ -5,6 +5,7 @@ python3 tools/dom-wpt.py --tests out/dom/tests.json
 # Run test/wpt-suite.mjs as in browser-regressions.yml for all three hosts,
 # using TESTS and RESULTS under out/dom, with VERIFY_MANIFEST=1 and ONCE=1.
 python3 tools/dom-wpt.py --results out/dom
+# Pass the same --issue flags to both commands for a smaller selection.
 # Add --templates "$WPT_SRC" to both commands to include the historical
 # 76-case sample. Its reflect-html-for.html also appears in issue 66.
 """
@@ -55,7 +56,7 @@ VARIANTS = {
 }
 
 
-def cases():
+def cases(issues=None):
     groups = {}
     counts = Counter()
     with LEDGER.open() as source:
@@ -65,7 +66,7 @@ def cases():
                 continue
             counts[issue] += 1
             path = row['path']
-            if path in SKIP:
+            if (issues and issue not in issues) or path in SKIP:
                 continue
             targets = PARENTS.get(path) or [path + suffix for suffix in VARIANTS.get(path, [''])]
             for target in targets:
@@ -75,8 +76,10 @@ def cases():
     if counts != COUNTS:
         raise ValueError(f'Unexpected issue coverage {counts}')
     # The second incumbent test obtains the bound function from the child.
-    groups['/dom/events/EventListener-incumbent-global-2.sub.html'] = 68
-    groups[AGENTS + 'atomics-wait-async.https.any.worker.html'] = 78
+    if not issues or 68 in issues:
+        groups['/dom/events/EventListener-incumbent-global-2.sub.html'] = 68
+    if not issues or 78 in issues:
+        groups[AGENTS + 'atomics-wait-async.https.any.worker.html'] = 78
     return groups
 
 
@@ -146,9 +149,10 @@ if __name__ == '__main__':
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--tests', type=Path)
     action.add_argument('--results', type=Path)
+    parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
     args = parser.parse_args()
-    selected = cases()
+    selected = cases(args.issue)
     templates = template_cases(args.templates)
     for path in templates:
         selected.setdefault(path, 'template')
@@ -156,9 +160,11 @@ if __name__ == '__main__':
         args.tests.parent.mkdir(parents=True, exist_ok=True)
         args.tests.write_text(json.dumps(list(selected), indent=2) + '\n')
         print(len(selected), 'automatic cases')
-        for path, reason in SKIP.items():
-            print('excluded', reason, path)
+        if not args.issue:
+            for path, reason in SKIP.items():
+                print('excluded', reason, path)
         for path, targets in PARENTS.items():
-            print('running', ', '.join(targets), 'for', path)
+            if any(t in selected for t in targets):
+                print('running', ', '.join(targets), 'for', path)
     else:
         report(args.results, selected, templates)
