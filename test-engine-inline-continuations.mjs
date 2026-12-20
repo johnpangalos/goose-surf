@@ -15,6 +15,14 @@ const pairs = (cases, viewport, inspect) =>
   capturePairs(cases, viewport, inspect, process.env.RUNTIME, {wptClient:true});
 const mismatches = [];
 
+async function sceneFor(path) {
+  const html = await readFile(join(root,path),'utf8');
+  assert(!/<script\b/i.test(html));
+  const scene = html.replace(/<link[^>]*href="\/fonts\/ahem.css"[^>]*>/i, '<style>'+font+'</style>');
+  assert.notEqual(scene,html);
+  return scene;
+}
+
 // These are the original 16 files. Each page has either six or twelve
 // absolute descendants. Count individual boxes, separately from pixels.
 const vertical = [];
@@ -22,16 +30,12 @@ const table = await readFile(new URL('./docs/rendering-comparison.tsv',import.me
 for (const row of table.split('\n')) {
   const path = row.split('\t')[0];
   if (!/^\/css\/css-position\/(multicol\/)?static-position\/v(lr|rl)-/.test(path)) continue;
-  const html = await readFile(join(root,path),'utf8');
-  assert(!/<script\b/i.test(html));
-  const scene = html.replace(/<link[^>]*href="\/fonts\/ahem.css"[^>]*>/i, '<style>'+font+'</style>');
-  assert.notEqual(scene,html);
-  vertical.push([path,scene]);
+  vertical.push([path,await sceneFor(path)]);
 }
 assert.equal(vertical.length,16);
 const geometry = `(() => {
   const rect = r => [r.x,r.y,r.width,r.height];
-  return Array.from(document.querySelectorAll('.abs'), e => {
+  return Array.from(document.querySelectorAll('.abs,.cb-rect'), e => {
     const parent = e.offsetParent;
     return {box:rect(e.getBoundingClientRect()), offset:[e.offsetLeft,e.offsetTop],
       containing:parent && parent.className, parts:parent && Array.from(parent.getClientRects(),rect)};
@@ -48,6 +52,25 @@ for await (const {label,got,want,actual,expected} of pairs(vertical, {width:800,
   if (index >= 0 || got.length !== want.length) mismatches.push(label);
 }
 console.log(count,'of 144 historical absolute boxes match');
+
+// The original #40 pages also contain Chromium reftest failures. Compare
+// the test pages directly, recording a fragment/offset mismatch separately
+// from a pixel mismatch. WPT still judges each page against its own reference.
+const issue = await readFile(new URL('./docs/issue-wpt-6b154a0.tsv',import.meta.url),'utf8');
+const others = [];
+for (const row of issue.trim().split('\n')) {
+  const [id,path,,,chromium] = row.split('\t');
+  if (id !== '#40' || chromium !== 'FAIL' || !path.startsWith('/css/css-position/')) continue;
+  others.push([path,await sceneFor(path)]);
+}
+assert.equal(others.length,18);
+for await (const {label,got,want,actual,expected} of pairs(others,{width:800,height:600},geometry)) {
+  assert(want.length > 0 && got.length === want.length,label);
+  const differing = key => got.filter((r,i) => !equal(r[key],want[i][key])).length;
+  console.log('reference',label,JSON.stringify({boxes:got.length,rect:differing('box'),
+    parent:differing('containing'),fragments:differing('parts'),offset:differing('offset'),
+    pixels:pixelDiff(actual,expected,800).differentPixels}));
+}
 
 // The one shared tentative miss gives the scroller a width but no height.
 // Check its actual size against a deliberately constrained second axis.
@@ -75,6 +98,33 @@ for await (const {got,want} of pairs([['subpixel',overflow]],{width:100,height:1
     assert(sy>40);
   }
   console.log('subpixel overflow',JSON.stringify({got,want}));
+}
+
+// Explicit paragraph boundaries let the two directional isolates be
+// measured independently of the inline interrupted by a block.
+const control = [];
+for (const mode of ['horizontal-tb','vertical-lr','vertical-rl']) {
+  for (const dir of ['ltr','rtl']) {
+    const opposite = dir === 'ltr' ? 'rtl' : 'ltr';
+    for (const variant of ['span','bdi']) {
+      const inner = '<'+variant+' dir="'+opposite+'">';
+      const end = '</'+variant+'>';
+      control.push([mode+' '+dir+' '+variant,`<!doctype html><style>
+        ${font}body {margin:0; color:transparent; font:16px/16px Ahem}
+        main {margin:32px; width:160px; height:160px; writing-mode:${mode}; background:#eee}
+        span,bdi {position:relative; background:green;left:12px;top:8px}
+        #middle {position:relative;left:12px;top:8px;inline-size:80px;block-size:32px;background:orange}
+        i {position:absolute;display:inline; inline-size:8px;block-size:8px; background:blue}
+      </style><main dir="${dir}"><section>X${inner}XX${end}</section><div id="middle" dir="${opposite}"></div><section>${inner}XXXXX<i></i>${end}X</section></main>`]);
+    }
+  }
+}
+const spans = `Array.from(document.querySelectorAll('span,bdi,#middle,i'),el=>{
+    const r=el.getBoundingClientRect();
+    return [el.localName,r.x,r.y,r.width,r.height,getComputedStyle(el).unicodeBidi];
+  })`;
+for await (const {label,got,want} of pairs(control,{width:240,height:240},spans)) {
+  console.log('manual',label,JSON.stringify({got,want}));
 }
 
 const cases = [];

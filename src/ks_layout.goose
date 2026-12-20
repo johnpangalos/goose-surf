@@ -3418,7 +3418,13 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     let py = bx_bt(es, b) + bx_pt(es, b);
     var y = 0.0;
     var pm = 0.0;          // pending bottom margin
-    let rtl = is_rtl(es, b);
+    // A block interrupting an inline is a sibling of the line boxes.
+    // Its wrapper borrows the inline style for positioning, but the
+    // surrounding block determines which side receives unused space.
+    let outer = if es.boxes[b].anon && split_inline_owner(es, b) >= 0 {
+        flow_cb(es, es.boxes[b].parent)
+    } else { -1 };
+    let rtl = is_rtl(es, if outer >= 0 { outer } else { b });
     var at_top = top_collapses(es, b);
     // Unchanged siblings with inline contents cannot collapse a child's
     // top margin. At the same available size only their vertical position
