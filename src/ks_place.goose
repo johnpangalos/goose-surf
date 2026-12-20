@@ -1731,9 +1731,13 @@ struct PositionValues {
 }
 fn position_declaration(es: const Es&, st: i64, dl: CssDecl, values: PositionValues&) {
     let prop = decl_prop(es, st, dl);
-    if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = dl.v; }
-    else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = dl.v; }
-    else if prop >= X_WIDTH && prop <= X_MAX_HEIGHT { values.sizes[prop - X_WIDTH] = dl.v; }
+    let x = es.styles[st].extra;
+    if x >= 0 && prop >= X_MARGIN_TOP && prop <= X_LEFT && (es.style_ext[x].try_priority & (1 << (prop - X_MARGIN_TOP)) as i32) != 0 { return; }
+    // Reverting just the fallback layer exposes the cascaded base value.
+    let v = if dl.v.k == CV_KW && (dl.v.s == W_REVERT_LAYER || dl.v.s == W_REVERT_RULE) { CVal {} } else { dl.v };
+    if prop >= X_TOP && prop <= X_LEFT { values.inset[prop - X_TOP] = v; }
+    else if prop >= X_MARGIN_TOP && prop <= X_MARGIN_LEFT { values.margin[prop - X_MARGIN_TOP] = v; }
+    else if prop >= X_WIDTH && prop <= X_MAX_HEIGHT { values.sizes[prop - X_WIDTH] = v; }
     else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-anchor") { values.anchor = dl.v.s; }
     else if dl.prop == -4 && str_eq_ascii(es, dl.name, "position-area") { values.area = dl.v.s; }
 }
