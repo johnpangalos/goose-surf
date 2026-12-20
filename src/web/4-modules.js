@@ -260,8 +260,9 @@ const evalModule = m => {
 const runModule = m => { try { return evalModule(m); } catch (e) { return Promise.reject(e); } };
 // import() for code whose URL is base().
 const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
+// Cached evaluation failures wrap the original thrown value, even 0 or null.
+const rethrowModuleFailure = f => { throw f && Object.hasOwn(f, 'e') ? f.e : f; };
 const importer = base => async (spec, o) => {
-  if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   spec = str(spec);
   const objectLike = v => v !== null && (typeof v === 'object' || typeof v === 'function');
   if (o !== undefined && !objectLike(o)) throw new TypeError('The second argument of import() must be an object');
@@ -271,17 +272,21 @@ const importer = base => async (spec, o) => {
     if (!objectLike(w)) throw new TypeError("The 'options' argument's 'with' property must be an object");
     // Snapshot enumerable own attributes once. Reading w.type again would
     // invoke an accessor twice or include a non-enumerable/inherited value.
-    let invalid;
+    let invalid, nonString = false;
     for (const key of Object.keys(w)) {
       const value = w[key];
-      if (typeof value !== 'string') throw new TypeError('Import attribute value must be a string');
+      // A later getter can throw before attribute values are validated.
+      if (typeof value !== 'string') nonString = true;
       if (key === 'type') type = value;
       else invalid ??= key;
     }
+    if (nonString) throw new TypeError('Import attribute value must be a string');
     if (invalid !== undefined) throw new TypeError(`Invalid attribute key "${invalid}".`);
   }
+  // Coercion and attribute access precede the host check. Never start a load.
+  if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   const m = fetchModule(resolveModule(spec, base()), type);
-  await loadGraph(m).catch(f => { throw f.e || f; });
+  await loadGraph(m).catch(rethrowModuleFailure);
   await runModule(m);
   return m.ns;
 };
@@ -289,7 +294,7 @@ const sourceImporter = base => async spec => {
   if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   spec = str(spec);
   const m = fetchModule(resolveModule(spec, base()), '%source');
-  await loadGraph(m).catch(f => { throw f.e || f; });
+  await loadGraph(m).catch(rethrowModuleFailure);
   return m.ns;
 };
 Object.defineProperty(K, '%import', { value: importer(() => K.baseURL()) });

@@ -305,7 +305,14 @@ export async function moduleGraphOrder({page}, base) {
     } finally { await reg.unregister(); }
   });
   console.log('module trace', JSON.stringify({windowResult,workerResult,serviceResult}));
-  assert.deepEqual(windowResult, workerResult);
+  const expected = {
+    log:['specifier','type','extra','returned','caller job','leaf','entry','leaf job','entry job','resolved','zero','null'],
+    outcomes:['RangeError','RangeError','TypeError','TypeError','zero','zero','null','null'],
+    same:true, typed:[true,true,true,'json','{"v":"json"}'], meta:true,
+  };
+  assert.deepEqual(windowResult, expected);
+  assert.deepEqual(workerResult, expected);
+  assert.deepEqual(serviceResult, ['start','specifier','with','end','before','TypeError','after','install']);
 }
 
 export async function mediaCapabilityReporting({page}, base) {
