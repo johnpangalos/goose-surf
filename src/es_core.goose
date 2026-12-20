@@ -821,7 +821,7 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, track_h: f64 = 0.0, lane_breaks: bool = false, fill_x: bool = false, fill_y: bool = false, reverse_x: bool = false, reverse_y: bool = false, at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // A fallback is committed only at the rendering boundary, never by
 // reading geometry from an intermediate style in the same frame.
-struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64 }
+struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 struct GAbs {
