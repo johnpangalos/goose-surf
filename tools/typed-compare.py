@@ -105,6 +105,18 @@ def compare():
                     ms=round((time.monotonic()-start)*1000,2)
                     print('test',label,k,i+1,p.returncode,ms,'ms',flush=True)
                     log=p.stdout.decode(errors='replace')
+                    if label.startswith('features-'):
+                        seen=[]
+                        for line in log.splitlines():
+                            m=re.match(r'^(ok|FAIL) +([a-zA-Z0-9]+)(?: |:)',line)
+                            if m:
+                                seen.append(m[2])
+                                print('case',label,k,*m.groups())
+                            if line.startswith('array index out of bounds'):
+                                print('diagnostic',label,k,line)
+                        print('coverage',label,k,len(seen),'requested',len(names))
+                        if sorted(seen)!=sorted(names):
+                            failures.append((label,k,'coverage'))
                     if p.returncode:
                         failures.append((label,k,p.returncode))
                         print(log if len(log)<6000 else log[:2400]+'\n...\n'+log[-3500:])

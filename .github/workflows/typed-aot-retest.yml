@@ -78,9 +78,9 @@ jobs:
           cd "$RUNNER_TEMP"
           time curl -fsSL --retry 3 -o surf-goose.tar.gz https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-1/goose-to-wasm-v2026.6-1-linux-x64.tar.gz
           echo '1f2dcceaa84f865474ee9132c1b1c127cf4fa4c28247e99399d32848ccf148d6  surf-goose.tar.gz' | sha256sum -c -
-      - name: Exact imports and sandbox linkage before startup on the typed path
-        run: python3 -Bu tools/typed-compare.py typed
       - name: Unchanged split Clang PR build
         run: python3 -Bu tools/typed-compare.py clang
+      - name: Exact imports and sandbox linkage before startup on the typed path
+        run: python3 -Bu tools/typed-compare.py typed
       - name: Paired offline, native, startup, GC and browser correctness suites
         run: python3 -Bu tools/typed-compare.py compare
