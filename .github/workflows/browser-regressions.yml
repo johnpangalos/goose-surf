@@ -49,7 +49,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 40
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
@@ -110,7 +109,6 @@ jobs:
           KS_HOST=out/ks-serve node test/playwright-features.mjs pinnedSelectionDecoration decorationSkipSpacesModes pinnedEmphasisRuby editingListCommandValues editingCommandArgumentComparison editingBlockFormatStateComparison textControlCommandHistory editingMixedCommandsComparison || rc=1
           exit "$rc"
       - name: Check out the pinned WPT runner
-        if: ${{ success() || (!cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.wpt.outcome == 'success') }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: cloudflare/kitesurf
@@ -118,7 +116,6 @@ jobs:
           path: .kitesurf-wpt-ci
           persist-credentials: false
       - name: Install pinned WPT runner dependencies
-        if: ${{ success() || (!cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.wpt.outcome == 'success') }}
         working-directory: .kitesurf-wpt-ci
         run: npm exec --yes --package pnpm@9.15.4 -- pnpm install --frozen-lockfile --ignore-scripts
       - name: Measure pinned issue selections (diagnostic)
@@ -519,7 +516,6 @@ jobs:
           KS_HOST= WPT_LOOPBACK_SITES=0 run_wpt node
           KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_wpt native
       - name: Compare selected WPT failures with Chromium (diagnostic)
-        if: ${{ success() || (!cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.wpt.outcome == 'success') }}
         env:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
@@ -996,107 +992,6 @@ jobs:
                   values = [round(t['cpuMs'] / t[count], 4) for t in data]
                   print(mode, kind, 'CPU ms per ' + count, values, 'median', statistics.median(values))
           PY
-      - name: Run scoped DOM probes and compare pinned WPT cases
-        if: ${{ !cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.wpt.outcome == 'success' }}
-        env:
-          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-          WPT_SRC: ${{ github.workspace }}/.wpt-ci
-          KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
-          PLAYWRIGHT_SRC: ${{ github.workspace }}/examples
-          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
-          ONCE: '1'
-          WORKERS: '5'
-          TIMEOUT: '31000'
-          VERIFY_MANIFEST: '1'
-        run: |
-          rc=0
-          controls=(listenerIncumbent collectionReceivers textRangeArguments singleLineReplacement templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection nestedListState formattingEdge formattingHistory emptyHtmlContext)
-          KS_HOST= node test/playwright-features.mjs "${controls[@]}" || rc=1
-          KS_HOST=out/ks-serve node test/playwright-features.mjs "${controls[@]}" || rc=1
-          KS_HOST= node test/playwright-features.mjs --chromium "${controls[@]}" || rc=1
-          timeout 25s node test/dom-frame-listener.mjs || rc=1
-          timeout 25s node test/dom-frame-listener.mjs --chromium || rc=1
-          for host in '' out/ks-serve; do
-            KS_HOST="$host" node test/playwright-features.mjs workerAtomics transferredPortRealms collectionCallbacks frameConstructors frameNodeAdoption frameCallbacks forms contenteditable editableAndUndo composition sharedRanges postedMessages detachedMessages frameListenerLifetime documentDomains receiverConversionOrder shadow || rc=1
-          done
-          node test/html-parser.mjs || echo "html5lib comparison reported misses"
-          export TESTS="$PWD/out/pr-wpt/dom/tests.json"
-          python3 tools/dom-wpt.py --issue 64 --issue 65 --issue 66 --tests "$TESTS"
-          run_dom_cases() {
-            local name="$1" code=0
-            shift
-            RESULTS="$PWD/out/pr-wpt/dom/$name.json" SUMMARY="$PWD/out/pr-wpt/dom/$name-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
-            test "$code" -le 1
-          }
-          KS_HOST= WPT_LOOPBACK_SITES=0 run_dom_cases node
-          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_dom_cases native
-          KS_HOST= WPT_LOOPBACK_SITES=0 WORKERS=3 run_dom_cases chromium --chromium
-          python3 tools/dom-wpt.py --issue 64 --issue 65 --issue 66 --results out/pr-wpt/dom
-          exit "$rc"
-      - name: Compare frame initialization and independently build the control fixes
-        if: ${{ !cancelled() && github.ref == 'refs/heads/bob/surf-ultra-dom' && steps.build.outcome == 'success' }}
-        env:
-          KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
-          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
-        run: |
-          set -euo pipefail
-          root=$PWD
-          lab="$(mktemp -d "$RUNNER_TEMP/dom-frame-compare.XXXXXX")"
-          base=739410b74f0e332a82552ed4277d94d7030b14fa
-          controls=808a8fe9887453edb5a4d2a9098207361c1df2af
-          git diff --exit-code "$base" 984d475 -- src host build.sh test-engine-gc.py
-          git diff --exit-code e8081c6 HEAD -- 'src/*.goose' src/native host build.sh test-engine-gc.py
-          git diff --stat f462905 b5b1d72 -- src
-          build_dom_revision() {
-            local rev=$1 destination=$2
-            git show -s --format='%H %s' "$rev"
-            mkdir -p "$destination/toolchain"
-            cp toolchain/goose.tar.gz "$destination/toolchain/"
-            git archive "$rev" | tar -x -C "$destination"
-            (cd "$destination" && bash build.sh --browser && timeout 120s python3 test-engine-gc.py)
-          }
-          build_dom_revision "$base" "$lab/base"
-          # Isolate the JS prelude on a fixed engine. The supported
-          # development loader compiles edited web.js in a private copy.
-          # Keep the original test invocation and 96 MiB limit throughout.
-          measure_dom_prelude() {
-            local rev=$1 engine=$2 destination="$lab/$1" status=0
-            git show -s --format='%H %s' "$rev"
-            mkdir -p "$destination/out"
-            cp "$engine/out/ks-engine" "$destination/out/"
-            cp -a "$engine/out/assets" "$destination/out/"
-            git archive "$rev" -- src/web src/editing/commands.js host/cache-store.mjs test-engine-gc.py | tar -x -C "$destination"
-            (
-              cd "$destination"
-              sed 's/^export //' host/cache-store.mjs > out/assets/web.js
-              cat src/web/*.js >> out/assets/web.js
-              cp src/editing/commands.js out/assets/editing.js
-              out/ks-engine --record-startup out/assets > out/assets/web.slots
-              timeout 120s python3 test-engine-gc.py > result.log 2>&1 || status=$?
-              cat result.log
-              case "$rev" in
-                e8081c6|f462905)
-                  test "$status" = 1
-                  grep -F 'AssertionError: synchronous frame creation used too much memory' result.log
-                  ;;
-                *) test "$status" = 0 ;;
-              esac
-            )
-          }
-          measure_dom_prelude 984d475 "$lab/base"
-          for rev in 0206022 8cdcb6a e8081c6 f462905 b5b1d72; do
-            measure_dom_prelude "$rev" "$root"
-          done
-          test "$(git rev-parse "$controls^")" = "$base"
-          build_dom_revision "$controls" "$lab/controls"
-          cd "$lab/controls"
-          probes=(singleLineReplacement replacementValidation textRangeArguments editingBoundarySelection nestedListState formattingEdge formattingHistory)
-          rc=0
-          for host in '' out/ks-serve; do
-            KS_HOST="$host" node test/playwright-features.mjs "${probes[@]}" textControlCommandHistory editingMixedCommandsComparison editableAndUndo composition requiredRadioValidity textareaReplacementNewlines || rc=1
-          done
-          node test/playwright-features.mjs --chromium "${probes[@]}" || rc=1
-          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -262,7 +262,7 @@ await new Promise(f => server.once('listening', f));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // ----------------------------------------------------------------- tests
-const T = domAcceptance(base);
+const T = {};
 T.scriptExecution = async ({page,context}) => {
   const session = await context.newCDPSession(page);
   const html = '<!doctype html><body><noscript><b>hello</b></noscript>' +
@@ -283,6 +283,8 @@ T.scriptExecution = async ({page,context}) => {
   }
   await session.detach();
 };
+
+Object.assign(T, domAcceptance(base));
 
 T.listBoxArrows = async ({page}) => {
   await page.setContent('<!doctype html><select multiple size=4>' +

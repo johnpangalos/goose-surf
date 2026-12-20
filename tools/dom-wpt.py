@@ -94,7 +94,9 @@ def template_cases(checkout):
     return paths
 
 
-def report(root, groups, templates=()):
+def report(root, groups, templates=(), ledger=None):
+    builds = {}
+
     def load(name):
         rows = json.loads((root / (name + '.json')).read_text())
         summary = json.loads((root / (name + '-summary.json')).read_text())
@@ -102,6 +104,9 @@ def report(root, groups, templates=()):
             raise ValueError(f'{name} needs a complete pinned first attempt')
         if summary['retries']:
             raise ValueError(f'{name} contains {summary["retries"]} retries')
+        if summary['total'] != len(rows) or summary['actual'] != Counter(row['actual'] for row in rows.values()):
+            raise ValueError(f'{name} results do not match the summary')
+        builds[name] = summary['build']
         print(name, json.dumps(summary['build']), json.dumps(summary['actual']))
         expected = {path for path in groups if name != 'native' or '.https.' not in path}
         if rows.keys() != expected:
@@ -114,16 +119,31 @@ def report(root, groups, templates=()):
     def total(row):
         return row['pass'] + len(row['failed'])
 
+    def outcome(row):
+        if row is None:
+            return ['UNRUN_HTTPS', '-']
+        score = f"{row['pass']}/{total(row)}" if row['actual'] in ('PASS', 'FAIL') and total(row) else '-'
+        return [row['actual'], score]
+
     native, node, chrome = map(load, ('native', 'node', 'chromium'))
+    for key in ('gitCommit', 'ksEngineSha256'):
+        if builds['native'][key] != builds['node'][key]:
+            raise ValueError(f'Goose hosts differ in {key}')
+    table = [['issue', 'path', 'native', 'native_score', 'node', 'node_score', 'chromium', 'chromium_score',
+              'node_shared', 'node_only', 'chromium_only_vs_node',
+              'native_shared', 'native_only', 'chromium_only_vs_native']]
     if templates:
         for host, rows in [('node', node), ('native', native), ('chromium', chrome)]:
             outcomes = Counter(rows[path]['actual'] for path in templates)
             print(host, 'separate template sample', len(templates), json.dumps(outcomes))
     for path, issue in groups.items():
         reference = chrome[path]
+        line = [f'#{issue}' if isinstance(issue, int) else issue, path, *outcome(native.get(path)),
+                *outcome(node[path]), *outcome(reference)]
         for host, results in [('node', node), ('native', native)]:
             if path not in results:
                 print(issue, host, path, 'UNRUN HTTPS')
+                line.extend(['-'] * 3)
                 continue
             row = results[path]
             print(issue, host, path, row['actual'], f"{row['pass']}/{total(row)}",
@@ -138,10 +158,17 @@ def report(root, groups, templates=()):
                     r['actual'] in ('PASS', 'FAIL') for r in (row, reference)):
                 left, right = misses(row), misses(reference)
                 only = left - right
-                print('  shared', (left & right).total(), 'only Goose', only.total(),
-                      'only Chromium', (right - left).total())
+                shared, extra = (left & right).total(), (right - left).total()
+                line.extend([shared, only.total(), extra])
+                print('  shared', shared, 'only Goose', only.total(), 'only Chromium', extra)
                 for name, status in list(only)[:5]:
                     print('  ', json.dumps([status, name[:260]]))
+            else:
+                line.extend(['-'] * 3)
+        table.append(line)
+    if ledger:
+        with ledger.open('w', newline='') as out:
+            csv.writer(out, delimiter='\t', lineterminator='\n').writerows(table)
 
 
 if __name__ == '__main__':
@@ -149,9 +176,12 @@ if __name__ == '__main__':
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--tests', type=Path)
     action.add_argument('--results', type=Path)
+    parser.add_argument('--ledger', type=Path, help='write per-file scores and named failure counts with --results')
     parser.add_argument('--issue', action='append', type=int, choices=tuple(COUNTS), help='restrict to an issue, repeatable')
     parser.add_argument('--templates', type=Path, metavar='WPT_SRC', help='include the separate template sample')
     args = parser.parse_args()
+    if args.ledger and not args.results:
+        parser.error('--ledger requires --results')
     selected = cases(args.issue)
     templates = template_cases(args.templates)
     for path in templates:
@@ -167,4 +197,4 @@ if __name__ == '__main__':
             if any(t in selected for t in targets):
                 print('running', ', '.join(targets), 'for', path)
     else:
-        report(args.results, selected, templates)
+        report(args.results, selected, templates, args.ledger)
