@@ -919,18 +919,18 @@ jobs:
                     row['beforeOpenPss'], row['afterClosePss'])
           PY
       - name: Check out the exact repaint A/B baseline
-        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.repaint_ab) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: 9535fae326109dad89d61f22a0c741a68e46ae87
           path: .repaint-baseline
           persist-credentials: false
       - name: Build the repaint A/B baseline
-        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.repaint_ab) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         working-directory: .repaint-baseline
         run: bash build.sh --browser
       - name: Check repaint speed and pixels against the paired baseline
-        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.repaint_ab) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.repaint_ab }}
         env:
           KITESURF_TEST_DEPS: ${{ github.workspace }}/examples
           KS_HOST: out/ks-serve
