@@ -899,10 +899,13 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var ay = oy + es.boxes[b].y;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
     var al = alpha;
+    // The anonymous block between inline continuations shares their
+    // relative shift, but never establishes its own containing block.
+    let split_owner = if anon && kind == BX_BLOCK { split_inline_owner(es, b) } else { -1 };
     let own = !anon && kind != BX_TEXT;
     let fl = if own { style_flags(es, st) } else { 0 };
-    if own {
-        if (fl & SF_POS) != 0 {
+    if own || split_owner >= 0 {
+        if (fl & SF_POS) != 0 || split_owner >= 0 {
             let pos = s_kw(es, st, X_POSITION);
             if pos == W_RELATIVE {
                 var bw = es.vw;
@@ -959,7 +962,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
-        if takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
+        if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
     es.boxes[b].ax = ax;
@@ -985,12 +988,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var kcb = cb;
     var kac = aclip;
     if own && (fl & SF_POS) != 0 { kcb = b; kac = clip; }
-    if anon && kind == BX_BLOCK && es.boxes[b].node >= 0 {
-        // The middle block of an interrupted positioned inline belongs to
-        // the same containing block as its leading and trailing fragments.
-        let first = split_inline_owner(es, b);
-        if first >= 0 && s_kw(es, es.boxes[first].st, X_POSITION) == W_RELATIVE { kcb = first; kac = clip; }
-    }
+    if split_owner >= 0 && s_kw(es, st, X_POSITION) == W_RELATIVE { kcb = split_owner; kac = clip; }
     var kclip = clip;
     var clips = clips_content(es, b);
     if es.boxes[b].hid && (kind == BX_ROW || kind == BX_GROUP || parent >= 0 && es.boxes[parent].kind == BX_ROW) {
