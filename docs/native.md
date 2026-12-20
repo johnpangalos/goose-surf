@@ -714,18 +714,40 @@ A single long script runs to completion before this collector can reclaim memory
 
 ### Optional web APIs
 
-| Family | Window | Dedicated worker |
-| --- | --- | --- |
-| Geolocation | `navigator.geolocation` reports `PERMISSION_DENIED` to the error callback. | Absent |
-| Permission elements | `<geolocation>`, `<usermedia>` and `<install>` provide layout, accessible labels and validation events. They do not grant permissions or open devices. | Absent |
-| Permissions | `navigator.permissions.query()` reports fixture state. | Available |
-| Payment Request | `PaymentRequest` is absent. | Absent |
-| Web Authentication | `PublicKeyCredential` is absent. The separate `navigator.credentials` container returns null from `get()` and `create()` in a secure context. | Absent |
-| WebNN | `navigator.ml` and `ML` are absent. | Absent |
-| Automation | `navigator.webdriver` is true. | Absent |
+These are the supported surfaces for a fresh, trustworthy loopback page
+and its dedicated worker. Both Goose hosts use the same implementation.
+The reference is the pinned Chromium 159.0.8154.6 headless shell with
+default features. Exposure alone says nothing about connected hardware.
 
-The [browser checks](browser-contracts.md) compare descriptors in both
-globals without initiating a transaction or requesting a device.
+| Family | Goose window | Goose dedicated worker | Chromium comparison |
+| --- | --- | --- | --- |
+| Navigator | `Navigator` exposes `vendor`, `webdriver` (true) and `languages`. | `WorkerNavigator` has `languages`. Both `vendor` and `webdriver` are absent. | Same scope and read-only descriptors. Repeated reads of `languages` give the same frozen array in each global. Neither interface is constructible. |
+| Permissions | `navigator.permissions.query()` returns a promise for a `PermissionStatus`. The default geolocation state is `prompt`. | Same | Same query and rejection behavior. Reading this state does not open a prompt. |
+| Geolocation | `Geolocation`, `GeolocationPosition`, `GeolocationCoordinates` and `GeolocationPositionError` are present. The local provider denies `getCurrentPosition` and `watchPosition` with `PERMISSION_DENIED`. `clearWatch` is callable. | Absent | Same interface descriptors. Only Goose runs the simulated denial. |
+| Permission elements | `HTMLGeolocationElement`, `HTMLUserMediaElement` and `HTMLInstallElement` support layout, accessible labels and validation. `setConstraints` accepts local constraint dictionaries. No devices or install service are provided. | Absent | Same exposure. Detached elements have a null position, a null stream and an invalid install control, respectively. |
+| Payment Request | `PaymentRequest` and `PaymentResponse` are absent. No payment UI. | Absent | Window exposes both interfaces and `PaymentRequest.prototype.show`. Descriptor checks only. |
+| Web Authentication | `PublicKeyCredential` and `AuthenticatorResponse` are absent. The separate secure-context `navigator.credentials` container returns null from `get()` and `create()`. | Absent | Window exposes both interfaces. Descriptor checks only. |
+| WebNN | `navigator.ml`, `ML`, `MLContext` and `MLGraphBuilder` are absent. No inference service. | Absent | Also absent in this Chromium configuration. |
+
+The [pinned WPT comparison](browser-contracts.md) for #72 recorded 9/9
+files on native, 10/14 on Node and 11/14 on Chromium. The native runner
+omitted five HTTPS files covering geolocation, payments, Web Authentication
+and WebNN. Both Goose hosts passed the eight permission element files and
+all 12 worker navigator assertions. The secure loopback checks cover both
+hosts directly without changing certificate or device settings.
+
+Run [browserCapabilities](../test/browser-contracts.mjs) and
+[optionalPlatformApis](../test/playwright-features.mjs) with the build
+environment below and `CHROMIUM` set to the pinned shell. Invalid receivers,
+throwing descriptor getters and unknown permission names must reject
+through the returned promise. Both globals then finish their remaining checks.
+
+```bash
+export KITESURF_TEST_DEPS="$PWD/examples"
+KS_HOST= node test/playwright-features.mjs browserCapabilities optionalPlatformApis
+KS_HOST=out/ks-serve node test/playwright-features.mjs browserCapabilities optionalPlatformApis
+KS_HOST= node test/playwright-features.mjs --chromium browserCapabilities optionalPlatformApis
+```
 
 ## Checking the build
 
