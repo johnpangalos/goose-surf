@@ -741,20 +741,29 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
+          rc=0
           checks=(validationFocus submissionOrder formControlBoxes formStateAndReset resetTextSelection
-                  userValidity forms requiredRadioValidity listBoxSizing customControlValidity)
+                  userValidity forms requiredRadioValidity listBoxSizing customControlValidity listboxDefaults listboxCorners)
           for host in node native chromium; do
             export KS_HOST=
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
             log="out/pr-wpt/form-contracts-$host.log"
-            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "$log"
-            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "$log"; done
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "$log" || rc=1
+            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "$log" || rc=1; done
           done
           for suite in forms form-intents fieldset; do
-            timeout 100s node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM"
+            timeout 100s node "test-engine-$suite.mjs" examples/node_modules/playwright-core "$CHROMIUM" || rc=1
           done
+          exit "$rc"
+      - name: Compare listbox geometry and measure rounded edges
+        if: ${{ !cancelled() && steps.wpt_issues.outcome == 'success' }}
+        env:
+          CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
+        run: |
+          set -o pipefail
+          timeout 100s node test/listbox-comparison.mjs examples/node_modules/playwright-core "$CHROMIUM" --measure-paint | tee out/pr-wpt/listboxes.log
       - name: Verify the complete original list-counter selection
         if: ${{ !cancelled() && steps.wpt.outcome == 'success' }}
         env:

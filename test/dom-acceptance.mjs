@@ -1,5 +1,6 @@
 // These controls use the same engines and loopback site as playwright-features.
 import assert from 'node:assert/strict';
+import { colors } from '../tools/reference-png.mjs';
 
 export function domAcceptance(base) {
   return {
@@ -416,6 +417,62 @@ export function domAcceptance(base) {
       });
       const expected = [['seed',1,3,true],['seed',4,4,false]];
       assert.deepEqual(rows,[expected,expected]);
+    },
+
+    async listboxDefaults({page}) {
+      await page.setContent('<!doctype html><select style="width:100px"><option></option></select>');
+      const rows = await page.evaluate(() => {
+        const s = document.querySelector('select');
+        const read = () => {
+          const css = getComputedStyle(s), box = s.getBoundingClientRect();
+          return [box.width, box.height, s.clientWidth, s.clientHeight,
+                  css.whiteSpace, css.backgroundColor, css.borderTopLeftRadius];
+        };
+        const results = [read()];
+        s.multiple = true;
+        results.push(read());
+        s.size = 1;
+        results.push(read());
+        s.size = 2;
+        results.push(read());
+        s.multiple = false;
+        results.push(read());
+        s.size = 0;
+        results.push(read());
+        s.setAttribute('size','003');
+        results.push(read());
+        s.style.cssText = 'width:100px;border-radius:0;background-color:red;white-space:pre-wrap';
+        results.push(read());
+        return results;
+      });
+      console.log('listbox defaults', JSON.stringify(rows));
+      const menu = [100,19,98,17,'pre','rgb(239, 239, 239)','0px'];
+      const list = height => [100,height,98,height-2,'nowrap','rgb(255, 255, 255)','2px'];
+      assert.deepEqual(rows,[menu,list(70),menu,list(36),list(36),menu,list(53),
+                             [100,53,98,51,'pre-wrap','rgb(255, 0, 0)','0px']]);
+    },
+
+    async listboxCorners({page}) {
+      // The backing color exposes coverage at the same integer-aligned corner
+      // on a default listbox, two explicit radii and an ordinary rounded box.
+      await page.setViewportSize({width:128,height:32});
+      await page.setContent(`<!doctype html><style>
+        body{margin:0;background:#325675}
+        select,div{position:absolute;top:4px;width:24px;height:24px;box-sizing:border-box}
+        div{left:100px;border:1px solid #767676;border-radius:2px;background:white}
+      </style><select multiple style="left:4px"></select>
+      <select multiple style="left:36px;border-radius:2px"></select>
+      <select multiple style="left:68px;border-radius:0"></select><div></div>`);
+      const rgb = colors(await page.screenshot(),128,32);
+      const pixel = (x,y) => rgb.toString('hex',3*(128*y+x),3*(128*y+x+1));
+      const corners = [4,36,68,100].map(x => Array.from({length:9},(_,i) => pixel(x+i%3,4+Math.floor(i/3))));
+      console.log('listbox corners', JSON.stringify(corners));
+      assert.equal(pixel(0,0),'325675');
+      assert.equal(pixel(16,16),'ffffff');
+      assert.equal(corners[2][0],'767676');
+      assert.deepEqual(corners[0],corners[1]);
+      assert.notDeepEqual(corners[0],corners[2]);
+      assert.deepEqual(corners[0],corners[3]);
     },
 
     async formControlBoxes({page}) {
