@@ -24,6 +24,9 @@ on:
       - 'tools/dom-wpt.py'
       - 'tools/issue-wpt.py'
       - 'tools/check-timing.py'
+      - 'tools/check-grid.py'
+      - 'test-engine-grid*.mjs'
+      - 'docs/grid-alignment.tsv'
       - 'tools/check-scroll.py'
       - 'tools/bench-browser.mjs'
       - 'tools/chromium-oracle-cache.py'
@@ -383,6 +386,15 @@ jobs:
           assert len(anchors) == len(set(anchors)) == 12
           selected.extend(anchors)
           assert len(set(selected)) == len(selected) == 311
+          # #37: keep the nine original paths above, then add the remaining
+          # 44 and the 36 sizing controls from the same ledger.
+          import csv
+          with Path('docs/grid-alignment.tsv').open() as source:
+              grid = [row['path'] for row in csv.DictReader(source, delimiter='\t')
+                      if row['alpha 1 issue'] in ('#36', '#37')]
+          assert len(grid) == len(set(grid)) == 89
+          assert len(set(grid) & set(selected)) == 9
+          selected.extend(p for p in grid if p not in selected)
           # Keep the original combined wheel resize control too.
           resize = wheel + 'target-resize.html'
           assert resize in selected
@@ -796,8 +808,8 @@ jobs:
                         (p in display or p.startswith(('/css/css-ui/', '/css/css-overflow/', '/css/css-display/', '/quirks/')))]
           assert len(display_ui) == 46  # 43 #55 tests and three #45 cases.
           cases.extend(display_ui)
-          grid = [p for p in selected if p.startswith('/css/css-grid/')]
-          assert len(grid) == 9
+          grid = [p for p in selected if p.startswith(('/css/css-grid/', '/css/css-gaps/'))]
+          assert len(grid) == 89
           cases.extend(grid)
           form_custom = [p for p in selected if p.startswith('/custom-elements/form-associated/')]
           assert len(form_custom) == 11
@@ -1119,6 +1131,7 @@ jobs:
                           limits = {'canonical-order-outline-sub-properties-001.html': 15, 'cursor-computed.html': 3}
                           assert 0 < len(row['failed']) <= limits.get(Path(case).name, 0), (host, case, row)
           PY
+          python3 tools/check-grid.py out/pr-wpt
           python3 tools/check-scroll.py out/pr-wpt
           python3 tools/dom-wpt.py --idl-results out/pr-wpt
           python3 tools/dom-wpt.py --edit-results out/pr-wpt
@@ -1186,6 +1199,8 @@ jobs:
         run: |
           set -o pipefail
           checks=(rubyMetrics fontLoadingIdl)
+          checks+=(gridDeclarations gridInterpolation gridCapabilities gridTrackFontUnits gridLines)
+          lanes=(gridLaneReversal gridLaneOpenings gridLaneDistances)
           checks+=(variablePresentationStroke fractionalScrollExtents canvasTextDirection canvasMetrics variableRestyles numericStages displayModes displayReferences)
           checks+=(touchScroll pinch smoothScrolling scrollSnap scrollEndInLocalFrame scrollEndWheelInExternalFrame)
           checks+=(scrollResnap scrollDispatch scrollWheelRetarget scrollViewport scrollGestures scrollPinch)
@@ -1194,13 +1209,21 @@ jobs:
             args=()
             if [ "$host" = native ]; then export KS_HOST=out/ks-serve; fi
             if [ "$host" = chromium ]; then args+=(--chromium); fi
-            timeout 100s node test/playwright-features.mjs "${args[@]}" "${checks[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
-            for check in "${checks[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
+            active=("${checks[@]}")
+            if [ "$host" != chromium ]; then active+=("${lanes[@]}"); fi
+            timeout 100s node test/playwright-features.mjs "${args[@]}" "${active[@]}" | tee "out/pr-wpt/layout-contracts-$host.log"
+            for check in "${active[@]}"; do grep -Eq "^ok +$check " "out/pr-wpt/layout-contracts-$host.log"; done
           done
-          # The default shell has no TextMetrics range methods. Compare
-          # their results separately without changing the standard runs.
-          timeout 35s node test/playwright-features.mjs --chromium-experimental canvasMetrics | tee out/pr-wpt/canvas-experimental.log
-          grep -Eq '^ok +canvasMetrics ' out/pr-wpt/canvas-experimental.log
+          # Compare Grid Lanes and TextMetrics separately in the experimental shell.
+          experimental=(canvasMetrics gridCapabilities "${lanes[@]}")
+          timeout 35s node test/playwright-features.mjs --chromium-experimental "${experimental[@]}" | tee out/pr-wpt/canvas-experimental.log
+          for check in "${experimental[@]}"; do grep -Eq "^ok +$check " out/pr-wpt/canvas-experimental.log; done
+          timeout 60s node test/grid-references.mjs --check-grid --node | tee out/pr-wpt/grid-node.tsv
+          KS_HOST=out/ks-serve timeout 60s node test/grid-references.mjs --check-grid | tee out/pr-wpt/grid-native.tsv
+          timeout 100s node test-engine-grid-baselines.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-fractions.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-grid-ratios.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-ruby.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
@@ -1999,6 +2022,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dom-wpt.py
+            /tools/check-grid.py
+            /docs/grid-alignment.tsv
             /tools/check-scroll.py
             /docs/issue-wpt-6b154a0.tsv
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
