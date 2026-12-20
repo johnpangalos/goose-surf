@@ -27,7 +27,11 @@ SKIP = {
     '/html/semantics/forms/the-label-element/iframe-label-attributes.html': 'label-attributes.sub.html helper',
     '/dom/nodes/ParentNode-querySelector-All-content.html': 'Element-webkitMatchesSelector.html helper',
 }
+AGENTS = '/html/webappapis/scripting/processing-model-2/integration-with-the-javascript-agent-formalism/'
 PARENTS = {
+    # requires-success declares dedicatedworker and sharedworker only.
+    # The release already covers the dedicated worker.
+    AGENTS + 'requires-success.any.html': [AGENTS + 'requires-success.any.sharedworker.html'],
     '/selection/test-iframe.html': ['/selection/deleteFromDocument.html'],
     '/dom/nodes/Node-parentNode-iframe.html': ['/dom/nodes/Node-parentNode.html'],
     '/dom/nodes/getElementsByClassNameFrame.htm': ['/dom/nodes/getElementsByClassName-31.htm'],
@@ -72,6 +76,7 @@ def cases():
         raise ValueError(f'Unexpected issue coverage {counts}')
     # The second incumbent test obtains the bound function from the child.
     groups['/dom/events/EventListener-incumbent-global-2.sub.html'] = 68
+    groups[AGENTS + 'atomics-wait-async.https.any.worker.html'] = 78
     return groups
 
 
