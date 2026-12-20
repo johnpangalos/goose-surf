@@ -13,9 +13,9 @@ const root = `<style>
   #half{height:50%} #half div{height:12px}
   #strut{font:12px/32px sans-serif} #strut i{display:inline-block;vertical-align:top;width:15px;height:9px}
   #extent{position:absolute;top:350px;left:0;width:600px;height:10px}
-  #flag{position:fixed;left:8px;top:8px;width:32px;height:24px;width:41;color:123456}
+  #flag{position:fixed;left:8px;top:8px;width:32px;height:24px}
 </style><div id=half><div></div></div><div id=strut><i></i></div>
-<div id=extent></div><div id=flag></div>`;
+<div id=extent></div><div id=flag style="width:41;color:123456"></div>`;
 
 function viewport() {
   const el = id => document.getElementById(id);
@@ -40,12 +40,15 @@ const properties = `<style>
   body{margin:0;color:rgb(1,2,3);font:12px/20px sans-serif}
   main{width:200px;overflow:hidden;cursor:pointer;caret-color:rgb(10,20,30);accent-color:rgb(30,40,50)}
   main>*{appearance:none;padding:0;border:0;margin:0;box-sizing:border-box;width:64px;height:26px}
+  #owner{width:116px;height:32px} #owner div{position:absolute;left:0;top:0;width:180px;height:64px}
   #trim{display:flow-root;width:60px} #trim div{height:20px;margin:7px 0 9px}
-</style><main><div>X</div><span>X</span><button>X</button></main><section id=trim><div></div></section>`;
+</style><main><div>X</div><span>X</span><button>X</button></main><section id=trim><div></div></section>
+<section id=owner><section><div></div></section></section>`;
 
 function styles() {
   const cases = {display:['inline flow-root','block flex','none','inline block'],
-    overflow:['clip','hidden','auto','bogus'],cursor:['crosshair','linear-gradient(red,blue), auto'],
+    overflow:['clip','hidden','auto','bogus','inherit','initial'],
+    cursor:['crosshair','linear-gradient(red,blue), auto','inherit','initial'],
     'caret-color':['red','bad'],'accent-color':['lime','bad'],
     outline:['2px solid red','2px solid invert'],'outline-offset':['3px','inset'],
     'margin-trim':['block','invalid'],'line-clamp':['2','0'],'overflow-clip-margin':['4px','content-box 3px']};
@@ -81,7 +84,19 @@ function styles() {
     trim.style.setProperty(prop,value);
     return [pair,CSS.supports(prop,value),trim.style.getPropertyValue(prop),getComputedStyle(trim).getPropertyValue(prop)];
   });
-  return {groups,edges,pair,tentative};
+  const owner = document.querySelector('#owner');
+  const el = document.createElement('div');
+  el.style.color = '123456';
+  el.style.backgroundColor = 'abc';
+  el.style.borderColor = '12 1a red 123';
+  el.style.outlineColor = 'abc';
+  const colors = [el.style.color,el.style.backgroundColor,el.style.borderTopColor,el.style.borderRightColor,
+    el.style.borderBottomColor,el.style.borderLeftColor,el.style.outlineColor,CSS.supports('color','123456')];
+  const extent = ['static','relative','static'].map(position=>{
+    owner.style.position = position;
+    return [owner.scrollWidth,owner.scrollHeight,owner.firstChild.scrollWidth,owner.firstChild.scrollHeight];
+  });
+  return {groups,edges,pair,tentative,extent,colors};
 }
 const boxes = width => `<style>
   body{margin:0;background:white}
@@ -114,47 +129,99 @@ async function measure(page,width,edit) {
     pixel(data.clamp[4]+4,data.clamp[3]+4)];
   return data;
 }
-export async function displayModes({page,reference}) {
-  for(const load of ['setContent','goto']) {
-    const doc = '<html><style>.legacy{width:41;color:123456}div{display:block;width:32px}</style><body><div class=legacy>A</div><div style="width:41;color:123456">B</div><div>C</div>';
-    if (load==='goto') await page.goto('data:text/html,'+encodeURIComponent(doc));
-    else await page.setContent(doc);
-    console.log('quirk',load,JSON.stringify(await page.evaluate(()=>{
-      const [sheet,attr,el]=document.querySelectorAll('div');
-      const read = e=>[e.offsetWidth,getComputedStyle(e).color,e.style.cssText];
-      const a=read(attr);
-      attr.style.opacity='0';
-      const b=read(attr);
-      el.style.setProperty('color','123456');
-      el.style.width='41';
-      const c=read(el);
-      el.setAttribute('style','color:123456;width:41');
-      const d=read(el);
-      return [document.compatMode,read(sheet),a,b,c,d];
-    })));
+function verifyStyles({groups,edges,pair,tentative,extent},reference) {
+  for (const tag of ['DIV','SPAN','BUTTON']) {
+    const widget = tag === 'BUTTON', inline = tag === 'SPAN';
+    const normal = inline ? [8,14] : [64,26];
+    const color = widget ? 'rgb(0, 0, 0)' : 'rgb(1, 2, 3)';
+    const check = (property,initial,...expected) => {
+      const states = [['',initial,...normal]];
+      for (const entry of expected) {
+        // Rejected declarations must preserve the last successful value and geometry.
+        if (!entry) states.push([false,...states.at(-1).slice(-4)]);
+        else {
+          const [specified,computed=specified,size=normal] = entry;
+          states.push([true,specified,computed,...size]);
+        }
+      }
+      assert.deepEqual(groups[tag][property],states,tag+' '+property);
+    };
+    check('display',widget?'inline-block':inline?'inline':'block',
+      ['inline-block','inline-block',[64,26]],['flex','flex',[64,26]],['none','none',[0,0]],null);
+    check('overflow','visible',['clip'],['hidden'],['auto'],null,['inherit','hidden'],['initial','visible']);
+    check('cursor',widget?'default':'pointer',['crosshair'],null,['inherit','pointer'],['initial','auto']);
+    check('caret-color','rgb(10, 20, 30)',['red','rgb(255, 0, 0)'],null);
+    check('accent-color','rgb(30, 40, 50)',['lime','rgb(0, 255, 0)'],null);
+    check('outline','3px none '+color,['2px solid red','2px solid rgb(255, 0, 0)'],null);
+    check('outline-offset','0px',['3px'],reference?null:['inset']);
+    check('margin-trim','none',['block'],null);
+    check('line-clamp',reference?'':'none',reference?null:['2'],null);
+    check('overflow-clip-margin','0px',['4px'],['content-box 3px']);
   }
+  assert.deepEqual(extent,[[116,32,116,0],[180,64,116,0],[116,32,116,0]]);
+  assert.deepEqual(edges,[['none',36,36,7],['block-start',29,29,0],['block-end',27,27,7],
+    ['block',20,20,0],['block',20,20,0],['none',36,36,7]]);
+  assert.deepEqual(pair,[[49,49,0,29],[58,58,0,29],[56,56,7,36],[65,65,7,36]]);
+  // This is a syntax inventory. Acceptance does not imply a layout implementation.
+  for (const [pair,supported,specified,computed] of tentative) {
+    const [prop,value] = pair.split(':');
+    const ok = prop === 'scroll-marker-group' || (!reference && prop !== 'block-ellipsis');
+    const initial = prop === 'display' ? 'flow-root' : prop === 'block-ellipsis' && !reference ? 'no-ellipsis' : '';
+    assert.deepEqual([supported,specified,computed],[ok,ok?value:'',ok?value:initial],pair);
+  }
+}
+
+function expectedViewport(mode,width,height,offset) {
+  const quirks = mode === 'quirks';
+  const half = quirks ? height/2 : 12;
+  const strut = mode === 'standards' ? 32 : 9;
+  const scrolling = [width,height,600,360,...offset];
+  return {mode:quirks?'BackCompat':'CSS1Compat',scroll:quirks?'BODY':'HTML',offset,half,strut,
+    legacy:quirks?[41,'rgb(18, 52, 86)']:[32,'rgb(0, 0, 0)'],
+    visibility:[[true,true,true],[true,false,false],[true,false,true],[false,false,false]],
+    html:quirks?[width,height,width,height,0,0]:scrolling,
+    body:quirks?scrolling:[width,half+strut,width,half+strut,0,0]};
+}
+
+function expectedBoxes(width) {
+  const suppressed = width === 80;
+  return {width,clip:[width,20,210,32,0,0],pane:[width,30,220,60,220-width,30],
+    hit:[true,false],clamp:[40,suppressed?60:40,80,suppressed?80:60,width===120?80:40,!suppressed],
+    ink:[0x0000ff,0xffffff,0x0000ff,0xffffff,0,suppressed?0:0xff0000]};
+}
+
+export async function displayModes({page,reference}) {
   for (const [mode,doctype] of Object.entries(modes)) {
     await page.setViewportSize({width:320,height:240});
-    await page.setContent(doctype+root);
+    await page.goto('data:text/html,'+encodeURIComponent(doctype+root));
     const before = await page.evaluate(viewport);
     await page.evaluate(() => window.scrollTo(2000,2000));
     const scrolled = await page.evaluate(viewport);
     await page.setViewportSize({width:420,height:280});
     const live = await page.evaluate(viewport);
-    await page.setContent(doctype+root);
+    await page.goto('data:text/html,'+encodeURIComponent(doctype+root));
     await page.evaluate(() => window.scrollTo(2000,2000));
     const fresh = await page.evaluate(viewport);
-    console.log('viewport',mode,JSON.stringify({before,scrolled,live,fresh}));
+    assert.deepEqual(before,expectedViewport(mode,320,240,[0,0]),mode+' initial');
+    assert.deepEqual(scrolled,expectedViewport(mode,320,240,[280,120]),mode+' scrolled');
+    assert.deepEqual(live,expectedViewport(mode,420,280,[180,80]),mode+' resized');
+    assert.deepEqual(live,fresh,mode+' fresh viewport');
     await page.setViewportSize({width:320,height:240});
     await page.setContent(doctype+properties);
-    console.log('styles',mode,JSON.stringify(await page.evaluate(styles)));
+    const sheet = await page.evaluate(styles);
+    assert.deepEqual(sheet.colors,mode === 'quirks'
+      ? ['rgb(18, 52, 86)','rgb(170, 187, 204)','rgb(0, 0, 18)','rgb(0, 0, 26)','red','rgb(0, 1, 35)','',false]
+      : ['','','','','','','',false],mode+' CSSOM colors');
+    verifyStyles(sheet,reference);
     await page.setContent(doctype+boxes(120));
     for (const width of [120,80,160]) {
       const edited = await measure(page,width,true);
       await page.setContent(doctype+boxes(width));
       const parsed = await measure(page,width,false);
-      console.log('boxes',mode,JSON.stringify({edited,parsed}));
+      assert.deepEqual(edited,parsed,mode+' fresh layout at '+width);
+      assert.deepEqual(edited,expectedBoxes(width),mode+' clipping and clamp at '+width);
     }
+    console.log(mode,JSON.stringify({scroll:live.scroll,offset:live.offset,edges:sheet.edges,tentative:sheet.tentative}));
   }
 }
 

@@ -86,6 +86,33 @@ jobs:
           "$CHROMIUM" --version | grep -F '159.0.8154.6'
           mkdir -p out/pr-wpt
           export KITESURF_TEST_DEPS=$PWD/examples
+          export TESTS="$PWD/out/pr-wpt/tests.json"
+          python3 tools/issue-wpt.py docs/issue-wpt-6b154a0.tsv --issue 55 --tests "$TESTS"
+          export WORKERS=5
+          run_group() {
+            local host="$1" code=0
+            shift
+            RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" node test/wpt-suite.mjs --list "$@" || code=$?
+            test "$code" -le 1
+          }
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group node
+          KS_HOST=out/ks-serve WPT_LOOPBACK_SITES=1 run_group native
+          KS_HOST= WPT_LOOPBACK_SITES=0 run_group chromium --chromium
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('out/pr-wpt')
+          for host in ('node','native','chromium'):
+              rows=json.loads((root/(host+'.json')).read_text())
+              report=json.loads((root/(host+'-summary.json')).read_text())
+              assert len(rows)==45 and report['coverage']['ok'] and report['manifest']['ok']
+              assert report['once'] and report['retries']==0 and report['lostContext']==0
+          PY
+          node test-engine-overflow-scroll.mjs examples/node_modules/playwright-core "$CHROMIUM" | tee out/pr-wpt/overflow.log
+          printf '#!/bin/sh\nexec node "$PWD/host/ks-serve.mjs" "$@"\n' >out/node-host
+          chmod +x out/node-host
+          for host in node-host ks-serve; do
+            KS_HOST="out/$host" node test/line-clamp.mjs | tee "out/pr-wpt/$host-clamp.log"
+          done
           for host in native node chromium; do
             export KS_HOST=
             flags=()
