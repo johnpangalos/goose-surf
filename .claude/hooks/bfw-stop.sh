@@ -11,8 +11,9 @@
 # driver passes in as BFW_DONE_CHECK: check.sh would run every task's acceptance tests, and the
 # other tasks' pass only once those tasks merge. The lead's merge runs the done check again and
 # its gate runs check.sh. A worker with nothing passed in (a cloud one) isn't held here.
-# The try count is per session and lives in $TMPDIR, outside the repo, so the hook never adds
-# an untracked file (a cloud session's own Stop hook would push it). No check.sh → exit 0.
+# The try count is per session and task (workers can arrive with the lead's session id) and lives
+# in $TMPDIR, outside the repo, so the hook never adds an untracked file (a cloud session's own
+# Stop hook would push it). No check.sh → exit 0.
 dir=${CLAUDE_PROJECT_DIR:-$(pwd)}
 check="$dir/scripts/check.sh"
 worker=
@@ -36,7 +37,8 @@ else
 fi
 session=$(cat | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr -c 'A-Za-z0-9_-' '_' | cut -c 1-100)
 [ -n "$session" ] || session=unknown
-counter="${TMPDIR:-/tmp}/bfw-stop-$session"
+task=$(printf '%s' "$BFW_TASK" | tr -c 'A-Za-z0-9_-' '_' | cut -c 1-64)
+counter="${TMPDIR:-/tmp}/bfw-stop-$session${task:+-$task}"
 if [ -z "$worker" ] && [ ! -f "$check" ]; then
   echo "bfw: no scripts/check.sh in $dir, so nothing was checked" >&2
   echo ok
@@ -44,19 +46,23 @@ if [ -z "$worker" ] && [ ! -f "$check" ]; then
 fi
 log="$counter.log"
 [ -d "${TMPDIR:-/tmp}" ] || log=/dev/null
-run_check() {
-  cd "$dir" || return 1
-  if [ -n "$worker" ]; then sh -c "$BFW_DONE_CHECK"
-  elif [ -x "$check" ]; then "$check"
-  else sh "$check"
-  fi
-}
+if [ -n "$worker" ]; then cmd=$BFW_DONE_CHECK
+elif [ -x "$check" ]; then cmd='exec "$BFW_CHECK"'
+else cmd='exec sh "$BFW_CHECK"'
+fi
+export BFW_CHECK="$check"
 # The check runs in its own process group, stopped when it ends (or when Claude stops this hook):
-# servers it started, such as a browser test's web server, don't outlive it.
-set -m
-# (its output first goes nowhere: the pipes may be closed, and a job notice would kill it by SIGPIPE)
+# servers it started, such as a browser test's web server, don't outlive it. setsid where there is
+# one (Linux): there dash's set -m, with no terminal, turns job control off and makes no group.
+# (the trap's output first goes nowhere: the pipes may be closed, and a job notice would kill it
+# by SIGPIPE)
 trap 'exec >/dev/null 2>&1; kill -TERM -$pid; sleep 1; kill -KILL -$pid; exit 0' TERM INT
-(run_check) > "$log" 2>&1 &
+if command -v setsid >/dev/null 2>&1; then
+  (cd "$dir" && exec setsid sh -c "$cmd") > "$log" 2>&1 &
+else
+  set -m
+  (cd "$dir" && exec sh -c "$cmd") > "$log" 2>&1 &
+fi
 pid=$!
 wait $pid
 result=$?
