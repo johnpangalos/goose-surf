@@ -522,7 +522,7 @@
     toTemporalInstant() {
       const t = dateTimeValue.call(this);
       if (t !== t) throw new RangeError('Cannot convert an invalid Date to a Temporal.Instant');
-      return Instant.fromEpochMilliseconds(t);
+      return new Instant(BigInt(t) * 1000000n);
     },
   }.toTemporalInstant);
 
