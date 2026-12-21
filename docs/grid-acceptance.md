@@ -18,6 +18,65 @@ hosts and a complete report for each selection.
 | How do tracks animate? | Pause animations on each axis at 25%, 50% and 75%. Check continuous lengths, fractional units and repeated lists separately from a discrete change in track count. |
 | Which tentative features are enabled? | Probe support, declaration retention and computed values in both Chromium configurations. Exercise actual lane reversal, dense packing and distances on the two Goose hosts and experimental Chromium. |
 
+## Vertical cards in a horizontal Grid
+
+[Issue #183](https://github.com/mewhhaha/goose-surf/issues/183) isolates
+the placement of vertical-rl text in a single horizontal Grid column.
+[CSS Align](https://drafts.csswg.org/css-align-3/#align-by-baseline)
+uses the alignment context's dominant baseline. The horizontal grid's
+[default is alphabetic](https://drafts.csswg.org/css-inline-3/#dominant-baseline-property).
+Mixed vertical text still aligns its own inline markers centrally.
+Sideways text uses alphabetic markers inside the line as well.
+The change is scoped to vertical-rl. The opposite flow retains its
+central positioning, covered by the six existing
+`grid-self-baseline-changes-grid-area-size-007` through `-012` references.
+
+An in-flow item enters a new vertical axis only across an orthogonal
+boundary. A vertical grid already turns its in-flow descendants into
+logical coordinates, including explicitly vertical children. The fixture
+checks a vertical grid and a horizontal flex column with 20 and 40 px
+lines. Both keep central markers 20 px from the right edge.
+
+The baseline exported to Grid must stay separate from the one used for
+column trimming. A [wrapper comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50789450655)
+caught a 6 px shift in the second column and 320 changed pixels when
+only the container changed from block to grid. Compare the two wrappers
+within each renderer. Chromium places the second column's markers at
+90 and 50 px, while the original Goose block places them at 84 and
+44 px. The test checks wrapper independence and leaves that separate
+trim difference open.
+
+For 20, 40 and 10 px Ahem with a 10 px border on each side, three
+lines in the first card and one each in the others, the natural widths
+are 80, 60 and 30 px. At zero margins, first baselines are 26, 42 and
+18 px from the right (border plus 80% ascent). The [Grid
+shims](https://drafts.csswg.org/css-grid-1/#algo-baseline-shims) add
+16, 0 and 24 px, so the intrinsic column is 96 px and the shared
+alphabetic baseline sits at x = 54. Last baselines are 14, 18 and 12 px
+from the left (border plus 20% descent), giving shifts of 4, 0 and 6 px,
+a width of 84 px and x = 18. With margins, include only the participating
+margin in each distance and both in the outer width.
+
+Run `WPT_SRC=/path/to/pinned/wpt node test/grid-card-baselines.mjs` with
+the browser build, example dependencies and pinned `CHROMIUM` below.
+The fixture serves the original WPT pair and matched Ahem over loopback,
+then measures the same cards at auto, 160 px, 128 px and auto again.
+It checks each marker and border box against arithmetic and compares
+192 × 180 RGB crops with absolute positions on the same renderer.
+`out/grid-card/geometry.json` records the separate comparison with
+Chromium. The PNGs include the static controls for each renderer.
+
+In the [focused check](https://github.com/mewhhaha/goose-surf/actions/runs/50780376632),
+both hosts matched the arithmetic and static crops in all 64 states.
+Chromium 159 matched 16 of 64. Its static controls differed from Goose
+by 440 glyph-edge pixels per crop even with matching geometry.
+In the unchanged `grid-baseline-justify-001.html`, Goose differed by
+[10,426 pixels before](https://github.com/mewhhaha/goose-surf/actions/runs/50779592529)
+and 200 after. The remaining difference is in the absolutely positioned
+fourth box of the adjacent self-alignment example. Both browsers size
+that box to 30 px, while the inline-block reference uses 96 px.
+Chromium differs from its reference by 13,810 pixels overall.
+
 ## Reference support
 
 On the pinned Chromium 159.0.8154.6 shell, both configurations parse
