@@ -866,7 +866,7 @@ const queueObservers = () => {
     slotsSignalled.clear();
     for (const o of list) {
       const state = watches.state.get(o);
-      state.regs = state.regs.filter(r => !r.source);
+      for (const r of state.regs) r.removed = null;
       const q = state.queue;
       state.queue = [];
       if (q.length) state.deliver(state.cb, o, q);
@@ -882,13 +882,23 @@ const stopObserving = o => {
   const i = observers.indexOf(o);
   if (i >= 0) observers.splice(i, 1);
 };
+// Until delivery, a subtree observer also covers the roots removed from
+// its tree. Walk the target's ancestors once, even after many removals.
+const watchesSubtree = (r, node) => {
+  if (!r.opts.subtree) return false;
+  if ($.contains(r.node, node)) return true;
+  if (r.removed) {
+    for (let n = node; n; n = $.parent(n)) if (r.removed.has(n)) return true;
+  }
+  return false;
+};
 const notify = rec => {
   for (const o of observers) {
     let wanted = false, old = false;
     const state = watches.state.get(o);
     for (const r of state.regs) {
       const p = r.opts;
-      if (r.node !== rec.target && !(p.subtree && $.contains(r.node, rec.target))) continue;
+      if (r.node !== rec.target && !watchesSubtree(r, rec.target)) continue;
       if (rec.type === 'childList' && !p.childList) continue;
       if (rec.type === 'attributes' && (!p.attributes || (p.attributeFilter && (rec.attributeNamespace !== null || !p.attributeFilter.includes(rec.attributeName))))) continue;
       if (rec.type === 'characterData' && !p.characterData) continue;
@@ -908,12 +918,10 @@ const record = (type, target, x) => {
 // A removed subtree is still watched until the observers have been told.
 const watchRemoved = (node, parent) => {
   for (const o of observers) {
-    const {regs} = watches.state.get(o);
-    for (const r of regs.slice()) {
-      if (!r.opts.subtree || !$.contains(r.node, parent)) continue;
-      const source = r.source || r;
-      if (regs.some(x => x.node === node && x.source === source)) continue;
-      regs.push({node, opts:r.opts, source});
+    for (const r of watches.state.get(o).regs) {
+      if (!watchesSubtree(r, parent)) continue;
+      if (!r.removed) r.removed = new Set();
+      r.removed.add(node);
       pendingObservers.add(o);
       queueObservers();
     }
@@ -937,8 +945,8 @@ class MutationObserver {
     if (o.characterDataOldValue && !o.characterData) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
     if (o.attributeFilter) o.attributeFilter = [...o.attributeFilter].map(str);
     const state = watches.state.get(this);
-    const old = state.regs.find(r => r.node === node && !r.source);
-    if (old) { state.regs = state.regs.filter(r => r.source !== old); old.opts = o; }
+    const old = state.regs.find(r => r.node === node);
+    if (old) { old.removed = null; old.opts = o; }
     else state.regs.push({ node, opts: o });
     if (!state.owner.has(this)) {
       state.owner.add(this);

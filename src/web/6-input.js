@@ -1697,23 +1697,25 @@ const deleteText = (n, back, word, fromExec = false) => {
 const selectAll = n => { if (n && isEditable(n)) { caret(n, 0, rawValue(n).length); fireSimple(n, 'select', true); return; } const h = n && richHost(n); if ((!selRange0() || selRange0().collapsed) && !fire(h || document.body || document, new Event('selectstart', { bubbles: true, cancelable: true, composed: true }))) return; const r = new Range(); r.selectNodeContents(h || document.body || document); selected(theSelection, r); };
 // The editing commands, which are loaded once a page first asks for one.
 let editCommands = null;
+class EditStyle {
+  constructor(element) { this.element = element; }
+  get display() { return $.style(this.element, 'display'); }
+  get whiteSpace() { return $.style(this.element, 'white-space'); }
+  get fontSize() { return $.style(this.element, 'font-size'); }
+  get fontWeight() { return $.style(this.element, 'font-weight'); }
+  get fontStyle() { return $.style(this.element, 'font-style'); }
+  get color() { return $.style(this.element, 'color'); }
+  get backgroundColor() { return $.style(this.element, 'background-color'); }
+  get textAlign() { return $.style(this.element, 'text-align'); }
+  get verticalAlign() { return $.style(this.element, 'vertical-align'); }
+  get fontFamily() { return COMPUTED.get(this.element, 'font-family', ''); }
+  get textDecoration() { return COMPUTED.get(this.element, 'text-decoration', ''); }
+  get textDecorationLine() { return $.style(this.element, 'text-decoration-line'); }
+  getPropertyValue(p) { return COMPUTED.get(this.element, p, ''); }
+}
 const fastEditStyle = e => {
   if (!e || $.kind(e) !== 1) return {};
-  return {
-    get display() { return $.style(e, 'display'); },
-    get whiteSpace() { return $.style(e, 'white-space'); },
-    get fontSize() { return $.style(e, 'font-size'); },
-    get fontWeight() { return $.style(e, 'font-weight'); },
-    get fontStyle() { return $.style(e, 'font-style'); },
-    get color() { return $.style(e, 'color'); },
-    get backgroundColor() { return $.style(e, 'background-color'); },
-    get textAlign() { return $.style(e, 'text-align'); },
-    get verticalAlign() { return $.style(e, 'vertical-align'); },
-    get fontFamily() { return COMPUTED.get(e, 'font-family', ''); },
-    get textDecoration() { return COMPUTED.get(e, 'text-decoration', ''); },
-    get textDecorationLine() { return $.style(e, 'text-decoration-line'); },
-    getPropertyValue(p) { return COMPUTED.get(e, p, ''); },
-  };
+  return new EditStyle(e);
 };
 const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node',
   'isAtomicEditChild', 'richDeleteRange', K.ask('editing', {}).text)(
