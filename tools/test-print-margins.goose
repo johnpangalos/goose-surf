@@ -284,6 +284,29 @@ export fn check_geometry(length: i32) -> i32 {
     pdf_margin_advance(margins, back, 2);
     if !pdf_margin_layout(es, margins, back, 1, boxes) || boxes[10].text < 0 ||
         !str_eq_ascii(es, boxes[10].text, "4") { return 41; }
+    // Overshoot from a reset must keep its seed, not clamp it. The next
+    // sheet reaches the endpoint exactly and the third cannot pass it.
+    for side in 2 {
+        es.named_use.clear();
+        es.named_roots.clear();
+        es.page_sheets.clear();
+        if side == 0 {
+            activate(es, ["@page:first { counter-reset:page 2147483646; counter-increment:page 2 }"][..], doc);
+        } else {
+            activate(es, ["@page { counter-increment:page -1 }",
+                "@page:first { counter-reset:page -2147483647; counter-increment:page -2 }"][..], doc);
+        }
+        pdf_margin_rules(es, margins);
+        let endpoint = if side == 0 { 2147483647 } else { -2147483648 };
+        for i in 3 {
+            let next = pdf_sheet(es, -1, i, (i * 160) as f64);
+            es.page_sheets.push(next);
+            pdf_margin_advance(margins, next, 3);
+            if i == 0 {
+                if margins.number != (if side == 0 { 2147483646 } else { -2147483647 }) { return 42; }
+            } else if margins.number != endpoint { return 43; }
+        }
+    }
     return 0;
 }
 

@@ -129,11 +129,15 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
         es.vt.resize(m);
     }
 }
+// Ignore an increment outside the supported signed counter range.
+fn cnt_increment_value(current: i64, step: i64) -> i64 {
+    let sum = current + step;
+    return if sum >= -2147483648 && sum <= 2147483647 { sum } else { current };
+}
 fn cnt_add(es: Es&, name: i64, k: i64) {
     let i = cnt_find(es, name, 0);
     if i >= 0 {
-        let sum = es.cnts[i].n + k;
-        if sum >= -2147483648 && sum <= 2147483647 { es.cnts[i].n = sum; }
+        es.cnts[i].n = cnt_increment_value(es.cnts[i].n, k);
         return;
     }
     es.cnts.push(Counter { name: name, n: k, rev: false });

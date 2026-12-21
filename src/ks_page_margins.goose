@@ -45,14 +45,15 @@ fn pdf_page_counter(es: Es&, style: const PdfStyle&) -> bool, i64 {
     if set { return true, value; }
     let reset, start = cnt_said_value(es, pdf_value(es, style, X_COUNTER_RESET), X_COUNTER_RESET, name, 0);
     let inc, step = cnt_said_value(es, pdf_value(es, style, X_COUNTER_INCREMENT), X_COUNTER_INCREMENT, name, 1);
-    return reset, start + (if inc { step } else { 1 });
+    let delta = if inc { step } else { 1 };
+    return reset, if reset { cnt_increment_value(start, delta) } else { delta };
 }
 
 // Advance once per final sheet, including sheets with no generated boxes.
 // Speculative pagination and repeated margin measurements cannot advance it.
 fn pdf_margin_advance(margins: PdfMargins&, page: const PrintSheet&, pages: i64) {
     margins.total = pages;
-    margins.number = if page.page_restart { page.page_step } else { margins.number + page.page_step };
+    margins.number = if page.page_restart { page.page_step } else { cnt_increment_value(margins.number, page.page_step) };
 }
 
 // Nonnegative parts are literal string IDs. Negative parts defer substitution
