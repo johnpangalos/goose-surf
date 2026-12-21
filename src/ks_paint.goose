@@ -5078,6 +5078,55 @@ fn reuse_projection(es: Es&, i: i64, t: TForm, opacity: f64, x: i64, y: i64, w: 
     }
     return false, output;
 }
+// Only change the sampling grid for an inline SVG whose entire layer
+// consists of vector shapes. An optional opacity wrapper is composited
+// as usual. CSS box paint and mixed or filtered content keep their grid.
+fn vector_svg_layer(es: Es&, b: i64, lo: i64, hi: i64) -> bool {
+    let q = es.boxes[b];
+    if q.kind != BX_REPL || q.anon || q.node < 0 || q.st < 0 || es.print ||
+        es.nodes[q.node].ns != 1 || es.nodes[q.node].name != A_SVG { return false; }
+    if hi <= lo || es.dl[hi - 1].k != 1 || es.dl[hi - 1].box != b { return false; }
+    if hi != lo + 1 && !(hi == lo + 2 && es.dl[lo].k == 4 && es.dl[lo].box == b && es.dl[lo].f == hi) { return false; }
+    let st = q.st;
+    if inner_effects(es, st) || s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL ||
+        lb_sl_n(es, q) > 0 || lb_marker(es, q) >= 0 || hedge(es, b) != 0.0 || vedge(es, b) != 0.0 ||
+        has_canvas_paint(es, b) || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
+        sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR || s_kw(es, st, X_OUTLINE_STYLE) != W_NONE ||
+        content_is_image(es, st) || es.node_img.contains(q.node) || es.node_svg.contains(q.node) ||
+        es.hi_at.contains(q.node) { return false; }
+    var child = next_el(es, es.nodes[q.node].first);
+    if child < 0 { return false; }
+    while child >= 0 {
+        let cs = es.nodes[child].style;
+        if cs < 0 || es.nodes[child].ns != 1 || !svg_is_shape(es, child) || inner_effects(es, cs) ||
+            s_kw(es, cs, X_MIX_BLEND_MODE) != W_NORMAL || filter_has_url(es, cs, X_FILL) || filter_has_url(es, cs, X_STROKE) ||
+            svg_marker_ref(es, child, cs, "marker-start") >= 0 || svg_marker_ref(es, child, cs, "marker-mid") >= 0 ||
+            svg_marker_ref(es, child, cs, "marker-end") >= 0 { return false; }
+        child = next_el(es, es.nodes[child].next);
+    }
+    return true;
+}
+
+// Rasterize simple reductions at destination scale. The layer origin is
+// aligned in device space, including the matrix's transform-origin offset.
+// Geometry, clipping and the projection matrix stay in their original spaces.
+fn reduced_svg_grid(es: Es&, b: i64, lo: i64, hi: i64, t: TForm, x0: f64, y0: f64, x1: f64, y1: f64) -> bool, f64, f64 {
+    if t.parent >= 0 || t.g != 0.0 || t.h != 0.0 || t.w != 1.0 || t.b != 0.0 || t.c != 0.0 ||
+        !(t.a > 0.0 && t.a < 1.0 && t.a == t.d && t.a * t.d >= 0.000001) ||
+        !vector_svg_layer(es, b, lo, hi) { return false, x0, y0; }
+    let ps = es.p_s;
+    let k = ps * t.a;
+    let x = (floor((x0 * t.a + t.e - es.p_x) * ps) / ps + es.p_x - t.e) / t.a;
+    let y = (floor((y0 * t.a + t.f - es.p_y) * ps) / ps + es.p_y - t.f) / t.a;
+    // Snapping can add a row or column. Check both rounded dimensions
+    // before committing the grid, and never grow the original pixel count.
+    let w = ceil_f((x1 - x) * k);
+    let h = ceil_f((y1 - y) * k);
+    if w > 0.0 && h > 0.0 && w * h <= 40000000.0 &&
+        w * h <= ceil_f((x1 - x0) * ps) * ceil_f((y1 - y0) * ps) { return true, x, y; }
+    return false, x0, y0;
+}
+
 // Paint items lo..hi, the contents of the transformed box b: upright into a
 // layer of their own, which is then drawn through the box's matrix.
 recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
@@ -5136,12 +5185,14 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
         }
     }
     var k = ps * max(1.0, min(4.0, big));
-    // only made larger: pixel for pixel
     let larger = uniform_zoom && (x1 - x0) * (y1 - y0) * ps * ps * t.a * t.a < 40000000.0;
     if larger {
         k = ps * t.a;
         x0 = (floor((x0 * t.a + t.e - pdx) * ps) / ps + pdx - t.e) / t.a;
         y0 = (floor((y0 * t.a + t.f - pdy) * ps) / ps + pdy - t.f) / t.a;
+    } else if t.a < 1.0 {
+        let reduce, x, y = reduced_svg_grid(es, b, lo, hi, t, x0, y0, x1, y1);
+        if reduce { k = ps * t.a; x0 = x; y0 = y; }
     }
     let room = (x1 - x0) * (y1 - y0) * k * k;
     if room > 40000000.0 { k = k * sqrt(40000000.0 / room); }
