@@ -27,6 +27,9 @@ uses the alignment context's dominant baseline. The horizontal grid's
 [default is alphabetic](https://drafts.csswg.org/css-inline-3/#dominant-baseline-property).
 Mixed vertical text still aligns its own inline markers centrally.
 Sideways text uses alphabetic markers inside the line as well.
+The change is scoped to vertical-rl. The opposite flow retains its
+central positioning, covered by the six existing
+`grid-self-baseline-changes-grid-area-size-007` through `-012` references.
 
 For 20, 40 and 10 px Ahem with a 10 px border on each side, three
 lines in the first card and one each in the others, the natural widths
