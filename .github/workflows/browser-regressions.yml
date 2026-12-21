@@ -1459,10 +1459,11 @@ jobs:
         run: |
           set -o pipefail
           log=out/pr-wpt/module-traces.log
-          KS_HOST= node test/playwright-features.mjs moduleGraphOrder | tee "$log"
-          KS_HOST=out/ks-serve node test/playwright-features.mjs moduleGraphOrder | tee -a "$log"
+          KS_HOST= node test/playwright-features.mjs moduleGraphOrder strictWith | tee "$log"
+          KS_HOST=out/ks-serve node test/playwright-features.mjs moduleGraphOrder strictWith | tee -a "$log"
           KS_HOST= node test/playwright-features.mjs --chromium moduleGraphOrder | tee -a "$log"
           test "$(grep -Ec '^ok +moduleGraphOrder ' "$log")" -eq 3
+          test "$(grep -Ec '^ok +strictWith ' "$log")" -eq 2
           python3 tools/browser-issues.py scripts out/pr-wpt/scripts --run
           python3 tools/browser-issues.py loopback out/pr-wpt/loopback --run
       - &decorations
