@@ -74,6 +74,23 @@ credit or a restart. Stale sequences and other sessions cannot release
 credit. Changes accumulated while waiting are measured relative to the
 last acknowledged image.
 
+## Recovery for full images
+
+Clients that only decode complete images can also opt into the one-shot
+reset above. Send `fullFrameRecovery: 1` in `Kitesurf.startSceneStream`
+with `allowPartial` omitted or false. Require an exact `fullFrameRecovery: 1`
+reply. With no matching reply, assume the legacy stream waits indefinitely
+for credit. Partial streams and legacy `text` or `terminal` modes ignore
+this option.
+
+For example, `startImageStream` with `{width, height, prefer: 'glyph',
+fullFrameRecovery: 1}` falls back to images and reports
+`result.fullFrameRecovery === true` on agreement. After `sceneReset`,
+discard the old sequence and replay the latest type 4 batch and type 3
+scene using operations 1 and 3. Acknowledge that new sequence after painting.
+The [stream test](../test/scene-stream.mjs) checks this path against fresh
+screenshots, including the pinned player when `SCENE_REFERENCE` is set.
+
 ## Small text changes
 
 A client supporting ABI 4 retained image patches at arbitrary x and y

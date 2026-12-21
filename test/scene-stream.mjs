@@ -1,8 +1,10 @@
 // Exercise the client side of the Kitesurf protocol, including the case
 // where a client loses its retained surface with a frame in flight.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { startImageStream } from '../examples/scene-client.mjs';
 import { colors } from '../tools/reference-png.mjs';
 
 const bytes = s => Buffer.from(s,'base64');
@@ -126,6 +128,58 @@ export async function sceneStream(page,base) {
     return frames[n-1];
   };
   const ack = (seq,painted=true)=>send('sceneFrameAck',{seq,painted});
+  // A full-image decoder can recover a lost ACK without any retained ops.
+  {
+    const {abi,wireVersion} = await send('getSceneHostManifest');
+    const basic = {abi,wireVersion};
+    const opts = {width,height,allowPartial:true,prefer:'glyph',fullFrameRecovery:1};
+    for (const version of [undefined,2]) {
+      const result = await startImageStream(async (method,params)=>{
+        assert.equal(method,'Kitesurf.startSceneStream');
+        assert.deepEqual(params,{width,height,fullFrameRecovery:1});
+        return {heartbeatMs:1000,fullFrameRecovery:version};
+      },basic,opts);
+      assert.equal(result.fullFrameRecovery,false);
+    }
+    const players = [play];
+    if (process.env.SCENE_REFERENCE) {
+      const ref = readFileSync(process.env.SCENE_REFERENCE);
+      assert.equal(createHash('sha256').update(ref).digest('hex'),
+        'e161ff9282f88b15b2f510776557f054c67a3a094bb38389a5429f7c32225c02');
+      players.push(await scenePlayer(ref));
+    }
+    const checkFull = async ({b,batch})=>{
+      assert.equal(b[0],3);
+      const scene = b.subarray(11), expected = await screenshot();
+      assert.deepEqual(decodeBatch(batch,scene),expected);
+      for (const replay of players) {
+        replay(1,batch);
+        assert.deepEqual(colors(replay(3,scene),width,height),expected);
+      }
+      return expected;
+    };
+    const agreed = await startImageStream(c.send.bind(c),basic,opts);
+    assert.deepEqual(agreed,{representation:'image',fallback:true,heartbeatMs:1000,
+      fullFrameRecovery:true,verticalScrollStrips:false});
+    const lost = await wait(1);
+    const before = await checkFull(lost);
+    await page.evaluate(()=>document.querySelector('aside').style.background='navy');
+    const retry = await wait(2);
+    assert.notEqual(retry.seq,lost.seq);
+    assert.equal(events.filter(t=>t==='sceneReset').length,1);
+    const missingB64 = missingImage(retry.batch.subarray(5,13));
+    assert.equal((await send('getSceneResources',{missingB64})).batchB64,retry.batch.toString('base64'));
+    assert(!before.equals(await checkFull(retry)));
+    await page.evaluate(()=>document.querySelector('aside').style.background='lime');
+    await ack(lost.seq);
+    await sleep(2*agreed.heartbeatMs+100);
+    assert.equal(frames.length,2);
+    assert.equal(events.filter(t=>t==='sceneReset').length,1);
+    await ack(retry.seq);
+    assert.deepEqual(await checkFull(await wait(3)),before);
+    await send('stopSceneStream');
+    frames.length = events.length = 0;
+  }
   const start = () => send('startSceneStream',{width,height,allowPartial:true,fps:20});
   const {heartbeatMs} = await start();
   assert(heartbeatMs>0);

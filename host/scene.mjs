@@ -219,8 +219,11 @@ export class SceneRecorder {
     const partial = p.allowPartial === true && !p.terminal && !p.text;
     const strips = partial && p.verticalScrollStrips === 1;
     const ink = partial && p.inkPatches === 1;
+    // Full-image clients can opt into the same one-shot reset without
+    // accepting any retained-surface operations or changing legacy credit.
+    const fullRecovery = !p.allowPartial && !p.terminal && !p.text && p.fullFrameRecovery === 1;
     this.stop();
-    const s = {owner,options:p,strips,ink,reliable:strips || ink,interval:1000/(p.fps ?? 60),next:0,sent:Date.now(),generation:this.#page.main.base};
+    const s = {owner,options:p,strips,ink,reliable:strips || ink || fullRecovery,interval:1000/(p.fps ?? 60),next:0,sent:Date.now(),generation:this.#page.main.base};
     this.#stream = s;
     const ping = () => {
       if (s !== this.#stream) return;
@@ -233,6 +236,7 @@ export class SceneRecorder {
     const reply = {heartbeatMs};
     if (strips) reply.verticalScrollStrips = 1;
     if (ink) reply.inkPatches = 1;
+    if (fullRecovery) reply.fullFrameRecovery = 1;
     return reply;
   }
 
