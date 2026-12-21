@@ -147,17 +147,20 @@ const legacyColors = text => {
 };
 // CSSOM's "set a CSS declaration" orders the target after its counterparts
 // with different mapping logic, even if the value and priority are unchanged.
-// Use the box shorthand definitions so this doesn't depend on writing mode.
-const oppositeSides = new Map();
+// Mapping groups are independent of the current writing mode.
+const oppositeMappings = new Map();
+const registerMappingGroup = (physical, logical) => {
+  for (const p of physical) oppositeMappings.set(p, logical);
+  for (const p of logical) oppositeMappings.set(p, physical);
+};
 for (const group of ['margin', 'padding', 'scroll-margin', 'scroll-padding', 'inset']) {
-  const physical = SHORTS.get(group).longs;
-  const logical = [...SHORTS.get(group + '-block').longs, ...SHORTS.get(group + '-inline').longs];
-  for (const p of physical) oppositeSides.set(p, logical);
-  for (const p of logical) oppositeSides.set(p, physical);
+  registerMappingGroup(SHORTS.get(group).longs,
+    [...SHORTS.get(group + '-block').longs, ...SHORTS.get(group + '-inline').longs]);
 }
-const prepareSideWrite = (map, p) => {
+registerMappingGroup(['width', 'height'], ['inline-size', 'block-size']);
+const prepareMappedWrite = (map, p) => {
   if (map.size < 2 || !map.has(p)) return;
-  const others = oppositeSides.get(p);
+  const others = oppositeMappings.get(p);
   if (!others) return;
   let seen = false;
   for (const key of map.keys()) {
@@ -197,7 +200,7 @@ const declare = (map, name, text, imp, append, source) => {
   }
   if (!append && !custom && plain(p, text)) {
     invalidateLines(map);
-    prepareSideWrite(map, p);
+    prepareMappedWrite(map, p);
     // Keep the parsed value for layout even when the CSSOM rounds it.
     if ((text.length > 7 && text.includes('.')) || text.includes('e')) {
       const px = text.endsWith('px');
@@ -228,7 +231,7 @@ const declare = (map, name, text, imp, append, source) => {
       const o = entry(map,l);
       if (o && o.imp && !imp) return;
       map.delete(l);
-    } else prepareSideWrite(map, l);
+    } else prepareMappedWrite(map, l);
     map.set(l, e);
   };
   if (r.raw !== undefined) {
