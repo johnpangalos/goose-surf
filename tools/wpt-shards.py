@@ -1,14 +1,11 @@
 """Plan and audit WPT TESTS files offline. Never invoke a browser or edit a ledger."""
 
 import argparse
-import csv
 from collections import Counter, defaultdict
 from hashlib import sha256
-from io import StringIO
 import json
 from pathlib import Path
 import re
-from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = {
@@ -65,39 +62,31 @@ def global_for(source, url):
     return 'window'
 
 
-def check_export(archive, pin, counts, areas, runner):
-    # The #201 archive contains totals and a URL fingerprint, not per-URL results.
-    with ZipFile(archive) as bundle:
-        if pin not in bundle.read('README.md').decode():
-            raise ValueError('inventory WPT revision mismatch')
-        summary = bundle.read('report/summary.txt').decode().splitlines()
-        rows = list(csv.DictReader(StringIO(bundle.read('report/types.tsv').decode()), delimiter='\t'))
-        area_rows = list(csv.DictReader(StringIO(bundle.read('report/area.tsv').decode()), delimiter='\t'))
+def check_totals(baseline, counts, areas, runner):
     fingerprint = digest(''.join(url + '\n' for url in sorted(runner)).encode())
-    if 'runner inventory sha256 sorted lines ' + fingerprint not in summary:
+    if fingerprint != baseline['runnerSha256']:
         raise ValueError('inventory URL fingerprint mismatch')
-    by_type = {r['type']: (int(r['source_files']), int(r['entries']), int(r['distinct_urls'])) for r in rows}
-    if len(rows) != len(by_type) or counts != by_type:
-        raise ValueError('inventory type counts differ')
-    by_area = {r['area']: int(r['distinct_urls']) for r in area_rows}
-    if len(area_rows) != len(by_area) or areas != by_area:
-        raise ValueError('inventory area counts differ')
-    observed = Counter()
-    for row in rows:
-        if row['type'] not in RUNNER:
-            continue
-        total = int(row['distinct_urls'])
-        node, native, either = (int(row[k]) for k in ('node', 'native', 'goose_either'))
-        if not (0 <= min(node, native) and max(node, native) <= either <= min(total, node + native)
-                and either + int(row['no_goose']) == total):
-            raise ValueError('inconsistent inventory host counts')
-        observed.update(node=node, native=native, either=either)
-    return {'sourceFiles': sum(row[0] for row in counts.values()), 'allUrls': sum(areas.values()), 'runnerUrls': len(runner), 'runnerSha256': fingerprint,
-            'missingReceipts': {k: len(runner) - v for k, v in observed.items()}}
+    if (digest(encode({'types': counts, 'areas': areas})) != baseline['countsSha256']
+            or sum(row[0] for row in counts.values()) != baseline['sourceFiles']
+            or sum(areas.values()) != baseline['allUrls'] or len(runner) != baseline['runnerUrls']):
+        raise ValueError('inventory type or area counts differ')
+    # These are missing historical receipts within the four-type runner set.
+    missing = baseline['missingReceipts']
+    node, native, neither = (missing[k] for k in ('node', 'native', 'either'))
+    if not (0 <= neither <= min(node, native) and node + native - neither <= len(runner)):
+        raise ValueError('inconsistent inventory host counts')
 
 
-def load_cases(inventory, selection, pin, archive):
-    data = json.loads(inventory.read_bytes())
+def load_cases(inventory, selection, pin):
+    baseline = json.loads((ROOT / 'tools/wpt-shards-baseline.json').read_bytes())
+    if baseline['wpt'] != pin:
+        raise ValueError('inventory WPT revision mismatch')
+    # Check the exact bytes we parse, including source ownership,
+    # reference lists, flags and other execution metadata omitted from URLs.
+    raw = inventory.read_bytes()
+    if digest(raw) != baseline['manifestSha256']:
+        raise ValueError('full WPT manifest digest mismatch')
+    data = json.loads(raw)
     if data['version'] != 9 or data['url_base'] != '/':
         raise ValueError('expected root-relative WPT manifest v9')
     urls = json.loads(selection.read_bytes())
@@ -133,8 +122,8 @@ def load_cases(inventory, selection, pin, archive):
     missing = wanted - cases.keys()
     if missing:
         raise ValueError(f'absent from inventory: {sorted(missing)}')
-    audit = check_export(archive, pin, counts, areas, runner)
-    return [cases[url] for url in sorted(cases)], audit
+    check_totals(baseline, counts, areas, runner)
+    return [cases[url] for url in sorted(cases)], baseline
 
 
 def defer(case, host):
@@ -151,9 +140,9 @@ def defer(case, host):
     return None
 
 
-def generate(inventory, selection, size, archive):
+def generate(inventory, selection, size):
     config = setup()
-    cases, baseline = load_cases(inventory, selection, config['wpt'], archive)
+    cases, baseline = load_cases(inventory, selection, config['wpt'])
     files = {}
     plan = {'version': 1, 'setup': config, 'size': size, 'baseline': baseline,
             'coverageSha256': digest(encode(cases)), 'cases': cases, 'hosts': {}}
@@ -207,7 +196,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['plan', 'verify'])
     parser.add_argument('inventory', type=Path, help='pinned WPT v9 MANIFEST.json')
-    parser.add_argument('--audit', required=True, type=Path, help='audited #201 inventory ZIP')
     parser.add_argument('selection', type=Path)
     parser.add_argument('directory', type=Path)
     parser.add_argument('--size', type=int, default=25)
@@ -215,13 +203,13 @@ def main():
     if args.size < 1:
         parser.error('size must be positive')
     try:
-        plan, files = generate(args.inventory, args.selection, args.size, args.audit)
+        plan, files = generate(args.inventory, args.selection, args.size)
         if args.action == 'plan':
             args.directory.mkdir()
             for name, data in files.items():
                 (args.directory / name).write_bytes(data)
         audit(args.directory, plan, files)
-    except (ValueError, TypeError, KeyError, OSError, BadZipFile) as error:
+    except (ValueError, TypeError, KeyError, OSError) as error:
         parser.error(str(error))
     print('plan sha256', digest(files['plan.json']))
     print('historical inventory', plan['baseline'])
