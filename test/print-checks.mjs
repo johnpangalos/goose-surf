@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import { gitRev, loadManifest } from './manifest.mjs';
-import { fragments, checkFragments, checkPrintedCase, assertSamePages } from './print-fragments.mjs';
+import { fragments, checkFragments, checkPrintedCase, assertSamePages, bands } from './print-fragments.mjs';
 
 const deps = resolve(process.env.KITESURF_TEST_DEPS ?? join(homedir(), '.cache/kitesurf-goose-deps'));
 const { chromium } = createRequire(deps + '/')('playwright-core');
@@ -37,14 +37,15 @@ for (const path of paper) assert(expectedPages.get(path) > 0, path);
 const out = await mkdtemp('out/print-checks-');
 console.log('PDFs and 96 dpi page images in', out);
 
-async function print(browser, engine, file, name, source) {
+async function print(browser, engine, file, name, source, paper) {
   const page = await browser.newPage();
   const prefix = join(out, name);
   try {
     let html = source ?? await readFile(file, 'utf8');
     // Keep an explicit-paper control. Each fixture declaring a size must
     // reproduce every sheet with no dimensions or margins passed by CDP.
-    let width = '8.5in', height = '11in', margin = '0.5in';
+    let [width,height] = paper ?? ['8.5in','11in'];
+    let margin = '0.5in';
     if (/@page\s*\{\s*size:\s*5in 3in;\s*margin:\s*0\.5in;\s*\}/.test(html)) {
       width = '5in';
       height = '3in';
@@ -65,6 +66,7 @@ async function print(browser, engine, file, name, source) {
       await page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
     }
+    const screen = paper && await page.screenshot();
     await page.pdf({ path: prefix + '.pdf', width, height, printBackground: true,
       margin: { left: margin, right: margin, top: margin, bottom: margin } });
     const sheets = await raster(name);
@@ -89,6 +91,7 @@ async function print(browser, engine, file, name, source) {
       const css = await raster(name + '-css');
       assertSamePages(sheets, css, name + ' CSS vs explicit paper');
     }
+    if (screen) assert(screen.equals(await page.screenshot()), name+' changed screen pixels after printing');
     return sheets;
   } finally { await page.close(); }
 }
@@ -204,10 +207,43 @@ async function artwork(browser, engine) {
   } finally { await page.close(); }
 }
 
+async function fixedMargins(browser, engine) {
+  // Standard WPT print geometry with no change to the source documents.
+  const paper = ['5in','3in'];
+  const file = join(root,'css/css-position/position-fixed-overflow-print');
+  const test = await print(browser,engine,file+'.html',engine+'-fixed',undefined,paper);
+  const ref = await print(browser,engine,file+'-ref.html',engine+'-fixed-ref',undefined,paper);
+  assert.equal(test.length,1);
+  assertSamePages(ref,test,engine+' fixed overflow');
+  const white = [[0,'ffffff']];
+  for (const x of [47,48,239,240,431,432]) {
+    const ink = x < 240 ? '800080' : '0000ff';
+    const rows = x < 48 || x >= 432 ? white : [...white,[48,ink],[240,'ffffff']];
+    assert.deepEqual(bands(test[0],x),[480,288,rows]);
+  }
+  // The left edge clips the first box. The second stays wholly inside.
+  for (const mode of ['horizontal-tb','vertical-lr','vertical-rl']) {
+    const source = `<!doctype html><style>
+      :root {writing-mode:${mode}; print-color-adjust:exact}
+      body {margin:0}
+      div {position:fixed; top:32px; left:-16px; width:48px; height:64px; background:blue}
+      div + div {left:128px; width:64px; background:green}
+    </style><div></div><div></div>`;
+    const [sheet,...rest] = await print(browser,engine,mode,engine+'-fixed-'+mode,source,paper);
+    assert(sheet && !rest.length,mode+' sheet count');
+    for (const x of [47,48,79,80,175,176,239,240]) {
+      const ink = x>=48 && x<80 ? '0000ff' : x>=176 && x<240 ? '008000' : null;
+      assert.deepEqual(bands(sheet,x),[480,288,ink ? [...white,[80,ink],[144,'ffffff']] : white],mode+' x='+x);
+    }
+  }
+  console.log(engine,'fixed overflow, page margins and in-bounds fills passed');
+}
+
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
     if (engine === 'chromium') assert.equal(browser.version(), '159.0.8154.6');
+    await fixedMargins(browser,engine);
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);
