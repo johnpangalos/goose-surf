@@ -154,6 +154,7 @@ fn main() {
     if used_snapshot { ks_prelude_release(-1, 0); }
     else { ks_prelude_release(-3, 0); }
     if transport(1, 0, "") < 0 { return; }
+    var gc_spins: i64 = 0;
     loop {
         var due: i64 = -1;
         for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
@@ -167,12 +168,16 @@ fn main() {
             if !success { let e = es.exc; host_report(es, e); }
             run_microtasks(es);
             burst += 1;
-            if burst >= 32 { break; }
+            if burst >= 128 { break; }
             kind = transport(31, 0, "");
         }
         run_event_loop(es, 0);
         flush_logs(es);
-        gc_idle(es);
+        gc_spins += 1;
+        if kind == 0 || gc_spins >= 4 {
+            gc_idle(es);
+            gc_spins = 0;
+        }
     }
 }
 

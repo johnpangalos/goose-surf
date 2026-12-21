@@ -42,8 +42,10 @@ const nativeDomain = text => toASCIICompat(text, domainToASCII, domainToUnicode)
 const K = {ask: (what, o) => { if (what === 'domain') return nativeDomain(o.text); }};
 const engines = new Map();
 class Process {
-  constructor() {
-    this.id = bridge(5);
+  static reserve() { return bridge(32) >= 0; }
+  static releaseReserve() { bridge(33); }
+  constructor(program, assets, fromReserved = false) {
+    this.id = bridge(5, fromReserved ? 1 : 0);
     if (this.id < 0) throw Error('Cannot start page engine');
     engines.set(this.id, this);
   }

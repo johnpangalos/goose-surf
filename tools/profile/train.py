@@ -384,4 +384,34 @@ def capture_playwright_cdp():
     if replies2.get(8, {}).get("result", {}).get("result", {}).get("value") != 42:
         raise RuntimeError("Training page pwcall failed")
 
+capture_sized("band_cards", 1280, 800, """
+<style>
+  body{margin:0;background:#f0f4f8;font:13px Arial}
+  section{display:flex;flex-wrap:wrap;gap:12px;padding:16px}
+  .card{width:180px;padding:10px;border-radius:8px;background:#fff;box-shadow:0 2px 6px #0002;border:1px solid #d0d8e0}
+  .card h3{margin:4px 0;font-size:14px;color:#1d4ed8}
+</style><section>""" + "".join(
+    f'<article class="card" id="c{i}"><h3>Card {i}</h3><p>Metric {(i*7)%100}%</p></article>' for i in range(36)
+) + "</section>",
+    None,
+    "document.querySelector('#c0 h3').textContent='Card 0 updated'",
+    None,
+    "document.querySelector('#c12').style.background='#fef3c7'",
+    None,
+)
+
+capture_sized("collapse_table", 1280, 800, """
+<style>
+  body{margin:0;padding:12px;background:#fff;font:14px Arial}
+  table{border-collapse:collapse;width:100%}
+  th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}
+  tr:nth-child(even) td{background:#f8fafc}
+</style><table><thead><tr><th>ID</th><th>Name</th><th>Value</th></tr></thead><tbody>""" + "".join(
+    f'<tr id="r{i}"><td>#{i}</td><td>Row {i}</td><td>{i*17}</td></tr>' for i in range(40)
+) + "</tbody></table>",
+    None,
+    "document.querySelector('#r3 td:nth-child(3)').textContent='9999'",
+    None,
+)
+
 capture_playwright_cdp()

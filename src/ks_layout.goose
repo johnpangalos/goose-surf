@@ -464,7 +464,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.flow_reuse = false;
     if defer_place { es.placement_pending = true; return; }
     layout_place(es);
-    if !was_reuse && es.doc >= 0 && es.doc != es.trimmed_doc && es.boxes.len >= 256 {
+    if !was_reuse && es.doc >= 0 && es.doc != es.trimmed_doc && es.boxes.len >= 512 {
         es.trimmed_doc = es.doc;
         if es.hp_stack.len == 0 {
             es.hp_vb.clear(); es.hp_nb.clear(); es.hp_an.clear(); es.hp_av.clear();

@@ -5,10 +5,16 @@ import { Process } from './process.mjs';
 
 // A page that does not answer for this long is stuck.
 const STUCK_MS = 60_000;
+const IDLE_NEG1 = Object.freeze({ idle: -1 });
+const COMMITTED_TRUE = Object.freeze({ committed: true });
 
 export class Engine {
   get owner() { return this; }
-  #process;
+  #process = null;
+  #program;
+  #assets;
+  #reserved = false;
+  #lazyCommit = null;
   #renew;
   #used = false; // has the process had a document?
   #after = null; // what comes after the document that is there now, from its commit on
@@ -29,17 +35,40 @@ export class Engine {
   onevent = () => {};
   onexit = () => {};
 
-  constructor(program, assets) {
-    this.#renew = () => {
+  constructor(program, assets, { lazy = false } = {}) {
+    this.#program = program;
+    this.#assets = assets;
+    this.#renew = (fromReserved = false) => {
       this.#process?.kill();
-      const child = this.#process = new Process(program, assets);
+      const child = new Process(this.#program, this.#assets, fromReserved);
+      if (fromReserved) this.#reserved = false;
+      this.#process = child;
       this.#used = false;
       this.#tail = [];
       this.#owed = this.#about = 0;
       child.on('data', chunk => { if (child === this.#process) this.#receive(chunk); });
       child.on('exit', () => { if (child === this.#process) this.#crashed(); });
     };
-    this.#renew();
+    if (lazy) {
+      if (!Process.reserve()) throw Error('Cannot start page engine');
+      this.#reserved = true;
+    } else {
+      this.#renew(false);
+    }
+  }
+  get isLazy() { return this.#reserved && !this.#process; }
+  updateLazy(fn) { if (this.#lazyCommit) fn(this.#lazyCommit); }
+  #materialize(flushBlank = true) {
+    if (this.#process) return;
+    this.#renew(this.#reserved);
+    if (flushBlank && this.#lazyCommit) {
+      const pending = this.#lazyCommit;
+      this.#lazyCommit = null;
+      this.#commits.push({ last: this.#nextId, slot: 0 });
+      this.#send(pending);
+    } else {
+      this.#lazyCommit = null;
+    }
   }
   #crashed() {
     if (this.#exited) return;
@@ -51,7 +80,9 @@ export class Engine {
     this.#exited = true;
     clearTimeout(this.#timer);
     clearTimeout(this.#watchdog);
-    this.#process.kill();
+    if (this.#reserved) { this.#reserved = false; Process.releaseReserve(); }
+    this.#lazyCommit = null;
+    this.#process?.kill();
     for (const { reject } of this.#pending.values()) reject(new Error(why));
     this.#pending.clear();
   }
@@ -67,6 +98,7 @@ export class Engine {
   // Runs a CDP method in the page.
   call(method, params = {}, r = 0) {
     if (this.#exited) return Promise.reject(new Error('Target crashed'));
+    if (this.isLazy) this.#materialize(true);
     const id = ++this.#nextId;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, r });
@@ -77,6 +109,7 @@ export class Engine {
   // Does not increment #owed because host_pause replies without an idle marker.
   callWhilePaused(method, params = {}, r = 0) {
     if (this.#exited) return Promise.reject(new Error('Target crashed'));
+    if (this.isLazy) this.#materialize(true);
     const id = ++this.#nextId;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, r });
@@ -85,6 +118,24 @@ export class Engine {
   }
   // `t` must stay the first key of every line: the engine looks for it there.
   commit(message) {
+    if (this.#exited) return;
+    if (this.isLazy) {
+      if (!this.#lazyCommit && message.url === 'about:blank' && !message.html && !message.keep &&
+          !message.opts?.opener && !message.scripts?.length && !message.worldScripts?.length) {
+        this.#lazyCommit = { t: 'commit', ...message };
+        const ctx = message.ctx;
+        setImmediate(() => {
+          if (this.#exited || !this.isLazy || this.#lazyCommit?.ctx !== ctx) return;
+          this.onevent({ lifecycle: 'DOMContentLoaded', ctx });
+          if (this.#exited || !this.isLazy || this.#lazyCommit?.ctx !== ctx) return;
+          this.onevent({ lifecycle: 'load', ctx });
+        });
+        return;
+      }
+      // First real navigation replaces the untouched blank document directly
+      // without ever spawning and killing an initial about:blank process.
+      this.#materialize(false);
+    }
     this.#commits.push({ last: this.#nextId, slot: 0 });
     this.#send({ t: 'commit', ...message });
   }
@@ -100,6 +151,7 @@ export class Engine {
   // A document in a frame of the engine's page. `place` in a line says which.
   get hasPopups() { return this.#popups.size > 0; }
   seat(place, popup = false) {
+    if (this.isLazy) this.#materialize(true);
     if (popup) this.#popups.add(place);
     const seat = new Seat(this, place, message => {
       if (message.t === 'enter') this.#commits.push({ last: this.#nextId, slot: place });
@@ -114,7 +166,17 @@ export class Engine {
     return seat;
   }
   #drop(which, why) { for (const [id, p] of this.#pending) if (which(p, id)) { this.#pending.delete(id); p.reject(new Error(why)); } }
-  fetched(id, r) { this.#send({ t: 'fetched', id, r }); }
+  fetched(id, r) {
+    if (this.#exited) return;
+    if (this.isLazy) {
+      if (id === -1 && r && typeof r === 'object' && Object.keys(r).length === 1 && 'offline' in r) {
+        this.updateLazy(c => { c.opts.offline = r.offline; });
+        return;
+      }
+      this.#materialize(true);
+    }
+    this.#send({ t: 'fetched', id, r });
+  }
   answerDialog(accept, text) {
     this.#dialogOpen = false;
     this.#write(accept ? { t: 'dialog', accept: true, text: text ?? '' } : { t: 'dialog', accept: false });
@@ -153,7 +215,12 @@ export class Engine {
   #receive(chunk) {
     // The native driver already framed the engine's UTF-8 output.
     if (chunk?.result) { this.#line(chunk); return; }
-    if (typeof chunk === 'string') { this.#line(JSON.parse(chunk)); return; }
+    if (typeof chunk === 'string') {
+      if (chunk === '{"idle":-1}') { this.#line(IDLE_NEG1); return; }
+      if (chunk === '{"committed":true}') { this.#line(COMMITTED_TRUE); return; }
+      this.#line(JSON.parse(chunk));
+      return;
+    }
     let from = 0;
     for (;;) {
       const at = chunk.indexOf(10, from);

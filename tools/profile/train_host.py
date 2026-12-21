@@ -21,6 +21,14 @@ ROWS_HTML = (
     + "".join(f'<div class="r"><span>Item {i}</span><b>Details</b></div>' for i in range(120))
     + "</main>"
 )
+CARDS_HTML = (
+    '<!doctype html><style>body{margin:0;font:13px Arial;background:#f0f4f8}'
+    'section{display:flex;flex-wrap:wrap;gap:12px;padding:16px}'
+    '.c{width:180px;padding:10px;border-radius:8px;background:#fff;box-shadow:0 2px 6px #0002;border:1px solid #d0d8e0}'
+    '</style><section>'
+    + "".join(f'<article class="c"><h3>Card {i}</h3><p>Metric {i}%</p></article>' for i in range(24))
+    + "</section>"
+)
 FRAME_HTML = (
     '<!doctype html><style>body{margin:0}iframe{border:0;width:128px;height:64px}</style>'
     '<iframe src="/child"></iframe>'
@@ -31,7 +39,9 @@ CHILD_HTML = '<!doctype html><div id="b" style="width:64px;height:32px;backgroun
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         body = ROWS_HTML if self.path.startswith("/rows") else (
-            FRAME_HTML if self.path.startswith("/frame") else CHILD_HTML
+            CARDS_HTML if self.path.startswith("/cards") else (
+                FRAME_HTML if self.path.startswith("/frame") else CHILD_HTML
+            )
         )
         raw = body.encode("utf-8")
         self.send_response(200)
@@ -166,16 +176,16 @@ try:
         setup.append(ws.send_raw("Emulation.setDeviceMetricsOverride",
                                  {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False}, sid))
     ws.wait_ids(set(setup))
-    navs = [ws.send_raw("Page.navigate", {"url": f"http://127.0.0.1:{port}/{'frame' if i % 4 == 3 else 'rows'}"}, sid)
+    navs = [ws.send_raw("Page.navigate", {"url": f"http://127.0.0.1:{port}/{'frame' if i % 4 == 3 else ('cards' if i % 4 == 2 else 'rows')}"}, sid)
             for i, sid in enumerate(sids)]
     ws.wait_ids(set(navs))
     for _ in range(3):
         evals = [ws.send_raw("Runtime.evaluate",
-                             {"expression": "document.querySelectorAll('.r').length || document.querySelectorAll('iframe').length",
+                             {"expression": "document.querySelectorAll('.r').length || document.querySelectorAll('.c').length || document.querySelectorAll('iframe').length",
                               "returnByValue": True}, sid) for sid in sids]
         eres = ws.wait_ids(set(evals))
         for i, c in enumerate(evals):
-            expected = 1 if i % 4 == 3 else 120
+            expected = 1 if i % 4 == 3 else (24 if i % 4 == 2 else 120)
             assert eres[c]["result"]["value"] == expected, (i, eres[c])
         shots = [ws.send_raw("Page.captureScreenshot", {"format": "png"}, sid) for sid in sids]
         sres = ws.wait_ids(set(shots))

@@ -169,11 +169,12 @@ struct __attribute__((packed)) landlock_path { uint64_t allowed; int32_t parent;
 #define LL_READ_DIR (1ull << 3)
 #define LL_ALL ((1ull << 13) - 1)
 
-static int only_files_under(const char *dir) {
+static int create_landlock_ruleset(const char *dir) {
 #ifdef __NR_landlock_create_ruleset
   struct landlock_fs all = { LL_ALL };
   int set = (int)syscall(__NR_landlock_create_ruleset, &all, sizeof all, 0);
   if (set < 0) return -1;
+  (void)fcntl(set, F_SETFD, FD_CLOEXEC);
   /* the Goose runtime looks up its own stack in maps as it starts, and takes
      the random numbers of crypto.getRandomValues from the kernel; the
      system's fonts are for the characters that those of the assets lack */
@@ -181,12 +182,24 @@ static int only_files_under(const char *dir) {
   for (int i = 0; i < 5; i++) {
     int at = open(paths[i], O_PATH | O_CLOEXEC);
     if (at < 0 && i >= 3 && errno == ENOENT) continue;
-    if (at < 0) return -1;
+    if (at < 0) { close(set); return -1; }
     struct landlock_path rule = { i ? LL_READ_FILE : LL_READ_FILE | LL_READ_DIR, at };
-    if (syscall(__NR_landlock_add_rule, set, 1, &rule, 0)) return -1;
+    if (syscall(__NR_landlock_add_rule, set, 1, &rule, 0)) { close(at); close(set); return -1; }
     close(at);
   }
-  if (syscall(__NR_landlock_restrict_self, set, 0)) return -1;
+  return set;
+#else
+  (void)dir;
+  errno = ENOSYS;
+  return -1;
+#endif
+}
+
+static int only_files_under(const char *dir) {
+#ifdef __NR_landlock_create_ruleset
+  int set = create_landlock_ruleset(dir);
+  if (set < 0) return -1;
+  if (syscall(__NR_landlock_restrict_self, set, 0)) { close(set); return -1; }
   close(set);
   return 0;
 #else
@@ -230,9 +243,18 @@ static int only_these_calls(void) {
 }
 #endif
 
+static int cached_landlock = -1;
+
 static void confine(const char *assets) {
 #ifdef ARCH
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) { perror("ks-engine: no_new_privs"); _exit(70); }
+#ifdef __NR_landlock_create_ruleset
+  if (cached_landlock >= 0) {
+    if (syscall(__NR_landlock_restrict_self, cached_landlock, 0)) { perror("ks-engine: Landlock required"); _exit(70); }
+    close(cached_landlock);
+    cached_landlock = -1;
+  } else
+#endif
   if (only_files_under(assets)) { perror("ks-engine: Landlock required"); _exit(70); }
   if (only_these_calls()) { perror("ks-engine: seccomp"); _exit(70); }
 #else
@@ -450,6 +472,7 @@ static _Noreturn void serve_graphics(int fd) {
   void (*run)(int) = dlsym(lib, "ks_graphics_run");
   if (!prepare || !run || !prepare()) _exit(70);
   if (dup2(fd, 0) < 0 || close_range(1, UINT_MAX, 0) < 0) _exit(70);
+  cached_landlock = -1;
   confine_graphics();
   run(0);
   _exit(0);
@@ -472,6 +495,7 @@ static _Noreturn void serve_media(int fd) {
     }
   }
   if (dup2(fd, 0) < 0 || close_range(1, UINT_MAX, 0) < 0) _exit(70);
+  cached_landlock = -1;
   confine(assets_dir);
   uint8_t *in_buf = NULL, *desc_buf = NULL, *out_buf = NULL;
   size_t in_cap = 0, desc_cap = 0, out_cap = 0;
@@ -544,6 +568,10 @@ static void serve(void) {
   }
   media_has_audio = audio_mod[0] != 0;
   media_has_video = video_mod[0] != 0;
+  /* Build the immutable Landlock ruleset once in the factory so forked
+     children apply it directly without repeating 5 VFS opens per page. */
+  cached_landlock = create_landlock_ruleset(assets_dir);
+  if (cached_landlock < 0) { perror("ks-engine: Landlock required"); stop_factory(70); }
   struct page_usage *children = NULL;
   size_t used = 0, capacity = 0;
   struct pollfd *ends = NULL;
@@ -649,7 +677,12 @@ static void serve(void) {
         }
         if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
         close(to);
-        dprintf(1, "{\"pid\":%d}\n", getpid());
+        char pidbuf[48];
+        int pn = snprintf(pidbuf, sizeof pidbuf, "{\"pid\":%d}\n", (int)getpid());
+        if (pn > 0) {
+          ssize_t _w = write(1, pidbuf, (size_t)pn);
+          (void)_w;
+        }
         confine(assets_dir);
         return;
       }

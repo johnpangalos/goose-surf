@@ -181,7 +181,7 @@ export class Frame {
   *tree() { yield this; for (const c of this.children.values()) yield* c.tree(); }
 
   // Gets the engine for the document about to come.
-  #start() {
+  #start(lazy = false) {
     const { browser } = this.page;
     const popup = this.main && this.page.popup;
     const owner = popup && this.page.openerFrame;
@@ -202,7 +202,7 @@ export class Frame {
     if (!shared && this.place) this.parent.engine?.fetched(-1, { frameRemote: this.key });
     const engine = this.engine = localPopup ? popup.engine.seat(popup.place,true) :
       localRoot ? this.parent.parent.engine.seat(this.#outerPlace) :
-      shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets);
+      shared ? this.parent.engine.seat(this.place) : new Engine(browser.program, browser.assets, { lazy: lazy && this.main });
     engine.onevent = m => { if (engine === this.engine) this.#event(m); };
     engine.onexit = () => {
       this.page.context.indexedDB.release(engine);
@@ -265,6 +265,7 @@ export class Frame {
     this.page.network.cancel(this, except);
     this.#streams.clear();
     this.#imageResponse = null;
+    this.lastFramePng = null;
     this.#sockets.drop();
     this.#sightOn = false;
     this.#sightChildren.clear();
@@ -277,7 +278,7 @@ export class Frame {
     if (this.#closed) return;
     const tasks = [];
     for (const c of [...this.children.values()]) tasks.push(c.unloadTree(true));
-    if (this.engine && (!nested || this.#localRoot || !(this.engine instanceof Seat))) {
+    if (this.engine && !this.engine.isLazy && (!nested || this.#localRoot || !(this.engine instanceof Seat))) {
       tasks.push(Promise.race([
         this.hook('leave', false).catch(() => {}),
         new Promise(r => setTimeout(r, 200)),
@@ -339,7 +340,7 @@ export class Frame {
     if (name === 'DOMContentLoaded' && this.main) this.page.emit('Page', 'Page.domContentEventFired', { timestamp: now() });
     if (name === 'load' && this.main) this.page.emit('Page', 'Page.loadEventFired', { timestamp: now() });
     this.#mark(name);
-    if (name === 'DOMContentLoaded') this.refreshTitle();
+    if (name === 'DOMContentLoaded' && !this.engine?.isLazy) this.refreshTitle();
     if (name === 'load') {
       this.#imageResponse = null;
       this.#stopped();
@@ -658,6 +659,7 @@ export class Frame {
   }
   resize({ width, height, zoom, hidden }) {
     this.size = { width, height, zoom, hidden };
+    this.lastFramePng = null;
     if (this.engine && this.base) this.call('Emulation.setDeviceMetricsOverride', this.#metrics()).catch(() => {});
   }
   setChildSight(key, on) {
@@ -933,7 +935,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -975,7 +977,7 @@ export class Frame {
       if (!clusters.has(this.origin)) clusters.set(this.origin, originAgentCluster);
       originAgentCluster = crossOriginIsolated || clusters.get(this.origin);
     }
-    this.#start();
+    this.#start(lazy);
     this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
     this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
     this.#lifecycle = [];

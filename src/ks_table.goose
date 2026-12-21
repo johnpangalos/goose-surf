@@ -794,6 +794,14 @@ fn draw_shared(es: Es&, b: i64) {
                 // sunken sides make a ridge, raised ones a groove
                 var kind = e.kind;
                 if kind == W_INSET { kind = atom(es, "ridge"); } else if kind == W_OUTSET { kind = atom(es, "groove"); }
+                if es.record_spans {
+                    if es.cm_on || kind != W_SOLID || (e.color & 255) != 255 { es.span_failed = true; return; }
+                    if by > (es.cy0 as f64) && ay < (es.cy1 as f64) && bx > (es.cx0 as f64) && ax < (es.cx1 as f64) {
+                        span_add(es, InkRect { x: max(es.cx0, floor(ax) as! i64), y: max(es.cy0, floor(ay) as! i64),
+                            end: min(es.cx1, ceil_f(bx) as! i64), bottom: min(es.cy1, ceil_f(by) as! i64) }, e.color, -1, 0);
+                    }
+                    continue;
+                }
                 draw_side(es, ax, ay, bx, by, kind, e.color, 1.0, turn == 0);
             }
         }

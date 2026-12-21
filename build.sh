@@ -29,6 +29,10 @@ fi
 # Both backends link the original sandbox constructor and startup decoder.
 echo "Browser engine backend: $backend"
 cc="${CC:-clang}"
+arch_flags=()
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+  arch_flags=(-march=x86-64-v3)
+fi
 build_phase() {
   local label="$1" start end rc=0
   shift
@@ -161,7 +165,7 @@ elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
   echo 'KS_BROTLI=1 requires libbrotlidec development files' >&2
   exit 1
 fi
-"$cc" "${font_cflags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+"$cc" "${arch_flags[@]}" "${font_cflags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
 build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
@@ -190,11 +194,11 @@ elif [[ "${KS_PGO:-0}" == 1 ]]; then
   train_engine
   engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
 else
-  compile_native ks_engine ks-engine -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
+  compile_native ks_engine ks-engine "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
   engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
 fi
 link_engine() {
-  build_phase "native-link/ks-engine" "$cc" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
+  build_phase "native-link/ks-engine" "$cc" "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new "${engine_libs[@]}" -ldl -lm "${font_libs[@]}"
   if [[ $backend == aot ]]; then
     build_phase verify/linked python3 -B tools/check-aot.py linked
@@ -312,7 +316,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     # Avoid loading locale, font, crypto and TLS/HTTP2 libraries on jobs that
     # never use them. The host resolves these modules beside its own executable.
     mkdir -p out/ks-modules
-    "$cc" -O2 -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+    "$cc" "${arch_flags[@]}" -O2 -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
       src/native/net.c src/native/http-decoder.c -o out/ks-modules/net.so.new "${net_flags[@]}" -lm
     mv out/ks-modules/net.so.new out/ks-modules/net.so
     build_service() {
@@ -346,7 +350,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
     build_node_intl
-    host_cc=(-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
+    host_cc=("${arch_flags[@]}" -Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
     host_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
     host_objs=(out/ks-serve.o src/native/host.c src/native/http1.c)
     if [[ "${KS_PGO:-0}" == 1 ]]; then
@@ -357,7 +361,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
       compile_native ks_host ks-serve "${host_cc[@]}"
     fi
     link_host() {
-      build_phase "native-link/ks-serve" "$cc" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+      build_phase "native-link/ks-serve" "$cc" "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
         "${host_ld[@]}" "${host_objs[@]}" src/native/prelude.c "$@" "${host_defs[@]}" -ldl -lpthread -lm -o out/ks-serve.new
     }
     link_host

@@ -806,7 +806,71 @@ fn fill_ring(es: Es&, o: const Shape&, i: const Shape&, color: i64, alpha: f64) 
     let in_x1 = if can_skip { floor(bx1 - 1.0) as! i64 } else { 0 };
     let mid_x0 = if can_skip { ceil_f(bx0 + hr_x + 1.0) as! i64 } else { 0 };
     let mid_x1 = if can_skip { floor(bx1 - hr_x - 1.0) as! i64 } else { 0 };
+    let fast_straight = !es.cm_on && !es.in_layer &&
+        o.tl_dx >= 0.0 && o.tr_dx >= 0.0 && o.br_dx >= 0.0 && o.bl_dx >= 0.0 &&
+        i.tl_dx >= 0.0 && i.tr_dx >= 0.0 && i.br_dx >= 0.0 && i.bl_dx >= 0.0;
+    let sr = ((color >> 24) & 255) as! u8;
+    let sg = ((color >> 16) & 255) as! u8;
+    let sb = ((color >> 8) & 255) as! u8;
+    let o_top_r = max(down_of(o.tl, o.tlv), down_of(o.tr, o.trv));
+    let o_bot_r = max(down_of(o.bl, o.blv), down_of(o.br, o.brv));
+    let o_left_r = max(o.tl, o.bl);
+    let o_right_r = max(o.tr, o.br);
+    let o_mid_x0 = max(x0, (floor(o.x0 + o_left_r) as! i64) + 1);
+    let o_mid_x1 = min(x1, floor(o.x1 - o_right_r) as! i64);
+    let pw = es.pw;
     for y in y0..y1 {
+        let py = (y as f64) + 0.5;
+        // Fast path for straight horizontal top/bottom spans strictly inside o and outside i.
+        if fast_straight && py >= o.y0 && py < o.y1 && (py < i.y0 - 0.5 || py > i.y1 + 0.5) && o_mid_x0 < o_mid_x1 {
+            for x in x0..o_mid_x0 {
+                let px = (x as f64) + 0.5;
+                let c = shape_cov(o, px, py);
+                if c > 0.0 { blend(es, x, y, color, a * c); }
+            }
+            if a >= 1.0 {
+                let w = o_mid_x1 - o_mid_x0;
+                let row_k = y * pw + o_mid_x0;
+                let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                for x in w { dst[x * 3] = sr; dst[x * 3 + 1] = sg; dst[x * 3 + 2] = sb; }
+            } else {
+                fill_span_alpha(es, y, o_mid_x0, o_mid_x1, sr, sg, sb, a);
+            }
+            for x in o_mid_x1..x1 {
+                let px = (x as f64) + 0.5;
+                let c = shape_cov(o, px, py);
+                if c > 0.0 { blend(es, x, y, color, a * c); }
+            }
+            continue;
+        }
+        // Fast path for straight vertical left/right bands away from all corners.
+        if fast_straight && i.x0 < i.x1 && i.y0 < i.y1 && o.x0 <= i.x0 && i.x1 <= o.x1 &&
+           py >= o.y0 + o_top_r && py < o.y1 - o_bot_r &&
+           py >= i.y0 + max(down_of(i.tl, i.tlv), down_of(i.tr, i.trv)) &&
+           py < i.y1 - max(down_of(i.bl, i.blv), down_of(i.br, i.brv)) &&
+           o.x0 == floor(o.x0) && o.x1 == floor(o.x1) && i.x0 == floor(i.x0) && i.x1 == floor(i.x1) {
+            let fl0 = max(x0, o.x0 as! i64);
+            let fl1 = min(x1, i.x0 as! i64);
+            let fr0 = max(x0, i.x1 as! i64);
+            let fr1 = min(x1, o.x1 as! i64);
+            if fl0 < fl1 {
+                if a >= 1.0 {
+                    let w = fl1 - fl0;
+                    let row_k = y * pw + fl0;
+                    let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                    for x in w { dst[x * 3] = sr; dst[x * 3 + 1] = sg; dst[x * 3 + 2] = sb; }
+                } else { fill_span_alpha(es, y, fl0, fl1, sr, sg, sb, a); }
+            }
+            if fr0 < fr1 {
+                if a >= 1.0 {
+                    let w = fr1 - fr0;
+                    let row_k = y * pw + fr0;
+                    let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+                    for x in w { dst[x * 3] = sr; dst[x * 3 + 1] = sg; dst[x * 3 + 2] = sb; }
+                } else { fill_span_alpha(es, y, fr0, fr1, sr, sg, sb, a); }
+            }
+            continue;
+        }
         var sx0: i64 = x1;
         var sx1: i64 = x1;
         if can_skip && y >= in_y0 && y < in_y1 {
@@ -817,7 +881,6 @@ fn fill_ring(es: Es&, o: const Shape&, i: const Shape&, color: i64, alpha: f64) 
         while x < x1 {
             if x >= sx0 && x < sx1 { x = sx1; continue; }
             let px = (x as f64) + 0.5;
-            let py = (y as f64) + 0.5;
             let c = shape_cov(o, px, py) - shape_cov(i, px, py);
             if c > 0.0 { blend(es, x, y, color, a * c); }
             x += 1;
@@ -1202,43 +1265,100 @@ fn shadow_span(at: f64, lo: f64, hi: f64, blur: f64) -> f64 {
     if lo >= hi { return 0.0; }
     return shadow_cdf(at - lo, blur) - shadow_cdf(at - hi, blur);
 }
+// Fast cache for parsed box-shadow lists (identical across cards & band strips).
+struct ParsedShadow { l0: f64 = 0.0, l1: f64 = 0.0, l2: f64 = 0.0, l3: f64 = 0.0, color: i64 = 0, inset: bool = false }
+var sh_cache_str: i64 = -1;
+var sh_cache_start: i64 = -1;
+var sh_cache_len: i64 = -1;
+var sh_cache_gc: i64 = -1;
+var sh_cache_own: i64 = 0;
+var sh_cache_scheme: i64 = 0;
+var sh_cache_zoom: f64 = 1.0;
+var sh_cache_n: i64 = 0;
+var sh_cache_has_in: bool = false;
+var sh_cache_has_out: bool = false;
+var sh_cache_items: ParsedShadow[16] = [ParsedShadow {}; 16];
+
 // A box's shadows: those around it, or those inside its padding edge.
 fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     let v = sv(es, st, X_BOX_SHADOW);
     if v.k != CV_STR { return; }
-    let mark = es.vt.len;
     let q = es.strs[v.s];
-    css_tokens(es, q.start, q.start + q.len);
-    let end = es.vt.len;
-    var at: i64[64] = [0; 64];
-    var n: i64 = 1;
-    at[0] = mark;
-    for t in mark..end { if n < 64 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
+    let own_col = s_color_own(es, st);
+    let scheme = s_kw(es, st, X_COLOR_SCHEME);
+    let zoom = st_zoom(es, st);
+    var count: i64 = 0;
+    var items: ParsedShadow[64] = [ParsedShadow {}; 64];
+    var from_cache = false;
+    if sh_cache_str == v.s && sh_cache_start == q.start && sh_cache_len == q.len &&
+       sh_cache_gc == es.collections && sh_cache_own == own_col && sh_cache_scheme == scheme && sh_cache_zoom == zoom {
+        if within && !sh_cache_has_in { return; }
+        if !within && !sh_cache_has_out { return; }
+        count = sh_cache_n;
+        from_cache = true;
+    } else {
+        let mark = es.vt.len;
+        css_tokens(es, q.start, q.start + q.len);
+        let end = es.vt.len;
+        var at: i64[64] = [0; 64];
+        var n: i64 = 1;
+        at[0] = mark;
+        for t in mark..end { if n < 64 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
+        var cacheable = n <= 16;
+        var has_in = false;
+        var has_out = false;
+        while n > 0 {
+            n -= 1;
+            var i = at[n];
+            var l0 = 0.0; var l1 = 0.0; var l2 = 0.0; var l3 = 0.0;
+            var k: i64 = 0;
+            var color = own_col;
+            var inset = false;
+            while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
+                let t = es.vt[i];
+                if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+                    if t.t == VT_FUNC || (t.t == VT_DIM && t.s != U_PX) { cacheable = false; }
+                    let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
+                    if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else if k == 2 { l2 = d; } else { l3 = d; }
+                    k += 1;
+                }
+                else if t.t == VT_IDENT && str_eq_ascii(es, t.s, "inset") { inset = true; }
+                else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
+                i += 1;
+            }
+            l2 = max(0.0, l2);
+            if k < 2 { continue; }
+            if inset { has_in = true; } else { has_out = true; }
+            items[count] = ParsedShadow { l0: l0, l1: l1, l2: l2, l3: l3, color: color, inset: inset };
+            count += 1;
+        }
+        es.vt.resize(mark);
+        if cacheable && count <= 16 {
+            sh_cache_str = v.s;
+            sh_cache_start = q.start;
+            sh_cache_len = q.len;
+            sh_cache_gc = es.collections;
+            sh_cache_own = own_col;
+            sh_cache_scheme = scheme;
+            sh_cache_zoom = zoom;
+            sh_cache_n = count;
+            sh_cache_has_in = has_in;
+            sh_cache_has_out = has_out;
+            for ci in count { sh_cache_items[ci] = items[ci]; }
+            from_cache = true;
+        }
+        if within && !has_in { return; }
+        if !within && !has_out { return; }
+    }
     // under an opaque background, a shadow goes on a little
     let solid = !within && (s_color(es, st, X_BACKGROUND_COLOR) & 255) == 255;
     var hole = s;
     if solid { hole = shape_inset(s, 0.0, 1.0, 1.0, 1.0, 1.0); }
-    while n > 0 {
-        n -= 1;
-        // the first of them is on top
-        var i = at[n];
-        var l0 = 0.0; var l1 = 0.0; var l2 = 0.0; var l3 = 0.0;
-        var k: i64 = 0;
-        var color = s_color_own(es, st);
-        var inset = false;
-        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
-            let t = es.vt[i];
-            if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
-                let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
-                if k == 0 { l0 = d; } else if k == 1 { l1 = d; } else if k == 2 { l2 = d; } else { l3 = d; }
-                k += 1;
-            }
-            else if t.t == VT_IDENT && str_eq_ascii(es, t.s, "inset") { inset = true; }
-            else { let c = s_color_tok(es, st, t); if c >= 0 { color = c; } }
-            i += 1;
-        }
-        l2 = max(0.0, l2);
-        if k < 2 || inset != within { continue; }
+    for idx in count {
+        let item = if from_cache { sh_cache_items[idx] } else { items[idx] };
+        let l0 = item.l0; let l1 = item.l1; let l2 = item.l2; let l3 = item.l3;
+        let color = item.color; let inset = item.inset;
+        if inset != within { continue; }
         let z = es.p_s;
         var spread = l3 * z;
         if inset { spread = 0.0 - spread; }
@@ -1265,39 +1385,383 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         let y1 = min(es.cy1, ceil_f(ry1) as! i64);
         if x1 <= x0 || y1 <= y0 { continue; }
         let base = es.cv_cov.len;
+        var flat_x0 = x1;
+        var flat_x1 = x0;
         if rect_blur {
-            for x in x0..x1 { es.cv_cov.push(shadow_span((x as f64) + 0.5, o.x0, o.x1, blur)); }
+            for x in x0..x1 {
+                let cv = shadow_span((x as f64) + 0.5, o.x0, o.x1, blur);
+                es.cv_cov.push(cv);
+                if cv == 1.0 {
+                    if flat_x0 == x1 { flat_x0 = x; }
+                    flat_x1 = x + 1;
+                }
+            }
+            if flat_x0 < flat_x1 {
+                // Ensure flat_x0..flat_x1 is a contiguous run of 1.0.
+                for x in flat_x0..flat_x1 {
+                    if es.cv_cov[base + x - x0] != 1.0 { flat_x0 = x1; flat_x1 = x0; break; }
+                }
+            }
         }
+        let fast_fb = !es.cm_on && !es.in_layer;
+        let sr = ((color >> 24) & 255) as! u8;
+        let sg = ((color >> 16) & 255) as! u8;
+        let sb = ((color >> 8) & 255) as! u8;
+        let srf = sr as f64; let sgf = sg as f64; let sbf = sb as f64;
+        let blur2 = blur * 2.0;
+        let pw = es.pw;
+        let hx0_out = hole.x0 - 0.5;
+        let hx1_out = hole.x1 + 0.5;
+        let hy0_out = hole.y0 - 0.5;
+        let hy1_out = hole.y1 + 0.5;
         // For outer shadows, skip the guaranteed interior of `hole` where all
         // 4x4 subsamples have coverage 1.0 (bit-exact with calling shape_cov).
+        // For inset shadows, skip the guaranteed interior of `o` where cov == 1.0
+        // so (1.0 - cov) == 0.0 (zero shadow alpha).
         let skip_outer = !inset && hole.x1 > hole.x0 + 2.0 && hole.y1 > hole.y0 + 2.0;
-        let hr_x = if skip_outer { max(max(hole.tl, hole.tr), max(hole.br, hole.bl)) } else { 0.0 };
+        let skip_inset_round = inset && !rect_blur && blur > 0.0 && hw > blur + 1.5 && hh > blur + 1.5;
+        let skip_inset_sharp = inset && blur <= 0.0 && o.x1 > o.x0 + 2.0 && o.y1 > o.y0 + 2.0;
+        let hr_x = if skip_outer { max(max(hole.tl, hole.tr), max(hole.br, hole.bl)) }
+            else if skip_inset_sharp { max(max(o.tl, o.tr), max(o.br, o.bl)) } else { 0.0 };
         let hr_y = if skip_outer { max(max(down_of(hole.tl, hole.tlv), down_of(hole.tr, hole.trv)),
-            max(down_of(hole.br, hole.brv), down_of(hole.bl, hole.blv))) } else { 0.0 };
-        let in_y0 = if skip_outer { ceil_f(hole.y0 + 1.0) as! i64 } else { 0 };
-        let in_y1 = if skip_outer { floor(hole.y1 - 1.0) as! i64 } else { 0 };
-        let mid_y0 = if skip_outer { ceil_f(hole.y0 + hr_y + 1.0) as! i64 } else { 0 };
-        let mid_y1 = if skip_outer { floor(hole.y1 - hr_y - 1.0) as! i64 } else { 0 };
-        let in_x0 = if skip_outer { ceil_f(hole.x0 + 1.0) as! i64 } else { 0 };
-        let in_x1 = if skip_outer { floor(hole.x1 - 1.0) as! i64 } else { 0 };
-        let mid_x0 = if skip_outer { ceil_f(hole.x0 + hr_x + 1.0) as! i64 } else { 0 };
-        let mid_x1 = if skip_outer { floor(hole.x1 - hr_x - 1.0) as! i64 } else { 0 };
+            max(down_of(hole.br, hole.brv), down_of(hole.bl, hole.blv))) }
+            else if skip_inset_sharp { max(max(down_of(o.tl, o.tlv), down_of(o.tr, o.trv)),
+            max(down_of(o.br, o.brv), down_of(o.bl, o.blv))) } else { 0.0 };
+        let in_y0 = if skip_outer { ceil_f(hole.y0 + 1.0) as! i64 }
+            else if skip_inset_round { ceil_f(cy - (hh - blur - 0.5)) as! i64 }
+            else if skip_inset_sharp { ceil_f(o.y0 + 1.0) as! i64 } else { 0 };
+        let in_y1 = if skip_outer { floor(hole.y1 - 1.0) as! i64 }
+            else if skip_inset_round { floor(cy + (hh - blur - 0.5)) as! i64 }
+            else if skip_inset_sharp { floor(o.y1 - 1.0) as! i64 } else { 0 };
+        let mid_y0 = if skip_outer { ceil_f(hole.y0 + hr_y + 1.0) as! i64 }
+            else if skip_inset_round { ceil_f(cy - (hh - max(r, blur) - 0.5)) as! i64 }
+            else if skip_inset_sharp { ceil_f(o.y0 + hr_y + 1.0) as! i64 } else { 0 };
+        let mid_y1 = if skip_outer { floor(hole.y1 - hr_y - 1.0) as! i64 }
+            else if skip_inset_round { floor(cy + (hh - max(r, blur) - 0.5)) as! i64 }
+            else if skip_inset_sharp { floor(o.y1 - hr_y - 1.0) as! i64 } else { 0 };
+        let in_x0 = if skip_outer { ceil_f(hole.x0 + 1.0) as! i64 }
+            else if skip_inset_round { ceil_f(cx - (hw - blur - 0.5)) as! i64 }
+            else if skip_inset_sharp { ceil_f(o.x0 + 1.0) as! i64 } else { 0 };
+        let in_x1 = if skip_outer { floor(hole.x1 - 1.0) as! i64 }
+            else if skip_inset_round { floor(cx + (hw - blur - 0.5)) as! i64 }
+            else if skip_inset_sharp { floor(o.x1 - 1.0) as! i64 } else { 0 };
+        let mid_x0 = if skip_outer { ceil_f(hole.x0 + hr_x + 1.0) as! i64 }
+            else if skip_inset_round { ceil_f(cx - (hw - max(r, blur) - 0.5)) as! i64 }
+            else if skip_inset_sharp { ceil_f(o.x0 + hr_x + 1.0) as! i64 } else { 0 };
+        let mid_x1 = if skip_outer { floor(hole.x1 - hr_x - 1.0) as! i64 }
+            else if skip_inset_round { floor(cx + (hw - max(r, blur) - 0.5)) as! i64 }
+            else if skip_inset_sharp { floor(o.x1 - hr_x - 1.0) as! i64 } else { 0 };
+        // Precompute 1D vertical side-strip alpha for the straight vertical middle
+        // of outer rounded shadows where ey <= 0 and x is strictly outside hole.
+        let left_end = max(x0, min(x1, floor(hx0_out - 0.5) as! i64 + 1));
+        let right_start = min(x1, max(x0, ceil_f(hx1_out - 0.5) as! i64));
+        let side_l_n = max(0, left_end - x0);
+        let side_r_n = max(0, x1 - right_start);
+        var side_la: f64[64] = [0.0; 64];
+        var side_ra: f64[64] = [0.0; 64];
+        let side_fast = fast_fb && skip_outer && !rect_blur && blur > 0.0 &&
+            left_end <= right_start && side_l_n <= 64 && side_r_n <= 64 && mid_y0 < mid_y1;
+        let o_vert_y0 = max(mid_y0, ceil_f(cy - (hh - r) - 0.5) as! i64);
+        let o_vert_y1 = min(mid_y1, floor(cy + (hh - r) - 0.5) as! i64 + 1);
+        let use_side_fast = side_fast && o_vert_y0 < o_vert_y1 && hh > r;
+        if use_side_fast {
+            for k in side_l_n {
+                let ex = abs_f(((x0 + k) as f64) + 0.5 - cx) - hw + r;
+                if ex > 0.0 {
+                    let t = max(0.0, min(1.0, 0.5 - (ex - r) / blur2));
+                    side_la[k] = a * (t * t * (3.0 - 2.0 * t));
+                } else {
+                    side_la[k] = -1.0;
+                }
+            }
+            for k in side_r_n {
+                let ex = abs_f(((right_start + k) as f64) + 0.5 - cx) - hw + r;
+                if ex > 0.0 {
+                    let t = max(0.0, min(1.0, 0.5 - (ex - r) / blur2));
+                    side_ra[k] = a * (t * t * (3.0 - 2.0 * t));
+                } else {
+                    side_ra[k] = -1.0;
+                }
+            }
+        }
         for y in y0..y1 {
+            let py = (y as f64) + 0.5;
+            let row_fb = es.fb_at + y * pw * 3;
             var row = 0.0;
-            if rect_blur { row = shadow_span((y as f64) + 0.5, o.y0, o.y1, blur); }
+            if rect_blur {
+                row = shadow_span(py, o.y0, o.y1, blur);
+                if !inset && row <= 0.0 { continue; }
+            }
+            let y_out_hole = !inset && (py < hy0_out || py > hy1_out);
+            // Fast horizontal span path for rows strictly outside `hole`.
+            if fast_fb && y_out_hole {
+                if rect_blur {
+                    let ra = a * row;
+                    if flat_x0 < flat_x1 {
+                        for x in x0..flat_x0 {
+                            let ca = ra * es.cv_cov[base + x - x0];
+                            if ca > 0.0 {
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                        fill_span_alpha(es, y, flat_x0, flat_x1, sr, sg, sb, ra);
+                        for x in flat_x1..x1 {
+                            let ca = ra * es.cv_cov[base + x - x0];
+                            if ca > 0.0 {
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                    } else {
+                        for x in x0..x1 {
+                            let ca = ra * es.cv_cov[base + x - x0];
+                            if ca > 0.0 {
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if blur > 0.0 {
+                    let ey = abs_f(py - cy) - hh + r;
+                    let d_min = ey - r;
+                    if d_min >= blur { continue; }
+                    let mid_half = hw - r + min(ey, 0.0);
+                    var mx0 = x1;
+                    var mx1 = x0;
+                    if mid_half > 0.0 {
+                        mx0 = max(x0, ceil_f(cx - mid_half - 0.5) as! i64);
+                        mx1 = min(x1, (floor(cx + mid_half - 0.5) as! i64) + 1);
+                    }
+                    let ey_pos = max(ey, 0.0);
+                    let ey2 = ey_pos * ey_pos;
+                    if mx0 < mx1 {
+                        for x in x0..mx0 {
+                            let ex = abs_f((x as f64) + 0.5 - cx) - hw + r;
+                            let d = if ex <= 0.0 && ey <= 0.0 { max(ex, ey) - r }
+                                else if ex <= 0.0 { ey - r }
+                                else if ey <= 0.0 { ex - r }
+                                else { sqrt(ex * ex + ey2) - r };
+                            let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                            if t > 0.0 {
+                                let ca = a * (t * t * (3.0 - 2.0 * t));
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                        let t = max(0.0, min(1.0, 0.5 - d_min / blur2));
+                        if t > 0.0 { fill_span_alpha(es, y, mx0, mx1, sr, sg, sb, a * (t * t * (3.0 - 2.0 * t))); }
+                        for x in mx1..x1 {
+                            let ex = abs_f((x as f64) + 0.5 - cx) - hw + r;
+                            let d = if ex <= 0.0 && ey <= 0.0 { max(ex, ey) - r }
+                                else if ex <= 0.0 { ey - r }
+                                else if ey <= 0.0 { ex - r }
+                                else { sqrt(ex * ex + ey2) - r };
+                            let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                            if t > 0.0 {
+                                let ca = a * (t * t * (3.0 - 2.0 * t));
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                    } else {
+                        for x in x0..x1 {
+                            let ex = abs_f((x as f64) + 0.5 - cx) - hw + r;
+                            let d = if ex <= 0.0 && ey <= 0.0 { max(ex, ey) - r }
+                                else if ex <= 0.0 { ey - r }
+                                else if ey <= 0.0 { ex - r }
+                                else { sqrt(ex * ex + ey2) - r };
+                            let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                            if t > 0.0 {
+                                let ca = a * (t * t * (3.0 - 2.0 * t));
+                                let at = row_fb + x * 3;
+                                let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                                es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                                es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                                es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
             var sx0: i64 = x1;
             var sx1: i64 = x1;
-            if skip_outer && y >= in_y0 && y < in_y1 {
+            if (skip_outer || skip_inset_round || skip_inset_sharp) && y >= in_y0 && y < in_y1 {
                 if y >= mid_y0 && y < mid_y1 { sx0 = in_x0; sx1 = in_x1; }
                 else { sx0 = mid_x0; sx1 = mid_x1; }
+            } else if inset && rect_blur && row == 1.0 && flat_x0 < flat_x1 {
+                sx0 = flat_x0; sx1 = flat_x1;
             }
+            if fast_fb && skip_outer && rect_blur && left_end <= right_start && y >= mid_y0 && y < mid_y1 {
+                let lsx0 = max(left_end, min(right_start, sx0));
+                let rsx1 = max(lsx0, min(right_start, sx1));
+                let ra = a * row;
+                for x in x0..left_end {
+                    let ca = ra * es.cv_cov[base + x - x0];
+                    if ca > 0.0 {
+                        let at = row_fb + x * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    }
+                }
+                for x in left_end..lsx0 {
+                    let under = shape_cov(hole, (x as f64) + 0.5, py);
+                    if under < 1.0 {
+                        let ca = ra * es.cv_cov[base + x - x0] * (1.0 - under);
+                        if ca > 0.0 {
+                            let at = row_fb + x * 3;
+                            let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                            es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                            es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                            es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                        }
+                    }
+                }
+                for x in rsx1..right_start {
+                    let under = shape_cov(hole, (x as f64) + 0.5, py);
+                    if under < 1.0 {
+                        let ca = ra * es.cv_cov[base + x - x0] * (1.0 - under);
+                        if ca > 0.0 {
+                            let at = row_fb + x * 3;
+                            let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                            es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                            es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                            es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                        }
+                    }
+                }
+                for x in right_start..x1 {
+                    let ca = ra * es.cv_cov[base + x - x0];
+                    if ca > 0.0 {
+                        let at = row_fb + x * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    }
+                }
+                continue;
+            }
+            if use_side_fast && y >= o_vert_y0 && y < o_vert_y1 {
+                let lsx0 = max(left_end, min(right_start, sx0));
+                let rsx1 = max(lsx0, min(right_start, sx1));
+                // Fast precomputed left strip strictly outside hole.
+                for k in side_l_n {
+                    let ca = side_la[k];
+                    if ca > 0.0 {
+                        let at = row_fb + (x0 + k) * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    } else if ca < 0.0 {
+                        let px = ((x0 + k) as f64) + 0.5;
+                        let ex = abs_f(px - cx) - hw + r;
+                        let ey = abs_f(py - cy) - hh + r;
+                        let d = max(ex, ey) - r;
+                        let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                        if t > 0.0 {
+                            let c2 = a * (t * t * (3.0 - 2.0 * t));
+                            let at = row_fb + (x0 + k) * 3;
+                            let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                            es.fb[at] = fast_trunc(dr + (srf - dr) * c2 + 0.5) as! u8;
+                            es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * c2 + 0.5) as! u8;
+                            es.fb[at + 2] = fast_trunc(db + (sbf - db) * c2 + 0.5) as! u8;
+                        }
+                    }
+                }
+                // Narrow transition band [left_end..lsx0) and [rsx1..right_start)
+                let ey = abs_f(py - cy) - hh + r;
+                for x in left_end..lsx0 {
+                    let px = (x as f64) + 0.5;
+                    let under = shape_cov(hole, px, py);
+                    if under >= 1.0 { continue; }
+                    let ex = abs_f(px - cx) - hw + r;
+                    let d = if ex <= 0.0 { max(ex, ey) - r } else { ex - r };
+                    let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                    if t > 0.0 {
+                        let ca = a * (t * t * (3.0 - 2.0 * t)) * (1.0 - under);
+                        let at = row_fb + x * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    }
+                }
+                for x in rsx1..right_start {
+                    let px = (x as f64) + 0.5;
+                    let under = shape_cov(hole, px, py);
+                    if under >= 1.0 { continue; }
+                    let ex = abs_f(px - cx) - hw + r;
+                    let d = if ex <= 0.0 { max(ex, ey) - r } else { ex - r };
+                    let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                    if t > 0.0 {
+                        let ca = a * (t * t * (3.0 - 2.0 * t)) * (1.0 - under);
+                        let at = row_fb + x * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    }
+                }
+                for k in side_r_n {
+                    let ca = side_ra[k];
+                    if ca > 0.0 {
+                        let at = row_fb + (right_start + k) * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    } else if ca < 0.0 {
+                        let px = ((right_start + k) as f64) + 0.5;
+                        let ex = abs_f(px - cx) - hw + r;
+                        let d = max(ex, ey) - r;
+                        let t = max(0.0, min(1.0, 0.5 - d / blur2));
+                        if t > 0.0 {
+                            let c2 = a * (t * t * (3.0 - 2.0 * t));
+                            let at = row_fb + (right_start + k) * 3;
+                            let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                            es.fb[at] = fast_trunc(dr + (srf - dr) * c2 + 0.5) as! u8;
+                            es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * c2 + 0.5) as! u8;
+                            es.fb[at + 2] = fast_trunc(db + (sbf - db) * c2 + 0.5) as! u8;
+                        }
+                    }
+                }
+                continue;
+            }
+            let ey = abs_f(py - cy) - hh + r;
+            let ey_pos = max(ey, 0.0);
+            let ey2 = ey_pos * ey_pos;
             var x = x0;
             while x < x1 {
                 if x >= sx0 && x < sx1 { x = sx1; continue; }
                 let px = (x as f64) + 0.5;
-                let py = (y as f64) + 0.5;
-                var under = shape_cov(hole, px, py);
-                if inset { under = 1.0 - under; }
+                var under = 0.0;
+                if inset {
+                    under = 1.0 - shape_cov(hole, px, py);
+                } else if !y_out_hole && px >= hx0_out && px <= hx1_out {
+                    under = shape_cov(hole, px, py);
+                }
                 if under >= 1.0 { x += 1; continue; }
                 var cov = 0.0;
                 if rect_blur { cov = row * es.cv_cov[base + x - x0]; }
@@ -1305,19 +1769,31 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
                 else {
                     // Signed distance to the rounded shadow rectangle.
                     let ex = abs_f(px - cx) - hw + r;
-                    let ey = abs_f(py - cy) - hh + r;
-                    let d = sqrt(max(ex, 0.0) * max(ex, 0.0) + max(ey, 0.0) * max(ey, 0.0)) + min(max(ex, ey), 0.0) - r;
-                    let t = max(0.0, min(1.0, 0.5 - d / (blur * 2.0)));
+                    let d = if ex <= 0.0 && ey <= 0.0 { max(ex, ey) - r }
+                        else if ex <= 0.0 { ey - r }
+                        else if ey <= 0.0 { ex - r }
+                        else { sqrt(ex * ex + ey2) - r };
+                    let t = max(0.0, min(1.0, 0.5 - d / blur2));
                     cov = t * t * (3.0 - 2.0 * t);
                 }
                 if inset { cov = 1.0 - cov; }
-                blend(es, x, y, color, a * cov * (1.0 - under));
+                if cov > 0.0 {
+                    let ca = a * cov * (1.0 - under);
+                    if fast_fb {
+                        let at = row_fb + x * 3;
+                        let dr = es.fb[at] as f64; let dg = es.fb[at + 1] as f64; let db = es.fb[at + 2] as f64;
+                        es.fb[at] = fast_trunc(dr + (srf - dr) * ca + 0.5) as! u8;
+                        es.fb[at + 1] = fast_trunc(dg + (sgf - dg) * ca + 0.5) as! u8;
+                        es.fb[at + 2] = fast_trunc(db + (sbf - db) * ca + 0.5) as! u8;
+                    } else {
+                        blend(es, x, y, color, ca);
+                    }
+                }
                 x += 1;
             }
         }
         es.cv_cov.resize(base);
     }
-    es.vt.resize(mark);
 }
 // Background, border and shadow of box b drawn at a document rectangle.
 fn draw_decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right_open: bool) {
@@ -1392,7 +1868,7 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
         if ok {
             let edge = device_contour(es, outer);
             let hole = device_contour(es, inner);
-            if es.record_spans { span_decor(es, b, edge); return; }
+            if es.record_spans { es.span_failed = true; return; }
             draw_shadow(es, st, edge, false);
             if b != es.canvas_box && hole.x0 < hole.x1 && hole.y0 < hole.y1 { draw_backgrounds(es, b, edge, r); }
             if sv(es, st, X_BOX_SHADOW).k == CV_STR { draw_shadow(es, st, hole, true); }
@@ -1406,7 +1882,7 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     var s = box_shape(es, b, x, y, w, h);
     if left_open { s.tl = 0.0; s.bl = 0.0; s.tlv = 0.0; s.blv = 0.0; }
     if right_open { s.tr = 0.0; s.br = 0.0; s.trv = 0.0; s.brv = 0.0; }
-    if es.record_spans { span_decor(es, b, s); return; }
+    if es.record_spans { span_decor(es, b, s, left_open, right_open, legend); return; }
     draw_shadow(es, st, s, false);
     if native_look(es, b) { draw_native(es, b, s); draw_outline(es, st, s); return; }
     if legend < 0 && !left_open && !right_open && is_round(s) && solid_round_box(es, b, s) {
@@ -6306,23 +6782,78 @@ fn span_pixels(es: Es&, image: i64, left: i64, right: i64, y0: i64, y1: i64, at:
         }
     }
 }
-fn span_decor(es: Es&, b: i64, s: const Shape&) {
+fn span_decor(es: Es&, b: i64, s: const Shape&, left_open: bool, right_open: bool, legend: i64) {
     let q = es.boxes[b];
     let st = q.st;
-    if lb_bt(es, q) != 0.0 || lb_bb(es, q) != 0.0 || lb_bl(es, q) != 0.0 || lb_br(es, q) != 0.0 || es.cm_on ||
-        sv(es, st, X_BOX_SHADOW).k == CV_STR || sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
+    if es.cm_on || sv(es, st, X_BOX_SHADOW).k == CV_STR || sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
         sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR || s_kw(es, st, X_OUTLINE_STYLE) != W_NONE {
         es.span_failed = true;
         return;
     }
-    if b == es.canvas_box { return; }
-    let color = s_color(es, st, X_BACKGROUND_COLOR);
-    if (color & 255) == 0 { return; }
-    let how = named_box(es, st, X_BACKGROUND_CLIP, list_len(es, st, X_BACKGROUND_IMAGE) - 1);
-    let c = shape_part(es, b, s, how);
-    if how == 4 || (color & 255) != 255 || is_round(c) { es.span_failed = true; return; }
-    span_add(es, InkRect { x: max(es.cx0, floor(c.x0) as! i64), y: max(es.cy0, floor(c.y0) as! i64),
-        end: min(es.cx1, ceil_f(c.x1) as! i64), bottom: min(es.cy1, ceil_f(c.y1) as! i64) }, color, -1, 0);
+    var dt = lb_bt(es, q) * es.p_s; var dr = lb_br(es, q) * es.p_s;
+    var db = lb_bb(es, q) * es.p_s; var dl = lb_bl(es, q) * es.p_s;
+    if dt > 0.0 { dt = max(1.0, floor(dt)); } if dr > 0.0 { dr = max(1.0, floor(dr)); }
+    if db > 0.0 { db = max(1.0, floor(db)); } if dl > 0.0 { dl = max(1.0, floor(dl)); }
+    if left_open { dl = 0.0; }
+    if right_open { dr = 0.0; }
+    let has_border = !q.bare && q.kind != BX_COL && (dt > 0.0 || dr > 0.0 || db > 0.0 || dl > 0.0);
+    if has_border {
+        if is_round(s) || legend >= 0 || native_look(es, b) ||
+           s.x1 - s.x0 < dl + dr || s.y1 - s.y0 < dt + db {
+            es.span_failed = true;
+            return;
+        }
+        let ws: f64[4] = [dt, dr, db, dl];
+        var cs: i64[4] = [0; 4];
+        for j in 4 {
+            if ws[j] <= 0.0 { continue; }
+            if s_kw(es, st, X_BORDER_TOP_STYLE + j) != W_SOLID { es.span_failed = true; return; }
+            let col = s_color(es, st, X_BORDER_TOP_COLOR + j);
+            if (col & 255) != 255 { es.span_failed = true; return; }
+            cs[j] = col;
+        }
+        // Adjacent non-zero sides of different colors require diagonal mitres.
+        if (dt > 0.0 && dr > 0.0 && cs[0] != cs[1]) ||
+           (dr > 0.0 && db > 0.0 && cs[1] != cs[2]) ||
+           (db > 0.0 && dl > 0.0 && cs[2] != cs[3]) ||
+           (dl > 0.0 && dt > 0.0 && cs[3] != cs[0]) {
+            es.span_failed = true;
+            return;
+        }
+    }
+    if b != es.canvas_box {
+        let color = s_color(es, st, X_BACKGROUND_COLOR);
+        if (color & 255) != 0 {
+            let how = named_box(es, st, X_BACKGROUND_CLIP, list_len(es, st, X_BACKGROUND_IMAGE) - 1);
+            let c = shape_part(es, b, s, how);
+            if how == 4 || (color & 255) != 255 || is_round(c) { es.span_failed = true; return; }
+            span_add(es, InkRect { x: max(es.cx0, floor(c.x0) as! i64), y: max(es.cy0, floor(c.y0) as! i64),
+                end: min(es.cx1, ceil_f(c.x1) as! i64), bottom: min(es.cy1, ceil_f(c.y1) as! i64) }, color, -1, 0);
+        }
+    }
+    if has_border {
+        let x0 = r0(s.x0); let y0 = r0(s.y0); let x1 = r0(s.x1); let y1 = r0(s.y1);
+        if dt > 0.0 {
+            let col = s_color(es, st, X_BORDER_TOP_COLOR);
+            span_add(es, InkRect { x: max(es.cx0, floor(x0) as! i64), y: max(es.cy0, floor(y0) as! i64),
+                end: min(es.cx1, ceil_f(x1) as! i64), bottom: min(es.cy1, ceil_f(r0(s.y0 + dt)) as! i64) }, col, -1, 0);
+        }
+        if dr > 0.0 {
+            let col = s_color(es, st, X_BORDER_RIGHT_COLOR);
+            span_add(es, InkRect { x: max(es.cx0, floor(r0(s.x1 - dr)) as! i64), y: max(es.cy0, floor(r0(s.y0 + dt)) as! i64),
+                end: min(es.cx1, ceil_f(x1) as! i64), bottom: min(es.cy1, ceil_f(r0(s.y1 - db)) as! i64) }, col, -1, 0);
+        }
+        if db > 0.0 {
+            let col = s_color(es, st, X_BORDER_BOTTOM_COLOR);
+            span_add(es, InkRect { x: max(es.cx0, floor(x0) as! i64), y: max(es.cy0, floor(r0(s.y1 - db)) as! i64),
+                end: min(es.cx1, ceil_f(x1) as! i64), bottom: min(es.cy1, ceil_f(y1) as! i64) }, col, -1, 0);
+        }
+        if dl > 0.0 {
+            let col = s_color(es, st, X_BORDER_LEFT_COLOR);
+            span_add(es, InkRect { x: max(es.cx0, floor(x0) as! i64), y: max(es.cy0, floor(r0(s.y0 + dt)) as! i64),
+                end: min(es.cx1, ceil_f(r0(s.x0 + dl)) as! i64), bottom: min(es.cy1, ceil_f(r0(s.y1 - db)) as! i64) }, col, -1, 0);
+        }
+    }
 }
 // Reuse the display list's geometry, font selection and clipping. A failed
 // recording has no pixels to undo. The regular painter handles that frame.
@@ -6344,7 +6875,15 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
     var last_st_box: i64 = -1;
     for i in es.dl.len {
         let d = es.dl[i];
-        if d.k != 1 && d.k != 2 { es.span_failed = true; break; }
+        if d.k != 1 && d.k != 2 && d.k != 5 { es.span_failed = true; break; }
+        if d.k == 5 {
+            let b = es.boxes[d.box];
+            if b.st >= 0 && !is_hidden(es, b.st) {
+                paint_item(es, d);
+                if es.span_failed { break; }
+            }
+            continue;
+        }
         if d.k == 1 {
             let b = es.boxes[d.box];
             if (b.kind == BX_REPL && (b.ctl == CT_MARK || b.node < 0 || !es.node_img.contains(b.node))) ||
@@ -6469,6 +7008,287 @@ fn span_rows(es: Es&, start: i64, end: i64, stride: i64) {
     }
 }
 
+inline fn bh_mix(h: u64, v: u64) -> u64 {
+    return (h ^ v) * 0x100000001b3;
+}
+inline fn bh_f64(h: u64, x: f64) -> u64 {
+    return bh_mix(h, ((x * 256.0) as! i64) as! u64);
+}
+fn band_shadow_bounds(es: Es&, st: i64, ay0: f64, ay1: f64) -> f64, f64, bool {
+    let v = sv(es, st, X_BOX_SHADOW);
+    if v.k != CV_STR { return ay0, ay1, true; }
+    let mark = es.vt.len;
+    let q = es.strs[v.s];
+    css_tokens(es, q.start, q.start + q.len);
+    let end = es.vt.len;
+    var lo = ay0;
+    var hi = ay1;
+    var ok = true;
+    var i = mark;
+    while i < end {
+        var l1 = 0.0; var l2 = 0.0; var l3 = 0.0;
+        var k: i64 = 0;
+        var inset = false;
+        while i < end && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') {
+            let t = es.vt[i];
+            if t.t == VT_DIM || t.t == VT_NUM || (t.t == VT_FUNC && css_is_math(es, t.s)) {
+                let d = css_calc_tok(es, t, fs_for(es, st), 0.0);
+                if k == 1 { l1 = d; } else if k == 2 { l2 = d; } else if k == 3 { l3 = d; }
+                k += 1;
+            } else if t.t == VT_IDENT && str_eq_ascii(es, t.s, "inset") {
+                inset = true;
+            }
+            i += 1;
+        }
+        if !inset {
+            if l2 > 64.0 || l3 > 64.0 || abs_f(l1) > 64.0 { ok = false; break; }
+            let reach = max(0.0, l2) * 1.5 + max(0.0, l3) + 2.0;
+            lo = min(lo, ay0 + l1 - reach);
+            hi = max(hi, ay1 + l1 + reach);
+        }
+        if i < end { i += 1; }
+    }
+    es.vt.resize(mark);
+    return lo, hi, ok;
+}
+fn band_hash_cval(es: const Es&, h_in: u64, v: CVal) -> u64 {
+    var h = bh_mix(h_in, v.k as! u64);
+    h = bh_f64(h, v.a);
+    h = bh_f64(h, v.b);
+    if v.k == CV_STR && v.s >= 0 && v.s < es.strs.len {
+        let s = es.strs[v.s];
+        h = bh_mix(h, s.len as! u64);
+        for k in s.len { h = bh_mix(h, es.units[s.start + k] as u64); }
+    } else {
+        h = bh_mix(h, v.s as! u64);
+    }
+    return h;
+}
+// Band-strip painter for non-span, non-layer pages (e.g. rounded shadowed cards).
+// Computes per-band content signatures from the display list so unchanged bands
+// reuse cached PNG bytes with zero framebuffer allocation and dirty bands paint
+// only into a tiny L2-resident 16-row strip buffer.
+fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
+    if !es.band_allow || !es.frame_allow || es.print || es.any_blend || es.has_emphasis ||
+        es.sel_lo.len > 0 || es.hi_spans.len > 0 ||
+        es.p_s != 1.0 || es.p_x != floor(es.p_x) || es.p_y != floor(es.p_y) ||
+        !png_band_size(es.pw, es.ph) ||
+        (es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR) {
+        return false;
+    }
+    let rows = band_rows(3 * es.pw);
+    let count = (es.ph + rows - 1) / rows;
+    if count < 2 || count > 128 || es.dl.len > 4096 { return false; }
+    let dl_n = es.dl.len as! i32;
+    for b in count {
+        es.band_sig[b] = 0xcbf29ce484222325 ^ (b as! u64);
+        es.band_dl_lo[b] = dl_n;
+        es.band_dl_hi[b] = 0;
+    }
+    es.band_ranges.clear();
+    es.band_ranges.resize(es.dl.len, 0xFFFFFFFF);
+    for i in es.dl.len {
+        let d = es.dl[i];
+        if d.k != 1 && d.k != 2 { es.band_ranges.clear(); return false; }
+        let bd = if d.k == 2 { es.frags[d.f].box } else { d.box };
+        if bd >= 0 && es.boxes[bd].ext >= 0 && es.b_ext[es.boxes[bd].ext].copies_n > 0 {
+            es.band_ranges.clear(); return false;
+        }
+        if d.k == 1 {
+            let q = es.boxes[d.box];
+            let st = q.st;
+            if lb_marker(es, q) >= 0 || lb_sl_n(es, q) != 0 || lb_cr_n(es, q) != 0 ||
+                q.ctl == CT_MARK || q.ctl == CT_GENERATED {
+                es.band_ranges.clear(); return false;
+            }
+            if q.anon || q.hid || is_hidden(es, st) { continue; }
+            if st < 0 || es.clips[max(q.clip, 0)].r >= 0 ||
+                sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
+                sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR ||
+                sv(es, st, X_BORDER_SHAPE).k == CV_STR ||
+                s_kw(es, st, X_OUTLINE_STYLE) != W_NONE ||
+                native_look(es, d.box) || legend_of(es, d.box) >= 0 {
+                es.band_ranges.clear(); return false;
+            }
+            var img_h: u64 = 0;
+            if q.kind == BX_REPL {
+                if q.node < 0 || content_is_image(es, st) || es.node_svg.contains(q.node) ||
+                    es.nodes[q.node].ns != 0 {
+                    es.band_ranges.clear(); return false;
+                }
+                let tag = es.nodes[q.node].name;
+                let ok_img = tag == A_IMG && (q.ctl == CT_IMG || q.ctl == 0);
+                let ok_frame = tag == A_IFRAME && (q.ctl == CT_OTHER || q.ctl == 0);
+                if !ok_img && !ok_frame { es.band_ranges.clear(); return false; }
+                let img_id = dict_or(es.node_img, q.node, -1);
+                if img_id >= 0 {
+                    if img_id >= es.imgs.len || es.imgs[img_id].dirty_end > es.imgs[img_id].dirty_start {
+                        es.band_ranges.clear(); return false;
+                    }
+                    let m = es.imgs[img_id];
+                    img_h = bh_mix(bh_mix(bh_mix(bh_mix(bh_mix(0x9e3779b9, img_id as! u64), m.serial as! u64), m.written as! u64), m.w as! u64), m.h as! u64);
+                    img_h = bh_f64(bh_f64(bh_f64(bh_f64(img_h, lb_pt(es, q)), lb_pr(es, q)), lb_pb(es, q)), lb_pl(es, q));
+                    img_h = bh_mix(bh_mix(bh_mix(img_h, s_kw(es, st, X_OBJECT_FIT) as! u64), s_kw(es, st, X_IMAGE_RENDERING) as! u64), s_kw(es, st, X_IMAGE_ORIENTATION) as! u64);
+                    img_h = band_hash_cval(es, img_h, sv(es, st, X_OBJECT_POSITION));
+                    img_h = band_hash_cval(es, img_h, sv(es, st, X_OBJECT_VIEW_BOX));
+                } else {
+                    if !ok_img { es.band_ranges.clear(); return false; }
+                    img_h = bh_f64(bh_f64(bh_f64(bh_f64(0xdeadbeef, lb_pt(es, q)), lb_pr(es, q)), lb_pb(es, q)), lb_pl(es, q));
+                }
+            }
+            let sy0, sy1, sh_ok = band_shadow_bounds(es, st, q.ay, q.ay + q.h);
+            if !sh_ok { es.band_ranges.clear(); return false; }
+            let iy0 = (floor(sy0 - es.p_y) as! i64) - 2;
+            let iy1 = (ceil_f(sy1 - es.p_y) as! i64) + 2;
+            if iy1 <= 0 || iy0 >= es.ph { continue; }
+            let b0 = max(0, iy0 / rows);
+            let b1 = min(count - 1, (min(es.ph, iy1) - 1) / rows);
+            es.band_ranges[i] = (b0 as! u32) | ((b1 as! u32) << 16);
+            let i32_cur = i as! i32;
+            let i32_next = (i + 1) as! i32;
+            var h: u64 = 0x517cc1b727220a95;
+            h = bh_mix(h, q.kind as! u64);
+            if q.bare { h = bh_mix(h, 1); }
+            if d.box == es.canvas_box { h = bh_mix(h, 2); }
+            h = bh_f64(bh_f64(bh_f64(bh_f64(h, q.ax), q.ay), q.w), q.h);
+            let cl = es.clips[max(q.clip, 0)];
+            h = bh_f64(bh_f64(bh_f64(bh_f64(h, cl.x0), cl.y0), cl.x1), cl.y1);
+            h = bh_mix(h, s_color(es, st, X_BACKGROUND_COLOR) as! u64);
+            h = bh_mix(h, named_box(es, st, X_BACKGROUND_CLIP, -1) as! u64);
+            let bw0 = lb_bt(es, q); let bw1 = lb_br(es, q); let bw2 = lb_bb(es, q); let bw3 = lb_bl(es, q);
+            h = bh_f64(bh_f64(bh_f64(bh_f64(h, bw0), bw1), bw2), bw3);
+            if bw0 > 0.0 || bw1 > 0.0 || bw2 > 0.0 || bw3 > 0.0 {
+                for j in 4 {
+                    h = bh_mix(h, s_kw(es, st, X_BORDER_TOP_STYLE + j) as! u64);
+                    h = bh_mix(h, s_color(es, st, X_BORDER_TOP_COLOR + j) as! u64);
+                }
+            }
+            for j in 4 {
+                h = band_hash_cval(es, h, sv(es, st, X_BORDER_TOP_LEFT_RADIUS + j));
+                h = band_hash_cval(es, h, sv(es, st, X_CORNER_TOP_LEFT_SHAPE + j));
+            }
+            let bsh = sv(es, st, X_BOX_SHADOW);
+            if bsh.k == CV_STR {
+                h = bh_mix(h, s_color_own(es, st) as! u64);
+                h = band_hash_cval(es, h, bsh);
+            }
+            if img_h != 0 { h = bh_mix(h, img_h); }
+            for b in b0..b1 + 1 {
+                es.band_sig[b] = bh_mix(es.band_sig[b], h);
+                if i32_cur < es.band_dl_lo[b] { es.band_dl_lo[b] = i32_cur; }
+                es.band_dl_hi[b] = i32_next;
+            }
+        } else {
+            let f = visible_fragment(es, d.f);
+            if f.k == 1 && f.n == 0 { continue; }
+            if f.k != 1 || f.st >= 0 { es.band_ranges.clear(); return false; }
+            let q = es.boxes[f.box];
+            let st = q.st;
+            if is_hidden(es, st) { continue; }
+            if st < 0 || s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB ||
+                sv(es, st, X_TEXT_SHADOW).k == CV_STR {
+                es.band_ranges.clear(); return false;
+            }
+            let clip_id = if q.kind == BX_BLOCK { q.iclip } else { q.clip };
+            if es.clips[max(clip_id, 0)].r >= 0 { es.band_ranges.clear(); return false; }
+            let fs = s_fs(es, st);
+            let fx = q.ax + f.x;
+            let fy = q.ay + f.y;
+            let ypad = (ceil_f(fs * 0.5) as! i64) + 4;
+            let iy0 = (floor(fy - es.p_y) as! i64) - ypad;
+            let iy1 = (ceil_f(fy + f.h - es.p_y) as! i64) + ypad;
+            if iy1 <= 0 || iy0 >= es.ph { continue; }
+            let b0 = max(0, iy0 / rows);
+            let b1 = min(count - 1, (min(es.ph, iy1) - 1) / rows);
+            es.band_ranges[i] = (b0 as! u32) | ((b1 as! u32) << 16);
+            let i32_cur = i as! i32;
+            let i32_next = (i + 1) as! i32;
+            var h: u64 = 0x2545f4914f6cdd1d;
+            h = bh_f64(bh_f64(bh_f64(bh_f64(bh_f64(h, fx), fy), f.w), f.h), f.base);
+            h = bh_f64(h, f.hang as f64);
+            if f.rev { h = bh_mix(h, 1); }
+            let cl = es.clips[max(clip_id, 0)];
+            h = bh_f64(bh_f64(bh_f64(bh_f64(h, cl.x0), cl.y0), cl.x1), cl.y1);
+            h = bh_mix(h, style_face(es, st) as! u64);
+            h = bh_f64(h, fs);
+            h = bh_mix(h, s_color_own(es, st) as! u64);
+            h = bh_f64(h, s_len(es, st, X_LETTER_SPACING, 0.0));
+            let dec = sv(es, st, X_TEXT_DECORATION_LINE).a;
+            if dec > 0.0 {
+                h = bh_f64(h, dec);
+                h = bh_mix(h, s_color(es, st, X_TEXT_DECORATION_COLOR) as! u64);
+                h = bh_mix(h, s_kw(es, st, X_TEXT_DECORATION_STYLE) as! u64);
+                h = bh_f64(h, s_len(es, st, X_TEXT_DECORATION_THICKNESS, 0.0));
+                h = band_hash_cval(es, h, sv(es, st, X_TEXT_UNDERLINE_OFFSET));
+            }
+            h = bh_mix(h, f.n as! u64);
+            let s0 = f.s as i64;
+            for k in f.n { h = bh_mix(h, es.ltext[s0 + k] as u64); }
+            for b in b0..b1 + 1 {
+                es.band_sig[b] = bh_mix(es.band_sig[b], h);
+                if i32_cur < es.band_dl_lo[b] { es.band_dl_lo[b] = i32_cur; }
+                es.band_dl_hi[b] = i32_next;
+            }
+        }
+    }
+    let prev_ok = can_reuse && es.band_has_prev && es.band_w == es.pw && es.band_h == es.ph &&
+        es.band_bg == bg && es.band_px == es.p_x && es.band_py == es.p_y &&
+        es.band_count == count && es.png_bands.len == count;
+    es.frame_damage.clear();
+    var reused: i64 = 0;
+    for b in count {
+        let same = prev_ok && es.band_sig[b] == es.band_prev_sig[b];
+        es.band_dirty[b] = !same;
+        if same { reused += 1; }
+        else {
+            let y0 = b * rows;
+            let y1 = min(es.ph, y0 + rows);
+            frame_invalidate(es, InkRect { x: 0, end: es.pw, y: y0, bottom: y1 });
+        }
+    }
+    es.band_prev_ok = prev_ok;
+    es.band_count = count;
+    es.band_bg = bg;
+    es.band_w = es.pw;
+    es.band_h = es.ph;
+    es.band_px = es.p_x;
+    es.band_py = es.p_y;
+    es.frame_partial = prev_ok && reused > 0;
+    es.fb.clear();
+    return true;
+}
+fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
+    let orig_py = es.p_y;
+    let orig_ph = es.ph;
+    let total_bytes = es.pw * bh * 3;
+    let chunk_px = min(es.pw * bh, max(es.pw, 4096));
+    ensure_bg_stripe(es, bg, chunk_px);
+    let chunk_bytes = chunk_px * 3;
+    es.fb.clear();
+    var rem = total_bytes;
+    while rem > 0 {
+        let n = min(chunk_bytes, rem);
+        es.fb.append(es.bg_stripe[0..n]);
+        rem -= n;
+    }
+    es.p_y = orig_py + (start as f64);
+    es.ph = bh;
+    es.cm_for = -1;
+    let lo = es.band_dl_lo[band_idx] as i64;
+    let hi = es.band_dl_hi[band_idx] as i64;
+    for i in lo..hi {
+        let rng = es.band_ranges[i];
+        if rng == 0xFFFFFFFF { continue; }
+        let b0 = (rng & 65535) as i64;
+        let b1 = (rng >> 16) as i64;
+        if band_idx < b0 || band_idx > b1 { continue; }
+        paint_item(es, es.dl[i]);
+    }
+    es.p_y = orig_py;
+    es.ph = orig_ph;
+    es.cm_for = -1;
+}
+
 fn ensure_bg_stripe(es: Es&, bg: i64, w: i64) {
     let need = w * 3;
     if es.bg_stripe.len >= need && es.bg_stripe_color == bg { return; }
@@ -6540,6 +7360,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     }
     let reuse = es.frame_ready && es.span_ready && es.span_width == w && es.span_height == h &&
         es.span_bg == bg && es.png_bands.len > 0;
+    let band_reuse = es.frame_ready && es.band_has_prev;
     // A forced repaint may use the same PNG encoder, but must read every
     // pixel afresh, without retaining any pixels, layers or bands.
     var track_x = 0.0;
@@ -6551,6 +7372,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     }
     let tracks = track_x > 0.0 || track_y > 0.0;
     es.frame_partial = false;
+    es.band_ready = false;
     es.frame_direct = !grouped && !tracks && capture_regions(es, bg);
     es.frame_key[5] = bg as f64;
     es.frame_ready = es.frame_direct && es.frame_allow;
@@ -6558,6 +7380,13 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.span_ready = !grouped && !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
     es.spans.clear(); es.span_images.clear();
+    if !grouped && !tracks && !es.frame_ready && band_prepare(es, bg, band_reuse) {
+        es.band_ready = true;
+        es.frame_ready = true;
+        return;
+    }
+    es.band_has_prev = false;
+    es.band_ranges.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
     let total_bytes = w * h * 3;
     let chunk_px = min(w * h, max(w, 4096));
@@ -7170,7 +7999,8 @@ fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
 
     var row_lo: i32[24] = [0; 24];
     var row_hi: i32[24] = [0; 24];
-    if es.frame_ready {
+    let use_layers = es.frame_ready && !es.band_ready && !es.span_ready;
+    if use_layers {
         for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
         for k in es.frame_layers.len {
             let r = es.frame_layers[k].tight;
@@ -7190,8 +8020,8 @@ fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
     // Word-level trim of leading/trailing solid bg per row.
     var any_active = false;
     for dy in h {
-        var lo = if es.frame_ready { row_lo[dy] as i64 } else { 0 };
-        var hi = if es.frame_ready { row_hi[dy] as i64 } else { w };
+        var lo = if use_layers { row_lo[dy] as i64 } else { 0 };
+        var hi = if use_layers { row_hi[dy] as i64 } else { w };
         if lo < hi {
             let row = (start + dy) * stride;
             let lo_b = row + lo * 3;
@@ -7858,10 +8688,109 @@ fn clear_png_bands(es: Es&) {
     es.png_saved.clear();
     es.png_b64.clear();
     es.png_b64_ok = false;
+    es.band_has_prev = false;
     es.tile_band_slot.clear();
     es.tile_rows.clear();
     es.tile_bits.clear();
 }
+fn png_bands_strip(es: Es&) {
+    let stride = 3 * es.pw;
+    let row_stride = stride + 1;
+    let rows = band_rows(stride);
+    let count = (es.ph + rows - 1) / rows;
+    let bg = es.band_bg;
+    let empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
+    let prev = es.band_prev_ok && es.png_bands.len == count;
+    if !prev { clear_png_bands(es); }
+    let align_bands = count >= 2;
+    es.zout.clear();
+    es.zout.push(0x78);
+    es.zout.push(0x01);
+    band_dictionary(es, es.ph * (row_stride + 1) + count);
+    let idat_hdr: u8[6] = [73, 68, 65, 84, 0x78, 0x01];
+    var idat_crc = crc_of(idat_hdr[..]);
+    var sum: i64 = 1;
+    var reused = false;
+    for i in count {
+        let start = i * rows;
+        let end = min(start + rows, es.ph);
+        let bh = end - start;
+        let n = bh * row_stride;
+        let at = es.zout.len;
+        var local: i64 = 1;
+        var band_crc: i64 = 0;
+        var b64_at: i32 = -1;
+        var b64_end: i32 = 0;
+        var b64_cap: i32 = 0;
+        if prev && !es.band_dirty[i] {
+            reused = true;
+            let item = es.png_bands[i];
+            local = item.sum;
+            band_crc = item.crc as i64;
+            b64_at = item.b64_at;
+            b64_end = if item.b64_end == -2 { 0 } else { item.b64_end };
+            b64_cap = item.b64_cap;
+            es.zout.append(es.png_saved[item.at..item.end]);
+        } else {
+            if prev {
+                let item = es.png_bands[i];
+                b64_at = item.b64_at;
+                b64_end = -2;
+                b64_cap = item.b64_cap;
+            }
+            band_paint_strip(es, i, start, bh, bg);
+            let direct = encode_fb_band(es, 0, bh, row_stride, end == es.ph, empty_row_adler);
+            if direct >= 0 {
+                local = direct;
+            } else {
+                es.zin.clear();
+                for y in bh {
+                    es.zin.push(0);
+                    es.zin.append(es.fb[y*stride..(y+1)*stride]);
+                }
+                let band_src = es.zin[0..n];
+                local = adler32(band_src);
+                encode_band_fast(es, band_src, es.zhash_base, row_stride, end == es.ph);
+                es.zhash_base += n + 1;
+            }
+            if align_bands && i + 1 < count {
+                let rem = (es.zout.len - 1) % 3;
+                if rem == 1 {
+                    let pad5: u8[5] = [0, 0, 0, 255, 255];
+                    es.zout.append(pad5[..]);
+                } else if rem == 2 {
+                    let pad10: u8[10] = [0, 0, 0, 255, 255, 0, 0, 0, 255, 255];
+                    es.zout.append(pad10[..]);
+                }
+            }
+            band_crc = crc_of(es.zout[at..]);
+        }
+        idat_crc = crc_combine(idat_crc, band_crc, es.zout.len - at);
+        sum = png_sum(sum, local, n);
+        let item = PngBand { at: at, end: es.zout.len, sum: local, crc: band_crc as! u32, b64_at: b64_at, b64_end: b64_end, b64_cap: b64_cap };
+        if prev { es.png_bands[i] = item; }
+        else { es.png_bands.push(item); }
+    }
+    let tr_at = es.zout.len;
+    put32(es, sum);
+    es.idat_crc = crc_combine(idat_crc, crc_of(es.zout[tr_at..]), 4);
+    es.frame_partial = reused;
+    es.fb.clear();
+    es.band_ranges.clear();
+    for b in count { es.band_prev_sig[b] = es.band_sig[b]; }
+    es.band_has_prev = true;
+    es.png_saved.clear();
+    if es.zout.len <= 524288 {
+        es.png_saved.append(es.zout[..]);
+        es.png_b64_ok = prev && align_bands && es.png_bands.len == count;
+    } else {
+        es.png_bands.clear();
+        es.png_b64.clear();
+        es.png_b64_ok = false;
+        es.band_has_prev = false;
+    }
+}
+
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
     let row_stride = stride + 1;
@@ -8532,6 +9461,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let has_overlay = overlay.k == VK_OBJ || overlay_q.k == VK_OBJ;
     es.frame_direct = !has_overlay && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
     es.frame_allow = es.frame_direct && es.hi_spans.len == 0 && !param_true(es, p, "skipPartial");
+    es.band_allow = es.frame_allow && !param_true(es, p, "sceneRetain");
     let ink = region && es.frame_allow && s == 1.0 && param_true(es, p, "sceneInk");
     es.scene_ink = if ink { InkRect { x: pw as! i64, y: ph as! i64 } } else { InkRect { x: -1 } };
     es.under = 255;
@@ -8603,7 +9533,14 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             top = if dy > 0 { es.ph - dy } else { 0 };
             height = max(dy, -dy);
         } else {
-            png_deflate(es);
+            if es.band_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
+                es.scene_capture = -1;
+                es.idat_crc = -1;
+                es.png_b64_ok = false;
+                png_bands_strip(es);
+            } else {
+                png_deflate(es);
+            }
             if cacheable && region && dy == 0 {
                 let t, h1 = scene_band_range(es, first, last);
                 top = t;
@@ -8620,6 +9557,12 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         }
         if cacheable { es.scene_capture = ticket; }
         if !retain { es.scene_rows.clear(); }
+    }
+    else if es.band_ready && es.fa.len == 0 && png_band_size(es.pw, es.ph) {
+        es.scene_capture = -1;
+        es.idat_crc = -1;
+        es.png_b64_ok = false;
+        png_bands_strip(es);
     }
     else { png_deflate(es); }
     if es.scene_capture < 0 { es.scene_rows.clear(); }
@@ -8695,11 +9638,14 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     es.acc.clear();
     es.frame_direct = false;
     if !es.frame_ready { es.fb.clear(); }
-    // A thumbnail or single capture should not keep full-page scratch pages
-    // resident. Trim once after flushing a full-frame reply so warm partial
-    // frames and zero-framebuffer span captures stay free of madvise overhead
-    // while freed scratch and layer buffers return unused pages.
-    if (!paint_partial && es.capture_peak >= 524288) {
+    // Reclaim commit + first-capture scratch + pool buffers once per document
+    // (after replying to the client), and whenever large scratch drops >= 256 KiB.
+    if (es.doc >= 0 && es.doc != es.trimmed_doc) || es.capture_peak - es.fb.len >= 262144 {
+        if es.doc >= 0 { es.trimmed_doc = es.doc; }
+        if es.hp_stack.len == 0 {
+            es.hp_vb.clear(); es.hp_nb.clear(); es.hp_an.clear(); es.hp_av.clear();
+        }
+        es.items.clear(); es.opens.clear(); es.floats.clear(); es.zl.clear();
         let _trimmed = trim_memory();
         es.capture_peak = es.fb.len;
     }

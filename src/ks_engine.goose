@@ -524,13 +524,28 @@ fn main() {
     // the property tables and UA sheet with each fork of this engine.
     if es.ua_sheet < 0 { css_init(es); }
     // Pre-load common built-in Liberation faces (Sans/Serif Regular & Bold,
-    // Mono Regular) and page-align es.fdata before freezing ks_ro_pages so
-    // every forked page shares them zero-copy with 0 KiB private dirty RAM.
+    // Mono Regular) and pre-rasterize 14px/16px Sans Regular & Bold ASCII
+    // glyph masks before freezing ks_ro_pages so every forked page shares
+    // fonts and glyph coverage zero-copy with 0 KiB private dirty RAM.
     const for <F> in [0, 1, 4, 5, 8] {
         face_load(es, F);
         let _ok = ascii_prepare(es, F);
     }
     while (es.fdata.len & 4095) != 0 { es.fdata.push(0); }
+    const for <F> in [0, 1] {
+        const for <SZ> in [13.0, 14.0, 16.0] {
+            for ch in 33..127 {
+                let g = face_lookup(es, F, ch);
+                if g > 0 {
+                    for sub in 4 { let _gi = glyph_image(es, F, g, SZ, sub); }
+                }
+            }
+        }
+    }
+    es.segs.clear();
+    es.acc.clear();
+    while (es.gcov.len & 4095) != 0 { es.gcov.push(0); }
+    while ((es.gimgs.len * 40) & 4095) != 0 { es.gimgs.push(GImg { at: 0, w: 0, h: 0, left: 0, top: 0 }); }
     // Preserve clean namespace copies for lazy child isolated worlds before any page script runs.
     let jp = own_prop(es, es.global, atom(es, "JSON"));
     if jp >= 0 && pv_k(es.props[jp].v) == VK_OBJ {

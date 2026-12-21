@@ -111,8 +111,10 @@ export class Page {
   async #applyFonts() {
     if (this.#closed) return;
     const fontFamilies = this.#fontFamilies ?? {};
-    await Promise.all([...this.main.tree()].filter(f => f.base).map(f =>
-      f.call('Page.setFontFamilies', {fontFamilies}).catch(() => {})));
+    await Promise.all([...this.main.tree()].filter(f => f.base).map(f => {
+      if (f.engine?.isLazy) { f.engine.updateLazy(c => { c.fontFamilies = this.#fontFamilies; }); return; }
+      return f.call('Page.setFontFamilies', {fontFamilies}).catch(() => {});
+    }));
   }
   #mediaOverrides = new Map(); // sessionId -> Emulation.setEmulatedMedia params
   get #media() {
@@ -124,6 +126,7 @@ export class Page {
     if (this.#closed) return;
     const media = this.#media;
     await Promise.all([...this.main.tree()].filter(f => f.base).map(async f => {
+      if (f.engine?.isLazy) { f.engine.updateLazy(c => { c.media = media; }); return; }
       await f.call('Emulation.setEmulatedMedia', media).catch(() => {});
       if (f.engine) await f.hook('mediaChanged').catch(() => {});
     }));
@@ -150,7 +153,7 @@ export class Page {
     this.layoutMode = browser.layoutMode;
     this.network = new PageNetwork(this);
     this.main = this.focused = new Frame(this);
-    this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId, keep: !!this.popup });
+    this.main.commit({ url: 'about:blank', html: '', mime: 'text/html', loaderId: this.main.loaderId, keep: !!this.popup, lazy: !this.popup && !this.opener });
   }
 
   // Auto-attached clients install bindings and init scripts before a
@@ -187,8 +190,10 @@ export class Page {
     if (this.#closed) return;
     // Keep these commands ordered with evaluation, without waiting on
     // a renderer that may be blocked by a dialog or a pending navigation.
-    for (const frame of this.main.tree()) if (frame.engine && frame.base)
-      frame.hook('visibility', {hidden:this.hidden, blurred:this.tabBlurred, emulation}).catch(()=>{});
+    for (const frame of this.main.tree()) if (frame.engine && frame.base) {
+      if (frame.engine.isLazy) frame.engine.updateLazy(c => { c.opts.hidden = this.hidden; c.opts.tabBlurred = this.tabBlurred; });
+      else frame.hook('visibility', {hidden:this.hidden, blurred:this.tabBlurred, emulation}).catch(()=>{});
+    }
   }
 
   // A popup can be opened by a subframe. Resolve its stable frame
@@ -1026,6 +1031,10 @@ export class Page {
   }
   async #setMetrics(p, override = true) {
     this.metrics = override ? p : {};
+    if (this.main.engine?.isLazy && !this.#visual) {
+      this.main.engine.updateLazy(c => { c.metrics = this.metrics; });
+      return {};
+    }
     const r = await this.main.call('Emulation.setDeviceMetricsOverride',p);
     if (this.#visual) await this.#setZoom({absolute:this.#visual.scale});
     if (this.main.engine) await this.main.hook('mediaChanged').catch(() => {});
@@ -1199,12 +1208,20 @@ export class Page {
 
   // Shows each frame's document in the frame element that holds it.
   async #drawFrames(frame) {
+    if (!frame.children.size) return;
     await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
       try {
         await this.#drawFrames(c);
-        await c.imagesLoaded();
         // Let the frame element's background show through unpainted areas.
-        const { data } = await c.call('Page.captureScreenshot', { format: 'png', omitBackground: true, skipPartial: !this.browser.renderer.partialRaster });
+        const opts = { format: 'png', omitBackground: true, skipPartial: !this.browser.renderer.partialRaster, checkImages: true };
+        let res = await c.call('Page.captureScreenshot', opts);
+        if (res.pendingImages) {
+          await c.imagesLoaded();
+          res = await c.call('Page.captureScreenshot', { ...opts, checkImages: false });
+        }
+        const data = res.data;
+        if (c.lastFramePng === data) return;
+        c.lastFramePng = data;
         await frame.hook('frameImage', { key: c.key, data });
       } catch {}
     }));
@@ -1227,15 +1244,14 @@ export class Page {
   }
 
   async #capture(options, sessionId, castViewport) {
-    await this.#drawFrames(this.main);
-    if (!castViewport) await this.main.imagesLoaded();
+    if (this.main.children.size) await this.#drawFrames(this.main);
     if (!castViewport && !options.clip && this.#visual) {
       const {cssVisualViewport:v} = await this.#metrics();
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
     }
     const marks = options.includeOverlay ? await this.#overlay(sessionId) : undefined;
     const params = {...options, highlightQuads:marks, reportRaster:true,
-      skipPartial:!this.browser.renderer.partialRaster, castViewport, checkImages:!!castViewport};
+      skipPartial:!this.browser.renderer.partialRaster, castViewport, checkImages:true};
     let result = await this.main.call('Page.captureScreenshot', params);
     if (result.pendingImages) {
       await this.main.imagesLoaded();
@@ -1422,8 +1438,10 @@ export class Page {
       ...(cast ? {framesDropped:cast.dropped, lastError:cast.error, inFlight:cast.pending ? 1 : 0} : {})};
   }
   async clearImageCache() {
-    await Promise.all([...this.main.tree()].filter(f => f.base && f.engine)
-      .map(f => f.hook('clearImageCache', this.network.cacheDisabled).catch(() => {})));
+    await Promise.all([...this.main.tree()].filter(f => f.base && f.engine).map(f => {
+      if (f.engine.isLazy) { f.engine.updateLazy(c => { c.opts.cacheDisabled = this.network.cacheDisabled; }); return; }
+      return f.hook('clearImageCache', this.network.cacheDisabled).catch(() => {});
+    }));
   }
   async cacheOverride(session, disabled) {
     const net = this.network, before = net.cacheDisabled;
@@ -1680,7 +1698,10 @@ export class Page {
         const binding = {name:p.name,world};
         const idx = list.findIndex(b => b.contextId === undefined && b.world === world);
         if (idx >= 0) list[idx] = binding; else list.push(binding);
-        for (const f of this.main.tree()) if (f.base) await f.call(method,binding);
+        for (const f of this.main.tree()) if (f.base) {
+          if (f.engine?.isLazy) f.engine.updateLazy(c => { (c.bindings ??= []).push(binding); });
+          else await f.call(method,binding);
+        }
         return {};
       }
       case 'Runtime.removeBinding': this.#bindings.get(sessionId)?.delete(p.name); return {};
@@ -2016,7 +2037,10 @@ export class Page {
       case 'Emulation.clearDeviceMetricsOverride': return this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
       case 'Emulation.setScriptExecutionDisabled':
         this.scriptsDisabled = !!p.value;
-        await Promise.all([...this.main.tree()].filter(f => f.base).map(f => f.call(method, p)));
+        await Promise.all([...this.main.tree()].filter(f => f.base).map(f => {
+          if (f.engine?.isLazy) { f.engine.updateLazy(c => { c.opts.scriptsDisabled = this.scriptsDisabled; }); return; }
+          return f.call(method, p);
+        }));
         return {};
       case 'Emulation.setEmulatedMedia':
         this.#mediaOverrides.delete(sessionId);

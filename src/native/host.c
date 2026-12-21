@@ -34,6 +34,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 
 static int host_advise_phdr(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size; (void)data;
@@ -1201,7 +1204,18 @@ static void handle_client_ws(Client *c) {
         if (masked) { memcpy(mask, p + pos, 4); pos += 4; }
         uint8_t *payload = (uint8_t *)(c->in.data + c->in_off + pos);
         if (masked) {
-            for (size_t i = 0; i < (size_t)plen; i++) payload[i] ^= mask[i & 3];
+            size_t i = 0, n = (size_t)plen;
+            uint32_t m32;
+            memcpy(&m32, mask, 4);
+            uint64_t m64 = ((uint64_t)m32 << 32) | (uint64_t)m32;
+            while (i + 8 <= n) {
+                uint64_t v;
+                memcpy(&v, payload + i, 8);
+                v ^= m64;
+                memcpy(payload + i, &v, 8);
+                i += 8;
+            }
+            for (; i < n; i++) payload[i] ^= mask[i & 3];
         }
         c->in_off += pos + (size_t)plen;
 
@@ -1278,6 +1292,9 @@ static void accept_clients(void) {
         }
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        int sockbuf = 1048576;
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sockbuf, sizeof sockbuf);
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sockbuf, sizeof sockbuf);
         Client *c = calloc(1, sizeof *c);
         if (!c) { close(fd); break; }
         c->fd = fd;
@@ -1297,6 +1314,7 @@ typedef struct Page {
     Buf input, output;
     size_t out_off;
     char *reply_buf;
+    size_t reply_cap;
     char *reply;
     size_t reply_len;
     int string_reply;
@@ -1309,6 +1327,44 @@ static Page *page_buckets[PAGE_BUCKETS];
 static Page **page_by_fd;
 static size_t page_by_fd_cap;
 static size_t pages_count;
+static size_t reserved_pages;
+
+/* Small 4-slot recycled I/O buffer cache (<= 2 MiB max, flushed when idle)
+   avoids malloc/realloc/free page-fault storms during parallel screenshots. */
+#define RECYCLE_MAX 4
+static char *recycled_bufs[RECYCLE_MAX];
+static size_t recycled_caps[RECYCLE_MAX];
+static int recycled_n;
+
+static void recycle_put(char *buf, size_t cap) {
+    if (!buf) return;
+    if (cap >= 65536 && cap <= 524288 && recycled_n < RECYCLE_MAX && pages_count > 0) {
+        recycled_bufs[recycled_n] = buf;
+        recycled_caps[recycled_n] = cap;
+        recycled_n++;
+        return;
+    }
+    free(buf);
+}
+
+static void recycle_take(Buf *b) {
+    if (!b->data && recycled_n > 0) {
+        recycled_n--;
+        b->data = recycled_bufs[recycled_n];
+        b->cap = recycled_caps[recycled_n];
+        b->len = 0;
+        b->data[0] = '\0';
+    }
+}
+
+static void recycle_clear(void) {
+    while (recycled_n > 0) {
+        recycled_n--;
+        free(recycled_bufs[recycled_n]);
+        recycled_bufs[recycled_n] = NULL;
+        recycled_caps[recycled_n] = 0;
+    }
+}
 
 static void page_fd_set(int fd, Page *p) {
     if (fd < 0) return;
@@ -1347,8 +1403,9 @@ static void drop_page(Page *p) {
         syscall(SYS_pidfd_send_signal, p->pidfd, SIGKILL, NULL, 0);
         close(p->pidfd);
     }
-    free(p->reply_buf);
+    recycle_put(p->reply_buf, p->reply_cap);
     p->reply_buf = p->reply = NULL;
+    p->reply_cap = 0;
     if (p->fd >= 0) {
         page_fd_set(p->fd, NULL);
         close(p->fd);
@@ -1356,6 +1413,7 @@ static void drop_page(Page *p) {
     buf_free(&p->input);
     buf_free(&p->output);
     free(p);
+    if (pages_count == 0) recycle_clear();
 }
 
 static int plain_text(const char *data, size_t n) {
@@ -1375,6 +1433,37 @@ static const uint8_t B64_OK[256] = {
     ['u']=1,['v']=1,['w']=1,['x']=1,['y']=1,['z']=1,
 };
 
+static int b64_valid_fast(const char *data, size_t n) {
+    size_t i = 0;
+#ifdef __AVX2__
+    const __m256i hi_A = _mm256_set1_epi8('A' - 1);
+    const __m256i lo_Z = _mm256_set1_epi8('Z' + 1);
+    const __m256i hi_a = _mm256_set1_epi8('a' - 1);
+    const __m256i lo_z = _mm256_set1_epi8('z' + 1);
+    const __m256i hi_0 = _mm256_set1_epi8('0' - 1);
+    const __m256i lo_9 = _mm256_set1_epi8('9' + 1);
+    const __m256i ch_plus = _mm256_set1_epi8('+');
+    const __m256i ch_slash = _mm256_set1_epi8('/');
+    const __m256i ch_eq = _mm256_set1_epi8('=');
+    while (i + 32 <= n) {
+        __m256i v = _mm256_loadu_si256((const __m256i *)(data + i));
+        __m256i ok_u = _mm256_and_si256(_mm256_cmpgt_epi8(v, hi_A), _mm256_cmpgt_epi8(lo_Z, v));
+        __m256i ok_l = _mm256_and_si256(_mm256_cmpgt_epi8(v, hi_a), _mm256_cmpgt_epi8(lo_z, v));
+        __m256i ok_d = _mm256_and_si256(_mm256_cmpgt_epi8(v, hi_0), _mm256_cmpgt_epi8(lo_9, v));
+        __m256i ok_s = _mm256_or_si256(_mm256_or_si256(_mm256_cmpeq_epi8(v, ch_plus),
+                                                       _mm256_cmpeq_epi8(v, ch_slash)),
+                                       _mm256_cmpeq_epi8(v, ch_eq));
+        __m256i ok = _mm256_or_si256(_mm256_or_si256(ok_u, ok_l), _mm256_or_si256(ok_d, ok_s));
+        if (_mm256_movemask_epi8(ok) != -1) return 0;
+        i += 32;
+    }
+#endif
+    for (; i < n; i++) {
+        if (!B64_OK[(unsigned char)data[i]]) return 0;
+    }
+    return 1;
+}
+
 static const char image_prefix[] = ",\"result\":{\"data\":\"";
 static const char string_prefix[] = ",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"";
 
@@ -1393,23 +1482,18 @@ static int page_message(Page *page, const char *line, size_t len, size_t tail) {
                 const char *data = sep + (text ? sizeof(string_prefix) : sizeof(image_prefix)) - 1;
                 if (data + slen <= line + len && !memcmp(line + len - slen, suffix, slen)) {
                     size_t n = (size_t)(line + len - slen - data);
-                    int ok = 0;
-                    if (text) ok = plain_text(data, n);
-                    else {
-                        ok = 1;
-                        for (size_t i = 0; i < n; i++) {
-                            if (!B64_OK[(unsigned char)data[i]]) { ok = 0; break; }
-                        }
-                    }
+                    int ok = text ? plain_text(data, n) : b64_valid_fast(data, n);
                     if (ok) {
                         size_t id_len = (size_t)(sep - id);
                         post_event(text ? 16 : 8, page->id, id, id_len);
                         if (line == page->input.data && tail <= 1024) {
                             /* Zero-copy ownership transfer of the read buffer. */
                             char *stolen = page->input.data;
+                            size_t scap = page->input.cap;
                             char *dst = (char *)data;
                             dst[n] = '\0';
                             page->reply_buf = stolen;
+                            page->reply_cap = scap;
                             page->reply = dst;
                             page->reply_len = n;
                             page->string_reply = text;
@@ -1422,6 +1506,7 @@ static int page_message(Page *page, const char *line, size_t len, size_t tail) {
                         memcpy(copy, data, n);
                         copy[n] = '\0';
                         page->reply_buf = copy;
+                        page->reply_cap = 0;
                         page->reply = copy;
                         page->reply_len = n;
                         page->string_reply = text;
@@ -1443,8 +1528,14 @@ static void page_ended(Page *p) {
 
 static void page_read(Page *page) {
     for (;;) {
-        buf_reserve(&page->input, 65536);
-        ssize_t n = read(page->fd, page->input.data + page->input.len, 65536);
+        recycle_take(&page->input);
+        size_t chunk = 65536;
+        if (page->input.cap > page->input.len + 1) {
+            size_t avail = page->input.cap - page->input.len - 1;
+            if (avail > chunk) chunk = avail > 262144 ? 262144 : avail;
+        }
+        buf_reserve(&page->input, chunk);
+        ssize_t n = read(page->fd, page->input.data + page->input.len, chunk);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
         if (n <= 0) { page_ended(page); return; }
@@ -1481,7 +1572,7 @@ static void page_read(Page *page) {
             start = 0;
         }
         if (page->input.len > max_page_bytes) { page_ended(page); return; }
-        if ((size_t)n < 65536) return;
+        if ((size_t)n < chunk) return;
     }
 }
 
@@ -1499,8 +1590,12 @@ static void page_flush(Page *p) {
     p->out_off = 0;
 }
 
-static int open_page(void) {
-    if (pages_count >= max_engines) return -1;
+static int open_page(int from_reserved) {
+    if (from_reserved) {
+        if (reserved_pages == 0 || pages_count >= max_engines) return -1;
+    } else if (pages_count + reserved_pages >= max_engines) {
+        return -1;
+    }
     struct sockaddr_un addr = { .sun_family = AF_UNIX };
     if (strlen(socket_path) >= sizeof addr.sun_path) return -1;
     strcpy(addr.sun_path, socket_path);
@@ -1519,6 +1614,7 @@ static int open_page(void) {
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sockbuf, sizeof sockbuf);
     Page *p = calloc(1, sizeof *p);
     if (!p) { close(fd); return -1; }
+    if (from_reserved) reserved_pages--;
     p->id = ++serial;
     p->fd = fd;
     p->pidfd = -1;
@@ -2088,7 +2184,16 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         }
         return 0;
     }
-    if (op == 5) return open_page();
+    if (op == 5) return open_page(id != 0);
+    if (op == 32) {
+        if (pages_count + reserved_pages >= max_engines) return -1;
+        reserved_pages++;
+        return 0;
+    }
+    if (op == 33) {
+        if (reserved_pages > 0) reserved_pages--;
+        return 0;
+    }
     if (op == 6) {
         Page *p = find_page((int)id);
         if (p) {
@@ -2252,10 +2357,12 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         Page *page = find_page((int)id);
         if (!page || !page->reply) return -1;
         char *rbuf = page->reply_buf;
+        size_t rcap = page->reply_cap;
         char *reply = page->reply;
         size_t rlen = page->reply_len;
         int is_str = page->string_reply;
         page->reply_buf = NULL;
+        page->reply_cap = 0;
         page->reply = NULL;
         page->reply_len = 0;
         if (op == 15) {
@@ -2263,12 +2370,14 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
                 set_current_take(rbuf, rlen);
             } else {
                 set_current_copy(reply, rlen);
-                free(rbuf);
+                recycle_put(rbuf, rcap);
             }
             return -2;
         }
         /* Zero-copy writev: [ws_hdr, cdp_hdr[:-1], prefix, reply, suffix]. */
-        char *header = malloc((size_t)data.len + 1);
+        char stack_hdr[256];
+        char *header = (size_t)data.len < sizeof stack_hdr ? stack_hdr : malloc((size_t)data.len + 1);
+        if (!header) _exit(70);
         memcpy(header, data.data, (size_t)data.len);
         header[data.len] = '\0';
         char *end = NULL;
@@ -2288,8 +2397,8 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
                 ws_send_iov(c, 0x1, parts, 4);
             }
         }
-        free(header);
-        free(rbuf);
+        if (header != stack_hdr) free(header);
+        recycle_put(rbuf, rcap);
         return 0;
     }
     if (op == 13) return handle_download(data);

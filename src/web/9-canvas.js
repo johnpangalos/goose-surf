@@ -181,7 +181,65 @@ tag(Path2D, 'Path2D');
 const matrixSix = init => { const { m } = matrixFromInit(init === null || init === undefined ? {} : init); return [m[0], m[1], m[4], m[5], m[12], m[13]]; };
 
 // ------------------------------------------------------ paints and pixels
+// Fast path for legacy sRGB hex / rgb() / rgba() / hsl() / hsla() strings,
+// matching CSSV.readColor + CSSV.convert(..., 'srgb') exactly without tokenizing.
+const FAST_HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const FAST_RGB = /^rgba?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?))?\s*\)$/i;
+const FAST_HSL = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)%\s*,\s*(-?\d+(?:\.\d+)?)%(?:\s*,\s*(-?\d+(?:\.\d+)?))?\s*\)$/i;
+const fastCanvasColor = text => {
+  const s = text.trim();
+  if (!s) return null;
+  const ch0 = s.charCodeAt(0);
+  if (ch0 === 35) { // '#'
+    const m = FAST_HEX.exec(s);
+    if (!m) return null;
+    const h = m[1];
+    let r, g, b, a = 1;
+    if (h.length === 3) {
+      r = parseInt(h[0] + h[0], 16); g = parseInt(h[1] + h[1], 16); b = parseInt(h[2] + h[2], 16);
+    } else {
+      r = parseInt(h.slice(0, 2), 16); g = parseInt(h.slice(2, 4), 16); b = parseInt(h.slice(4, 6), 16);
+      if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255;
+    }
+    const out = [r, g, b, a];
+    out.hdr = [r / 255, g / 255, b / 255, a];
+    out.cssText = null;
+    return out;
+  }
+  if (ch0 === 114 || ch0 === 82) { // 'r' / 'R'
+    const m = FAST_RGB.exec(s);
+    if (!m) return null;
+    const r = Math.max(0, Math.min(255, +m[1])), g = Math.max(0, Math.min(255, +m[2])), b = Math.max(0, Math.min(255, +m[3]));
+    const a = m[4] === undefined ? 1 : Math.max(0, Math.min(1, +m[4]));
+    const out = [r, g, b, a];
+    out.hdr = [r / 255, g / 255, b / 255, a];
+    out.cssText = null;
+    return out;
+  }
+  if (ch0 === 104 || ch0 === 72) { // 'h' / 'H'
+    const m = FAST_HSL.exec(s);
+    if (!m) return null;
+    const h = ((+m[1] % 360) + 360) % 360;
+    const sat = Math.max(0, Math.min(100, +m[2])) / 100;
+    const lig = Math.max(0, Math.min(100, +m[3])) / 100;
+    const a = m[4] === undefined ? 1 : Math.max(0, Math.min(1, +m[4]));
+    const q = sat * Math.min(lig, 1 - lig);
+    const k0 = (h / 30) % 12, k8 = (8 + h / 30) % 12, k4 = (4 + h / 30) % 12;
+    const sr = lig - q * Math.max(-1, Math.min(k0 - 3, 9 - k0, 1));
+    const sg = lig - q * Math.max(-1, Math.min(k8 - 3, 9 - k8, 1));
+    const sb = lig - q * Math.max(-1, Math.min(k4 - 3, 9 - k4, 1));
+    const out = [Math.max(0, Math.min(255, sr * 255)), Math.max(0, Math.min(255, sg * 255)), Math.max(0, Math.min(255, sb * 255)), a];
+    out.hdr = [sr, sg, sb, a];
+    out.cssText = null;
+    return out;
+  }
+  return null;
+};
 const parseCanvasColor = (v, own = [0, 0, 0, 1], allowObj = false) => {
+  if (typeof v === 'string') {
+    const fast = fastCanvasColor(v);
+    if (fast) return fast;
+  }
   if (allowObj && v !== null && typeof v === 'object' && !(v instanceof CanvasGradient) && !(v instanceof CanvasPattern) && !(G.CSSStyleValue && v instanceof G.CSSStyleValue)) {
     if ('r' in v && 'g' in v && 'b' in v) {
       const r = +v.r, g = +v.g, b = +v.b, a = v.a === undefined ? 1 : +v.a;
@@ -810,11 +868,20 @@ const outline = (c, list) => {
   const s = c.s;
   return $.strokePath(list, [s.width, ['butt', 'round', 'square'].indexOf(s.cap), ['miter', 'round', 'bevel'].indexOf(s.join), s.miter, ...s.m], s.dash.length ? [s.offset, ...s.dash] : []);
 };
-const box = (m, x, y, w, h) => through([0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 4], m);
+const box = (m, x, y, w, h) => (m === UNIT || (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0))
+  ? [0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 4]
+  : through([0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 4], m);
 const ruleOf = (v, what) => { if (v === undefined || v === 'nonzero') return false; if (str(v) === 'evenodd') return true; if (str(v) === 'nonzero') return false; throw new TypeError(`${what}: The provided value '${v}' is not a valid enum value of type CanvasFillRule.`); };
 // (path?, rule?) as [list in device space, rule]
 const pathArgs = (x, a, b, what) => { const c = ctxOf(x); if (a instanceof Path2D) return [through(a[PEN].list, c.s.m), ruleOf(b, what)]; if (a !== null && typeof a === 'object') throw new TypeError(`${what}: parameter 1 is not of type 'Path2D'.`); return [x[PEN].list, ruleOf(a, what)]; };
-const styleValue = (x, v, old) => { if (v instanceof CanvasGradient || v instanceof CanvasPattern) return v; return parseCanvasColor(v, ownColor(x), true) || old; };
+const styleValue = (x, v, old) => {
+  if (v instanceof CanvasGradient || v instanceof CanvasPattern) return v;
+  if (typeof v === 'string') {
+    const fast = fastCanvasColor(v);
+    if (fast) return fast;
+  }
+  return parseCanvasColor(v, ownColor(x), true) || old;
+};
 const ownColor = x => { const o = ctxOf(x).owner; if (!(o instanceof HTMLElement) || !$.connected(o)) return [0, 0, 0, 1]; return parseColor($.style(o, 'color')) || [0, 0, 0, 1]; };
 const styleText = v => (Array.isArray(v) ? (v.cssText || colorText(v)) : v);
 const UNITS = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, rem: 16, rlh: 19.2, ric: 16, rcap: 11.2, rex: 8, rch: 8 };
@@ -961,15 +1028,15 @@ const methods = {
   clearRect(x, y, w, h) {
     need(4, arguments, "'clearRect' on 'CanvasRenderingContext2D'");
     const c = ctxOf(this);
-    [x, y, w, h] = [x, y, w, h].map(Number);
-    if (!finite([x, y, w, h]) || c.canvas.id < 0) return;
+    x = +x; y = +y; w = +w; h = +h;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || c.canvas.id < 0) return;
     drawCanvas(c, box(c.s.m, x, y, w, h), c.opts.alpha ? [0, 1, 6, 0, ...UNIT, 0, 0, 0, 1] : [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], []);
   },
   fillRect(x, y, w, h) {
     need(4, arguments, "'fillRect' on 'CanvasRenderingContext2D'");
     const c = ctxOf(this);
-    [x, y, w, h] = [x, y, w, h].map(Number);
-    if (finite([x, y, w, h]) && w && h) {
+    x = +x; y = +y; w = +w; h = +h;
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && w && h) {
       paintPath(c, box(c.s.m, x, y, w, h), c.s.fill, false);
     }
   },

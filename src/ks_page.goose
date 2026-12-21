@@ -2554,8 +2554,8 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     if str_eq_ascii(es, m, "Page.getLayoutMetrics") { cdp_layout_metrics(es, id); return; }
     if str_eq_ascii(es, m, "Page.captureScreenshot") {
         let viewport = param(es, p, "castViewport");
-        // Check for pending images in the same turn as a live capture.
-        if viewport.k == VK_OBJ && param_true(es, p, "checkImages") {
+        // Check for pending images in the same turn as a capture.
+        if param_true(es, p, "checkImages") {
             let pending, ok = hook0(es, "captureImages");
             if ok && truthy(es, pending) {
                 reply_open(es, id); out(es, "{\"pendingImages\":true}"); reply_close(es);

@@ -30,6 +30,8 @@ const source = (program, assets) => {
 
 // Emits 'data' and, when it ends by itself, 'exit'.
 export class Process extends EventEmitter {
+  static reserve() { return true; }
+  static releaseReserve() {}
   #socket = null;
   #early = []; // written before there was a connection
   #pid = 0;

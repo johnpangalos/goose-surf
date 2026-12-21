@@ -19,7 +19,7 @@ train_engine() (
   dir=$(mktemp -d out/profile.XXXXXXXX)
   trap 'rm -rf -- "$dir"' EXIT
   local train="$dir/train"
-  local flags=(-O2 -w -fPIE -fstack-protector-strong)
+  local flags=("${arch_flags[@]}" -O2 -w -fPIE -fstack-protector-strong)
   local split=()
   read -r -a split <<< "$(pgo_split_flags)"
   "$gen" src/ks_engine.goose --target native -O2 --stack-reserve 64G -o "$dir/ks-engine.c"
@@ -52,7 +52,7 @@ train_host() (
   dir=$(mktemp -d out/profile-host.XXXXXXXX)
   trap 'rm -rf -- "$dir"' EXIT
   local train="$dir/train-host"
-  local flags=(-O2 -w -fPIE -fstack-protector-strong)
+  local flags=("${arch_flags[@]}" -O2 -w -fPIE -fstack-protector-strong)
   local split=()
   read -r -a split <<< "$(pgo_split_flags)"
   "$gen" src/ks_host.goose --target native -O2 --stack-reserve 64G -o "$dir/ks-serve.c"
@@ -69,7 +69,7 @@ train_host() (
   link_host_trainer -DKS_PRELUDE_EMBEDDED "-I$dir"
   python3 tools/profile/train_host.py "$train" out/ks-engine out/assets "$dir/host-%p.profraw"
   "${LLVM_PROFDATA:-llvm-profdata}" merge "$dir"/host-*.profraw -o "$dir/host.profdata"
-  "$cc" -Os -w -fPIE -fstack-protector-strong -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections \
+  "$cc" "${flags[@]}" -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections \
     -fdata-sections -fprofile-use="$dir/host.profdata" "${split[@]}" -c "$dir/ks-serve.c" -o out/ks-serve.o
   "$cc" "${flags[@]}" -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections \
     -fdata-sections -fprofile-use="$dir/host.profdata" "${split[@]}" "${host_defs[@]}" -c src/native/host.c -o out/ks-host-c.o
