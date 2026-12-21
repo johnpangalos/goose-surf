@@ -57,6 +57,8 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     return { it, next: it.next };
   };
   const object = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Iterator.prototype method called on incompatible receiver'); };
+  // ToString, which unlike String() refuses a Symbol
+  const text = v => { if (typeof v === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return String(v); };
   adds(proto, {
     map(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); return lazy(this, walk(r, function* (v, i) { yield fn(v, i); })); },
     filter(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); return lazy(this, walk(r, function* (v, i) { if (fn(v, i)) yield v; })); },
@@ -89,6 +91,18 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     some(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return false; const v = s.value; if (sure(this, () => fn(v, i))) { shut(this); return true; } } },
     every(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return true; const v = s.value; if (!sure(this, () => fn(v, i))) { shut(this); return false; } } },
     find(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return undefined; const v = s.value; if (sure(this, () => fn(v, i))) { shut(this); return v; } } },
+    // SameValueZero: NaN finds NaN, +0 and -0 are the same value
+    includes(search) { object(this); const r = direct(this); for (;;) { const s = step(r); if (s.done) return false; const v = s.value; if (v === search || (v !== v && search !== search)) { shut(this); return true; } } },
+    join(separator) {
+      object(this);
+      const sep = separator === undefined ? ',' : text(separator);
+      const r = direct(this), parts = [];
+      for (;;) {
+        const s = step(r); if (s.done) return parts.join(sep);
+        const v = s.value;
+        parts.push(sure(this, () => v === undefined || v === null ? '' : text(v)));
+      }
+    },
   });
   const wrapped = Object.create(proto);
   adds(wrapped, {
