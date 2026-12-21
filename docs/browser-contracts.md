@@ -71,9 +71,14 @@ For saved runner JSON, [compare-wpt.py](../tools/compare-wpt.py) with
 on either run produces two rows. Read the file outcome separately from
 reported passes, failures, timed-out, unrun and other subtests. A missing
 pass count displays as `unknown`. Zero reported checks cannot establish
-that setup failed. Run `python3 tools/test-compare-wpt.py` for the offline
-frame examples, including an identical pending check with different
-numbers of completed passes.
+that setup failed.
+
+Every input must cover exactly the paths in the baseline. Missing or
+extra paths in the candidate, reference or optional peer cause the tool
+to exit with status 2 before writing any reports. The
+[offline regression](../test/wpt-frame-progress.py) checks missing and
+extra paths for all three comparisons, along with identical pending
+checks at different pass counts. Run `python3 test/wpt-frame-progress.py -v`.
 
 ### Refused frame lifecycle (#12)
 
