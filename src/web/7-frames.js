@@ -910,6 +910,11 @@ K.enterWorker = o => {
   ]) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   if (G.XMLHttpRequest) delete G.XMLHttpRequest.prototype.responseXML;
+  // Typed OM constructors and conversions are available in workers. Both
+  // the numeric parser and the static parsers it inherits belong to Window.
+  delete G.CSSNumericValue.parse;
+  delete G.CSSStyleValue.parse;
+  delete G.CSSStyleValue.parseAll;
   delete G.FetchLaterResult; delete G.fetchLater;
   delete G.DOMRectList; delete G.WebKitCSSMatrix; if (G.DOMMatrix) delete G.DOMMatrix.prototype.setMatrixValue;
   for (const k of Object.getOwnPropertyNames(G)) {

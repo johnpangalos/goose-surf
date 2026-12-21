@@ -36,6 +36,25 @@ declarations separately. Chromium is the pinned 159.0.8154.6 shell.
   sheets, redirects in either direction, a load error and the copy before
   and after a media change. No loading or access policy changed.
 
+## Resolution units in Window and Worker
+
+The [numeric baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50767612626)
+on `8a0cc23` passed all 287 checks across 13 numeric WPT files on both
+Goose hosts. The [pinned unit list](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-typed-om/resources/testhelper.js#L178-L186)
+omits `x`. Both hosts rejected `new CSSUnitValue(2, 'x')` in both realms.
+Chromium converted it to 192dpi in each. [CSS Values](https://drafts.csswg.org/css-values-4/#resolution)
+defines `x` as an alias of `dppx`. [Typed OM](https://drafts.css-houdini.org/css-typed-om-1/#numeric-factory)
+requires a factory for supported units of an existing numeric type.
+
+The `cssomValues` test uses constructors for the same conversions in Window
+and a local dedicated worker. It checks both directions, the canonical
+sum in dppx, requested units in order, unit cancellation and invalid
+conversions. It checks the factory separately. Chromium 159 lacks the
+worker `CSS` namespace, so the pinned worker file passes 1/19 there.
+Goose must still pass 19/19. The [numeric parser](https://drafts.css-houdini.org/css-typed-om-1/#cssnumericvalue)
+and inherited [style parsers](https://drafts.css-houdini.org/css-typed-om-1/#cssstylevalue)
+are Window-only.
+
 ## Background position round trips
 
 The [isolated baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50728663024)
