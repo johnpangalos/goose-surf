@@ -453,7 +453,16 @@ fn fill_strided_loop(es: Es&, env: i64, top: i64, upd_pc: i64, exit: i64) -> i64
     let vop = es.code[top + 4];
     var vu: u64 = PV_UNDEF;
     var store_pc: i64 = top + 5;
-    if vop == OP_CONST {
+    var period: i64 = 0;
+    if upd_pc == top + FILL_MOD_UPDATE {
+        // arr[j] = j % constant. The first iteration already ran normally.
+        // Leave non-integer divisors and observable conversions to the VM.
+        vu = es.consts[code_operand(es, top + 12)];
+        if vu >= PV_TAG { return top; }
+        period = f64_to_index(f64_from(vu));
+        if period <= 0 { return top; }
+        store_pc = top + 4;
+    } else if vop == OP_CONST {
         vu = es.consts[code_operand(es, top + 5)];
         store_pc = top + 6;
     } else if vop == OP_STR {
@@ -472,7 +481,7 @@ fn fill_strided_loop(es: Es&, env: i64, top: i64, upd_pc: i64, exit: i64) -> i64
     if arr_u < PV_TAG || ((arr_u >> 32) & 0xFFFF) != VK_OBJ { return top; }
     let o: i64 = pv_r(arr_u);
     let cls = es.objs[o].cls;
-    if cls == OC_ARRAY {
+    if cls == OC_ARRAY && period == 0 {
         let el_len: i64 = es.objs[o].el_len;
         if el_len > es.objs[o].el_cap || es.objs[o].count != 0 || es.objs[o].seed_idx >= 0 || pv_k(es.objs[o].pv) == VK_BOOL {
             return top;
@@ -497,10 +506,11 @@ fn fill_strided_loop(es: Es&, env: i64, top: i64, upd_pc: i64, exit: i64) -> i64
         let vbase, vlen, vkind, vsize = typed_span(es, o);
         let hi = min(end_excl, vlen);
         if start_i >= hi { return top; }
-        let vn = f64_from(vu);
+        var vn = f64_from(vu);
         var idx = start_i;
         var iters: i64 = 0;
         while idx < hi && iters < 65536 {
+            if period > 0 { vn = (idx % period) as f64; }
             typed_write_num(es, vbase + idx * vsize, vkind, vn);
             idx += step_i;
             iters += 1;

@@ -92,6 +92,9 @@ fn host_post(es: Es&, kind: i64, json: i64) {
     out(es, ",\"data\":");
     out_raw(es, json);
     out(es, "}\n");
+    // Let the parent process consume a burst of worker messages while the
+    // worker is still running. Flush only complete lines, in posting order.
+    if es.out.len >= 16384 && str_eq_ascii(es, kind, "workerSays") { out_flush(es); }
 }
 
 // ----------------------------------------------------------------- prelude
