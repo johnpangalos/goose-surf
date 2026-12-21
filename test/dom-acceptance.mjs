@@ -274,7 +274,7 @@ export function domAcceptance(base) {
       assert.deepEqual(result,[expected,expected]);
     },
 
-    async templateChunkAdoption({page}) {
+    async templateChunkAdoption({page,reference}) {
       await page.goto(base + '/frames');
       const result = await page.evaluate(() => {
         const doc = frames[0].document, container = document.body.appendChild(document.createElement('main'));
@@ -304,6 +304,7 @@ export function domAcceptance(base) {
                         [true,true,true,true], 'A & B',true,'inside',0];
       assert.deepEqual(result, [expected,expected,expected]);
       await templateText(page);
+      await templateInline(page,reference);
     },
 
     async shadowSelectionSnapshot({page}) {
@@ -784,5 +785,60 @@ async function templateText(page) {
   for (const [mode,[text,templates,types,color,width],match,pixel] of results) {
     assert.deepEqual([text,templates,types,color,width,match,pixel],
       ['A & B',['unused'],[3],'rgb(0, 102, 68)',160,true,'006644'],mode);
+  }
+}
+
+// Same frame and viewport as templateText. The page's existing CSS alone
+// distinguishes the finished label from the red loading placeholder.
+async function templateInline(page,chromium) {
+  let reference;
+  const results = [];
+  for (const marker of ['range','point']) {
+    for (const mode of ['static','complete','chunks']) {
+      const state = await page.evaluate(([marker,mode]) => {
+        const doc = document.querySelector('iframe').contentDocument;
+        const range = marker === 'range';
+        const parts = ['<div id="card"><?',range ? 'start' : 'marker',' name="it','em"?>',
+          range ? 'Loading...<?end?>' : '', '</div><tem','plate for="item">',range ? ' ' : '',
+          '<sp','an>Ready &am','p; set</sp','an></tem','plate>'];
+        doc.open();
+        doc.write('<!doctype html><style>body{margin:0}#card{width:160px;height:40px;background:red;color:white;font:18px/40px sans-serif}#card>span{display:block;background:#064}</style><body>');
+        if (mode === 'static') doc.write('<div id="card">' + (range ? ' ' : '') + '<span>Ready &amp; set</span></div>');
+        else if (mode === 'complete') doc.write(parts.join(''));
+        else for (const part of parts) doc.write(part);
+        doc.close();
+        const card = doc.getElementById('card'), label = card.querySelector('span');
+        const rect = label && label.getBoundingClientRect();
+        return [card.textContent,Array.from(card.childNodes,n => n.nodeType),
+          doc.querySelectorAll('template').length,label && label.ownerDocument === doc,
+          label && doc.defaultView.getComputedStyle(label).backgroundColor,
+          rect && [rect.x,rect.y,rect.width,rect.height]];
+      },[marker,mode]);
+      const rgb = colors(await page.screenshot(),192,64);
+      if (mode === 'static') reference = rgb;
+      results.push([marker,mode,state,rgb.equals(reference),rgb.toString('hex',3*150,3*151)]);
+    }
+  }
+  console.log('template inline',JSON.stringify(results));
+  for (const [marker,mode,state,match,pixel] of results) {
+    const range = marker === 'range';
+    assert.deepEqual([state,match,pixel],[[range ? ' Ready & set' : 'Ready & set',range ? [3,1] : [1],
+      0,true,'rgb(0, 102, 68)',[0,0,160,40]],true,'006644'],marker + ' ' + mode);
+  }
+  // Surf's bounded final-state subset must leave unsupported shapes intact.
+  if (!chromium) {
+    const retained = await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      return ['<span class="label">Ready</span>','<span>Ready</span><span>!</span>',
+        '<span><em>Ready</em></span>'].map(content => {
+        doc.open();
+        doc.write('<!doctype html><body><div id="card"><?start name="item"?>Loading...<?end?></div>' +
+          '<template for="item">New ' + content + '</template>');
+        doc.close();
+        const card = doc.getElementById('card'), tpl = doc.querySelector('template');
+        return [card.textContent,Array.from(card.childNodes,n => n.nodeType),tpl && tpl.innerHTML === 'New ' + content];
+      });
+    });
+    assert.deepEqual(retained,Array(3).fill(['Loading...',[7,3,7],true]));
   }
 }

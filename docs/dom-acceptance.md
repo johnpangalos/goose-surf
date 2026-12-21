@@ -294,8 +294,8 @@ supply another marker for a later update.
 The parser checks the contents at the explicit closing template tag.
 This gives up incremental visibility while the template is still open.
 It does not implement the standard's open-tag removal timing or mutation
-record sequence. Nested ranges, element and stylesheet updates, script
-streaming APIs and shadow scopes remain outside this subset. Ordinary
+record sequence. Nested ranges, general element and stylesheet updates,
+script streaming APIs and shadow scopes remain outside this subset. Ordinary
 templates and fragment parsing keep their existing behavior.
 
 The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50775498284)
@@ -321,6 +321,32 @@ The recovered `template-for-` cases are `prepend-text`, `gradual-append`,
 `replace-children-with-text`, `case-sensitive`, `case-sensitive-dom-inserted`
 and `empty`. The `multiple-cases` file gains 20 assertions and still fails.
 The original `style` case inserts a stylesheet and remains unsupported.
+
+### A label styled by the existing page
+
+For a point or text range in an HTML `div`, the update can also contain
+one bare HTML `span` with one text child, optionally preceded by plain
+text. The [HTML insertion rule](https://github.com/whatwg/html/blob/0162cee0c42a82267354d38fbc6a2503ee295b77/source#L147707-L147727)
+places content before the end marker or at the end of the target. Surf
+reproduces this final state at the closing tag with a fresh span and the
+already parsed text. It never moves nodes from the template or parses
+that text again. Attributes on the span, nested markup or multiple spans
+leave the whole update inert, including any leading text.
+
+The `templateChunkAdoption` control samples after `document.close()`.
+An existing `#card > span` rule supplies the green background. The test
+checks text and child types, ownership, template removal, computed color,
+the 160 × 40 box and a solid pixel. It compares every RGB pixel to a
+static label in the same renderer for complete and split writes. This
+checks the first finished image without measuring capture latency.
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50800347747)
+kept the red placeholder on both Surf hosts. In the
+[focused comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50800496352)
+both hosts and Chromium 159 matched their static images. Both hosts
+recovered `template-for-append-text-and-element.html` and
+`template-for-prepend-element.html`. The two spans in
+`template-for-append-element.html` still exceed this subset.
 
 ## Reproduction
 
