@@ -757,7 +757,7 @@ fn h_template_start(es: Es&, name: i64) {
     es.h.mode = IM_TEMPLATE;
     es.hp_tmodes.push(IM_TEMPLATE);
 }
-// The document parser can commit plain text updates atomically at </template>.
+// The document parser can commit text and simple labels at </template>.
 // Recognize a single literal name attribute on a start or point marker.
 fn h_marker_name(es: const Es&, data: i64, name: i64) -> bool {
     if data < 0 { return false; }
@@ -796,10 +796,18 @@ fn h_text_patch(es: Es&, tpl: i64) {
     // elements out of inert template content or reparse text as markup.
     let content = nd_content(es, tpl);
     if content < 0 { return; }
+    var label: i64 = -1;
     var child: i64 = es.nodes[content].first;
     while child >= 0 {
         let d = es.nodes[child];
-        if d.kind != NK_TEXT && !(d.kind == 7 && (str_eq_ascii(es, d.name, "start") ||
+        if d.kind == NK_ELEMENT {
+            // One final bare HTML span containing only text. Its only
+            // optional sibling is a preceding text run, never a marker.
+            if d.ns != 0 || d.name != A_SPAN || d.attr >= 0 || d.next >= 0 ||
+               d.first < 0 || d.first != d.last || es.nodes[d.first].kind != NK_TEXT { return; }
+            if d.prev >= 0 && (es.nodes[d.prev].kind != NK_TEXT || es.nodes[d.prev].prev >= 0) { return; }
+            label = child;
+        } else if d.kind != NK_TEXT && !(d.kind == 7 && (str_eq_ascii(es, d.name, "start") ||
            str_eq_ascii(es, d.name, "end") || str_eq_ascii(es, d.name, "marker"))) { return; }
         child = d.next;
     }
@@ -816,6 +824,7 @@ fn h_text_patch(es: Es&, tpl: i64) {
     let parent = es.nodes[start].parent;
     let target = es.nodes[parent];
     if target.ns != 0 || (target.name != A_DIV && target.name != A_SPAN && target.name != A_P) { return; }
+    if label >= 0 && target.name != A_DIV { return; }
     let point = str_eq_ascii(es, es.nodes[start].name, "marker");
     let prev = es.nodes[start].prev;
     var after: i64 = es.nodes[start].next;
@@ -842,9 +851,16 @@ fn h_text_patch(es: Es&, tpl: i64) {
     }
     while child >= 0 {
         let d = es.nodes[child];
-        let copy = node_new(es, d.kind, d.name);
-        es.nodes[copy].data = d.data;
-        node_insert(es, parent, copy, after);
+        if child == label {
+            // Materialize a fresh label from parsed character data only.
+            let span = h_new(es, A_SPAN, 0);
+            node_append(es, span, text_new(es, es.nodes[d.first].data));
+            node_insert(es, parent, span, after);
+        } else {
+            let copy = node_new(es, d.kind, d.name);
+            es.nodes[copy].data = d.data;
+            node_insert(es, parent, copy, after);
+        }
         child = d.next;
     }
     node_detach(es, tpl);
