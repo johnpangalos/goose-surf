@@ -892,7 +892,8 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Va
             if es.faces[shown].cblc > 0 {
                 // Bitmap strikes have no outline. Use the same decoded
                 // strike and pen origin as the DOM for metrics and paint.
-                let p = es.emojis[emoji_pic(es, shown, g)];
+                let picture = emoji_pic(es, shown, g);
+                let p = es.emojis[picture];
                 if p.img >= 0 && p.ppem > 0.0 {
                     let image = es.imgs[p.img];
                     let scale = gsize / p.ppem;

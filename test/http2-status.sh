@@ -13,6 +13,9 @@ if [[ ${1:-} == --port ]]; then
         elif [[ -d $path ]]; then mounts+=(--ro-bind "$path" "$path")
         fi
     done
+    if [[ -f $KS_H2_RUNTIME/engine.so ]]; then
+        mounts+=(--ro-bind "$KS_H2_RUNTIME/engine.so" /runtime/engine.so)
+    fi
     anchors=/etc/ca-certificates/trust-source/anchors
     if [[ -d $anchors ]]; then mounts+=(--ro-bind "$KS_H2_CERTS/anchors" "$anchors"); fi
     for part in ks-serve ks-engine ks-modules assets; do

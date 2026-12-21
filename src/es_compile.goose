@@ -2477,6 +2477,9 @@ fn truthy_scan_body(c: const Cs&, top: i64, jf: i64, hops: i64, slot: i64) -> i6
     if code.len >= 11 && code[7] == OP_JT && code[8] == top + 11 && code[9] == OP_JMP && code[10] == here(c) { return top + 11; }
     return -1;
 }
+// Offset of the update after the four-word header and eleven-word
+// indexed remainder store. Shared with fill_strided_loop.
+const FILL_MOD_UPDATE: i64 = 15;
 // Recognize a dense strided element-store loop:
 // `for (...; j < / <= lim; j += step / j++) arr[j] = val;`
 // Returns the function-relative offset of the update instruction, or -1 on mismatch.
@@ -2488,15 +2491,20 @@ fn strided_fill_upd(c: const Cs&, top: i64, jf: i64, upd_off: i64) -> i64 {
     if op0 != OP_LT_LEN_JF && op0 != OP_LT_LOCAL_JF && op0 != OP_LE_LOCAL_JF && op0 != OP_LT_IMM_JF { return -1; }
     let j_slot = code[1];
     if op0 != OP_LT_IMM_JF && code[2] == j_slot { return -1; }
-    var val_end: i64 = -1;
-    let vop = code[4];
-    if vop == OP_CONST || vop == OP_STR || (vop == OP_GET_LOCAL && code[5] != j_slot) { val_end = 6; }
-    else if vop == OP_UNDEF || vop == OP_NULL || vop == OP_TRUE || vop == OP_FALSE { val_end = 5; }
-    else { return -1; }
-    if val_end + 3 > code.len { return -1; }
-    if code[val_end] != OP_SET_LOCAL_ELEM_POP || code[val_end + 1] == j_slot || code[val_end + 2] != j_slot { return -1; }
-    let upd = val_end + 3;
-    if top + upd != upd_off { return -1; }
+    let upd = upd_off - top;
+    if upd == FILL_MOD_UPDATE {
+        // arr[j] = j % constant. The general store evaluates the reference first.
+        if code[4] != OP_GET_LOCAL || code[5] == j_slot || code[6] != OP_GET_LOCAL || code[7] != j_slot || code[8] != OP_TO_KEY { return -1; }
+        if code[9] != OP_GET_LOCAL || code[10] != j_slot || code[11] != OP_CONST || code[13] != OP_MOD || code[14] != OP_SET_ELEM_POP { return -1; }
+    } else {
+        let vop = code[4];
+        if upd == 9 {
+            if vop != OP_CONST && vop != OP_STR && !(vop == OP_GET_LOCAL && code[5] != j_slot) { return -1; }
+        } else if upd == 8 {
+            if vop != OP_UNDEF && vop != OP_NULL && vop != OP_TRUE && vop != OP_FALSE { return -1; }
+        } else { return -1; }
+        if code[upd - 3] != OP_SET_LOCAL_ELEM_POP || code[upd - 2] == j_slot || code[upd - 1] != j_slot { return -1; }
+    }
     if upd + 3 == code.len && code[upd] == OP_ADD_LOCAL_LOCAL && code[upd + 1] == j_slot && code[upd + 2] != j_slot {
         return upd_off;
     }

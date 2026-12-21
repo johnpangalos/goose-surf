@@ -1,0 +1,75 @@
+name: Browser AOT qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/browser-aot.yml'
+      - '.github/workflows/browser-regressions.yml'
+      - 'build.sh'
+      - 'tools/check-aot.py'
+      - 'tools/toolchain.sh'
+      - 'tools/check-runtime'
+      - 'tools/engine_layout.py'
+      - 'tools/pack-assets.py'
+      - 'tools/test-browser-package.py'
+      - 'test/table-order.py'
+      - 'test/manifest.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    uses: ./.github/workflows/browser-regressions.yml
+    with:
+      engine_backend: aot
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-24.04-x64, linux-x64]
+    env:
+      KS_ENGINE_BACKEND: aot
+      KS_BUILD_TIMINGS: '1'
+      KS_SPLIT_BROWSER: '1'
+      KS_WEBGL2: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Verify the checkout and install locked fixture dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B test/table-order.py
+          npm ci --prefix examples
+      - name: Build and test the Ubuntu 24.04 runtime
+        if: matrix.platform == 'ubuntu-24.04-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang binutils pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 libegl-dev libgles-dev libgl1-mesa-dri
+          time bash build.sh --browser
+          python3 -Bu tools/test-browser-package.py ubuntu-24.04-x64
+      - name: Build and test the CachyOS runtime
+        if: matrix.platform == 'linux-x64'
+        run: |
+          docker build -t surf-cachyos - <<'DOCKER'
+          FROM cachyos/cachyos@sha256:9fcca854d7c106e9898333418ba8dd14b68d210fe6ebc84987bfda690b8b1288
+          # The pinned base supplies zlib-ng-compat and libzstd. Keep its providers.
+          # canvasTextDirection needs Arabic joining forms and vowel marks for both hosts.
+          RUN pacman -Syu --needed --noconfirm clang gcc binutils pkgconf libsoup3 json-c fontconfig icu openssl brotli lz4 python nodejs-lts-krypton ttf-liberation ttf-dejavu noto-fonts-emoji mesa libglvnd curl
+          RUN pkg-config --modversion zlib libzstd
+          DOCKER
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/project" --workdir /project \
+            --env HOME=/tmp --env KS_ENGINE_BACKEND --env KS_BUILD_TIMINGS --env KS_SPLIT_BROWSER --env KS_WEBGL2 \
+            surf-cachyos bash -ec '
+              node -e "process.exit(process.versions.node.split(\".\")[0] === \"24\" ? 0 : 1)"
+              time bash build.sh --browser
+              python3 -Bu tools/test-browser-package.py linux-x64
+            '

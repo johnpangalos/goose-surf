@@ -27,11 +27,13 @@ export function loadManifest() {
 
 export function buildIds({ hostPath = null, enginePath = null } = {}) {
   const engine = enginePath ?? join(ROOT, 'out/ks-engine');
+  const library = join(dirname(engine), 'engine.so');
   const host = hostPath ?? join(ROOT, 'host/ks-serve.mjs');
   return {
     gitCommit: gitRev(ROOT),
     hostMode: hostPath ? 'native' : 'node',
     ksEngineSha256: existsSync(engine) ? sha256File(engine) : null,
+    ...(existsSync(library) ? { ksEngineLibrarySha256: sha256File(library) } : {}),
     hostSha256: existsSync(host) ? sha256File(host) : null,
   };
 }

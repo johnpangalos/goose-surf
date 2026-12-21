@@ -16,6 +16,10 @@ on:
     paths:
       - '.github/workflows/browser-regressions.yml'
       - 'build.sh'
+      - 'tools/check-aot.py'
+      - 'tools/toolchain.sh'
+      - 'tools/engine_layout.py'
+      - 'tools/pack-assets.py'
       - 'src/**'
       - 'host/**'
       - 'test/**'
@@ -41,6 +45,11 @@ on:
       - 'docs/issue-wpt-6b154a0.tsv'
       - 'docs/dom-acceptance.tsv'
       - 'docs/text-decoration.tsv'
+  workflow_call:
+    inputs:
+      engine_backend:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       cold_pr_baseline:
@@ -68,11 +77,14 @@ on:
         type: boolean
         default: false
 
+env:
+  KS_ENGINE_BACKEND: ${{ inputs.engine_backend || 'clang' }}
+
 permissions:
   contents: read
 
 concurrency:
-  group: browser-regressions-${{ github.event.pull_request.number || github.ref }}
+  group: browser-regressions-${{ inputs.engine_backend || 'clang' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -104,16 +116,18 @@ jobs:
         name: Install browser build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          sudo apt-get install -y --no-install-recommends clang binutils pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
           npm ci --prefix examples
       - &compile_browser
         name: Build from source
         id: build
         env:
           KS_BUILD_TIMINGS: '1'
-          # Main and explicit runtime diagnostics keep the regular build.
-          KS_SPLIT_BROWSER: ${{ (github.event_name == 'pull_request' || (inputs.cold_pr_baseline && !inputs.runtime_benchmarks && !inputs.frame_retention && !inputs.cold_canvas && !inputs.repaint_ab && !inputs.animation_ab)) && '1' || '0' }}
-        run: bash build.sh --browser
+          # Clang keeps the normal split selection. AOT always splits the native host.
+          KS_SPLIT_BROWSER: ${{ (env.KS_ENGINE_BACKEND == 'aot' || github.event_name == 'pull_request' || (inputs.cold_pr_baseline && !inputs.runtime_benchmarks && !inputs.frame_retention && !inputs.cold_canvas && !inputs.repaint_ab && !inputs.animation_ab)) && '1' || '0' }}
+        run: |
+          time bash build.sh --browser
+          python3 -B tools/engine_layout.py out "$KS_ENGINE_BACKEND"
       - &gc
         name: Exercise engine collection and weak references
         run: timeout 120s python3 test-engine-gc.py
@@ -533,17 +547,20 @@ jobs:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           ONCE: '1'
-          WORKERS: '5'
+          WORKERS: ${{ env.KS_ENGINE_BACKEND == 'aot' && '3' || '5' }}
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
           export TESTS="$PWD/out/pr-wpt/tests.json"
           # The runner can return 1 for known conformance misses. A missing
           # outcome or a mismatched selection is still a CI failure.
+          # AOT dedicated workers occupy both a page engine and a worker engine.
+          scheduling=()
+          if [[ "$KS_ENGINE_BACKEND" == aot ]]; then scheduling+=(--serial-workers); fi
           run_wpt() {
             local host="$1" code=0
             RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" \
-              node test/wpt-suite.mjs --list || code=$?
+              node test/wpt-suite.mjs --list "${scheduling[@]}" || code=$?
             test "$code" -le 1
             python3 - "$host" <<'PY'
           import collections
@@ -1227,7 +1244,7 @@ jobs:
           checks+=(debuggerScriptIdentity asyncStacks isolatedWorlds)
           checks+=(inspectorViewport nodeTraces domHighlight styleSources styleTracking)
           checks+=(wasmJsApi wasmModules wasmValidation wasmCalls wasmExceptions)
-          checks+=(messageOwnership channelDelivery messageNavigation workerAtomics transferredPortRealms postedMessages detachedMessages)
+          checks+=(messageOwnership channelDelivery messageNavigation workerAtomics workerBurst transferredPortRealms postedMessages detachedMessages)
           for host in node native chromium; do
             export KS_HOST=
             args=()
@@ -1240,6 +1257,7 @@ jobs:
           # from a sibling copy and leave the verified build unchanged.
           isolated="$(mktemp -d "$RUNNER_TEMP/crypto.XXXXXX")"
           cp -R out/ks-serve out/ks-engine out/assets "$isolated/"
+          if [ "$KS_ENGINE_BACKEND" = aot ]; then cp out/engine.so "$isolated/"; fi
           mkdir "$isolated/ks-modules"
           for module in out/ks-modules/*.so; do
             if [ "$module" != out/ks-modules/crypto.so ]; then cp "$module" "$isolated/ks-modules/"; fi
@@ -1267,7 +1285,7 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           set -o pipefail
-          checks=(rubyMetrics fontLoadingIdl)
+          checks=(rubyMetrics fontLoadingIdl typedFastPaths)
           checks+=(decorationLines pinnedSelectionDecoration selectionDecorationMoves staticSelectionDecoration selectionWaveOriginComparison)
           checks+=(gridDeclarations gridInterpolation gridCapabilities gridTrackFontUnits gridLines)
           lanes=(gridLaneReversal gridLaneOpenings gridLaneDistances)
@@ -1348,7 +1366,7 @@ jobs:
           checks=(listenerIncumbent collectionReceivers emptyHtmlContext templateChunkAdoption shadowSelectionSnapshot replacementValidation editingBoundarySelection textRangeArguments nestedListState singleLineReplacement)
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
-          checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges)
+          checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges detachedObservations collapsedRanges)
           checks+=(frameMoves frameReplacement frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
           checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
@@ -1791,6 +1809,7 @@ jobs:
           # Keep the normal build intact. The engine loads modules beside its executable.
           mkdir -p out/media/ks-modules
           cp -R out/ks-serve out/ks-engine out/assets out/media/
+          if [ "$KS_ENGINE_BACKEND" = aot ]; then cp out/engine.so out/media/; fi
           export KS_HOST="$PWD/out/media/ks-serve"
           CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm --node
           CHROMIUM= timeout 45s node test/video-playback.mjs --no-video --webm
@@ -1888,6 +1907,7 @@ jobs:
       attempt: ${{ steps.publish.outputs.attempt }}
       digest: ${{ steps.publish.outputs.digest }}
       engine: ${{ steps.publish.outputs.engine }}
+      library: ${{ steps.publish.outputs.library }}
       native: ${{ steps.publish.outputs.native }}
       node: ${{ steps.publish.outputs.node }}
       libraries: ${{ steps.publish.outputs.libraries }}
@@ -1914,6 +1934,9 @@ jobs:
             echo "attempt=$GITHUB_RUN_ATTEMPT"
             echo "digest=$(sha256sum "$RUNNER_TEMP/browser.tar.gz" | cut -d' ' -f1)"
             echo "engine=$(sha256sum out/ks-engine | cut -d' ' -f1)"
+            if [ "$KS_ENGINE_BACKEND" = aot ]; then
+              echo "library=$(sha256sum out/engine.so | cut -d' ' -f1)"
+            fi
             echo "native=$(sha256sum out/ks-serve | cut -d' ' -f1)"
             echo "node=$(sha256sum host/ks-serve.mjs | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
@@ -1993,6 +2016,7 @@ jobs:
         id: build
         env:
           EXPECTED: ${{ needs.compile.outputs.digest }}
+          LIBRARY: ${{ needs.compile.outputs.library }}
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -2012,6 +2036,11 @@ jobs:
           PY
           test -x out/ks-engine
           test -x out/ks-serve
+          python3 -B tools/engine_layout.py out "$KS_ENGINE_BACKEND"
+          if [[ "$KS_ENGINE_BACKEND" == aot ]]; then
+            [[ "$LIBRARY" =~ ^[0-9a-f]{64}$ ]]
+            printf '%s  out/engine.so\n' "$LIBRARY" | sha256sum --check --
+          fi
           mkdir -p out/pr-wpt
       - *wpt
       - *upstream
@@ -2185,6 +2214,7 @@ jobs:
         if: *parallel
         env:
           ENGINE: ${{ needs.compile.outputs.engine }}
+          LIBRARY: ${{ needs.compile.outputs.library }}
           NODE: ${{ needs.compile.outputs.node }}
           NATIVE: ${{ needs.compile.outputs.native }}
         run: |
@@ -2216,6 +2246,8 @@ jobs:
               build = summary['build']
               assert build['gitCommit'] == os.environ['GITHUB_SHA']
               assert build['hostMode'] == host and build['ksEngineSha256'] == os.environ['ENGINE']
+              if os.environ['KS_ENGINE_BACKEND'] == 'aot':
+                  assert os.environ['LIBRARY'] and build['ksEngineLibrarySha256'] == os.environ['LIBRARY']
               assert build['hostSha256'] == os.environ[host.upper()]
               assert summary['manifest']['ok'] and summary['coverage']['ok']
               measured = json.loads((root / (host + '.json')).read_text())

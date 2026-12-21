@@ -28,11 +28,58 @@ bash build.sh --browser
 ./out/ks-serve --port 8787
 ```
 
+### Opt-in AOT engine
+
+Local builds and the regular Browser regressions workflow default to
+Clang. The experimental Wasm64 page engine requires Linux x86-64-v3 on
+both the build machine and the runtime machine. Install GNU binutils
+and liblz4 and use a build machine that can generate startup data.
+AOT is available only with `--browser` and without `KS_PGO=1`.
+
+```sh
+KS_ENGINE_BACKEND=aot KS_BUILD_TIMINGS=1 bash build.sh --browser
+python3 -B tools/engine_layout.py out aot
+```
+
+This builds `src/ks_engine.goose` with Goosew v2026.6-13, wtime-aot
+v0.18.25 and the fixed typed adapter from that release. The build pins
+the CPU target to x86-64-v3 even on machines with AVX-512. The region
+profile assigns extra space to growing tables within the existing
+16 GiB Wasm limit. The build checks the archive, compiler and adapter
+hashes, the 40 callbacks, memory limits, entry points and native link
+before recording startup data. Missing tools or either missing embedded
+startup program stop the build.
+The native controller, sandbox, prelude and optional modules use the
+usual build. Profile-guided compilation applies only to the native path.
+
+To switch back, run `KS_ENGINE_BACKEND=clang bash build.sh --browser`.
+A successful native build removes the previous AOT library. Repack into
+a new directory after switching backends.
+
+The separate **Browser AOT qualification** workflow runs on changes to
+the build and packaging paths or by manual dispatch. It calls the same
+Browser workflow with AOT selected and tests each Linux package using
+both the Node and native hosts. The Clang and AOT builds use the same
+Goosew release and browser sources. The Clang path with `--browser` skips
+the wtime download. On AOT, the pinned issue selection runs
+dedicated worker tests one at a time and other files three at a time.
+All deadlines and required results stay the same. A passing package check
+alone does not establish browser parity.
+
+The `canvasTextDirection` test uses system fallback for Arabic letters
+and vowel marks. The CachyOS test image installs `ttf-dejavu` for both
+hosts. To check a local setup, run `fc-list ':charset=644 64e 651 fefb' family`
+and look for DejaVu Sans. The test uses the same bundled fonts on both
+backends and loads fallback faces from the system.
+
 ## Running and packaging
 
 The native runtime consists of `out/ks-serve`, `out/ks-engine`,
 `out/assets/` and `out/ks-modules/` plus the system shared libraries.
-It listens on 127.0.0.1.
+AOT additionally requires `out/engine.so` beside `out/ks-engine`.
+The runtime packer uses GNU readelf to check that the linked engine
+and its sibling files match. Keep the packed directory together.
+The host listens on 127.0.0.1.
 Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
 a small `scene_host.wasm` for

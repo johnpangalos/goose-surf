@@ -744,6 +744,8 @@ const indexOf = n => { let i = 0, p = $.prev(n); while (p) { i++; p = $.prev(p);
 const cmpPoint = (a, ao, b, bo) => { if (a === b) return ao < bo ? -1 : ao > bo ? 1 : 0; const o = $.order(a, b); if (o === -1 && $.contains(a, b)) { let c = b; while ($.parent(c) !== a) c = $.parent(c); return indexOf(c) < ao ? 1 : -1; } if (o === 1 && $.contains(b, a)) { let c = a; while ($.parent(c) !== b) c = $.parent(c); return indexOf(c) < bo ? -1 : 1; } return o; };
 const rangesRemove = (node, parent) => {
   let i = -1;
+  let gap = null;
+  let kept = 0;
   const holdsWhole = n => {
     while (n) {
       if ($.contains(node, n)) return true;
@@ -757,6 +759,8 @@ const rangesRemove = (node, parent) => {
   // Avoid allocating an iterator result for each range on every mutation.
   for (let k = 0; k < ranges.length; k++) {
     const r = ranges[k];
+    if (kept !== k) ranges[kept] = r;
+    kept++;
     if (r.control !== undefined) {
       if (r.control && holdsWhole(r.control)) disconnectValueRange(r);
       continue;
@@ -772,7 +776,19 @@ const rangesRemove = (node, parent) => {
     else if (sc === parent && r.so > i) r.so--;
     if (endInside) { r.ec = parent; r.eo = i; }
     else if (ec === parent && r.eo > i) r.eo--;
+    // Every ordinary range collapsed at the removed child now follows
+    // the same gap. Track it once until a wrapper moves independently.
+    if (!r.whole && r.sc === parent && r.ec === parent && r.so === i && r.eo === i) {
+      if (!gap) {
+        gap = r;
+      } else if (r.owner) {
+        gap.owner = null;
+        r.owner.points = gap;
+        kept--;
+      }
+    }
   }
+  if (kept < ranges.length) ranges.length = kept;
   for (const w of iterators) {
     if (node === w.root || !$.contains(w.root, node)) continue;
     adjustIterator(w, w.root, node, parent);
@@ -833,7 +849,21 @@ const rangesMerge = (m, c, len) => {
     if ((start || end) && r.whole) r.moved();
   }
 };
-const setBoundary = (r, sc, so, ec, eo) => { const p = r[R]; p.sc = sc; p.so = so; p.ec = ec; p.eo = eo; if (theSelection[SEL].r === r) rangeMoved(0); };
+// A wrapper owns a stable cell, even when frozen. Shared points have no
+// back reference to any cell, so dropping one wrapper cannot keep it alive.
+const RANGE_CELL = $.symbol('range cell');
+const newRangePoints = (owner, sc, so, ec, eo) => {
+  const p = { owner, sc, so, ec, eo, control: undefined, whole: false };
+  owner.points = p;
+  ranges.push(p);
+  return p;
+};
+const writableRangePoints = r => {
+  const p = r[R];
+  if (p.owner !== null) return p;
+  return newRangePoints(r[RANGE_CELL], p.sc, p.so, p.ec, p.eo);
+};
+const setBoundary = (r, sc, so, ec, eo) => { const p = writableRangePoints(r); p.sc = sc; p.so = so; p.ec = ec; p.eo = eo; if (theSelection[SEL].r === r) rangeMoved(0); };
 const contained = (p, n) => { const q = $.parent(n); if (!q) return false; const i = indexOf(n); return cmpPoint(n, 0, p.sc, p.so) > 0 && cmpPoint(n, nodeLen(n), p.ec, p.eo) < 0; };
 class AbstractRange {
   constructor() { illegal(); }
@@ -869,7 +899,7 @@ const setPoint = (r, n, o, start) => {
   o = toULong(o);
   if ($.kind(n) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.');
   if (o > nodeLen(n)) fail('IndexSizeError', `There is no child at offset ${o}.`);
-  const p = r[R];
+  const p = writableRangePoints(r);
   if (start) { if ($.root(n) !== $.root(p.sc) || cmpPoint(n, o, p.ec, p.eo) > 0) { p.ec = n; p.eo = o; } p.sc = n; p.so = o; }
   else { if ($.root(n) !== $.root(p.sc) || cmpPoint(n, o, p.sc, p.so) < 0) { p.sc = n; p.so = o; } p.ec = n; p.eo = o; }
   if (theSelection[SEL].r === r) rangeMoved(start ? 1 : 2);
@@ -879,7 +909,13 @@ const newRange = (sc, so, ec, eo) => { const r = new Range(); setBoundary(r, sc,
 const isData = n => { const k = $.kind(n); return k === 3 || k === 4 || k === 7 || k === 8; };
 const sliceOf = (n, s, e) => { const c = cloneNode(n, false, docOf(n)); $.setData(c, $.data(n).slice(s, e)); return c; };
 class Range extends AbstractRange {
-  constructor() { const r = Object.create(new.target.prototype), d = G.document, p = { sc: d, so: 0, ec: d, eo: 0 }; hide(r, R, p); ranges.push(p); return r; }
+  constructor() {
+    const r = Object.create(new.target.prototype), cell = {};
+    hide(r, RANGE_CELL, cell);
+    newRangePoints(cell, G.document, 0, G.document, 0);
+    return r;
+  }
+  get [R]() { return this[RANGE_CELL].points; }
   get commonAncestorContainer() { const p = this[R]; let n = p.sc; while (n && !$.contains(n, p.ec)) n = $.parent(n); return n; }
   setStart(n, o) { need(2, arguments, "'setStart' on 'Range'"); setPoint(this, rangeNode(n, 'setStart'), o, true); }
   setEnd(n, o) { need(2, arguments, "'setEnd' on 'Range'"); setPoint(this, rangeNode(n, 'setEnd'), o, false); }
@@ -887,7 +923,7 @@ class Range extends AbstractRange {
   setStartAfter(n) { need(1, arguments, "'setStartAfter' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setStartAfter')), indexOf(n) + 1, true); }
   setEndBefore(n) { need(1, arguments, "'setEndBefore' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setEndBefore')), indexOf(n), false); }
   setEndAfter(n) { need(1, arguments, "'setEndAfter' on 'Range'"); setPoint(this, parentFor(rangeNode(n, 'setEndAfter')), indexOf(n) + 1, false); }
-  collapse(start = false) { const p = this[R]; if (start) { p.ec = p.sc; p.eo = p.so; } else { p.sc = p.ec; p.so = p.eo; } if (theSelection[SEL].r === this) rangeMoved(0); }
+  collapse(start = false) { const p = writableRangePoints(this); if (start) { p.ec = p.sc; p.eo = p.so; } else { p.sc = p.ec; p.so = p.eo; } if (theSelection[SEL].r === this) rangeMoved(0); }
   selectNode(n) { need(1, arguments, "'selectNode' on 'Range'"); const q = parentFor(rangeNode(n, 'selectNode')), i = indexOf(n); setBoundary(this, q, i, q, i + 1); }
   selectNodeContents(n) { need(1, arguments, "'selectNodeContents' on 'Range'"); if ($.kind(rangeNode(n, 'selectNodeContents')) === 10) fail('InvalidNodeTypeError', 'The node provided is of type DocumentType.'); setBoundary(this, n, 0, n, nodeLen(n)); }
   compareBoundaryPoints(how, r) {
@@ -929,7 +965,11 @@ class Range extends AbstractRange {
     let off = ref ? indexOf(ref) : nodeLen(parent);
     off += $.kind(n) === 11 ? nodeLen(n) : 1;
     insertNode(parent, n, ref);
-    if (this.collapsed) { p.ec = parent; p.eo = off; }
+    if (this.collapsed) {
+      const end = writableRangePoints(this);
+      end.ec = parent;
+      end.eo = off;
+    }
   }
   surroundContents(n) {
     need(1, arguments, "'surroundContents' on 'Range'");

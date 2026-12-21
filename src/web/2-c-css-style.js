@@ -310,6 +310,10 @@ const oneLine = (map, cascade, hint) => {
   }
   return '';
 };
+// Repeated inline edits often build the same block on different elements.
+// Keep one small snapshot per block size. Entries are mutable, so compare
+// the ordered names, values and priorities.
+const recentLines = new Map();
 const lines = (map, cascade) => {
   const size = map.size;
   if (size === 0) return [];
@@ -336,9 +340,28 @@ const lines = (map, cascade) => {
       return map[cacheKey] = out;
     }
   }
+  let snapshot;
   if (cascade) {
+    let previous;
+    if (!all && size >= 4 && size <= 48) {
+      snapshot = [];
+      previous = recentLines.get(size);
+    }
     let hasPartialFrom = false;
-    for (const [, e] of map) if (e.from) { hasPartialFrom = true; break; }
+    for (const [name, e] of map) {
+      if (e.from) { hasPartialFrom = true; break; }
+      if (snapshot) {
+        if (e.exact !== undefined || name.length + e.v.length > 128) {
+          snapshot = null;
+          continue;
+        }
+        if (previous) {
+          const i = snapshot.length, old = previous.snapshot;
+          if (old[i] !== name || old[i+1] !== e.v || old[i+2] !== e.imp) previous = null;
+        }
+        snapshot.push(name, e.v, e.imp);
+      }
+    }
     if (hasPartialFrom) {
       const seenFrom = new Set(), items = [];
       for (const [l, e] of map) {
@@ -364,6 +387,10 @@ const lines = (map, cascade) => {
       const out = items.map(x => x[1]);
       map._size = size;
       return map[cacheKey] = out;
+    }
+    if (snapshot && previous) {
+      map._size = size;
+      return map._lines = map._clines = previous.lines;
     }
   }
   let done = null, failed = null;
@@ -424,6 +451,12 @@ const lines = (map, cascade) => {
     out.push(`${declaredName(l)}: ${cascade && e.exact || e.v}${e.imp ? ' !important' : ''};`);
   }
   map._size = size;
+  // Without deferred shorthands or higher precision values, inline style
+  // writes use the same declaration text for CSSOM and layout.
+  if (snapshot) {
+    recentLines.set(size, {snapshot, lines: out});
+    map._lines = out;
+  }
   return map[cacheKey] = out;
 };
 return { legacyUnits, propName, split, strip, blockEnd, declare, read, get, priority, remove, lines, oneLine, shortText, oneLong };

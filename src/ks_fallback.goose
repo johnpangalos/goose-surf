@@ -267,7 +267,8 @@ fn emoji_pic(es: Es&, face: i64, g: i64) -> i64 {
 fn signed8(v: i64) -> f64 { if v > 127 { return (v - 256) as f64; } return v as f64; }
 // Draws an emoji with its pen at (x, y) of the device.
 fn draw_emoji(es: Es&, face: i64, g: i64, size: f64, x: f64, y: f64, alpha: f64, down: bool, up: bool) {
-    let p = es.emojis[emoji_pic(es, face, g)];
+    let picture = emoji_pic(es, face, g);
+    let p = es.emojis[picture];
     if p.img < 0 { return; }
     let m = es.imgs[p.img];
     let k = size / p.ppem;

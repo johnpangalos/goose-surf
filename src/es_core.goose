@@ -2857,19 +2857,18 @@ fn pmap_get(es: const Es&, key: u64) -> i64 {
     }
 }
 fn pmap_grow(es: Es&, cap: i64) {
-    let old = es.pmap_slots.len;
-    var tmp: PMapSlot[>..] = [];
-    tmp.resize(cap, PMapSlot {});
-    let mask = cap - 1;
-    for i in old {
-        let s = es.pmap_slots[i];
-        if s.prop < 0 { continue; }
-        var j = (pmap_hash(s.key) & (mask as u64)) as! i64;
-        while tmp[j].prop >= 0 { j = (j + 1) & mask; }
-        tmp[j] = s;
-    }
+    // Keep only live entries in scratch space. The doubled table belongs
+    // in the larger pmap_slots region.
+    var old: PMapSlot[>..] = [];
+    for s in es.pmap_slots { if s.prop >= 0 { old.push(s); } }
     es.pmap_slots.clear();
-    es.pmap_slots.append(tmp[..]);
+    es.pmap_slots.resize(cap, PMapSlot {});
+    let mask = cap - 1;
+    for s in old {
+        var j = (pmap_hash(s.key) & (mask as u64)) as! i64;
+        while es.pmap_slots[j].prop >= 0 { j = (j + 1) & mask; }
+        es.pmap_slots[j] = s;
+    }
 }
 fn pmap_insert(es: Es&, key: u64, prop: i64) {
     if es.pmap_slots.len == 0 { es.pmap_slots.resize(64, PMapSlot {}); }

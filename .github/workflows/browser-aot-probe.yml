@@ -24,9 +24,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
-      - name: Measure unchanged browser build
+      - name: Measure the Clang browser build
         env:
           KS_BUILD_TIMINGS: '1'
+          KS_ENGINE_BACKEND: clang
         run: |
           uname -m
           lscpu | grep -E '^(Model name|CPU\(s\)):'

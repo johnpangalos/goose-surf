@@ -4,6 +4,25 @@ import { colors } from '../tools/reference-png.mjs';
 export async function cssomValues({page,reference,base}) {
   await page.setContent(`<!doctype html><style>body { color: rgb(12, 34, 56) } #rule {}</style>
     <div id="inline"></div><div id="rule"></div>`);
+  // Equal-sized declaration blocks can differ in order, priority or just
+  // one value. A later write must leave the other element's text intact.
+  const styles = await page.evaluate(() => {
+    const a = document.createElement('div').style;
+    const b = document.createElement('div').style;
+    a.cssText = b.cssText = 'top: 1px; left: 2px; width: 3px; height: 4px;';
+    const rows = [a.cssText, b.cssText];
+    b.height = '5px';
+    rows.push(b.cssText);
+    b.setProperty('height', '5px', 'important');
+    rows.push(b.cssText);
+    b.cssText = 'left: 2px; top: 1px; width: 3px; height: 5px !important;';
+    return [...rows, b.cssText, a.cssText];
+  });
+  const initial = 'top: 1px; left: 2px; width: 3px; height: 4px;';
+  assert.deepEqual(styles, [initial, initial,
+    'top: 1px; left: 2px; width: 3px; height: 5px;',
+    'top: 1px; left: 2px; width: 3px; height: 5px !important;',
+    'left: 2px; top: 1px; width: 3px; height: 5px !important;', initial]);
   const result = await page.evaluate(() => {
     function outcome(call) {
       try { return String(call()); } catch (e) { return e.name; }

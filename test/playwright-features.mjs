@@ -3595,6 +3595,19 @@ T.typedFastPaths = async ({page}) => {
     const loopOverridden = sumLoop(loopArr);
     delete loopArr.length;
     const loopAfter = sumLoop(loopArr);
+    // Strided remainder stores across a batch boundary, including the
+    // last write outside the view. Ordinary objects must still call setters.
+    function pattern(a, n, step) {
+      var i;
+      for (i = 1; i < n; i += step) a[i] = i % 307;
+      return i;
+    }
+    const bytes = new Uint8Array(131080);
+    const end = pattern(bytes.subarray(2, 131077), 131077, 2);
+    const writes = [];
+    pattern({set 3(v) { writes.push(v); }}, 6, 2);
+    const fractions = new Float64Array(6);
+    for (var j = 0; j < fractions.length; j++) fractions[j] = j % 2.5;
     const fArr = new Float64Array([1, NaN, -0, 4]);
     const searchRes = [fArr.indexOf(NaN), fArr.includes(NaN), fArr.indexOf(0), fArr.lastIndexOf(0), fArr.includes(-0)];
 
@@ -3616,6 +3629,7 @@ T.typedFastPaths = async ({page}) => {
       setChecks: [holeRes, setValCalls, detachDst.buffer.detached, bigFilt.length, Number(bigFilt[0]), Number(bigFilt[18]), Array.from(bigSet, Number)],
       nanOk,
       loopChecks: [loopBefore, loopOverridden, loopAfter, loopArr[100] === undefined, searchRes],
+      pattern: [end, bytes[3], bytes[259], bytes[131075], bytes[131076], bytes[131077], writes, [...fractions]],
       fromChecks: [fromTyped, detFromErr, fromWithSeed[0], fromWithSeed[39]],
     };
   });
@@ -3626,6 +3640,7 @@ T.typedFastPaths = async ({page}) => {
   assert.deepEqual(actual.setChecks, [[0, 10, 22, 30], 1, true, 19, 1, 19, [1, -2, 3]]);
   assert.equal(actual.nanOk, true);
   assert.deepEqual(actual.loopChecks, [1560, 20, 1560, true, [-1, true, 2, 2, true]]);
+  assert.deepEqual(actual.pattern, [131077, 1, 1, (131073 % 307) & 255, 0, 0, [3], [0, 1, 2, 0.5, 1.5, 0]]);
   assert.deepEqual(actual.fromChecks, [[10, 20, 30], true, 13, 52]);
   // Verify every single edge conversion across all 10 numeric TypedArray kinds.
   assert.deepEqual(actual.kindResults.find(r => r[0] === 'Uint8ClampedArray')[2],
@@ -6896,6 +6911,30 @@ T.sharedWorkers = async ({page,context}) => {
 T.messageOwnership = fixture => messageOwnership(fixture, base);
 T.channelDelivery = fixture => channelDelivery(fixture, base);
 T.messageNavigation = fixture => messageNavigation(fixture, base);
+T.workerBurst = async ({page}) => {
+  await page.goto(base + '/local-worker/');
+  const seen = await page.evaluate(async () => {
+    const url = URL.createObjectURL(new Blob([`
+      const text = 'x'.repeat(1024);
+      for (let i = 0; i < 64; i++) postMessage({i, text});
+      postMessage('done');
+      close();
+    `], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    try {
+      return await new Promise((resolve, reject) => {
+        const messages = [];
+        worker.onmessage = ({data}) => {
+          if (data === 'done') resolve(messages);
+          else if (data.text === 'x'.repeat(1024)) messages.push(data.i);
+        };
+        worker.onerror = event => reject(new Error(event.message));
+      });
+    } finally { worker.terminate(); URL.revokeObjectURL(url); }
+  });
+  assert.deepEqual(seen, Array.from({length:64}, (_, i) => i));
+};
+
 T.workerAtomics = async ({page}) => {
   await page.goto(base + '/local-worker/');
   const result = await page.evaluate(async () => {

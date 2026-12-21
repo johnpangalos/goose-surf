@@ -1,28 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-mkdir -p toolchain out
-goose=goose-to-wasm-v2026.6-1-linux-x64
-fetch() {
-  local url="$1" path="$2" digest="$3"
-  if [[ ! -f "$path" ]]; then curl --fail --location --silent --show-error --output "$path" "$url"; fi
-  printf '%s  %s\n' "$digest" "$path" | sha256sum --check --
-}
-fetch "https://github.com/mewhhaha/goose-to-wasm/releases/download/v2026.6-1/$goose.tar.gz" toolchain/goose.tar.gz 1f2dcceaa84f865474ee9132c1b1c127cf4fa4c28247e99399d32848ccf148d6
-tar -xf toolchain/goose.tar.gz -C toolchain
+backend="${KS_ENGINE_BACKEND-clang}"
+case "$backend" in
+  clang) ;;
+  aot)
+    if [[ ${1:-} != --browser || ${KS_PGO:-0} == 1 || $(uname -sm) != 'Linux x86_64' ]]; then
+      echo 'AOT requires --browser on Linux x86-64 without KS_PGO=1' >&2
+      exit 1
+    fi
+    ;;
+  *) echo 'KS_ENGINE_BACKEND must be clang or aot' >&2; exit 1 ;;
+esac
+source tools/toolchain.sh
+mkdir -p out
+install_goosew toolchain
+goosew="toolchain/$goose/bin/goosew"
+wtime="toolchain/wtime-$wtime_version"
+if [[ $backend == aot || ${1:-} != --browser ]]; then install_wtime toolchain; fi
 if [[ "${1:-}" == --browser ]]; then
   KS_NATIVE_HOST=1
 else
-  fetch https://github.com/mewhhaha/wtime/releases/download/v0.9.1/wtime-aot-v0.9.1-x86_64-unknown-linux-gnu.tar.gz toolchain/wtime.tar.gz 8c4f8e95bf0f78bb029c8d222a513e21da64af9f2216b38e66eac3f39af6ead6
-  mkdir -p toolchain/wtime
-  tar -xf toolchain/wtime.tar.gz -C toolchain/wtime
-  "toolchain/$goose/bin/goosew" src/utf8_chunks.goose --target wasm-direct --wasm-bundled-host --wasm-max-pages 4096 -O2 -o out/utf8_chunks.wasm
-  toolchain/wtime/wtime-aot out/utf8_chunks.wasm --backend x64 -o out/utf8_chunks
-  "toolchain/$goose/bin/goosew" src/browser.goose --target wasm-direct --wasm-bundled-host --wasm-max-pages 4096 -O2 -o out/kitesurf.wasm
-  toolchain/wtime/wtime-aot out/kitesurf.wasm --backend x64 -o out/kitesurf
+  "$goosew" src/utf8_chunks.goose --target wasm-direct --wasm-bundled-host --wasm-max-pages 4096 -O2 -o out/utf8_chunks.wasm
+  "$wtime/wtime-aot" out/utf8_chunks.wasm --backend x64 -o out/utf8_chunks
+  "$goosew" src/browser.goose --target wasm-direct --wasm-bundled-host --wasm-max-pages 4096 -O2 -o out/kitesurf.wasm
+  "$wtime/wtime-aot" out/kitesurf.wasm --backend x64 -o out/kitesurf
 fi
-# The browser: the engine and its script engine alone, compiled through C. The
-# engine confines itself before it runs anything (src/native/sandbox.c).
+# Both backends link the original sandbox constructor and startup decoder.
+echo "Browser engine backend: $backend"
 cc="${CC:-clang}"
 build_phase() {
   local label="$1" start end rc=0
@@ -46,7 +51,7 @@ compile_split() (
   if [[ $binary == ks-serve ]]; then units=8; fi
   dir="$(mktemp -d "$PWD/out/$binary.XXXXXXXX")"
   trap 'rm -rf -- "$dir"' EXIT
-  build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
+  build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
     --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
   cd "$dir"
   # The compiler lists runtime.c and unit-entry.c before the numbered units.
@@ -57,12 +62,30 @@ compile_split() (
   build_phase "combine/$binary" "$cc" -r "${files[@]/%.c/.o}" -o "../$binary.o"
 )
 compile_native() {
-  if (( split_browser )); then compile_split "$@"; return; fi
+  if [[ $split_browser == 1 && $2 != es ]]; then compile_split "$@"; return; fi
   local source=$1 binary=$2
   shift 2
-  build_phase "goose-to-c/$binary" "toolchain/$goose/bin/goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
+  build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
   build_phase "clang-object/$binary" "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
   rm "out/$binary.c"
+}
+compile_aot() {
+  local host="$wtime/surf-host.c"
+  fetch "https://raw.githubusercontent.com/mewhhaha/wtime/$wtime_rev/tests/fixtures/aot/surf-host.c" \
+    "$host" 2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc
+
+  python3 -B tools/check-aot.py profile > out/engine.regions
+  build_phase goose-to-wasm/ks-engine "$goosew" src/ks_engine.goose \
+    --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 \
+    --wasm-region-profile out/engine.regions -O2 -o out/engine.wasm
+  build_phase verify/wasm python3 -B tools/check-aot.py wasm "$host"
+  # CI shares engine.so across runners. A native target can require AVX-512.
+  build_phase wtime-aot/ks-engine "$wtime/wtime-aot" out/engine.wasm --backend x64 \
+    --target-cpu x86-64-v3 --cdylib --typed-callbacks -o out/engine.so
+  build_phase verify/library python3 -B tools/check-aot.py library "$host"
+  rm out/engine.wasm out/engine.regions
+  build_phase clang-object/typed-host "$cc" -O2 -fstack-protector-strong -fPIE \
+    -c "$host" -o out/ks-engine.o
 }
 # The second link reuses the compiled objects. If the build machine
 # cannot run the program or compress its image, keep the source loader.
@@ -75,6 +98,10 @@ embed_program() {
       "$link" -DKS_PRELUDE_EMBEDDED -Iout
       mv "out/$binary.new" "out/$binary"
     fi
+  fi
+  if [[ $backend == aot && ! -s out/assets/$asset.seal ]]; then
+    echo "AOT requires embedded $asset startup data and liblz4" >&2
+    exit 1
   fi
   rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
 }
@@ -97,7 +124,7 @@ fi
 "$cc" "${font_cflags[@]}" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
-build_phase "goose-to-wasm/scene" "toolchain/$goose/bin/goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
+build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
@@ -105,7 +132,13 @@ cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/asse
 sed 's/^export //' host/cache-store.mjs > out/assets/web.js
 cat src/web/*.js >> out/assets/web.js
 engine_ld=()
-if [[ "${KS_PGO:-0}" == 1 ]]; then
+engine_libs=()
+if [[ $backend == aot ]]; then
+  rm -f out/ks-engine out/engine.so
+  compile_aot
+  engine_ld=(-fuse-ld=bfd -Wl,-Map=out/engine.map -Wl,-rpath,'$ORIGIN')
+  engine_libs=(-Lout -l:engine.so)
+elif [[ "${KS_PGO:-0}" == 1 ]]; then
   source tools/profile/engine.sh
   train_engine
   engine_ld=(-Wl,--gc-sections,--as-needed)
@@ -115,10 +148,15 @@ else
 fi
 link_engine() {
   build_phase "native-link/ks-engine" "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
-    src/native/prelude.c "$@" -o out/ks-engine.new -ldl -lm "${font_libs[@]}"
+    src/native/prelude.c "$@" -o out/ks-engine.new "${engine_libs[@]}" -ldl -lm "${font_libs[@]}"
+  if [[ $backend == aot ]]; then
+    build_phase verify/linked python3 -B tools/check-aot.py linked
+    rm out/engine.map
+  fi
 }
 link_engine
 mv out/ks-engine.new out/ks-engine
+if [[ $backend == clang ]]; then rm -f out/engine.so; fi
 if [[ "${1:-}" != --browser ]]; then
   compile_native es_main es -O2
   "$cc" -pie -Wl,-s,-z,relro,-z,now out/es.o -o out/es.new -lm
@@ -131,6 +169,7 @@ if out/ks-engine --record-startup out/assets > out/assets/web.slots.new && [[ -s
   mv out/assets/web.slots.new out/assets/web.slots
 else
   rm -f out/assets/web.slots.new out/assets/web.slots
+  if [[ $backend == aot ]]; then echo 'AOT startup recording failed' >&2; exit 1; fi
   echo 'Skipping the optional startup allocation profile' >&2
 fi
 embed_program ks-engine web --record-prelude --embed link_engine
