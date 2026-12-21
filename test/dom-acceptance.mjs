@@ -305,6 +305,7 @@ export function domAcceptance(base) {
       assert.deepEqual(result, [expected,expected,expected]);
       await templateText(page);
       await templateInline(page,reference);
+      await templateLabelPair(page,reference);
     },
 
     async shadowSelectionSnapshot({page}) {
@@ -840,5 +841,56 @@ async function templateInline(page,chromium) {
       });
     });
     assert.deepEqual(retained,Array(3).fill(['Loading...',[7,3,7],true]));
+  }
+}
+
+// Use the same frame and viewport as the single-label check. Distinct fills
+// and text make a missing, merged or reordered sibling visible.
+async function templateLabelPair(page,chromium) {
+  let reference;
+  const results = [];
+  for (const mode of ['static','complete','chunks']) {
+    const state = await page.evaluate(mode => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const parts = ['<div id="card"><?start name="item"?>Loading...<?end?></div>',
+        '<template for="item"><span>Ready &am','p;</span><sp','an>Set</span></tem','plate>'];
+      doc.open();
+      doc.write('<!doctype html><style>body{margin:0}#card{width:160px;height:48px;background:red;color:white;font:16px/24px sans-serif}#card>span{display:block;background:#064}#card>span+span{background:#246}</style><body>');
+      if (mode === 'static') doc.write('<div id="card"><span>Ready &amp;</span><span>Set</span></div>');
+      else if (mode === 'complete') doc.write(parts.join(''));
+      else for (const part of parts) doc.write(part);
+      doc.close();
+      const card = doc.getElementById('card');
+      return [card.childNodes.length,doc.querySelectorAll('template').length,Array.from(card.children,n => {
+        const {x,y,width,height} = n.getBoundingClientRect();
+        return [n.tagName,n.textContent,n.ownerDocument === doc,doc.defaultView.getComputedStyle(n).backgroundColor,
+          x,y,width,height];
+      })];
+    },mode);
+    const rgb = colors(await page.screenshot(),192,64);
+    if (mode === 'static') reference = rgb;
+    results.push([mode,state,rgb.equals(reference),[12,36].map(y=>rgb.readUIntBE((192*y+150)*3,3))]);
+  }
+  console.log('template label pair',JSON.stringify(results));
+  for (const [mode,state,match,pixels] of results) {
+    assert.deepEqual(state,[2,0,[['SPAN','Ready &',true,'rgb(0, 102, 68)',0,0,160,24],
+      ['SPAN','Set',true,'rgb(34, 68, 102)',0,24,160,24]]],mode);
+    assert.deepEqual([match,pixels],[true,[0x006644,0x224466]],mode);
+  }
+  if (!chromium) {
+    const retained = await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      return ['<span class="label">Set</span>','<span><em>Set</em></span>','<span></span>',
+        '<span>Set</span><span>Go</span>','<span>Set</span>!'].map(tail => {
+        doc.open();
+        doc.write('<!doctype html><body><div id="card"><?start name="item"?>Loading...<?end?></div>' +
+          '<template for="item"><span>Ready</span>');
+        doc.write(tail + '</template>');
+        doc.close();
+        const card = doc.getElementById('card'), tpl = doc.querySelector('template');
+        return [card.textContent,Array.from(card.childNodes,n => n.nodeType),tpl && tpl.innerHTML === '<span>Ready</span>' + tail];
+      });
+    });
+    assert.deepEqual(retained,Array(5).fill(['Loading...',[7,3,7],true]));
   }
 }
