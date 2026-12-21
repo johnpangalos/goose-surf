@@ -62,10 +62,41 @@ at `673dc0d`, differences from Chromium in the computed axes and typed
 positions fell from ten to zero across 20 equal-length axis pairs, and
 from two to zero across 20 shorthand inputs. The same 14 ordinary and
 escaped identifiers matched on both maps in all three browsers. All 72
-pinned file results were unchanged. Unequal axis list lengths still
-differ. With X set to `12px, 25%` and Y to `25%`, Goose reports the two
-longhands but computes the position as `0% 0%`. Repeating lists during
-computation needs separate coverage for the cascade and painting.
+pinned file results were unchanged. That run left unequal axis lengths open.
+
+### Independent axis lists
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50732249858)
+at `478724a` used the engine from `a50b6bc`. On both hosts the X list
+`8px, 36px` and Y list `5px, 21px, 37px` survived a declaration block
+round trip. Yet the computed shorthand read `0% 0%` and all six images
+landed at the origin.
+
+* [CSSOM serialization](https://drafts.csswg.org/cssom/#serialize-a-css-value)
+  requires an exact representation of the longhands. This applies to
+  the longhands returned by [getComputedStyle](https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle)
+  too. For these unequal non-initial lists the shorthand is empty in
+  both views. The typed maps return the separate axes and no shorthand.
+* [CSS Values 4, Appendix A](https://drafts.csswg.org/css-values-4/#linked-properties)
+  preserves both computed lists. For [background layers](https://drafts.csswg.org/css-backgrounds-3/#layering)
+  the image count determines how many entries to use, including `none`.
+  Each axis cycles independently. The six top-left corners in pixels are
+  `(8,5) (36,21) (8,37) (36,5) (8,21) (36,37)`.
+* Chromium 159 paints those six positions. It reports the computed
+  shorthand `8px 5px, 36px 21px, 8px 37px` and the declared shorthand
+  `8px 5px, 36px 21px, 37px`. Copying its declaration text turns the
+  final Y offset into an X offset and sets the final Y to `center`.
+
+The [comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50733424849)
+at `7a9d2bb` removed all 16 origin collapses per host. Of the 22 inline
+and rule comparisons, the two remaining paint differences both use
+`right 8px, 36px` with `bottom 5px`. The [axis grammar](https://drafts.csswg.org/css-backgrounds-4/#background-position-longhands)
+measures the second offset from the left. On a 96px box with 8px images
+Goose paints it at X = 36. Chromium uses X = 52, measuring from the right.
+The [regression](../test/cssom-acceptance.mjs) checks the two outcomes
+explicitly along with defaults, invalid entries, priority, inheritance,
+edge offsets, and changes in image count. All 72 pinned results were
+unchanged on each runner.
 
 ## File-level acceptance
 
