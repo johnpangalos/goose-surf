@@ -36,6 +36,37 @@ declarations separately. Chromium is the pinned 159.0.8154.6 shell.
   sheets, redirects in either direction, a load error and the copy before
   and after a media change. No loading or access policy changed.
 
+## Background position round trips
+
+The [isolated baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50728663024)
+on `25e98c4` used the same pin and shell as above. Setting
+`background-position-x` to `right 10px` and `background-position-y` to
+`25%` through either style map produced `right 10px 25%`. Both engines
+reject that three-term value on reparse. Chromium computes the original
+axes correctly. Goose reused the invalid text in the cascade and reported
+`right` and `10px` as the two computed axes.
+
+The shared serializer for `background-position` and `background` now
+supplies the opposite side when needed, giving `right 10px top 25%`.
+Only top-level terms count toward an edge offset. A space inside a
+`calc()` stays inside one term. The computed value for this example is
+`calc(100% - 10px) 25%`. A bare `top` contributes `0%`, while an explicit
+`top 0px` keeps its length. The [regression](../test/cssom-acceptance.mjs)
+checks both axes, the source map, computed style and typed map, copying the
+declaration block, and a second write through `CSSStyleValue.parse`.
+Chromium 159's invalid short form is recorded separately from its valid
+full background and computed values.
+
+In the [candidate run](https://github.com/mewhhaha/goose-surf/actions/runs/50729241937)
+at `673dc0d`, differences from Chromium in the computed axes and typed
+positions fell from ten to zero across 20 equal-length axis pairs, and
+from two to zero across 20 shorthand inputs. The same 14 ordinary and
+escaped identifiers matched on both maps in all three browsers. All 72
+pinned file results were unchanged. Unequal axis list lengths still
+differ. With X set to `12px, 25%` and Y to `25%`, Goose reports the two
+longhands but computes the position as `0% 0%`. Repeating lists during
+computation needs separate coverage for the cascade and painting.
+
 ## File-level acceptance
 
 [The 72-file run](https://github.com/mewhhaha/goose-surf/actions/runs/50638736722)

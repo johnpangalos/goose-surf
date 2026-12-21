@@ -63,6 +63,7 @@ export async function cssomValues({page,reference}) {
   });
   console.log('cssom',JSON.stringify(result));
   await identifierMaps(page,reference);
+  await backgroundPositions(page,reference);
   const errors = n => Array(n).fill('TypeError');
   assert.deepEqual(result.props,[...errors(5),'auto',7]);
   assert.deepEqual(result.valid,['none',8,'px']);
@@ -127,5 +128,70 @@ async function identifierMaps(page,reference) {
     const valid = reference || cp === 0xd800 || ranges.some(([a,b]) => a <= cp && cp <= b);
     const name = valid ? 'f'+String.fromCodePoint(cp === 0xd800 ? 0xfffd : cp)+'oo' : 'old';
     assert.deepEqual(actual,[name,name,name],'U+'+cp.toString(16));
+  }
+}
+
+// Write independent axes first. A shorthand supplied by the test would
+// hide any loss when the declaration block is rebuilt from longhands.
+async function backgroundPositions(page,reference) {
+  const cases = [
+    // X and Y inputs, serialized position, computed X and Y.
+    ['right 10px','25%','right 10px top 25%','calc(100% - 10px)','25%'],
+    ['15px','bottom 4px','left 15px bottom 4px','15px','calc(100% - 4px)'],
+    ['right 10px','calc(25% + 2px)','right 10px top calc(25% + 2px)','calc(100% - 10px)','calc(25% + 2px)'],
+    ['calc(75% - 1px)','bottom 4px','left calc(75% - 1px) bottom 4px','calc(75% - 1px)','calc(100% - 4px)'],
+    ['calc(50% + 1px)','12px','calc(50% + 1px) 12px','calc(50% + 1px)','12px'],
+    ['15px','calc(50% + 1px)','15px calc(50% + 1px)','15px','calc(50% + 1px)'],
+    ['right 10px','top','right 10px top','calc(100% - 10px)','0%'],
+    ['right 10px','top 0px','right 10px top 0px','calc(100% - 10px)','0px'],
+    ['center','top 4px','center top 4px','50%','4px'],
+    ['right 4px, 18px','20%, bottom 7px','right 4px top 20%, left 18px bottom 7px',
+      'calc(100% - 4px), 18px','20%, calc(100% - 7px)'],
+  ];
+  await page.setContent('<!doctype html><style>#rule {}</style><div id="inline"></div><div id="rule"></div>');
+  const rows = await page.evaluate(inputs => {
+    const p = 'background-position', result = [];
+    const copy = document.body.appendChild(document.createElement('div'));
+    for (const id of ['inline','rule']) {
+      const el = document.getElementById(id), rule = document.styleSheets[0].cssRules[0];
+      const map = id === 'inline' ? el.attributeStyleMap : rule.styleMap;
+      const style = id === 'inline' ? el.style : rule.style;
+      for (const [x,y] of inputs) {
+        style.cssText = '';
+        map.set(p+'-x',x);
+        map.set(p+'-y',y);
+        const cs = getComputedStyle(el);
+        const source = style.backgroundPosition;
+        const row = {
+          id, axes:[style.backgroundPositionX,style.backgroundPositionY],
+          source,typed:String(map.get(p)), accepted:CSS.supports(p,source),
+          computed:[cs.backgroundPositionX,cs.backgroundPositionY,cs.backgroundPosition,String(el.computedStyleMap().get(p))],
+        };
+        copy.style.cssText = style.cssText;
+        row.copy = copy.style.backgroundPosition;
+        style.background = x.includes(',') ? 'none, none' : 'none';
+        style.backgroundPositionX = x;
+        style.backgroundPositionY = y;
+        row.full = style.background;
+        // Reparse the complete shorthand's position through Typed OM too.
+        copy.attributeStyleMap.set(p,CSSStyleValue.parse(p,row.full));
+        row.roundTrip = String(copy.computedStyleMap().get(p));
+        result.push(row);
+      }
+    }
+    return result;
+  },cases.map(([x,y]) => [x,y]));
+  assert.equal(rows.length,cases.length*2);
+  const pair = (x,y) => x.split(', ').map((a,i) => a+' '+y.split(', ')[i]).join(', ');
+  for (const [i,row] of rows.entries()) {
+    const [x,y,position,cx,cy] = cases[i%cases.length];
+    const id = i < cases.length ? 'inline' : 'rule';
+    // Chromium 159 omits the implicit side only in the position shorthand.
+    // It still computes both axes and serializes the full background correctly.
+    const source = reference ? pair(x,y) : position;
+    const computed = pair(cx,cy);
+    assert.deepEqual(row,{id,axes:[x,y],source,typed:source,accepted:source===position,
+      computed:[cx,cy,computed,computed],copy:source===position ? position : '',
+      full:position,roundTrip:computed},id+' '+position);
   }
 }

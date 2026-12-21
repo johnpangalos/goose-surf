@@ -791,7 +791,8 @@ const positioned = ps => {
     const xs = s.findIndex(v => KX.has(v)), ys = s.findIndex(v => KY.has(v));
     if (!CSSV.computed()) return s;
     if (ys === 0) s = KX.has(s[1]) ? [s[1], s[2], s[0], ''] : s[1] === 'center' ? ['center', '', s[0], ''] : [s[2], '', s[0], s[1]];
-    else if (ys === 2) s = [s[0], s[1], s[2], '0px']; else if (ys === 1) s = KX.has(s[0]) ? [s[0], '', s[1], s[2]] : [s[0], '', s[1], s[2]];
+    else if (ys === 2) s = [s[0], s[1], s[2], ''];
+    else if (ys === 1) s = [s[0], '', s[1], s[2]];
     else if (xs === 0) s = [s[0], s[1], s[2], ''];
   }
   if (!CSSV.computed()) return s;
@@ -1395,6 +1396,14 @@ PROPS.get('mask-image').in = [];
 // Comma-separated layers of several longhands.
 const layers = (T, f) => { const out = {}; const parts = chars(T, ','); for (let i = 0; i < parts.length; i++) { const r = parts[i].length ? f(parts[i], i === parts.length - 1) : null; if (!r) return null; for (const k in r) (out[k] = out[k] || []).push(r[k]); } for (const k in out) out[k] = out[k].join(', '); return out; };
 const columns = (g, longs) => { const v = longs.map(l => splitList(g(l))); const n = v[0].length; return v.some(x => x.length !== n) ? null : v; };
+// A side with an offset needs a side on the other axis too. Count
+// top-level terms only, so spaces inside calc() never imply an offset.
+const backgroundPositionText = (x, y) => {
+  const [sx, dx] = splitTop(x), [sy, dy] = splitTop(y);
+  if (dx && !dy && sy !== 'center' && !KY.has(sy)) return `${x} top ${y}`;
+  if (dy && !dx && sx !== 'center' && !KX.has(sx)) return `left ${x} ${y}`;
+  return `${x} ${y}`;
+};
 pairShort('background-position', 'background-position-x', 'background-position-y');
 Object.assign(SHORTS.get('background-position'), {
   parse: T => layers(T, p => {
@@ -1406,7 +1415,7 @@ Object.assign(SHORTS.get('background-position'), {
     else if (s.length === 4) { x = s[0] + ' ' + s[1]; y = s[2] + ' ' + s[3]; } else if (KX.has(s[0]) && s[1] !== undefined && !KY.has(s[1]) && s[1] !== 'center') { x = s[0] + ' ' + s[1]; y = s[2]; } else { x = s[0]; y = s[1] + ' ' + s[2]; }
     return { 'background-position-x': x, 'background-position-y': y };
   }),
-  text: g => { const v = columns(g, ['background-position-x', 'background-position-y']); return v ? v[0].map((x, i) => `${x} ${v[1][i]}`).join(', ') : ''; },
+  text: g => { const v = columns(g, ['background-position-x', 'background-position-y']); return v ? v[0].map((x, i) => backgroundPositionText(x, v[1][i])).join(', ') : ''; },
 });
 const BG = ['image', 'position-x', 'position-y', 'size', 'repeat', 'attachment', 'origin', 'clip'].map(k => 'background-' + k);
 const layerMatch = (src, p) => CSSV.matchAll(CSSV.compile(src), p);
@@ -1445,9 +1454,7 @@ short('background', [...BG, 'background-color'], T => {
     }
     if (im !== 'none') o.push(im);
     if (x !== '0%' || y !== '0%' || size !== 'auto') {
-      const isKw = s => /^(?:left|right|top|bottom|center|x-start|x-end|y-start|y-end)$/.test(s);
-      const bx = x.includes(' ') && !y.includes(' ') && !isKw(y) ? `${x} top ${y}` : !x.includes(' ') && y.includes(' ') && !isKw(x) ? `left ${x} ${y}` : `${x} ${y}`;
-      o.push(bx + (size !== 'auto' ? ` / ${size}` : ''));
+      o.push(backgroundPositionText(x, y) + (size !== 'auto' ? ` / ${size}` : ''));
     }
     if (rep !== 'repeat') o.push(rep);
     if (att !== 'scroll') o.push(att);
