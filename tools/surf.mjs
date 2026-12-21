@@ -57,13 +57,21 @@ function describe(node) {
 }
 
 export function session(context, {origin}) {
+  function fixtureURL(page) {
+    const url = page.url();
+    const current = URL.parse(url);
+    check(current?.protocol === 'http:' && current.origin === origin, 'origin', 'Page left the fixture origin');
+    return url;
+  }
+
   const tabs = new Map();
   let active, nextPage = 0, nextRef = 0;
   return async line => {
     const [command, arg, text] = parse(line);
-    if (command === 'pages') return {page:active, pages:[...tabs].map(([id,t]) => ({id, url:t.page.url()}))};
+    if (command === 'pages') return {page:active, pages:[...tabs].map(([id,t]) => ({id, url:fixtureURL(t.page)}))};
     if (command === 'use') {
       check(tabs.has(arg), 'no_page', 'Unknown page ID');
+      fixtureURL(tabs.get(arg).page);
       active = arg;
       return {page:arg};
     }
@@ -83,6 +91,8 @@ export function session(context, {origin}) {
     check(tab, 'no_page', 'Open or select a page first');
     const {page, refs} = tab;
     const result = {page:active};
+    // Only a newly created page may start on about:blank. Always allow cleanup.
+    if (command !== 'open' && command !== 'close') fixtureURL(page);
     if (command === 'close') {
       tabs.delete(active);
       active = undefined;
@@ -91,11 +101,11 @@ export function session(context, {origin}) {
       refs.clear();
       if (command === 'reload') await page.reload();
       else await page.goto(origin + arg);
-      check(new URL(page.url()).origin === origin, 'navigation', 'Expected the fixture origin');
-      result.url = page.url();
+      result.url = fixtureURL(page);
     } else if (command === 'wait') {
       const target = page.locator(arg);
       await target.waitFor({state:'visible'});
+      fixtureURL(page);
       if (text) await page.waitForFunction(([selector, value]) => {
         const nodes = document.querySelectorAll(selector);
         return nodes.length === 1 && nodes[0].textContent === value;
@@ -103,6 +113,7 @@ export function session(context, {origin}) {
       result.ready = arg;
     } else if (command === 'snapshot') {
       result.tree = await page.locator('body').ariaSnapshot();
+      fixtureURL(page);
       result.elements = [];
       const previous = [...refs];
       const current = new Map();
@@ -117,6 +128,7 @@ export function session(context, {origin}) {
       tab.refs = current;
     } else if (command === 'screenshot') {
       const png = await page.screenshot({type:'png'});
+      fixtureURL(page);
       try { await writeFile(arg, png, {flag:'wx', mode:0o600}); }
       catch (e) { throw new Failure('output', e.code === 'EEXIST' ? 'PNG already exists' : 'Cannot write PNG'); }
       result.png = arg;
@@ -129,9 +141,11 @@ export function session(context, {origin}) {
         check(matches.length === 1, 'ambiguous', 'Expected a unique ID');
         handle = matches[0];
       }
+      fixtureURL(page);
       check(handle, 'stale', 'Take a new snapshot');
       try {
         const {tag, type, connected} = await handle.evaluate(describe);
+        fixtureURL(page);
         check(connected, 'stale', 'Take a new snapshot');
         const editable = tag === 'textarea' || (tag === 'input' && type === 'text');
         check(editable || tag === 'button' || (tag === 'input' && ['submit','button'].includes(type)), 'unsupported', 'Expected a text field or button');
@@ -144,8 +158,34 @@ export function session(context, {origin}) {
       } finally { if (byId) await handle.dispose(); }
       result.target = arg;
     }
+    // An action such as a click may itself have navigated.
+    if (command !== 'close') fixtureURL(page);
     return result;
   };
+}
+
+// Keep the owner's exit independent of a pending CDP disconnect.
+export async function shutdown(browser, host, closed, grace = 2000) {
+  if (!host) return;
+  const error = new Failure('cleanup', 'Timed out closing session');
+  async function bounded(promise) {
+    let timer;
+    try {
+      await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(error), grace);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+  try {
+    if (browser) await bounded(browser.close());
+  } finally {
+    if (host.exitCode === null && !host.signalCode) host.kill();
+    try { await bounded(closed); }
+    catch (e) {
+      if (host.exitCode === null && !host.signalCode) host.kill('SIGKILL');
+      throw e;
+    }
+  }
 }
 
 async function main(args) {
@@ -190,7 +230,7 @@ async function main(args) {
     context.setDefaultTimeout(timeout);
     context.setDefaultNavigationTimeout(timeout);
     const execute = session(context, config);
-    output({ok:true, endpoint, pid:host.pid, browserVersion:browser.version(), viewport});
+    output({ok:true, pid:host.pid, browserVersion:browser.version(), viewport});
     lines = createInterface({input:process.stdin, terminal:false, crlfDelay:Infinity});
     let exited = false;
     host.once('exit', () => { exited = true; lines.close(); });
@@ -210,14 +250,12 @@ async function main(args) {
       code === 'timeout' ? 'Condition timed out' : 'Surf operation failed'}});
   } finally {
     lines?.close();
-    try { await browser?.close(); } catch {
+    try { await shutdown(browser, host, closed); } catch {
       if (!process.exitCode) {
         process.exitCode = 1;
         output({ok:false, error:{code:'cleanup', message:'Could not close session'}});
       }
     }
-    stop();
-    await closed;
     if (command === 'quit' && !process.exitCode) output({ok:true});
   }
 }

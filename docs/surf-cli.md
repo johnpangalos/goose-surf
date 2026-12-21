@@ -5,7 +5,7 @@ native build (`bash build.sh --browser`) and the existing client
 (`npm ci --prefix examples --ignore-scripts`). See the
 [loading policy](loading-policy.md). Only use a trusted fixture you
 control. The client starts its own native Surf host on an ephemeral
-loopback port. Playwright connects through its CDP client. It never
+loopback port. Playwright connects through its CDP client. It keeps the child endpoint internal and never
 starts Chromium or attaches to an existing profile or session.
 
 ## Try it
@@ -56,6 +56,9 @@ Host diagnostics stay on stderr. EOF and `quit` release the owned host.
   a page. Closing it clears selection. The origin must be literal
   loopback HTTP on an explicit non-default port. The CLI passes just
   that origin as `KS_FIXTURE_ORIGINS` and rejects a conflicting setting.
+  It checks the selected page origin before inspecting or interacting
+  and again after actions. Leaving the fixture ends the session with
+  an `origin` error.
 - `wait #id` waits for visibility. Supply exact text after the ID to
   wait for that content too. `snapshot` returns the accessibility tree
   and control references. Use a unique simple ID or the returned

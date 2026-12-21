@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {options, parse, session} from './surf.mjs';
+import {options, parse, session, shutdown} from './surf.mjs';
 
 const cli = fileURLToPath(new URL('./surf.mjs', import.meta.url));
 const origin = 'http://127.0.0.1:8123';
@@ -45,7 +45,8 @@ function fake() {
   const page = {
     controls: [control('name')], url: () => origin + '/',
     async goto(url) { calls.push(url); }, async reload() {}, async close() {},
-    on() {}, isClosed: () => false,
+    on(name, fn) { if (name === 'framenavigated') this.navigated = fn; },
+    mainFrame() { return this; },
     locator(selector) {
       return {
         ariaSnapshot: async () => '- textbox "Name"',
@@ -83,6 +84,32 @@ test('ambiguous or missing controls do not select a fallback', async () => {
   await assert.rejects(execute('click #go'), {code:'missing'});
 });
 
+test('origin checks precede every page operation and follow click navigation', async () => {
+  const {execute, page, calls} = fake();
+  await execute('open /');
+  const {ref} = (await execute('snapshot')).elements[0];
+  page.controls[0].click = async () => {
+    page.url = () => 'http://127.0.0.1:8124/';
+    page.navigated(page.mainFrame());
+  };
+  await assert.rejects(execute('click ' + ref), {code:'origin'});
+  for (const cmd of ['pages', 'use p1', 'wait #name', 'snapshot', 'fill #name Ada', 'click ' + ref,
+                      'press #name Enter', 'scroll #name', 'screenshot other.png', 'reload', 'goto /']) {
+    await assert.rejects(execute(cmd), {code:'origin'});
+  }
+  assert.deepEqual(calls, [origin + '/']);
+  page.url = () => origin + '/next';
+  await assert.rejects(execute('click ' + ref), {code:'stale'});
+});
+
+test('pending browser close cannot keep the owned host running', {timeout:1000}, async () => {
+  const calls = [];
+  const browser = {close: () => new Promise(() => {})};
+  const host = {exitCode:null, kill(signal = 'SIGTERM') { calls.push(signal); }};
+  await assert.rejects(shutdown(browser, host, Promise.resolve(), 10), {code:'cleanup'});
+  assert.deepEqual(calls, ['SIGTERM']);
+});
+
 const live = process.argv.includes('--live');
 const lifecycle = process.argv.includes('--lifecycle');
 if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and clean exit' : 'native CLI startup and clean exit', {timeout:60000}, async t => {
@@ -111,14 +138,16 @@ if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and cle
     let stdout = '';
     child.stdout.setEncoding('utf8').on('data', s => stdout += s);
     const closed = once(child, 'close');
-    child.stdin.end(commands.join('\n') + '\n');
+    // A terminal agent can keep stdin open. Quit and errors must still terminate.
+    child.stdin.write(commands.join('\n') + '\n');
     const [actual] = await closed;
     const rows = stdout.trim().split('\n').map(s => JSON.parse(s));
     assert.equal(actual, code, JSON.stringify(rows.at(-1)));
     assert.equal(rows[0].command, 'start');
     assert.equal(rows[0].ok, true);
     assert.ok(rows[0].browserVersion);
-    assert.match(rows[0].endpoint, /^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser$/);
+    assert.equal(Object.hasOwn(rows[0], 'endpoint'), false);
+    assert.doesNotMatch(stdout, /ws:\/\/|devtools\/browser/);
     assert.equal(rows.length, commands.length + 1);
     assert.ok(rows.every(r => r.version === 1));
     assert.ok(rows.slice(0,-1).every(r => r.ok));
@@ -146,6 +175,9 @@ if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and cle
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)], [640,360]);
   assert.notDeepEqual(png, await readFile(join(dir,'form.png')));
   assert.deepEqual(png, await readFile(join(dir,'expected.png')));
+  const existing = await drive(['open /', 'screenshot saved.png'], 1);
+  assert.equal(existing.at(-1).error.code, 'output');
+  assert.deepEqual(await readFile(join(dir,'saved.png')), png);
   const stale = await drive(['open /', 'snapshot', 'reload', 'click @2'], 1);
   assert.equal(stale.at(-1).error.code, 'stale');
   const timeout = await drive(['open /', 'wait #later'], 3, 2000);
