@@ -917,7 +917,8 @@ fn pdf_sheet(es: Es&, name: i64, index: i64, top: f64) -> PrintSheet {
         frame.padding[i] *= 0.75 * fit;
     }
     frame.outline *= 0.75 * fit; frame.offset *= 0.75 * fit;
-    return PrintSheet { frame: frame, name: name, top: top, w: max(1.0, w), h: max(1.0, h),
+    let restart, step = pdf_page_counter(es, page);
+    return PrintSheet { frame: frame, page_restart: restart, page_step: step, name: name, top: top, w: max(1.0, w), h: max(1.0, h),
         pw: pw, ph: ph, k: k, ml: ml, mt: mt, mb: mb, rotate: page.rotate };
 }
 
@@ -1156,6 +1157,7 @@ fn pdf_document(es: Es&, id: i64, pages: i64, images: PdfImages&, bg: bool) {
         // Scope the existing document clip to its own graphics state.
         // Margin boxes belong to the sheet and never participate in breaks.
         var boxes = [PdfMarginBox {}; 16];
+        pdf_margin_advance(margins, page, pages);
         let generated = pdf_margin_layout(es, margins, page, i, boxes);
         if generated { c.append("q\n"); }
         pdf_contents(es, c, images, page, canvas, bg, strip_width, strip_x);

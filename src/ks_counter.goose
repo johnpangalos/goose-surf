@@ -16,7 +16,10 @@ fn cnt_new(es: Es&, name: i64, n: i64, rev: bool) {
 fn cnt_list_item(es: Es&) -> i64 { if es.cnt_item < 0 { es.cnt_item = atom(es, "list-item"); } return es.cnt_item; }
 // What a counter property says of a counter: is it there, and the number.
 fn cnt_said(es: Es&, st: i64, p: i64, name: i64, other: i64) -> bool, i64 {
-    let v = sv(es, st, p);
+    return cnt_said_value(es, sv(es, st, p), p, name, other);
+}
+// Page styles have cascaded values but no element style index.
+fn cnt_said_value(es: Es&, v: CVal, p: i64, name: i64, other: i64) -> bool, i64 {
     if v.k != CV_STR { if v.k == CV_KW && v.s == name { return true, other; } return false, 0; }
     let s = es.strs[v.s];
     let m = es.vt.len;

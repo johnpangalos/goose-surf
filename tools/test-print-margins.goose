@@ -203,10 +203,14 @@ export fn check_geometry(length: i32) -> i32 {
         !bounds(boxes[7], 540.0, 280.0, 60.0, 80.0) || boxes[7].baseline - boxes[5].baseline != 320.0 - boxes[7].line { return 25; }
     if !bounds(boxes[9], 320.0, 360.0, 220.0, 80.0) || !bounds(boxes[11], 100.0, 360.0, 220.0, 80.0) ||
         !bounds(boxes[13], 0.0, 120.0, 100.0, 240.0) || !bounds(boxes[15], 0.0, 40.0, 100.0, 80.0) { return 26; }
-    // Named second sheet starts further down the document. Suppression
-    // wins over the previous content, including deferred content lists.
+    // Until pagination finishes there is no number to substitute. Never
+    // emit the literal prefix alone. The winning keywords still suppress.
     if !pdf_margin_layout(es, margins, second, 1, boxes) || boxes[1].text >= 0 || boxes[2].text >= 0 ||
         boxes[3].text >= 0 || boxes[11].y != 360.0 || !str_eq_ascii(es, boxes[11].text, "last line") { return 27; }
+    pdf_margin_advance(margins, a, 2);
+    pdf_margin_advance(margins, second, 2);
+    if !pdf_margin_layout(es, margins, second, 1, boxes) || boxes[2].text < 0 ||
+        !str_eq_ascii(es, boxes[2].text, "chapter 2") { return 39; }
     es.page_settings.prefer = false;
     es.page_settings.width = 360.0;
     es.page_settings.height = 220.0;
@@ -215,6 +219,71 @@ export fn check_geometry(length: i32) -> i32 {
         fitted.k / es.page_settings.scale != 0.375 { return 28; }
     es.print = false;
     if pdf_margin_layout(es, margins, fitted, 0, boxes) || boxes[4].text >= 0 { return 29; }
+    // A new print job can count pages before emitting any labels. Reusing
+    // a left or right sheet's style must not reuse its displayed number.
+    es.print = true;
+    es.named_use.clear();
+    es.named_roots.clear();
+    es.page_settings = PrintSettings { width: 480.0, height: 288.0, prefer: true };
+    activate(es, ["@page { margin:4em;",
+        "@top-center {content:'Page ' counter(page) ' of ' counter(pages, decimal); text-align:left; vertical-align:top}",
+        "@bottom-center {content:counter(page); text-align:left; vertical-align:top}",
+        "@top-left {content:'partial' counter(Page)} @top-right {content:counter(page, upper-roman)}",
+        "@bottom-left {content:counter(page) counter(chapter)} }",
+        "@page :first { @top-center {content:none} @bottom-center {content:none} }"][..], doc);
+    pdf_margin_rules(es, margins);
+    for i in 3 {
+        let next = pdf_sheet(es, if i == 1 { name } else { -1 }, i, (i * 160) as f64);
+        es.page_sheets.push(next);
+        pdf_margin_advance(margins, next, 3);
+        let visible = pdf_margin_layout(es, margins, next, i, boxes);
+        if i == 0 { if visible { return 30; } continue; }
+        if !visible || boxes[2].text < 0 || boxes[10].text < 0 || boxes[1].text >= 0 || boxes[3].text >= 0 || boxes[11].text >= 0 { return 31; }
+        if !bounds(boxes[2], 64.0, 0.0, 352.0, 64.0) || !bounds(boxes[10], 64.0, 224.0, 352.0, 64.0) ||
+            boxes[2].pen != 64.0 || boxes[10].pen != 64.0 { return 32; }
+        if !str_eq_ascii(es, boxes[2].text, if i == 1 { "Page 2 of 3" } else { "Page 3 of 3" }) ||
+            !str_eq_ascii(es, boxes[10].text, if i == 1 { "2" } else { "3" }) { return 33; }
+        if !pdf_margin_layout(es, margins, next, i, boxes) || margins.number != i + 1 { return 34; }
+        stream.clear();
+        pdf_margin_paint(es, stream, next, boxes, true);
+        // The base-font writer positions each word separately.
+        if !has_sub(stream[..], "48 205.50 Tm (Page ) Tj") || !has_sub(stream[..], " (of ) Tj") ||
+            !has_sub(stream[..], if i == 1 { "48 37.50 Tm (2) Tj" } else { "48 37.50 Tm (3) Tj" }) { return 35; }
+    }
+    activate(es, ["@page {counter-increment:page 2; counter-reset:pages 10}",
+        "@page :first { @bottom-center {content:counter(page) '/' counter(pages)} }"][..], doc);
+    pdf_margin_rules(es, margins);
+    es.page_sheets.clear();
+    for i in 4 {
+        let next = pdf_sheet(es, -1, i, (i * 160) as f64);
+        es.page_sheets.push(next);
+        pdf_margin_advance(margins, next, 4);
+        if !pdf_margin_layout(es, margins, next, i, boxes) || margins.number != (i + 1) * 2 { return 36; }
+        if i == 0 && (boxes[10].text < 0 || !str_eq_ascii(es, boxes[10].text, "2/4")) { return 37; }
+    }
+    activate(es, ["@page :left {counter-increment:page 3} @page :right {counter-increment:page 0}"][..], doc);
+    pdf_margin_rules(es, margins);
+    es.page_sheets.clear();
+    let labels = ["0/4", "3", "3", "6"];
+    for i in 4 {
+        let next = pdf_sheet(es, -1, i, (i * 160) as f64);
+        es.page_sheets.push(next);
+        pdf_margin_advance(margins, next, 4);
+        if !pdf_margin_layout(es, margins, next, i, boxes) || boxes[10].text < 0 || !str_eq_ascii(es, boxes[10].text, labels[i]) { return 38; }
+    }
+    // A page reset precedes its increment. A subsequent set replaces both.
+    // Even an explicit attempt to set pages cannot change the physical total.
+    activate(es, ["@page report { counter-reset:page 7; counter-increment:page 2; counter-set:pages 19 }",
+        "@page report:left { counter-set:page 4 }"][..], doc);
+    pdf_margin_rules(es, margins);
+    let front = pdf_sheet(es, name, 0, 0.0);
+    let back = pdf_sheet(es, name, 1, 160.0);
+    pdf_margin_advance(margins, front, 2);
+    if !pdf_margin_layout(es, margins, front, 0, boxes) || boxes[10].text < 0 ||
+        !str_eq_ascii(es, boxes[10].text, "9/2") { return 40; }
+    pdf_margin_advance(margins, back, 2);
+    if !pdf_margin_layout(es, margins, back, 1, boxes) || boxes[10].text < 0 ||
+        !str_eq_ascii(es, boxes[10].text, "4") { return 41; }
     return 0;
 }
 

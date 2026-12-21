@@ -286,6 +286,30 @@ async function generatedMargins(browser, engine) {
     for (const [i,color] of ['0000ff','008000'].entries())
       assert.deepEqual(bands(off.sheets[i],150),[400,400,[[0,'ffffff'],[100,color],[140,'ffffff']]]);
 
+    // A static Grid reference places real text in the same 4em bands
+    // without using generated content. 006 and 007 reuse 005's reference.
+    for (const id of ['004','005','006','007','008','009']) {
+      const key = 'content-'+id+'-print';
+      const html = await readFile(join(dirname(file),key+'.html'),'utf8');
+      const refId = id==='006' || id==='007' ? '005' : id;
+      const href = 'content-'+refId+'-print-ref.html';
+      assert(html.includes('<link rel="match" href="'+href+'">'));
+      const result = await capture(key,html);
+      const reference = await capture(key+'-ref',await readFile(join(dirname(file),href),'utf8'));
+      const four = id==='008' || id==='009';
+      assert.equal(result.sheets.length,four ? 4 : 3,key);
+      assertSamePages(reference.sheets,result.sheets,engine+' '+key);
+      // Guard against shared blank labels, including :first suppression.
+      for (const [i,sheet] of result.sheets.entries()) {
+        assert.deepEqual(bands(sheet,0).slice(0,2),[480,288],key);
+        const rgb = sheet.subarray(-480*288*3);
+        const hasInk = y => rgb.subarray(y*480*3,(y+64)*480*3).some(c=>c!==255);
+        const numbered = id==='004' || i>0;
+        assert.equal(hasInk(0),four ? i===0 : numbered,key+' header '+(i+1));
+        assert.equal(hasInk(224),four || numbered,key+' footer '+(i+1));
+      }
+    }
+
     await page.setContent('<!doctype html>');
     const blank = await page.screenshot();
     const test = await capture('content',await readFile(file+'.html','utf8'));
