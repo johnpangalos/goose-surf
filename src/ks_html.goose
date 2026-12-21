@@ -757,8 +757,101 @@ fn h_template_start(es: Es&, name: i64) {
     es.h.mode = IM_TEMPLATE;
     es.hp_tmodes.push(IM_TEMPLATE);
 }
+// The document parser can commit plain text updates atomically at </template>.
+// Recognize a single literal name attribute on a start or point marker.
+fn h_marker_name(es: const Es&, data: i64, name: i64) -> bool {
+    if data < 0 { return false; }
+    let s = str_units(es, data);
+    if s.len < 6 || s[0] != 'n' || s[1] != 'a' || s[2] != 'm' || s[3] != 'e' { return false; }
+    var i: i64 = 4;
+    while i < s.len && is_html_ws(s[i]) { i += 1; }
+    if i == s.len || s[i] != '=' { return false; }
+    i += 1;
+    while i < s.len && is_html_ws(s[i]) { i += 1; }
+    var end = s.len;
+    while end > i && is_html_ws(s[end - 1]) { end -= 1; }
+    if end <= i { return false; }
+    if s[i] == '"' || s[i] == '\'' {
+        if end - i < 2 || s[end - 1] != s[i] { return false; }
+        i += 1;
+        end -= 1;
+    }
+    for j in i..end {
+        if is_html_ws(s[j]) || s[j] == '&' || s[j] == '=' || s[j] == '"' || s[j] == '\'' { return false; }
+    }
+    return s[i..end] == str_units(es, name);
+}
+fn h_text_patch(es: Es&, tpl: i64) {
+    // Only the active document's html > body > template stack is eligible.
+    if es.h.frag || es.h.root != es.doc || h_len(es) != 3 { return; }
+    let body = es.hp_stack[es.h.base + 1];
+    let scope = es.hp_stack[es.h.base];
+    if node_code(es, scope) != HT_HTML || es.nodes[scope].parent != es.doc ||
+       node_code(es, body) != HT_BODY || es.nodes[body].parent != scope || es.nodes[tpl].parent != body { return; }
+    let attr = es.nodes[tpl].attr;
+    if attr < 0 || es.attrs[attr].next >= 0 || !str_eq_ascii(es, es.attrs[attr].name, "for") { return; }
+    let name = es.attrs[attr].val;
+    if name < 0 || str_len(es, name) == 0 { return; }
+    // Validate the entire update before changing the target. Never promote
+    // elements out of inert template content or reparse text as markup.
+    let content = nd_content(es, tpl);
+    if content < 0 { return; }
+    var child: i64 = es.nodes[content].first;
+    while child >= 0 {
+        let d = es.nodes[child];
+        if d.kind != NK_TEXT && !(d.kind == 7 && (str_eq_ascii(es, d.name, "start") ||
+           str_eq_ascii(es, d.name, "end") || str_eq_ascii(es, d.name, "marker"))) { return; }
+        child = d.next;
+    }
+    // Find the first matching instruction in tree order. Support ordinary
+    // text containers only, with no nested ranges or element removals.
+    var start: i64 = scope;
+    while start >= 0 && start != tpl {
+        let d = es.nodes[start];
+        if d.kind == 7 && (str_eq_ascii(es, d.name, "start") || str_eq_ascii(es, d.name, "marker")) &&
+           h_marker_name(es, d.data, name) { break; }
+        start = node_next(es, start, scope);
+    }
+    if start < 0 || start == tpl { return; }
+    let parent = es.nodes[start].parent;
+    let target = es.nodes[parent];
+    if target.ns != 0 || (target.name != A_DIV && target.name != A_SPAN && target.name != A_P) { return; }
+    let point = str_eq_ascii(es, es.nodes[start].name, "marker");
+    let prev = es.nodes[start].prev;
+    var after: i64 = es.nodes[start].next;
+    if !point {
+        while after >= 0 && es.nodes[after].kind == NK_TEXT { after = es.nodes[after].next; }
+        if after >= 0 {
+            if es.nodes[after].kind != 7 || !str_eq_ascii(es, es.nodes[after].name, "end") { return; }
+            after = es.nodes[after].next;
+        }
+    }
+    var old = start;
+    while old != after {
+        let next = es.nodes[old].next;
+        node_detach(es, old);
+        old = next;
+    }
+    child = es.nodes[content].first;
+    // Text inserted before a point marker extends an immediately preceding
+    // text node. A range's opening instruction separates those text runs.
+    if point && prev >= 0 && es.nodes[prev].kind == NK_TEXT && child >= 0 && es.nodes[child].kind == NK_TEXT {
+        let joined = concat_units(es, es.nodes[prev].data, es.nodes[child].data);
+        change_text(es, prev, joined);
+        child = es.nodes[child].next;
+    }
+    while child >= 0 {
+        let d = es.nodes[child];
+        let copy = node_new(es, d.kind, d.name);
+        es.nodes[copy].data = d.data;
+        node_insert(es, parent, copy, after);
+        child = d.next;
+    }
+    node_detach(es, tpl);
+}
 fn h_template_end(es: Es&) {
     if !h_has_template(es) { return; }
+    if h_top_code(es) == HT_TEMPLATE { h_text_patch(es, h_top(es)); }
     h_implied_all(es);
     h_pop_until(es, HT_TEMPLATE);
     h_fmt_clear(es);

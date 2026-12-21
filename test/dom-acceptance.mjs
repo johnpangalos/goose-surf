@@ -303,6 +303,7 @@ export function domAcceptance(base) {
       const expected = [['<b>A &amp; B</b><template><i>inside</i></template>',true,true],
                         [true,true,true,true], 'A & B',true,'inside',0];
       assert.deepEqual(result, [expected,expected,expected]);
+      await templateText(page);
     },
 
     async shadowSelectionSnapshot({page}) {
@@ -740,4 +741,48 @@ export function domAcceptance(base) {
       }
     },
   };
+}
+
+// Use a plain, pre-styled page as the image oracle in each engine. Only the
+// final, application-ready state is sampled, after all templates have closed.
+async function templateText(page) {
+  await page.setViewportSize({width:192,height:64});
+  const results = [];
+  let reference;
+  for (const delivery of ['static','complete','chunks']) {
+    const state = await page.evaluate(mode => {
+      const frame = document.querySelector('iframe');
+      document.body.style.margin = '0';
+      frame.style.cssText = 'display:block;border:0;width:192px;height:64px';
+      const doc = frame.contentDocument;
+      const start = '<!doctype html><style>body{margin:0}#card{width:100px;height:40px;color:white;background:red;font:18px/40px sans-serif}#card.ready{width:160px;background:#064}</style><body>';
+      const parts = [
+        '<div id="card"><?sta','rt name="item"?>Loading...<?end?></div>',
+        '<tem','plate for="item">A &am','p; <?marker name="item"?></tem','plate>',
+        '<template for="item">B</template>'
+      ];
+      doc.open();
+      doc.write(start);
+      if (mode === 'static') doc.write('<div id="card">A &amp; B</div>');
+      else if (mode === 'complete') doc.write(parts.join(''));
+      else for (const part of parts) doc.write(part);
+      // The second update consumes the point marker. An unmatched template
+      // must stay inert, even when it uses the same name again.
+      doc.write('<template for="item">unused</template>');
+      doc.close();
+      const card = doc.getElementById('card');
+      if (card.textContent === 'A & B') card.className = 'ready';
+      return [card.textContent,Array.from(doc.querySelectorAll('template'),t => t.content.textContent),
+        Array.from(card.childNodes,n => n.nodeType),doc.defaultView.getComputedStyle(card).backgroundColor,
+        card.getBoundingClientRect().width];
+    },delivery);
+    const rgb = colors(await page.screenshot(),192,64);
+    if (!reference) reference = rgb;
+    results.push([delivery,state,rgb.equals(reference),rgb.toString('hex',3*150,3*151)]);
+  }
+  console.log('template text',JSON.stringify(results));
+  for (const [mode,[text,templates,types,color,width],match,pixel] of results) {
+    assert.deepEqual([text,templates,types,color,width,match,pixel],
+      ['A & B',['unused'],[3],'rgb(0, 102, 68)',160,true,'006644'],mode);
+  }
 }
