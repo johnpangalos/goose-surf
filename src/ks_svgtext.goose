@@ -599,17 +599,22 @@ fn svg_text_at(es: Es&, n: i64, x: f64, y: f64) -> bool {
 // Where the letters in n are: for each its x, y, how far it takes the text,
 // how it's turned, how high and how low it goes, and how many units it is.
 fn svg_chars_said(es: Es&, n: i64) -> Val {
-    // A <text> in another document (an <object>'s SVG, say) has no style
-    // until that document is shown: layout only styles the shown one. Show
-    // it for this read, then show the document that was shown before.
+    // A <text> that has no style yet (just created or appended, or in
+    // another document) is styled and laid out for this read. Layout only
+    // styles the shown document, so a <text> in another one (an <object>'s
+    // SVG, say) is shown for the read, then the document shown before is shown again.
     let t0 = svg_text_node(es, n);
-    if t0 >= 0 && es.nodes[t0].style < 0 && node_realm(es, t0) != es.shown {
-        let shown = es.shown;
-        show_realm(es, node_realm(es, t0));
+    if t0 >= 0 && es.nodes[t0].style < 0 {
+        let r = node_realm(es, t0);
+        if r != es.shown {
+            let shown = es.shown;
+            show_realm(es, r);
+            layout_update(es);
+            let v = svg_chars_in(es, n);
+            show_realm(es, shown);
+            return v;
+        }
         layout_update(es);
-        let v = svg_chars_in(es, n);
-        show_realm(es, shown);
-        return v;
     }
     return svg_chars_in(es, n);
 }
