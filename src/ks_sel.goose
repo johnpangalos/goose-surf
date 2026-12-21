@@ -1383,7 +1383,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
                 while up >= 0 && es.nodes[up].kind == NK_ELEMENT && es.nodes[up].name != A_SELECT { up = es.nodes[up].parent; }
                 return up >= 0 && is_el(es, up, A_SELECT) && list_rows(es, up) == 0 && select_shown(es, up) == n;
             }
-            return nm == A_INPUT_TAG && (es.nodes[n].state & NS_CHECKED) != 0;
+            return nm == A_INPUT_TAG && (input_type_is(es, n, "checkbox") || input_type_is(es, n, "radio")) && (es.nodes[n].state & NS_CHECKED) != 0;
         },
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
