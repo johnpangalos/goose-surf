@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { checkReferences } from './wpt-reference-checks.mjs';
 import { ROOT, verifySuiteManifest } from './manifest.mjs';
 
 function wheel(x, y, deltas) {
@@ -70,6 +71,7 @@ if (import.meta.main) {
     copyFileSync(join(upstream,'scripts','wpt-testdriver.mjs'),file);
     execFileSync('git',['apply','--no-index',join(ROOT,'test/wpt-testdriver.patch')],{cwd:dir});
     await checkNavigation(await import(pathToFileURL(file)));
+    await checkReferences(dir, upstream);
   } finally {
     rmSync(dir,{recursive:true,force:true});
   }
