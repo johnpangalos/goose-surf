@@ -1023,8 +1023,14 @@ const get = (el, name, pe, plain) => {
   p = physical(p, el, pe);
   if (!pe && p.startsWith('contain-intrinsic-') && isPermissionTag($.name(el)) && $.ns(el) === 0) return 'none';
   const sh = SHORTS.get(p);
-  if (p === 'background-position') return position(el, pe);
-  if (p === 'background-position-x' || p === 'background-position-y') { const own = $.cascaded(el, p + ' background-position', false, pe); if (!own || own[0] !== p) { const i = p.endsWith('x') ? 0 : 1; return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', '); } return kept(el, p, pe); }
+  // Serialize the shorthand from both computed lists below. The native
+  // pair alone cannot describe independently cascaded axes.
+  if (p === 'background-position-x' || p === 'background-position-y') {
+    const own = $.cascaded(el, p + ' background-position background all', false, pe, castOf);
+    if (own && (own[0] === p || lc(own[1]) === 'inherit')) return kept(el, p, pe);
+    const i = p.endsWith('x') ? 0 : 1;
+    return CSSP.splitList(position(el, pe)).map(v => CSSP.splitTop(v)[i]).join(', ');
+  }
   if (p === 'white-space') {
     if (get(el, 'white-space-trim', pe) !== 'none' || get(el, 'white-space-collapse', pe) === 'preserve-spaces') return sh.text(l => get(el, l, pe), true);
     if (native(p)) return $.style(el, p, pe);
