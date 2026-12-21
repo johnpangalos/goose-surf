@@ -98,6 +98,7 @@ jobs:
         run: |
           node test/performance-timeline.mjs
           node test/event-dispatch-state.mjs
+          python3 -B test/table-order.py
           python3 tools/chromium-oracle-cache.py --self-test
       - &deps
         name: Install browser build dependencies
