@@ -8,6 +8,7 @@ import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http';
 import { dirname, join, relative } from 'node:path';
 import { gitRev, loadManifest, sha256File } from '../test/manifest.mjs';
+import { checkCard, serveCard } from '../test/navigation-card.mjs';
 import { colors } from './reference-png.mjs';
 
 const viewport = {width:240, height:128};
@@ -93,6 +94,7 @@ export async function navigationInputs(root, assets) {
     }
   }
   const server = createServer((req,res) => {
+    if (serveCard(req.url,res)) return;
     const file = files.get(req.url);
     if (!file) return res.writeHead(404).end();
     const [type,data] = file;
@@ -192,7 +194,7 @@ export async function navigationBuild({KS_ENGINE='out/ks-engine', KS_HOST} = pro
   if (linked) assert(/\((?:RUNPATH|RPATH)\).*\[\$ORIGIN\]/.test(dynamic), 'Expected engine.so beside ks-engine');
   const host = KS_HOST || 'host/ks-serve.mjs';
   const hostPath = host.includes('/') ? host : execFileSync('which', [host], {encoding:'utf8'}).trim();
-  const tools = ['tools/bench-browser.mjs','tools/navigation.mjs','tools/reference-png.mjs'];
+  const tools = ['tools/bench-browser.mjs','tools/navigation.mjs','tools/reference-png.mjs','test/navigation-card.mjs'];
   return {
     engine:sha256File(binary), backend:linked ? 'aot' : 'clang',
     engineLibrarySha256:linked ? sha256File(join(dirname(binary),'engine.so')) : null,
@@ -218,7 +220,7 @@ export async function navigation({launch, stop, treeSample, runs, playwright, as
     assets, assetsSha256, fixtureSha256,
     passed:false, reference:'Chromium 159.0.8154.6', wpt:gitRev(WPT_SRC), viewport, dpr:1,
     firefox:FIREFOX==='1'?'required 159.0':'not requested',
-    kitesurf:'unavailable for fresh launches', runs, checks:[], firstUse:[], timings:[],
+    kitesurf:'unavailable for fresh launches', runs, checks:[], cards:[], firstUse:[], timings:[],
   };
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -318,6 +320,14 @@ export async function navigation({launch, stop, treeSample, runs, playwright, as
     assert(report.negative);
     const failed=report.checks.filter(r=>r.match==='different');
     assert.equal(failed.length,0,JSON.stringify(failed.slice(0,4)));
+    // Run final-state HTTP controls separately from the timed visits.
+    for (const kind of kinds) {
+      try {
+        const {context}=await launch(kind);
+        await checkCard({context,kind,origin,viewport,output,difference,records:report.cards});
+      } finally { await stop(); }
+    }
+    assert.equal(report.cards.length,4*kinds.length);
     report.passed=true;
   } finally {
     server.close();
