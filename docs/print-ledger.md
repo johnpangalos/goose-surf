@@ -1,0 +1,64 @@
+# Offline print evidence for #204
+
+Use the [pinned WPT v9 manifest](wpt-shards.md) with its original bytes.
+From the repository root, run the first command for an inventory without
+results. If an original reviewed Actions ZIP is available locally, run the
+second command for that single snapshot. Neither command starts a browser.
+
+```sh
+python3 tools/print-ledger.py MANIFEST.json > inventory.json
+python3 tools/print-ledger.py MANIFEST.json --archive "$ZIP" > run.json
+sha256sum inventory.json run.json
+```
+
+## What the 456 URLs represent
+
+The lists are scoped to Surf `3247ed55`. The three membership flags
+overlap. The `evidence` field counts each URL once in the order shown.
+
+| Evidence | URLs | Meaning |
+| --- | ---: | --- |
+| receipt or sample-list | 22 | All 14 page-range cases and eight controls from the [prototype](https://github.com/mewhhaha/goose-surf/blob/187ddb197359d95a48687b858f81f2079cc92d33/test/print-wpt.mjs). Without an archive these have no reported status. |
+| required-list | 15 | Remaining [required PDF pairs](../test/print-checks.mjs). Of the 17 required URLs, root-margin-001 and position-fixed-overflow are also sampled. |
+| historical-list | 227 | Remaining [CSS Page](print-page-checks.tsv) and [Break](fragmentation-print.tsv) records. Their lists have 250 URLs altogether. |
+| no-record | 192 | No evidence in these print sources. Other screen runs and URL selections cannot establish a print result. |
+
+Each reviewed snapshot leaves 434 URLs unrun **in that sample**. The 192
+without print records include four fuzzy cases, one testdriver case and
+one mixed-reference case. The other 186 still need review. List membership
+and old basename or page-hash summaries alone cannot establish a result
+bound to a full URL, host, run attempt and source tree. These sources
+cannot prove a URL has never run elsewhere.
+
+## Snapshot contract
+
+Version 1 records the manifest pin and digest, exact URLs, references,
+metadata and membership flags. A supplied ZIP must match a reviewed
+artifact digest. The tool checks the recorded run, attempt, host, common
+tree, paper settings and host coverage. It verifies the original PDF and
+each ordered 96 dpi RGB raster against their recorded hashes. A row's
+`receipts` holds the original status, physical page counts in test/reference
+order and selected page pairs for each host. This is a receipt audit.
+It does not rescore screenshots or transfer results to the current tree.
+
+All three snapshots cover the same URLs. Keep them separate. The
+[baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50855992946)
+preceded the fixed-fill correction. The [intermediate run](https://github.com/mewhhaha/goose-surf/actions/runs/50857734057)
+completed its print sample but failed a separate Chromium control.
+The [final sample](https://github.com/mewhhaha/goose-surf/actions/runs/50858992006)
+at `9303b6aa` has 16 ordinary passes per Surf host and 15 on Chromium.
+The six infrastructure controls include two deliberate failures. Preserve
+their raw statuses. There are no full-manifest pass rates here.
+
+For portable review retain one JSON report per run and its SHA-256 with
+the run receipt before the artifact expires. To reverify pixels retain the
+original ZIP privately. Without either, regenerate just the inventory and
+leave statuses absent. The following digests cover the exact CLI output,
+including the trailing newline.
+
+| Input | Output SHA-256 |
+| --- | --- |
+| Manifest only | `22090643b6f8d0592df5af7d5c4de17aa0d14d6292bb7ac9f89c42e83d765d49` |
+| Run 50855992946 | `718d7f9f9760f4db10ab53155943272cb1d171a700f0f7726f8c4da522105264` |
+| Run 50857734057 | `c9f218dc3ae49c6ef245d63f6c4aa91c1c95d6c1c34f5abcf95c7fa970afab9a` |
+| Run 50858992006 | `7528b33c18b390d9257a36475dbfdc45493d5ec4d0ec47dbd52a650f2dff9901` |
