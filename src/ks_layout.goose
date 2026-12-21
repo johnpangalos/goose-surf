@@ -6025,7 +6025,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 }
                 fl_done = true;
             }
-            let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
+            // CSS Align: the alignment context chooses the shared baseline.
+            // A vertical grid item exports its own lines' alphabetic baselines
+            // to the horizontal grid. Its inline contents still align centrally.
+            let grid_item = b == es.axis_box && parent >= 0 && es.boxes[parent].kind == BX_GRID;
+            let central = es.axis_box >= 0 && !grid_item && !es.axis_sideways && text_orientation(es, st) >= 0;
             // A ruby column aligns to the center of the text beside it,
             // even if font fallback adds unequal leading on its two sides.
             let baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
