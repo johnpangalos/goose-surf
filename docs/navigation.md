@@ -7,7 +7,7 @@ There are no arbitrary URL inputs. These checks complement the WPT suites.
 
 ## Run
 
-Use Node 24, the [browser build dependencies](native.md), a working browser
+Use Node 24, GNU readelf, the [browser build dependencies](native.md), a working browser
 sandbox and the WPT revision in [the scorecard](../test/scorecard-manifest.json).
 The following commands install the pinned tools and use only local files for
 the comparison. An existing clean WPT checkout at the same revision works too.
@@ -89,6 +89,13 @@ Inspect `out/navigation/report.json`, the first cold and warm PNGs for each
 browser and page, and `negative.png`. A mismatch records the count and first
 changed coordinate. Keep the process exit status alongside the report.
 Only a completed successful run writes `passed: true`.
+
+Before launching, the report records the `ks-engine` SHA-256 in `engine`.
+Its ELF dependencies determine `backend`. A Clang build records `clang` and
+a null `engineLibrarySha256`. An `aot` build must link its sibling `engine.so`
+and records that file's SHA-256 too. `hostSha256` identifies the native host
+executable or the Node entry script. `benchmarkSha256` identifies the driver,
+navigation workload and PNG decoder. These hashes are outside the timed visits.
 
 ## Measurements
 

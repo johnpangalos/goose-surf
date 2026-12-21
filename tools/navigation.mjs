@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gitRev, loadManifest, sha256File } from '../test/manifest.mjs';
 import { colors } from './reference-png.mjs';
 
@@ -159,8 +159,27 @@ function sample(treeSample,pid,cpu) {
   }
 }
 
+// Follow the linked package, independently of how the current shell was configured.
+export async function navigationBuild({KS_ENGINE='out/ks-engine', KS_HOST} = process.env) {
+  const binary = await realpath(KS_ENGINE);
+  const dynamic = execFileSync('readelf', ['-Wd', binary], {
+    encoding:'utf8', env:{...process.env, LC_ALL:'C'},
+  });
+  const linked = /\(NEEDED\).*\[engine\.so\]/.test(dynamic);
+  if (linked) assert(/\((?:RUNPATH|RPATH)\).*\[\$ORIGIN\]/.test(dynamic), 'Expected engine.so beside ks-engine');
+  const host = KS_HOST || 'host/ks-serve.mjs';
+  const hostPath = host.includes('/') ? host : execFileSync('which', [host], {encoding:'utf8'}).trim();
+  const tools = ['tools/bench-browser.mjs','tools/navigation.mjs','tools/reference-png.mjs'];
+  return {
+    engine:sha256File(binary), backend:linked ? 'aot' : 'clang',
+    engineLibrarySha256:linked ? sha256File(join(dirname(binary),'engine.so')) : null,
+    host:KS_HOST || 'node', hostSha256:sha256File(hostPath),
+    benchmarkSha256:Object.fromEntries(tools.map(path=>[path,sha256File(path)])),
+  };
+}
+
 export async function navigation({launch, stop, treeSample, runs, playwright}) {
-  const {CHROMIUM, WPT_SRC, FIREFOX='0', KS_HOST, KS_ENGINE='out/ks-engine'} = process.env;
+  const {CHROMIUM, WPT_SRC, FIREFOX='0'} = process.env;
   assert(CHROMIUM && WPT_SRC, 'Set CHROMIUM and WPT_SRC (docs/navigation.md)');
   assert.equal(playwright,'1.65.1');
   assert.match(execFileSync(CHROMIUM,['--version'],{encoding:'utf8'}),/\b159\.0\.8154\.6\b/);
@@ -172,7 +191,7 @@ export async function navigation({launch, stop, treeSample, runs, playwright}) {
   const output=process.env.NAV_OUTPUT || 'out/navigation';
   await mkdir(output,{recursive:true});
   const report = {
-    revision:gitRev('.'), engine:sha256File(KS_ENGINE), host:KS_HOST || 'node', playwright,
+    revision:gitRev('.'), ...await navigationBuild(), playwright,
     passed:false, reference:'Chromium 159.0.8154.6', wpt:gitRev(WPT_SRC), viewport, dpr:1,
     firefox:FIREFOX==='1'?'required 159.0':'not requested',
     kitesurf:'unavailable for fresh launches', runs, checks:[], firstUse:[], timings:[],
