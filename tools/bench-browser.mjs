@@ -1,5 +1,6 @@
 // Run from the project root on Linux. Only generated, local content is loaded.
 // node tools/bench-browser.mjs goose [static|script|startup|dom|app|compute|wasmValidation|wasmDecode|typedArrays|typedInputs|collation|array|collections|resize|motion|stream|paint|canvas|mixed|cards|sparse|separated|layers|children|masks|backdrop|lifetime|churn|resources|frames|live|http|scene]
+// For matched local navigation and PNG checks see docs/navigation.md (stock navigation).
 // CHROMIUM=/path/to/chrome-headless-shell node tools/bench-browser.mjs chromium
 // KITESURF_WS=ws://127.0.0.1:8787/devtools/browser KITESURF_PID=... node tools/bench-browser.mjs kitesurf
 import assert from 'node:assert/strict';
@@ -22,7 +23,7 @@ const target = process.argv[2] ?? 'goose';
 const runs = Number(env.RUNS ?? 5);
 assert(Number.isInteger(runs) && runs >= 1);
 const workload = process.argv[3] ?? 'static';
-assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'stream', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'effects', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene'].includes(workload));
+assert(['static', 'script', 'startup', 'dom', 'app', 'compute', 'wasmValidation', 'wasmDecode', 'typedArrays', 'typedInputs', 'collation', 'array', 'collections', 'resize', 'motion', 'stream', 'paint', 'canvas', 'mixed', 'cards', 'sparse', 'separated', 'layers', 'children', 'masks', 'backdrop', 'effects', 'lifetime', 'churn', 'resources', 'frames', 'live', 'http', 'scene', 'navigation'].includes(workload));
 const rows = 500;
 const vars = Array.from({length: 250}, (_, i) => '--v' + i + ':' + (i + 1) + 'px;').join('');
 const style = `<!doctype html><style>
@@ -118,7 +119,14 @@ async function launch(kind) {
       await server?.close();
     }
   });
-  if (kind === 'chromium' && workload !== 'startup') {
+  if (kind === 'firefox' && workload === 'navigation') {
+    const { firefox } = require('playwright-core');
+    server = await firefox.launchServer({host:'127.0.0.1'});
+    browser = await firefox.connect(server.wsEndpoint());
+    assert.equal(browser.version(), '159.0');
+    return {context:await browser.newContext(), pid:server.process().pid};
+  }
+  if (kind === 'chromium' && workload !== 'startup' && workload !== 'navigation') {
     server = await chromium.launch({executablePath: env.CHROMIUM, chromiumSandbox: env.CHROMIUM_SANDBOX === '1', args: ['--remote-debugging-port=0', '--enable-automation']});
     const session = await server.newBrowserCDPSession();
     const info = await session.send('SystemInfo.getProcessInfo');
@@ -1373,7 +1381,12 @@ try {
     assert(target==='compare','recordScene requires Goose or Kitesurf');
     kinds.splice(kinds.indexOf('chromium'),1);
   }
-  if (workload === 'startup') {
+  if (workload === 'navigation') {
+    assert.equal(target, 'stock', 'Use stock navigation for a fresh local reference and Surf');
+    const { navigation } = await import('./navigation.mjs');
+    await navigation({launch, stop:() => close.pop()(), treeSample, runs,
+      playwright:require('playwright-core/package.json').version});
+  } else if (workload === 'startup') {
     // The upstream endpoint is already running. A comparable fresh launch
     // requires control over the process and its lifetime.
     assert(target !== 'kitesurf', 'The upstream Kitesurf host is already running');
