@@ -41,7 +41,7 @@ function cardState() {
 // same engine's static image so platform glyph rasterization is immaterial.
 export async function checkCard({context,kind,origin,viewport,output,difference,records}) {
   const {width,height} = viewport;
-  let reference;
+  let reference, negative, updateOutcome;
   for (const path of routes.keys()) {
     const label = 'card-' + kind + '-' + path.split('/').pop();
     const url = origin + path;
@@ -58,17 +58,32 @@ export async function checkCard({context,kind,origin,viewport,output,difference,
     if (path === '/card/static') reference = rgb;
     const diff = difference(reference,rgb);
     const pixel = rgb.readUIntBE((20*width+150)*3,3);
-    records.push({label,status:response?.status(),state,pixel,...diff});
+    const record = {label,status:response?.status(),state,pixel,...diff};
+    records.push(record);
     assert.equal(response?.status(),200,label);
     assert.equal(page.url(),url,label);
     assert.deepEqual(errors,[],label);
     const placeholder = path === '/card/placeholder';
+    const updated = path === '/card/one' || path === '/card/split';
+    // The optional Firefox 159 comparison can retain an inert template.
+    // Require the entire negative image and the same outcome on both visits.
+    const inert = updated && kind === 'firefox' && state.templates === 1;
+    const red = placeholder || inert;
     assert.deepEqual(state,{url,ready:'complete',viewport:[width,height,1],
-      text:placeholder?'Loading...':'Ready & set', tag:placeholder?'DIV':'SPAN',
-      background:placeholder?'rgb(255, 0, 0)':'rgb(0, 102, 68)',rect:[0,0,160,40],templates:0},label);
-    assert.equal(pixel,placeholder?0xff0000:0x006644,label);
-    if (placeholder) assert(diff.count > 0,label);
+      text:red?'Loading...':'Ready & set', tag:red?'DIV':'SPAN',
+      background:red?'rgb(255, 0, 0)':'rgb(0, 102, 68)',rect:[0,0,160,40],templates:inert?1:0},label);
+    assert.equal(pixel,red?0xff0000:0x006644,label);
+    if (red) assert(diff.count > 0,label);
     else assert.equal(diff.count,0,label);
+    if (placeholder) negative = rgb;
+    record.outcome = placeholder ? 'placeholder' : inert ? 'inert-template' : 'ready';
+    if (updated) {
+      record.vsPlaceholder = difference(negative,rgb).count;
+      assert.equal(record.vsPlaceholder === 0,inert,label);
+      updateOutcome ??= record.outcome;
+      assert.equal(record.outcome,updateOutcome,label);
+    }
     await page.close();
   }
+  console.log('HTTP card',kind,'one and split writes',updateOutcome);
 }

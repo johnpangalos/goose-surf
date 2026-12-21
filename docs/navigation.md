@@ -90,12 +90,39 @@ browser and page, and `negative.png`. A mismatch records the count and first
 changed coordinate. Keep the process exit status alongside the report.
 Only a completed successful run writes `passed: true`.
 
+### HTTP card after a template update (#184)
+
+After the timed pages each browser opens four fresh tabs in a separate
+process for the [card fixture](../test/navigation-card.mjs). The stylesheet
+is already in the page. A plain static card supplies the ready image for
+that renderer, including its text rasterization. An independent response
+ending after the placeholder must show red and `Loading...` and differ
+from the static image.
+
+Two more responses contain identical HTML. One ends with the whole body
+in one write. The other writes the placeholder prefix, then sends the
+complete update and EOF in the write callback. There is no artificial
+delay. This controls server writes only. Network packet boundaries and
+parser visibility while a tag is open are unobserved.
+
+At load, check HTTP 200, the final page and document URLs, ready state,
+viewport, card text, computed background and 160 × 40 box. The first PNG
+on Surf and Chromium must show the green label and match the static image
+in all 30,720 RGB pixels for both update deliveries. The optional Firefox
+159 comparison also records differences against static. It reports
+`inert-template` separately if both deliveries leave one template, the
+loading text and an exact copy of the red placeholder image. A partial
+update or disagreement between deliveries fails. The `cards` records and
+`card-*.png` files do not enter the timing summaries.
+
+### Input identity
+
 Before launching, the report records the `ks-engine` SHA-256 in `engine`.
 Its ELF dependencies determine `backend`. A Clang build records `clang` and
 a null `engineLibrarySha256`. An `aot` build must link its sibling `engine.so`
 and records that file's SHA-256 too. `hostSha256` identifies the native host
 executable or the Node entry script. `benchmarkSha256` identifies the driver,
-navigation workload and PNG decoder. These hashes are outside the timed visits.
+navigation workload, card fixture and PNG decoder. These hashes are outside the timed visits.
 
 `assets` is the resolved directory passed to the host through `--assets`.
 Set `KS_ASSETS` to select it. Review that local path before sharing reports.
