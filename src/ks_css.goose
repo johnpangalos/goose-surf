@@ -2893,14 +2893,15 @@ recursive fn css_rules(es: Es&, lo: i64, hi: i64, media: i64, layer: i64, parent
         p = css_skip(es, p, hi);
         if p >= hi { break; }
         let c = es.units[p] as i64;
-        if c == ';' || c == '}' { p += 1; continue; }
+        if c == '}' { p += 1; continue; }
         // HTML comment markers
         if c == '<' && p + 3 < hi && es.units[p + 1] as i64 == '!' { p += 4; continue; }
         if c == '-' && p + 2 < hi && es.units[p + 1] as i64 == '-' && es.units[p + 2] as i64 == '>' { p += 3; continue; }
         if c == '@' { p = css_at_rule(es, p, hi, media, layer, parent); continue; }
-        let b = css_scan(es, p, hi, '{', ';', -1);
+        // A ';' is an ordinary token here: the prelude of a qualified rule runs to its '{'
+        // (CSS Syntax 3 "consume a qualified rule"), so a stray ';' makes the next selector invalid.
+        let b = css_scan(es, p, hi, '{', -1, -1);
         if b >= hi { break; }
-        if es.units[b] as i64 == ';' { p = b + 1; continue; }
         let e = css_scan(es, b + 1, hi, '}', -1, -1);
         let sel = traced_atom(es, es.units[p..b]);
         es.sel_ns_open = false;
