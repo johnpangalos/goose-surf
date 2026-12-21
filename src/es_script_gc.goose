@@ -65,21 +65,67 @@ fn gc_move_code(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
     }
 }
 
-fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
+// A lookup must identify rows owned by its template even for the old
+// key-only remap. Sliding the arrays additionally needs local parents,
+// local binding spans and complete coverage (no inherited holes).
+fn gc_check_debug_unit(es: const Es&, src: ScriptMark, end: ScriptMark, move_debug: bool&) -> bool {
+    var covered: i64 = 0;
+    for t in src.tmpl..end.tmpl {
+        let packed = dict_or(es.debug_tmpl_scopes, t, -1);
+        if packed < 0 { continue; }
+        let first = packed >> 20;
+        let n = packed & 0xfffff;
+        if first < src.debug_scopes || first + n > end.debug_scopes { return false; }
+        for i in first..(first + n) {
+            let r = es.debug_scopes[i];
+            if r.tmpl != t { return false; }
+            if r.parent != -1 && (r.parent < first || r.parent >= i) { move_debug = false; }
+            if r.b0 < src.debug_binds || r.bn < 0 || (r.b0 as i64) + r.bn > end.debug_binds { move_debug = false; }
+        }
+        covered += n;
+    }
+    // Distinct owners make the lookup ranges disjoint.
+    if covered != end.debug_scopes - src.debug_scopes { move_debug = false; }
+    return true;
+}
+
+fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&, move_debug: bool) {
     let ds = src.src - dst.src;
     let dp = src.code - dst.code;
     gc_move_code(es, src, end, dst);
+    let scopes = if move_debug { src.debug_scopes - dst.debug_scopes } else { 0 };
+    if move_debug {
+        // Nested functions can emit their scopes before the enclosing
+        // template. Copy each shared snapshot once, in physical order.
+        let binds = src.debug_binds - dst.debug_binds;
+        for i in src.debug_binds..end.debug_binds {
+            es.debug_binds[dst.debug_binds] = es.debug_binds[i];
+            dst.debug_binds += 1;
+        }
+        for i in src.debug_scopes..end.debug_scopes {
+            var r = es.debug_scopes[i];
+            if r.parent >= 0 { r.parent -= scopes as i32; }
+            r.b0 -= binds as i32;
+            es.debug_scopes[dst.debug_scopes] = r;
+            dst.debug_scopes += 1;
+        }
+    } else {
+        // Keep absolute offsets and carry holes until suffix reclamation.
+        dst.debug_scopes = end.debug_scopes;
+        dst.debug_binds = end.debug_binds;
+    }
     for t in src.tmpl..end.tmpl {
         // Template IDs slide down in ascending order, so the destination
         // cannot overwrite an unread key. A template without scopes must
         // also displace any old mapping at its new ID.
-        if dst.tmpl != t {
+        if dst.tmpl != t || scopes != 0 {
             let packed = dict_or(es.debug_tmpl_scopes, t, -1);
             es.debug_tmpl_scopes.remove(dst.tmpl);
             if packed >= 0 {
-                es.debug_tmpl_scopes.insert(dst.tmpl, packed);
-                let first = packed >> 20;
-                for i in first..(first + (packed & 0xfffff)) {
+                let first = (packed >> 20) - scopes;
+                let n = packed & 0xfffff;
+                es.debug_tmpl_scopes.insert(dst.tmpl, (first << 20) | n);
+                for i in first..(first + n) {
                     es.debug_scopes[i].tmpl = dst.tmpl as i32;
                 }
             }
@@ -91,10 +137,6 @@ fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
         es.tmpl_tier[dst.tmpl] = es.tmpl_tier[t];
         dst.tmpl += 1;
     }
-    // Scope parents and shared binding spans stay at their original offsets.
-    // Keep holes before this script until it too belongs to a dead suffix.
-    dst.debug_scopes = end.debug_scopes;
-    dst.debug_binds = end.debug_binds;
     for i in src.marks..end.marks {
         es.mark_pc[dst.marks] = es.mark_pc[i] - dp;
         es.mark_pos[dst.marks] = es.mark_pos[i] - ds;
@@ -124,8 +166,13 @@ fn gc_move_script(es: Es&, src: ScriptMark, end: ScriptMark, dst: ScriptMark&) {
 }
 
 fn gc_pack_scripts(es: Es&) {
+    // gc_reclaim already requires empty execution stacks. A debugger pause
+    // can also hold absolute scope offsets until its handle group is cleared.
+    if es.in_pause_loop || es.paused_scopes.len != 0 || es.paused_scope_handles.count != 0 { return; }
     let base = es.scripts[0].tmpl;
     let end = script_mark(es, es.src.len);
+    // Decide once for the whole pack, before updating any live roots.
+    var move_debug = end.debug_scopes <= 0x7fffffff && end.debug_binds <= 0x7fffffff;
     es.gc_index.clear();
     es.gc_index.resize(end.tmpl - base, -1);
     // A surviving function can still construct any child of its script.
@@ -143,11 +190,14 @@ fn gc_pack_scripts(es: Es&) {
     for i in es.scripts.len {
         let start = es.scripts[i];
         let stop = if i + 1 < es.scripts.len { es.scripts[i + 1] } else { end };
+        if start.debug_scopes < 0 || start.debug_scopes > stop.debug_scopes || stop.debug_scopes > end.debug_scopes ||
+            start.debug_binds < 0 || start.debug_binds > stop.debug_binds || stop.debug_binds > end.debug_binds { return; }
         var live = false;
         for t in start.tmpl..stop.tmpl {
             if es.gc_index[t - base] >= 0 { live = true; es.gc_index[t - base] = i; }
         }
         if live {
+            if count != i && !gc_check_debug_unit(es, start, stop, move_debug) { return; }
             slides.push(dead);
             count += 1;
         } else {
@@ -184,7 +234,7 @@ fn gc_pack_scripts(es: Es&) {
         } else {
             dst.entry = if start.entry < 0 { -1 } else { start.entry - slides[i].tmpl };
             es.scripts[n] = dst;
-            gc_move_script(es, start, stop, dst);
+            gc_move_script(es, start, stop, dst, move_debug);
         }
         n += 1;
     }
