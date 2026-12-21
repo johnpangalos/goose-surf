@@ -3,11 +3,17 @@ import ks_svg;
 import ks_letters;
 
 fn svg_is_text(es: Es&, n: i64) -> bool { return svg_is(es, n, "text") || svg_is(es, n, "tspan") || svg_is(es, n, "textPath"); }
-// The <text> an element is in, or -1.
-fn svg_text_of(es: Es&, n: i64) -> i64 {
+// The <text> an element is in, or -1, whether or not it has a style yet.
+fn svg_text_node(es: Es&, n: i64) -> i64 {
     var t = n;
     while t >= 0 && es.nodes[t].ns == 1 && !svg_is(es, t, "text") { t = es.nodes[t].parent; }
-    if t < 0 || es.nodes[t].ns != 1 || es.nodes[t].style < 0 { return -1; }
+    if t < 0 || es.nodes[t].ns != 1 { return -1; }
+    return t;
+}
+// The <text> an element is in, or -1 if it has no computed style.
+fn svg_text_of(es: Es&, n: i64) -> i64 {
+    let t = svg_text_node(es, n);
+    if t < 0 || es.nodes[t].style < 0 { return -1; }
     return t;
 }
 fn svg_under(es: const Es&, n: i64, up: i64) -> bool {
@@ -593,6 +599,26 @@ fn svg_text_at(es: Es&, n: i64, x: f64, y: f64) -> bool {
 // Where the letters in n are: for each its x, y, how far it takes the text,
 // how it's turned, how high and how low it goes, and how many units it is.
 fn svg_chars_said(es: Es&, n: i64) -> Val {
+    // A <text> that has no style yet (just created or appended, or in
+    // another document) is styled and laid out for this read. Layout only
+    // styles the shown document, so a <text> in another one (an <object>'s
+    // SVG, say) is shown for the read, then the document shown before is shown again.
+    let t0 = svg_text_node(es, n);
+    if t0 >= 0 && es.nodes[t0].style < 0 {
+        let r = node_realm(es, t0);
+        if r != es.shown {
+            let shown = es.shown;
+            show_realm(es, r);
+            layout_update(es);
+            let v = svg_chars_in(es, n);
+            show_realm(es, shown);
+            return v;
+        }
+        layout_update(es);
+    }
+    return svg_chars_in(es, n);
+}
+fn svg_chars_in(es: Es&, n: i64) -> Val {
     let o = array_new(es);
     let t = svg_text_of(es, n);
     if t < 0 { return v_obj(o); }
