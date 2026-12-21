@@ -333,6 +333,8 @@ getters(Navigator.prototype, {
   credentials: navObject('credentials', () => navMade(CredentialsContainer)),
   deviceMemory: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return 8; },
   pdfViewerEnabled: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return false; },
+  // No privacy setting exists in the engine, so GPC is off and no Sec-GPC header is sent.
+  globalPrivacyControl: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return false; },
   productSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return '20030107'; },
   vendorSub: function () { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return ''; },
 });
@@ -855,6 +857,7 @@ K.setupWorkerNavigator = secure => {
     connection: navObject('connection', () => navMade(NetworkInformation, {}, Object.setPrototypeOf(new EventTarget(), NetworkInformation.prototype)), WorkerNavigator),
     permissions: navObject('permissions', () => navMade(Permissions), WorkerNavigator),
     mediaCapabilities: navObject('mediaCapabilities', () => navMade(MediaCapabilities), WorkerNavigator),
+    globalPrivacyControl: function () { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return false; },
   };
   if (secure) {
     extra.userAgentData = navObject('uad', () => navMade(NavigatorUAData), WorkerNavigator);
