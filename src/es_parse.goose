@@ -416,6 +416,11 @@ fn lex_ident(p: Ps&, es: Es&) {
                 p.pos += 2;
                 let cp = lex_unicode_escape(p);
                 if cp < 0 { ps_error(p, "Invalid Unicode escape sequence"); return; }
+                // An escape must decode to an identifier character (ES 12.7.1):
+                // ID_Start for the first character, ID_Continue after it.
+                // A decoded backslash is never an identifier character.
+                let ok = cp != '\\' && (if p.ub.len == 0 { id_start(cp) } else { id_part(cp) });
+                if !ok { ps_error(p, "Invalid Unicode escape sequence"); return; }
                 push_cp(p.ub, cp);
                 escaped = true;
                 continue;
