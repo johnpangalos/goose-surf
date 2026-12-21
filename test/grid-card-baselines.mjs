@@ -112,6 +112,37 @@ async function measure(name,browser,base) {
       if(id==='wpt') rows.wpt.rgb=rgb;
       else {rows.wpt.diff=diff(rows.wpt.rgb,rgb);delete rows.wpt.rgb;}
     }
+    // In a vertical grid the items share the grid's inline axis. A
+    // horizontal flex column uses the orthogonal measurement too, but
+    // independently of Grid. Keep each pair's mixed line markers central.
+    for (const [id,style] of [
+      ['vertical-grid','display:grid;writing-mode:vertical-rl;grid:100px / 60px 60px'],
+      ['horizontal-flex','display:flex;flex-direction:column']
+    ]) {
+      fixtures.set('/'+id,['text/html',`<!doctype html><link rel="stylesheet" href="/fonts/ahem.css">
+        <style>body{margin:0}.grid{width:100px;height:120px;align-items:first baseline;${style}}
+        div{writing-mode:vertical-rl;height:60px;font:20px/1 Ahem;background:#ccc}
+        div+div{font-size:40px}i{display:inline-block;width:0;height:4px}</style>
+        <section class="grid"><div><i></i>p</div><div><i></i>p</div></section>`]);
+      await page.goto(base+'/'+id); await ready();
+      await shot(id,100,120);
+    }
+    // A multicolumn block uses its own line baselines to trim each
+    // column. Changing its wrapper alone must not shift the second column.
+    let standalone;
+    for (const display of ['block','grid']) {
+      const id='columns-'+display;
+      fixtures.set('/'+id,['text/html',`<!doctype html><link rel="stylesheet" href="/fonts/ahem.css">
+        <style>body{margin:0}.grid{display:${display};width:100px;height:120px}
+        div{writing-mode:vertical-rl;width:100px;height:120px;font:20px/40px Ahem;
+            columns:2;column-gap:0;column-fill:auto;orphans:1;widows:1;text-box-trim:trim-start}
+        i{display:inline-block;width:0;height:4px}</style>
+        <section class="grid"><div>${Array(4).fill('<i></i>p').join('<br>')}</div></section>`]);
+      await page.goto(base+'/'+id); await ready();
+      const rgb=await shot(id,100,120);
+      if (standalone) rows[id].vsBlock=diff(rgb,standalone);
+      else standalone=rgb;
+    }
     for (const v of variants) {
       fixtures.set('/cards',['text/html','<!doctype html><link rel="stylesheet" href="/fonts/ahem.css"><style>'+
         'body{margin:0}.grid{display:inline-grid;position:relative;vertical-align:top;grid-template-rows:repeat(3,60px);background:#eee;font:20px/1 Ahem}'+
@@ -164,6 +195,15 @@ try {
 }
 
 for(const [name,rows] of Object.entries(result)) {
+  // The 40px line sets a shared central axis 20px from the right.
+  for (const id of ['vertical-grid','horizontal-flex'])
+    assert.deepEqual(rows[id].boxes,[[0,0,100,120],[70,0,20,60],[80,0,0,4],
+      [60,60,40,60],[80,60,0,4]],name+' '+id);
+  // Compare wrappers on the same renderer. The exact trim distance
+  // between columns is a separate question from Grid alignment.
+  assert.deepEqual(rows['columns-block'].boxes.slice(2).map(box=>box[1]),[0,0,60,60]);
+  assert.deepEqual(rows['columns-grid'].boxes,rows['columns-block'].boxes,name+' column markers');
+  assert.equal(rows['columns-grid'].vsBlock,0,name+' column crop');
   for(const [id,sample] of Object.entries(rows)) {
     if(!sample.expected) continue;
     assert.deepEqual(rows[id+'-static'].boxes,sample.expected,name+' static '+id);

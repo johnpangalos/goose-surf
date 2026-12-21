@@ -5994,6 +5994,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             p = e;
             continue;
         }
+        var line_baseline = -1.0;
         if !blank {
             if !fl_done {
                 let fl_face = style_face(es, fl_st);
@@ -6025,21 +6026,23 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 }
                 fl_done = true;
             }
-            // CSS Align: the alignment context chooses the shared baseline.
-            // A vertical-rl item exports its own lines' alphabetic baselines
-            // to the horizontal grid. Its inline contents still align centrally.
-            let grid_rl = b == es.axis_box && !es.axis_lr && parent >= 0 && es.boxes[parent].kind == BX_GRID;
-            let central = es.axis_box >= 0 && !grid_rl && !es.axis_sideways && text_orientation(es, st) >= 0;
+            let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
             // A ruby column aligns to the center of the text beside it,
             // even if font fallback adds unequal leading on its two sides.
-            let baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
+            line_baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
                 // A tall edge- or middle-aligned atom grows the line
                 // asymmetrically. Keep the baseline on the font's axis.
                 else if central && has_atom { y0 + y + (if es.axis_lr { d + (asc - desc) / 2.0 } else { a - (asc - desc) / 2.0 }) }
                 else if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
-            if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, baseline, a, d, lw, hanging, wrapped); }
-            if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, baseline); }
-            bx_set_b1(es, b, baseline);
+            if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, line_baseline, a, d, lw, hanging, wrapped); }
+            // Only a vertical-rl item at the axis boundary exports an
+            // alphabetic baseline to its horizontal grid. Column trimming
+            // and ruby positioning still consume the line's own baseline.
+            let grid_rl = central && b == es.axis_box && !es.axis_lr && es.boxes[b].out == 0 &&
+                parent >= 0 && es.boxes[parent].kind == BX_GRID;
+            let exported = if grid_rl { y0 + base } else { line_baseline };
+            if bx_b0(es, b) < 0.0 { bx_set_b0(es, b, exported); }
+            bx_set_b1(es, b, exported);
         }
         if measure && has_open { swap_line_inlines(es, p, e); }
         let line_top = y;
@@ -6086,7 +6089,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             for j in p..e { if es.items[j].k == IT_ATOM { let at = es.items[j].box; es.col_atoms.push(at); } }
             if bx_ln_n(es, b) == 0 { bx_set_ln(es, b, es.col_lines.len); }
             bx_set_ln_n(es, b, bx_ln_n(es, b) + (1));
-            es.col_lines.push(ColLine { baseline: if blank { -1.0 } else { bx_b1(es, b) }, y0: y0 + line_top, y1: y0 + line_top + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
+            es.col_lines.push(ColLine { baseline: line_baseline, y0: y0 + line_top, y1: y0 + line_top + a + d, f0: lf, f1: es.frags.len, a0: a0, a1: es.col_atoms.len });
         }
         if !blank && (es.clamp.left > 0 || es.clamp.bottom >= 0.0) {
             if es.clamp.left > 0 { es.clamp.left -= 1; }

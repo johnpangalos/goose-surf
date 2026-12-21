@@ -31,6 +31,21 @@ The change is scoped to vertical-rl. The opposite flow retains its
 central positioning, covered by the six existing
 `grid-self-baseline-changes-grid-area-size-007` through `-012` references.
 
+An in-flow item enters a new vertical axis only across an orthogonal
+boundary. A vertical grid already turns its in-flow descendants into
+logical coordinates, including explicitly vertical children. The fixture
+checks a vertical grid and a horizontal flex column with 20 and 40 px
+lines. Both keep central markers 20 px from the right edge.
+
+The baseline exported to Grid must stay separate from the one used for
+column trimming. A [wrapper comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50789450655)
+caught a 6 px shift in the second column and 320 changed pixels when
+only the container changed from block to grid. Compare the two wrappers
+within each renderer. Chromium places the second column's markers at
+90 and 50 px, while the original Goose block places them at 84 and
+44 px. The test checks wrapper independence and leaves that separate
+trim difference open.
+
 For 20, 40 and 10 px Ahem with a 10 px border on each side, three
 lines in the first card and one each in the others, the natural widths
 are 80, 60 and 30 px. At zero margins, first baselines are 26, 42 and
