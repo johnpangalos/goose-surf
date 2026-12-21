@@ -912,7 +912,7 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
                 let src = es.strs[es.boxes[box].txt];
                 let limit = bx_t1(es, box);
                 let last = if limit >= 0 { min(src.len, limit) } else { src.len };
-                if source_end < last {
+                if source_end > bx_t0(es, box) && source_end < last {
                     combined = emphasis_combining(es.units[src.start + source_end..src.start + last]);
                 }
             }
