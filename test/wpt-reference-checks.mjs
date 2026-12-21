@@ -27,6 +27,35 @@ export async function checkReferences(dir, upstream) {
     return PNG.sync.write(png);
   });
 
+  // A successful positive cannot substitute for a missing negative image.
+  // Retain the pinned executor's existing global fuzzy tolerance for matches.
+  const location = new URL('http://localhost/control/test.html');
+  const control = {
+    rel:'match', href:new URL('match.html',location).href,
+    alternatives:[{rel:'mismatch',href:new URL('different.html',location).href}],
+    origin:location.origin, pathname:location.pathname, testPath:location.pathname,
+    fuzzy:'maxDifference=0-200;totalPixels=0-1'
+  };
+  let ref, unavailable = true;
+  const page = {
+    url:()=>location.href, evaluate:async fn=>typeof fn==='string' ? 0 : false,
+    async goto(href) { ref = href; },
+    async screenshot() {
+      if (unavailable && ref === control.alternatives[0].href) throw Error('no reference pixels');
+      if (!ref) return images[0];
+      return ref === control.href ? images[1] : images[0];
+    }
+  };
+  const missing = await runReftest(page,control,31000,Date.now()+31000);
+  assert.equal(missing.actual,'ERROR');
+  assert.match(missing.reason,/no reference pixels/);
+  ref = undefined;
+  unavailable = false;
+  const identical = await runReftest(page,control,31000,Date.now()+31000);
+  assert.equal(identical.actual,'FAIL');
+  assert.equal(identical.reftest.href,control.alternatives[0].href);
+  assert.match(identical.reason,/byte-equal but mismatch expected/);
+
   let count = 0;
   for (let n=1; n<=4; n++) {
     for (let mask=0; mask<4**n; mask++) {
@@ -63,5 +92,5 @@ export async function checkReferences(dir, upstream) {
       count++;
     }
   }
-  console.log('WPT reference combinations checked',count);
+  console.log('WPT reference combinations checked',count,'plus missing and fuzzy reference controls');
 }
