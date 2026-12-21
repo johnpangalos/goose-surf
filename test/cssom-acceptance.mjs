@@ -84,7 +84,20 @@ export async function cssomValues({page,reference,base}) {
       const padding = [getComputedStyle(el).paddingRight];
       style.setProperty('padding','3px');
       padding.push(style.cssText,getComputedStyle(el).paddingRight);
-      checks.push({rewrites,padding,id,positions,appended,layers,color,override,restored,width,bad,receivers,logical});
+      const dimensions = [];
+      for (const [axis,flow] of [['width','inline-size'],['height','block-size']]) {
+        style.cssText = axis + ': 32px; ' + flow + ': 80px;';
+        const size = () => [style.cssText,getComputedStyle(el)[axis],el.getBoundingClientRect()[axis]];
+        const rows = [size()];
+        style.setProperty(axis,'4deg');
+        rows.push(size());
+        style.setProperty(axis,'32px');
+        rows.push(size());
+        map.set(flow,CSS.px(64));
+        rows.push(size());
+        dimensions.push({axis,flow,rows});
+      }
+      checks.push({dimensions,rewrites,padding,id,positions,appended,layers,color,override,restored,width,bad,receivers,logical});
     }
     const keyword = new CSSKeywordValue('auto'), length = CSS.px(7);
     const k = Object.getOwnPropertyDescriptor(CSSKeywordValue.prototype,'value');
@@ -140,6 +153,12 @@ export async function cssomValues({page,reference,base}) {
       'margin-left: 1px; margin-inline-start: 2px; margin-top: 3px; margin-right: 4px; margin-bottom: 5px;';
     assert.deepEqual(logical,[text,'2px','1px','4px']);
     assert.deepEqual(check.padding,['5px','padding-inline-start: 5px; padding: 3px;','3px'],id);
+    for (const {axis,flow,rows} of check.dimensions) {
+      const initial = [axis + ': 32px; ' + flow + ': 80px;','80px',80];
+      assert.deepEqual(rows,[initial,initial,
+        [flow + ': 80px; ' + axis + ': 32px;','32px',32],
+        [axis + ': 32px; ' + flow + ': 64px;','64px',64]],id + ' ' + axis);
+    }
     const before = ['margin-left: 1px; margin-inline-start: 2px;','1px','2px','2px','0px'];
     const after = 'margin-left: 1px; margin-inline-start: 4px;';
     assert.deepEqual(check.rewrites,[before,before,
