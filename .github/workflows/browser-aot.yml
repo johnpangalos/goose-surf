@@ -61,7 +61,8 @@ jobs:
           docker build -t surf-cachyos - <<'DOCKER'
           FROM cachyos/cachyos@sha256:9fcca854d7c106e9898333418ba8dd14b68d210fe6ebc84987bfda690b8b1288
           # The pinned base supplies zlib-ng-compat and libzstd. Keep its providers.
-          RUN pacman -Syu --needed --noconfirm clang gcc binutils pkgconf libsoup3 json-c fontconfig icu openssl brotli lz4 python nodejs-lts-krypton ttf-liberation noto-fonts-emoji mesa libglvnd curl
+          # canvasTextDirection needs Arabic joining forms and vowel marks for both hosts.
+          RUN pacman -Syu --needed --noconfirm clang gcc binutils pkgconf libsoup3 json-c fontconfig icu openssl brotli lz4 python nodejs-lts-krypton ttf-liberation ttf-dejavu noto-fonts-emoji mesa libglvnd curl
           RUN pkg-config --modversion zlib libzstd
           DOCKER
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/project" --workdir /project \

@@ -51,6 +51,12 @@ To switch back, run `KS_ENGINE_BACKEND=clang bash build.sh --browser`.
 A successful native build removes the previous AOT library. Repack into
 a new directory after switching backends.
 
+The `canvasTextDirection` test uses system fallback for Arabic letters
+and vowel marks. The CachyOS test image installs `ttf-dejavu` for both
+hosts. To check a local setup, run `fc-list ':charset=644 64e 651 fefb' family`
+and look for DejaVu Sans. The test uses the same bundled fonts on both
+backends and loads fallback faces from the system.
+
 ## Running and packaging
 
 The native runtime consists of `out/ks-serve`, `out/ks-engine`,
