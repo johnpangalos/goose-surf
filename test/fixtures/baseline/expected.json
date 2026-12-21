@@ -1,0 +1,21 @@
+{
+ "iterator-includes": "no Iterator.prototype.includes",
+ "iterator-join": "no Iterator.prototype.join",
+ "iterator-zip": "missing",
+ "close-watcher": "no CloseWatcher",
+ "reporting-observer": "no ReportingObserver",
+ "global-privacy-control": "missing",
+ "autocorrect": "missing",
+ "spellcheck": "missing",
+ "parse-html-unsafe": "missing",
+ "custom-state-set": "no CustomStateSet",
+ "element-internals-aria": "missing",
+ "mutation-record-idl": "not on MutationRecord.prototype: type target addedNodes removedNodes previousSibling nextSibling attributeName attributeNamespace oldValue",
+ "link-image-srcset": "not reflected",
+ "preserves-pitch": "missing",
+ "paint-timing": "no PerformancePaintTiming",
+ "server-timing": "no PerformanceServerTiming",
+ "view-transition-interface": "no ViewTransition",
+ "content-visibility-event": "missing",
+ "video-playback-quality": "missing"
+}

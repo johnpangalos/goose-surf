@@ -25,6 +25,8 @@ step same-output node tests/acceptance/same-output.mjs
 # Retained (incremental) paint against full redraws.
 # Acid1, Acid2 and Acid3, offline: no subtest or pixel region worse than test/fixtures/acid/baseline.json.
 step acid timeout 300 node test/acid.mjs
+# Baseline web features (web-features 3.51.0): no check worse than test/fixtures/baseline/expected.json.
+step baseline timeout 300 node test/baseline.mjs
 step retained timeout 300 node test/retained.mjs
 step gc timeout 120 python3 test-engine-gc.py
 step target-start timeout 60 node test/target-start.mjs
