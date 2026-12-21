@@ -211,6 +211,7 @@ const BK_CLASS: i64 = 5;
 const BK_PSEUDO: i64 = 6;
 const BK_CATCH: i64 = 7;
 const BK_IMPORT: i64 = 8; // the slot holds a module namespace
+const BK_FNAME: i64 = 9; // a named function expression's own name: read-only in its body
 
 struct Binding { resource: bool = false, name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
 struct Scope {
@@ -492,7 +493,11 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let ex = scope_find(c, s, name);
     if ex >= 0 {
         if c.binds[ex].resource { cs_error(c, "Identifier has already been declared"); }
-        if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO && c.binds[ex].kind != BK_FUNC {
+        if c.binds[ex].kind == BK_FNAME {
+            // A parameter, var, lexical or function declaration of the same name shadows it.
+            c.binds[ex].kind = kind;
+            if kind == BK_FUNC { c.scopes[s].debug_start = -1; }
+        } else if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO && c.binds[ex].kind != BK_FUNC {
             c.binds[ex].kind = BK_FUNC;
             c.scopes[s].debug_start = -1;
         }
@@ -821,16 +826,24 @@ fn with_end(c: Cs&, mark: i64) {
 fn emit_store_name(c: Cs&, es: Es&, name: i64, init: bool) {
     if c.withs > 0 && !init {
         let mark = with_try(c, name, WITH_STORE);
-        store_plain(c, name, init);
+        store_plain(c, es, name, init);
         with_end(c, mark);
         return;
     }
-    store_plain(c, name, init);
+    store_plain(c, es, name, init);
 }
-fn store_plain(c: Cs&, name: i64, init: bool) {
+fn store_plain(c: Cs&, es: Es&, name: i64, init: bool) {
     let hops, slot, b = resolve(c, name);
     if b < 0 {
         emit2(c, OP_SET_GLOBAL, name, 0);
+        return;
+    }
+    if !init && c.binds[b].kind == BK_FNAME {
+        // The name of a function expression is immutable: strict code throws,
+        // sloppy code ignores the store (the value stays on the stack).
+        var strict = false;
+        if c.fctx.len > 0 { strict = (es.tmpls[c.fctx[c.fctx.len - 1].tmpl].flags & TF_STRICT) != 0; }
+        if strict { emit1(c, OP_THROW_CONST, name); }
         return;
     }
     if !init && (c.binds[b].kind == BK_CONST || c.binds[b].kind == BK_IMPORT) {
@@ -922,7 +935,7 @@ fn direct_mut_local_slot(c: const Cs&, p: const Ps&, id: i64) -> i64 {
     let hops, slot, b = resolve(c, n.a);
     if b < 0 || hops != 0 { return -1; }
     let k = c.binds[b].kind;
-    if k == BK_CONST || k == BK_IMPORT || k == BK_PSEUDO { return -1; }
+    if k == BK_CONST || k == BK_IMPORT || k == BK_FNAME || k == BK_PSEUDO { return -1; }
     return slot;
 }
 
@@ -1648,7 +1661,7 @@ recursive fn compile_pattern(c: Cs&, p: const Ps&, es: Es&, pat: i64, mode: i64)
     if n.k == N_IDENT {
         if c.withs == 0 {
             let hops, slot, b = resolve(c, n.a);
-            if b >= 0 && hops == 0 && (mode != 0 || (c.binds[b].kind != BK_CONST && c.binds[b].kind != BK_IMPORT)) {
+            if b >= 0 && hops == 0 && (mode != 0 || (c.binds[b].kind != BK_CONST && c.binds[b].kind != BK_IMPORT && c.binds[b].kind != BK_FNAME)) {
                 emit1(c, OP_SET_LOCAL_POP, slot);
                 return;
             }
@@ -2676,7 +2689,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             let ref = p.nodes[unparen(p, update.b)];
             if ref.k == N_IDENT {
                 let hops, slot, binding = resolve(c, ref.a);
-                if binding >= 0 && c.binds[binding].kind != BK_CONST && c.binds[binding].kind != BK_IMPORT {
+                if binding >= 0 && c.binds[binding].kind != BK_CONST && c.binds[binding].kind != BK_IMPORT && c.binds[binding].kind != BK_FNAME {
                     down = update.a == P_DEC;
                     if !down && jf >= 0 {
                         plan = lower_reduction(c, es, top, jf, hops, slot);
@@ -3221,7 +3234,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     }
     // self-name for named function expressions
     if (fr.flags & FN_EXPR) != 0 && fr.name >= 0 {
-        let b_self = declare(c, s, fr.name, BK_FUNC);
+        let b_self = declare(c, s, fr.name, BK_FNAME);
         es.tmpls[t].self_slot = c.binds[b_self].slot as i16;
     }
     // Distinct simple parameters occupy a consecutive range. A duplicate
