@@ -524,7 +524,7 @@ class Document extends Node {
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }
   close() { noXML(this); K.close(this); }
-  execCommand(c, ui = false, v = '') { c = lc(c); v = str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
+  execCommand(c, ui = false, v = '') { c = lc(c); v = str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { return K.startViewTransition(cb); }
   get designMode() { return this[DESIGN] || 'off'; }
   set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
   get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
