@@ -16,6 +16,8 @@
       "Bash(git show*)",
       "Bash(git rev-parse*)",
       "Bash(sh scripts/check.sh*)",
+      "Bash(git restore --source=refs/bfw/runners *)",
+      "Bash(node .bfw/runner.ts *)",
       "Bash(sh tests/acceptance/check.sh*)",
       "Bash(sh scripts/cloud-setup.sh*)",
       "Bash(npm ci *)",
