@@ -1779,7 +1779,7 @@ class HTMLElement extends Element {
       fail('NotSupportedError', 'Element internals cannot be attached to this element');
     }
     const internals = Object.create(ElementInternals.prototype);
-    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false) });
+    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false), aria: Object.create(null) });
     hide(this, ATTACHED_INTERNALS, internals);
     if (def.formAssociated) hide(this, INTERNALS, { flags: {}, message: '', anchor: this });
     return internals;
@@ -1980,9 +1980,17 @@ const reflect = (C, props) => {
   }
 };
 reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint autocapitalize');
-for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
-  const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
-  Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+// ARIAMixin: the string properties shared by Element and ElementInternals, keyed by attribute.
+const ARIA_MIXIN = 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ').map(a => {
+  const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':');
+  return n === 'role' ? { prop: 'role', attr: 'role' } : { prop: 'aria' + p, attr: 'aria-' + n };
+});
+for (const { prop, attr } of ARIA_MIXIN) {
+  Object.defineProperty(Element.prototype, prop, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+}
+// ElementInternals keeps its values in its own state; the host's attributes are never touched.
+for (const { prop, attr } of ARIA_MIXIN) {
+  Object.defineProperty(ElementInternals.prototype, prop, { configurable: true, enumerable: true, get() { return internalsData(this).aria[attr] ?? null; }, set(v) { internalsData(this).aria[attr] = v === null || v === undefined ? null : str(v); } });
 }
 
 // ID references follow the current tree. Explicit element references survive
