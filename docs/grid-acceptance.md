@@ -66,16 +66,64 @@ It checks each marker and border box against arithmetic and compares
 `out/grid-card/geometry.json` records the separate comparison with
 Chromium. The PNGs include the static controls for each renderer.
 
-In the [focused check](https://github.com/mewhhaha/goose-surf/actions/runs/50780376632),
+In the [focused check](https://github.com/mewhhaha/goose-surf/actions/runs/50790054884),
 both hosts matched the arithmetic and static crops in all 64 states.
 Chromium 159 matched 16 of 64. Its static controls differed from Goose
 by 440 glyph-edge pixels per crop even with matching geometry.
 In the unchanged `grid-baseline-justify-001.html`, Goose differed by
 [10,426 pixels before](https://github.com/mewhhaha/goose-surf/actions/runs/50779592529)
-and 200 after. The remaining difference is in the absolutely positioned
-fourth box of the adjacent self-alignment example. Both browsers size
-that box to 30 px, while the inline-block reference uses 96 px.
-Chromium differs from its reference by 13,810 pixels overall.
+and 200 after. Chromium differs from its reference by 13,810 pixels
+overall. These checks measure placement and pixels only.
+
+### Why the fourth box still differs by 200 pixels
+
+All 200 pixels come from the right border of the absolutely positioned
+fourth box in the adjacent comparison example. The [pinned test][card-test]
+gives the in-flow fourth item `justify-self: stretch`. The adjacent
+`.self.ref > .ref4` instead matches `.self > div` and gets
+`justify-self: baseline`. The [pinned reference][card-ref] uses an
+inline-block container and omits that rule, leaving `justify-self: auto`.
+
+The [absolute child][card-grid] sits outside Grid track sizing. In both
+documents it has `width: auto`, zero left and right insets and a 96 px
+containing block. [CSS Alignment][card-align] calls for fit-content
+sizing with `baseline`. One 10 px vertical Ahem line plus two 10 px
+borders gives a 30 px border box. For actual absolute positioning,
+[`auto` behaves as `normal`][card-auto]. With both insets definite,
+[CSS Position][card-position] stretches this non-replaced box to 96 px.
+The reference therefore assumes different sizing from the test.
+
+The [recorded rectangles][card-run] are viewport coordinates in CSS pixels,
+in the order `(x, y, width, height)` at 800 × 600.
+
+| Renderer | Test comparison container | Test fourth box | Reference fourth box |
+| --- | --- | --- | --- |
+| Goose Node | (120, 70, 102, 86) | (123, 143, 30, 10) | (123, 143, 96, 10) |
+| Goose native | (120, 70, 102, 86) | (123, 143, 30, 10) | (123, 143, 96, 10) |
+| Chromium 159 | (114, 70, 102, 86) | (117, 143, 30, 10) | (123, 143, 96, 10) |
+
+On both Goose hosts, the test paints the right border at x = 143–152
+and the reference paints it at x = 209–218. Both span y = 143–152.
+These two 10 × 10 patches account for the entire Goose mismatch.
+
+**The fallback edge remains unresolved.** An [independent pinned
+control][card-control] puts a vertical-rl child in a horizontal LTR
+40 px container. It expects a 20 px width for `baseline` and 40 px for
+`stretch`. It also expects x = 0 for `baseline` and x = 20 for
+`self-start`. The [archived results](abspos-checks.tsv#L54) record
+passes for Goose and Chromium. The [general first-baseline fallback][card-edge]
+is `safe self-start`, which suggests the right edge for this child.
+Changing the edge alone cannot explain a 96 px width.
+
+[card-test]: https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-grid/alignment/grid-baseline-justify-001.html#L21-L104
+[card-ref]: https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-grid/alignment/references/grid-baseline-justify-001-ref.html#L8-L90
+[card-grid]: https://github.com/w3c/csswg-drafts/blob/9c7ee53130057fa90efcc01c80e03478e87a9b9f/css-grid-1/Overview.bs#L3480-L3486
+[card-align]: https://github.com/w3c/csswg-drafts/blob/9c7ee53130057fa90efcc01c80e03478e87a9b9f/css-align-3/Overview.bs#L1530-L1573
+[card-auto]: https://github.com/w3c/csswg-drafts/blob/9c7ee53130057fa90efcc01c80e03478e87a9b9f/css-align-3/Overview.bs#L1416-L1425
+[card-position]: https://github.com/w3c/csswg-drafts/blob/9c7ee53130057fa90efcc01c80e03478e87a9b9f/css-position-3/Overview.bs#L895-L914
+[card-run]: https://github.com/mewhhaha/goose-surf/actions/runs/50790054884
+[card-control]: https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/css/css-align/abspos/justify-self-htb-ltr-vrl.html#L8-L82
+[card-edge]: https://github.com/w3c/csswg-drafts/blob/9c7ee53130057fa90efcc01c80e03478e87a9b9f/css-align-3/Overview.bs#L625-L680
 
 ## Reference support
 
