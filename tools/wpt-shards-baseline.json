@@ -1,0 +1,15 @@
+{
+  "wpt": "ed5a113c628a2fe255aad1861b2b6e6c230b1817",
+  "manifestSha256": "eafdc124a9e848c038ea79d281224b6189eb3ace8736a6077d58e754c482bfe4",
+  "countsSha256": "7302a86470cc289a49f94d8a25e11a27291c740c666205c58f41053e4a33bfb5",
+  "historicalRun": 50845524923,
+  "allUrls": 133634,
+  "missingReceipts": {
+    "either": 71778,
+    "native": 71804,
+    "node": 71778
+  },
+  "runnerSha256": "78dcb7033c248b6805c9332ac9216b10be0bf183b6afdab0c66c4dfa009b6e21",
+  "runnerUrls": 73016,
+  "sourceFiles": 169235
+}
