@@ -3,14 +3,50 @@
 The default stream retains its full-image and changed-band formats.
 `recordScene`, KSC0 version 18 and the ABI 4 player are unchanged.
 
+## Check the representation before starting
+
+For this Goose recorder the supported representation is an image fill.
+`Kitesurf.getSceneHostManifest` identifies the player and the wire version.
+Its `retainedFrames`, `scrollDeltas` and `rectFill` flags describe player
+operations. A retained rectangle fill (operation 18) gives no information
+about vector paths or glyphs on the stream. Operations 12 and 13 produce
+a terminal preview from image pixels. The recorder still lays out a web
+page. Legacy `terminal: true` or `text: true` requests receive ordinary
+images and disable strip negotiation.
+
+The [client example](../examples/scene-client.mjs) accepts an application
+preference locally. With a CDP session attached to the target, fetch and
+verify the player as in [the integration test](../test/scene-stream.mjs)
+and install the frame listener before starting.
+
+```js
+import { sceneCapabilities, startImageStream } from './examples/scene-client.mjs';
+
+const manifest = await session.send('Kitesurf.getSceneHostManifest');
+const { representations } = sceneCapabilities(manifest); // ['image']
+const result = await startImageStream(session.send.bind(session), manifest, {
+  width: 1280, height: 720, allowPartial: true, prefer: 'glyph',
+});
+// result.representation === 'image', result.fallback === true
+```
+
+The helper keeps `prefer` and the capability report out of CDP. A request
+for vector, glyph, terminal layout or any unknown representation selects
+the ordinary image stream, even when the caller also asks for strips.
+An absent preference selects images directly. Only a literal `true`
+enables a player capability. Without retained frames the helper requests
+full images only. With retention but no scroll support it can request
+changed bands. An unknown ABI or wire version stops this client before
+it requests frames, since its decoder cannot assume compatibility.
+
 ## Client contract
 
 1. Start with a player whose manifest advertises `retainedFrames` and
    `scrollDeltas`. Request `allowPartial: true` and `verticalScrollStrips: 1`
    in `Kitesurf.startSceneStream` with the current viewport size. Only an
    explicit `verticalScrollStrips: 1` in the response enables this extension.
-   Otherwise consume the ordinary stream. Terminal and text modes do not
-   negotiate strips.
+   Otherwise consume the ordinary stream. The client example also checks
+   the exact reply version before enabling its strip decoder.
 2. Keep the current type 4 resource batch and type 3 full and type 5 band
    decoders. A negotiated type 6 frame uses the same 11-byte envelope with
    the strip width and height. At byte 11 read the unsigned base sequence,
@@ -95,10 +131,21 @@ To compare shared formats, set `SCENE_REFERENCE` to the ABI 4
 The runner verifies its digest and checks the non-negotiated sequence
 against the same screenshots. Type 6 is specific to the opt-in extension.
 
-A future glyph, vector or terminal layout mode would need its own
-versioned request and response, explicit resource limits, and full-image
-fallback for unsupported operations or missing resources. None is
-enabled by negotiating vertical strips.
+The fallback checks compare both full resource and frame packets for
+the initial image and a scroll with the original stream on fresh targets.
+They recover the resource by key and replay against the same screenshot
+pixels, including with the pinned reference player when supplied.
+The existing recovery sequence separately checks patches, lost bases,
+stale and missing acknowledgments, navigation and detach.
+
+## Future representations
+
+Any future vector, glyph or terminal layout proposal needs a separate
+versioned agreement between recorder and player. Decide how to bound
+resources, recover missing data and return to images before assigning a
+wire format. Compare bytes, time, memory, installed size and pixels for
+each implemented representation. ABI 4 image and strip measurements
+only describe the current recorder.
 
 ## Paired comparison after moving the overlap check
 
