@@ -125,11 +125,11 @@ export class SceneRecorder {
         return {};
       case 'Kitesurf.sceneFrameAck':
         if (s && s.pending && s.pending === p.seq && (p.painted === undefined || typeof p.painted === 'boolean')) {
-          if (s.strips && s.owner !== owner) return {};
+          if (s.reliable && s.owner !== owner) return {};
           clearTimeout(s.ackTimer);
           s.pending = 0;
           s.recovering = false;
-          if (p.painted === false || (s.strips && p.painted !== true)) s.last = undefined;
+          if (p.painted === false || (s.reliable && p.painted !== true)) s.last = undefined;
           else s.ack = p.seq;
           this.#schedule(s);
         }
@@ -160,29 +160,38 @@ export class SceneRecorder {
     // The negotiated extension only covers a whole, unscaled viewport.
     // The engine also checks device scale, the capture ticket and every
     // overlapping pixel. An intervening screenshot consumes that ticket.
-    const retain = s?.strips && clip.scale === 1 && clip.x === scrollX && clip.y === scrollY &&
+    const viewport = s?.reliable && clip.scale === 1 && clip.x === scrollX && clip.y === scrollY &&
       clip.width === s.options.width && clip.height === s.options.height;
+    const retain = viewport && s.strips;
+    const ink = viewport && s.ink && canPatch && s.ack === prev.seq;
     const dy = retain && prev?.retain && prev.generation === generation && s.ack === prev.seq &&
       scrollX === prev.scrollX ? scrollY - prev.scrollY : 0;
     const shift = within(Math.abs(dy),1,96) && Math.abs(dy) < clip.height ? dy : 0;
     const ticket = ++this.#ticket;
     const {data,raster} = await this.#capture({format:'png',clip,omitBackground:p.omitBackground,
+      ...(ink ? {sceneInk:true} : {}),
       ...(retain ? {sceneRetain:true,sceneShift:shift} : {}),
       ...(s?.options.profileStages === true ? {profileScene:true} : {}),
       sceneTicket:ticket,sceneBase:shift || (canPatch && since) ? prev.ticket : -1});
     if (generation !== this.#page.main.base || (s && this.#stream !== s)) throw new Error('stale scene generation');
-    const [w,full] = raster.size.split('x').map(Number);
+    const [width,full] = raster.size.split('x').map(Number);
+    const w = raster.sceneWidth ?? width;
+    const x = raster.sceneLeft ?? 0;
     const h = raster.sceneHeight ?? full;
     const y = raster.sceneTop || 0;
     const partial = h > 0 && h !== full;
-    if (raster.sceneShifted) {
+    if (raster.sceneWidth !== undefined || raster.sceneLeft !== undefined) {
+      if (!ink || raster.sceneShifted || width !== clip.width || full !== clip.height ||
+          !within(w,1,Math.min(384,width-1)) || !within(h,1,24) ||
+          !within(x,0,width-w) || !within(y,0,full-h)) throw new Error('invalid scene ink patch');
+    } else if (raster.sceneShifted) {
       if (!shift || w !== clip.width || full !== clip.height || h !== Math.abs(shift) ||
           y !== (shift > 0 ? full - h : 0)) throw new Error('invalid scroll strip');
     } else if ((partial || !h) && !canPatch) throw new Error('missing scene base');
     const identical = same && !partial && prev.image.h === full && prev.image.data === data;
     const unchanged = !h || !!(since && identical);
     const scrollDeltaY = prev && prev.generation === generation && prev.scrollX === scrollX ? scrollY - prev.scrollY : 0;
-    const result = {unchanged,partial,clip:partial ? {x:scrollX,y:scrollY+y,w,h}:null,
+    const result = {unchanged,partial,clip:partial ? {x:scrollX+x,y:scrollY+y,w,h}:null,
       baseSeq:partial ? prev.seq : -1, scrollX, scrollY, scrollDeltaY, layoutDirty:false,
       damageCount:partial ? 1 : 0,skipReason:canPatch ? '' : 'off'};
     if (unchanged) {
@@ -190,11 +199,11 @@ export class SceneRecorder {
       return {...result,seq:prev.seq,scene:''};
     }
     const image = identical ? prev.image : {key:sceneKey(data),data,w,h};
-    const scene = picture(image.key,w,h,Math.max(0,clip.x),Math.max(0,clip.y+y));
+    const scene = picture(image.key,w,h,Math.max(0,clip.x+x),Math.max(0,clip.y+y));
     if (!identical) this.#seq = this.#seq % 0xffffffff + 1;
     const current = {generation,view,scrollX,scrollY,seq:identical ? prev.seq : this.#seq,ticket,image};
     if (s) {
-      current.retain = retain && w === clip.width && full === clip.height;
+      current.retain = retain && width === clip.width && full === clip.height;
       if (raster.sceneShifted) result.shift = shift;
       if (s.options.profileStages === true) result.encodeMs = raster.encodeTicks / 10;
       s.last = current;
@@ -207,9 +216,11 @@ export class SceneRecorder {
         [p.cellW,p.cellH].some(n=>n!==undefined && !(Number.isFinite(n) && n>=1 && n<=64)) ||
         [p.terminal,p.text,p.allowPartial].some(v=>v!==undefined && typeof v !== 'boolean'))
       throw new Error('invalid scene stream parameters');
-    const strips = p.verticalScrollStrips === 1 && p.allowPartial === true && !p.terminal && !p.text;
+    const partial = p.allowPartial === true && !p.terminal && !p.text;
+    const strips = partial && p.verticalScrollStrips === 1;
+    const ink = partial && p.inkPatches === 1;
     this.stop();
-    const s = {owner,options:p,strips,interval:1000/(p.fps ?? 60),next:0,sent:Date.now(),generation:this.#page.main.base};
+    const s = {owner,options:p,strips,ink,reliable:strips || ink,interval:1000/(p.fps ?? 60),next:0,sent:Date.now(),generation:this.#page.main.base};
     this.#stream = s;
     const ping = () => {
       if (s !== this.#stream) return;
@@ -219,7 +230,10 @@ export class SceneRecorder {
     };
     ping();
     this.#schedule(s);
-    return strips ? {heartbeatMs,verticalScrollStrips:1} : {heartbeatMs};
+    const reply = {heartbeatMs};
+    if (strips) reply.verticalScrollStrips = 1;
+    if (ink) reply.inkPatches = 1;
+    return reply;
   }
 
   #send(s,bytes,encodeMs) {
@@ -251,8 +265,8 @@ export class SceneRecorder {
       if (!r.unchanged) {
         s.idle = 16;
         s.pending = r.seq;
-        const width = s.strips && !r.partial ? r.image.w : w;
-        const height = s.strips && !r.partial ? r.image.h : h;
+        const width = s.reliable && !r.partial ? r.image.w : w;
+        const height = s.reliable && !r.partial ? r.image.h : h;
         this.#send(s,envelope(4,0,width,height)+batch(r.image));
         const c = r.clip;
         // Type 6 adds an acknowledged base and signed vertical displacement.
@@ -261,7 +275,7 @@ export class SceneRecorder {
           c ? envelope(5,r.seq,c.w,c.h) + size(c.x-r.scrollX,c.y-r.scrollY) +
             size(c.w,c.h) + u32(r.baseSeq) : envelope(3,r.seq,width,height);
         this.#send(s,header+r.scene,r.encodeMs);
-        if (s.strips && !s.recovering) {
+        if (s.reliable && !s.recovering) {
           // One full resync at most. A disconnected receiver cannot create
           // an unbounded sequence of retransmissions without granting credit.
           s.ackTimer = setTimeout(() => {
@@ -279,7 +293,7 @@ export class SceneRecorder {
       s.idle = Math.min(180,(s.idle || 16)*2);
     } catch (e) {
       // A new document can take the previous engine's place mid-capture.
-      if (s.strips) s.last = undefined;
+      if (s.reliable) s.last = undefined;
       s.next = Date.now()+200;
     }
     this.#schedule(s);
