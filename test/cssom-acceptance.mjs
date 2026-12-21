@@ -66,7 +66,25 @@ export async function cssomValues({page,reference,base}) {
       const logical = [style.cssText,getComputedStyle(el).marginLeft];
       el.dir='rtl';
       logical.push(getComputedStyle(el).marginLeft,getComputedStyle(el).marginRight);
-      checks.push({id,positions,appended,layers,color,override,restored,width,bad,receivers,logical});
+      // Reassigning the same value still changes which side wins.
+      el.dir = 'ltr';
+      style.cssText = 'margin-left: 1px; margin-inline-start: 2px;';
+      const snapshot = () => [style.cssText,style.marginLeft,style.marginInlineStart,
+        getComputedStyle(el).marginLeft,getComputedStyle(el).marginRight];
+      const rewrites = [snapshot()];
+      style.setProperty('margin-left','3deg');
+      rewrites.push(snapshot());
+      style.marginLeft = '1px';
+      rewrites.push(snapshot());
+      map.set('margin-inline-start',CSS.px(4));
+      rewrites.push(snapshot());
+      el.dir = 'rtl';
+      rewrites.push(snapshot());
+      style.cssText = 'padding: 3px; padding-inline-start: 5px;';
+      const padding = [getComputedStyle(el).paddingRight];
+      style.setProperty('padding','3px');
+      padding.push(style.cssText,getComputedStyle(el).paddingRight);
+      checks.push({rewrites,padding,id,positions,appended,layers,color,override,restored,width,bad,receivers,logical});
     }
     const keyword = new CSSKeywordValue('auto'), length = CSS.px(7);
     const k = Object.getOwnPropertyDescriptor(CSSKeywordValue.prototype,'value');
@@ -121,6 +139,12 @@ export async function cssomValues({page,reference,base}) {
     const text = reference ? 'margin: 3px 4px 5px 1px; margin-inline-start: 2px;' :
       'margin-left: 1px; margin-inline-start: 2px; margin-top: 3px; margin-right: 4px; margin-bottom: 5px;';
     assert.deepEqual(logical,[text,'2px','1px','4px']);
+    assert.deepEqual(check.padding,['5px','padding-inline-start: 5px; padding: 3px;','3px'],id);
+    const before = ['margin-left: 1px; margin-inline-start: 2px;','1px','2px','2px','0px'];
+    const after = 'margin-left: 1px; margin-inline-start: 4px;';
+    assert.deepEqual(check.rewrites,[before,before,
+      ['margin-inline-start: 2px; margin-left: 1px;','1px','2px','1px','0px'],
+      [after,'1px','4px','4px','0px'],[after,'1px','4px','1px','4px']],id);
   }
   await page.goto(base + '/local-worker/');
   await numericConversions(page,reference);
