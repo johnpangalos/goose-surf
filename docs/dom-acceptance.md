@@ -322,16 +322,22 @@ The recovered `template-for-` cases are `prepend-text`, `gradual-append`,
 and `empty`. The `multiple-cases` file gains 20 assertions and still fails.
 The original `style` case inserts a stylesheet and remains unsupported.
 
-### A label styled by the existing page
+### Labels styled by the existing page
 
 For a point or text range in an HTML `div`, the update can also contain
 one bare HTML `span` with one text child, optionally preceded by plain
-text. The [HTML insertion rule](https://github.com/whatwg/html/blob/0162cee0c42a82267354d38fbc6a2503ee295b77/source#L147707-L147727)
+text. A second supported shape consists of exactly two such spans with
+no other nodes before, between or after them. Each label may itself
+contain whitespace, as in the pinned
+[`append-element` case](https://github.com/web-platform-tests/wpt/blob/ed5a113c628a2fe255aad1861b2b6e6c230b1817/html/semantics/scripting-1/the-template-element/template-for/template-for-append-element.html).
+
+The [HTML insertion rule](https://github.com/whatwg/html/blob/0162cee0c42a82267354d38fbc6a2503ee295b77/source#L147707-L147727)
 places content before the end marker or at the end of the target. Surf
-reproduces this final state at the closing tag with a fresh span and the
-already parsed text. It never moves nodes from the template or parses
-that text again. Attributes on the span, nested markup or multiple spans
-leave the whole update inert, including any leading text.
+validates the whole update at the closing tag before editing the range.
+It creates fresh spans with the already parsed text in document order.
+It never moves nodes from the template or parses that text again.
+Attributes on either span, nested markup, an empty span or a third span
+leave the whole update inert.
 
 The `templateChunkAdoption` control samples after `document.close()`.
 An existing `#card > span` rule supplies the green background. The test
@@ -345,8 +351,19 @@ kept the red placeholder on both Surf hosts. In the
 [focused comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50800496352)
 both hosts and Chromium 159 matched their static images. Both hosts
 recovered `template-for-append-text-and-element.html` and
-`template-for-prepend-element.html`. The two spans in
-`template-for-append-element.html` still exceed this subset.
+`template-for-prepend-element.html`. The two-span case still failed in
+that comparison.
+
+The pair control compares two 160 × 24 labels with distinct text and
+backgrounds against a static page. It splits an entity, the second
+opening tag and the closing template tag across writes. Invalid updates
+must preserve the loading text, both range markers and the template
+contents. The [pair comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50812574574)
+recovered `template-for-append-element.html` on both Surf hosts. The
+complete and split deliveries matched each renderer's static image
+exactly, including on Chromium 159. The unchanged
+[HTTP navigation control](navigation.md#http-card-after-a-template-update-184)
+still checks the single label.
 
 ## Reproduction
 
