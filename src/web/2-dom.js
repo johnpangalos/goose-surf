@@ -301,6 +301,9 @@ const replaceNode = (parent, node, child) => {
 };
 const isNode = (n, m, i) => { if (!$.isNode(n)) throw new TypeError(`Failed to execute '${m}' on 'Node': parameter ${i || 1} is not of type 'Node'.`); return n; };
 const isNodeOrNull = (n, m, i) => (n === null || n === undefined ? null : isNode(n, m, i));
+// Check the receiver before nullable arguments, list caches or conversions
+// can return early without consulting the underlying node.
+const checkNodeReceiver = n => { if (!$.isNode(n)) throw new TypeError('Illegal invocation'); };
 
 // Disconnected trees are in the order they were first compared in.
 let treeSeq = 0;
@@ -321,11 +324,21 @@ class Node extends EventTarget {
   }
   get isConnected() { return $.connected(this); }
   get ownerDocument() { return $.kind(this) === 9 ? null : docOf(this); }
-  getRootNode(opts) { let r = $.root(this); if (opts && opts.composed) while ($.kind(r) === 11 && $.hostOf(r)) r = $.root($.hostOf(r)); return r; }
+  getRootNode(opts = undefined) {
+    checkNodeReceiver(this);
+    // Converting the dictionary can move this node before the root lookup.
+    const composed = opts !== undefined && opts !== null && dictionary(opts, "'getRootNode' on 'Node'").composed;
+    let r = $.root(this);
+    if (composed) while ($.kind(r) === 11 && $.hostOf(r)) r = $.root($.hostOf(r));
+    return r;
+  }
   get parentNode() { return $.parent(this); }
   get parentElement() { const p = $.parent(this); return p && $.kind(p) === 1 ? p : null; }
   hasChildNodes() { return $.first(this) !== null; }
-  get childNodes() { return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false), this)); }
+  get childNodes() {
+    checkNodeReceiver(this);
+    return cached(this, 'childNodes', () => liveNodes(() => $.kids(this, false), this));
+  }
   get firstChild() { return $.first(this); }
   get lastChild() { return $.last(this); }
   get previousSibling() { return $.prev(this); }
@@ -365,8 +378,16 @@ class Node extends EventTarget {
     if (isRoot(this)) fail('NotSupportedError', "Failed to execute 'cloneNode' on 'Node': ShadowRoot nodes are not clonable.");
     return cloneNode(this, !!deep, docOf(this));
   }
-  isEqualNode(o) { need(1, arguments, "'isEqualNode' on 'Node'"); return isNodeOrNull(o, 'isEqualNode') !== null && equalNodes(this, o); }
-  isSameNode(o) { need(1, arguments, "'isSameNode' on 'Node'"); return this === isNodeOrNull(o, 'isSameNode'); }
+  isEqualNode(o) {
+    checkNodeReceiver(this);
+    need(1, arguments, "'isEqualNode' on 'Node'");
+    return isNodeOrNull(o, 'isEqualNode') !== null && equalNodes(this, o);
+  }
+  isSameNode(o) {
+    checkNodeReceiver(this);
+    need(1, arguments, "'isSameNode' on 'Node'");
+    return this === isNodeOrNull(o, 'isSameNode');
+  }
   compareDocumentPosition(o) {
     need(1, arguments, "'compareDocumentPosition' on 'Node'");
     isNode(o, 'compareDocumentPosition');
@@ -384,8 +405,13 @@ class Node extends EventTarget {
     if (!ba && $.contains(b, a)) return 10;
     return r < 0 ? 4 : 2;
   }
-  contains(o) { need(1, arguments, "'contains' on 'Node'"); return isNodeOrNull(o, 'contains') !== null && $.contains(this, o); }
+  contains(o) {
+    checkNodeReceiver(this);
+    need(1, arguments, "'contains' on 'Node'");
+    return isNodeOrNull(o, 'contains') !== null && $.contains(this, o);
+  }
   lookupPrefix(ns) {
+    checkNodeReceiver(this);
     need(1, arguments, "'lookupPrefix' on 'Node'");
     ns = nsArg(ns);
     if (ns === null) return null;
@@ -400,7 +426,13 @@ class Node extends EventTarget {
   insertBefore(n, ref) { need(2, arguments, "'insertBefore' on 'Node'"); return insertNode(this, isNode(n, 'insertBefore'), isNodeOrNull(ref, 'insertBefore', 2)); }
   appendChild(n) { if (n === undefined) needCount(1, $.argumentCount(), "'appendChild' on 'Node'"); return insertNode(this, isNode(n, 'appendChild'), null); }
   replaceChild(n, old) { need(2, arguments, "'replaceChild' on 'Node'"); return replaceNode(this, isNode(n, 'replaceChild'), isNode(old, 'replaceChild', 2)); }
-  removeChild(n) { need(1, arguments, "'removeChild' on 'Node'"); if ($.parent(isNode(n, 'removeChild')) !== this) fail('NotFoundError', "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node."); removeNode(n); return n; }
+  removeChild(n) {
+    checkNodeReceiver(this);
+    need(1, arguments, "'removeChild' on 'Node'");
+    if ($.parent(isNode(n, 'removeChild')) !== this) fail('NotFoundError', "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.");
+    removeNode(n);
+    return n;
+  }
 }
 tag(Node, 'Node');
 for (const [k, v] of Object.entries({ ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, ENTITY_REFERENCE_NODE: 5, ENTITY_NODE: 6, PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11, NOTATION_NODE: 12, DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32 })) for (const o of [Node, Node.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
