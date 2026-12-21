@@ -206,19 +206,27 @@ async function backgroundLayers(page,reference) {
   const expected = {
     inline:six, rule:six, horizontal:[[8,0],[36,0]], vertical:[[0,5],[0,21]],
     edge:[[80,5],[80,21]], override:[[8,37],[36,37]], reset:[[48,37]], skip:[[8,5],null,[8,37]],
+    single:[[8,5]], math:[[8,5],[36,5]], priority:[[8,21],[36,21]], inherited:[[8,67],[36,67]],
+    // The second entry has no origin keyword. Chromium 159 keeps "right".
+    mixed:[[80,67],[reference ? 52 : 36,67]],
   };
   const ids = Object.keys(expected), width = 96, height = ids.length*80;
   await page.setViewportSize({width,height});
   await page.setContent(`<!doctype html><style>
     #rule {}
-    body { margin:0; background:white }
+    body { margin:0; background:white; background-position:8px 5px, 36px 21px }
     div { width:96px; height:80px; background-size:8px 8px; background-repeat:no-repeat }
     #horizontal { background-position-x:8px, 36px }
     #vertical { background-position-y:5px, 21px }
     #edge { background-position-x:right 8px; background-position-y:5px, 21px }
     #override { background-position:8px 5px, 36px 21px; background-position-y:37px }
     #reset { background-position-x:8px, 36px; background-position-y:5px; background-position:48px 37px }
-    #skip { background-position-x:8px, 36px; background-position-y:5px, 21px, 37px }
+    #skip, #single { background-position-x:8px, 36px; background-position-y:5px, 21px, 37px }
+    #math { background-position-x:min(8px, 25%), calc(25% + 14px); background-position-y:5px;
+            background-position-x:12px, top; background-position-y:calc(1rad) }
+    #priority { background-position-x:8px, 36px !important; background-position:5px 21px }
+    #inherited { background-position-x:inherit; background-position-y:bottom 5px }
+    #mixed { background-position-x:right 8px, 36px; background-position-y:bottom 5px }
   </style>${ids.map(id=>`<div id="${id}"></div>`).join('')}`);
   const images = Object.fromEntries(ids.map(id => [id,expected[id].map((pt,i) =>
     pt ? `linear-gradient(#${ink[i]},#${ink[i]})` : 'none').join(', ')]));
@@ -246,13 +254,13 @@ async function backgroundLayers(page,reference) {
     return rows;
   },{images,axes});
   assert.equal(rows.length,2);
-  for (const row of rows) {
+  for (const [i,row] of rows.entries()) {
     // Chromium 159 loses an axis on declaration round trip and synthesizes
     // a three-pair computed shorthand. Neither is a source of used values.
     const source = [...axes,reference ? '8px 5px, 36px 21px, 37px' : ''];
     const copy = reference ? ['8px, 36px, 37px','5px, 21px, center','8px 5px, 36px 21px, 37px center'] : source;
     const computed = [...axes,reference ? '8px 5px, 36px 21px, 8px 37px' : ''];
-    assert.deepEqual(row,{id:row.id,source,typed:source,copy,one:[computed,computed],six:[computed,computed]});
+    assert.deepEqual(row,{id:i ? 'rule' : 'inline',source,typed:source,copy,one:[computed,computed],six:[computed,computed]});
   }
   const pixels = colors(await page.screenshot(),width,height);
   for (const [i,id] of ids.entries()) {

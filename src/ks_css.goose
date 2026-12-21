@@ -1204,28 +1204,28 @@ fn background_axis_ok(es: Es&, name: i64, m: i64, n: i64) -> bool {
     let x = str_eq_ascii(es, name, "background-position-x");
     if !x && !str_eq_ascii(es, name, "background-position-y") { return true; }
     if n == 1 && css_wide(es, es.vt[m]) { return true; }
-    var i = m;
-    while i < m + n {
-        let a = es.vt[i];
-        i += 1;
+    var start = m;
+    for i in m..(m + n + 1) {
+        if i < m + n && !(es.vt[i].t == VT_CHAR && es.vt[i].s == ',') { continue; }
+        let count = i - start;
+        if count < 1 || count > 2 { return false; }
+        let a = es.vt[start];
+        start = i + 1;
         if a.t == VT_IDENT {
+            if count == 1 && a.s == W_CENTER { continue; }
             let side = if x { a.s == W_LEFT || a.s == W_RIGHT || str_eq_ascii(es,a.s,"x-start") || str_eq_ascii(es,a.s,"x-end") }
                 else { a.s == W_TOP || a.s == W_BOTTOM || str_eq_ascii(es,a.s,"y-start") || str_eq_ascii(es,a.s,"y-end") };
-            if !side && a.s != W_CENTER { return false; }
-            if side && i < m + n && es.vt[i].t != VT_CHAR && es.vt[i].t != VT_IDENT { i += 1; }
-        }
+            if !side { return false; }
+            if count == 1 { continue; }
+        } else if count != 1 { return false; }
         let t = es.vt[i - 1];
-        if t.t != VT_IDENT {
-            if t.t == VT_FUNC {
-                if !css_is_math(es,t.s) || cq_dimension(es,t) == CQ_NUMBER { return false; }
-            } else if css_value(es,t,'l').k != CV_DIM { return false; }
-        }
-        if i == m + n { return true; }
-        let sep = es.vt[i];
-        if sep.t != VT_CHAR || sep.s != ',' { return false; }
-        i += 1;
+        if t.t == VT_NUM && t.a == 0.0 || t.t == VT_DIM && (t.s == U_PCT || css_len_unit(t.s)) { continue; }
+        if t.t != VT_FUNC || !css_is_math(es,t.s) { return false; }
+        let dim = cq_dimension(es,t);
+        // A mixed length and percentage has no single dimension.
+        if dim >= 0 && dim != CQ_LENGTH && dim != CQ_PERCENT { return false; }
     }
-    return false;
+    return true;
 }
 // These properties stay in the cascade's text store. Reject invalid
 // declarations before they can hide an earlier valid gutter.

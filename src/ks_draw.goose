@@ -1383,19 +1383,24 @@ fn background_axis(es: Es&, st0: i64, x: bool, k: i64, free: f64, paired: f64) -
         let a = es.vt[m];
         let last = es.vt[es.vt.len - 1];
         es.vt.resize(m);
-        if a.t != VT_IDENT { return side_part(es,a,fs,free); }
-        if a.s == W_CENTER { return free / 2.0; }
-        let offset = if last.t == VT_IDENT { 0.0 } else { side_part(es,last,fs,free) };
-        var reverse = a.s == W_RIGHT || a.s == W_BOTTOM;
-        if str_eq_ascii(es,a.s,"x-start") || str_eq_ascii(es,a.s,"x-end") ||
-            str_eq_ascii(es,a.s,"y-start") || str_eq_ascii(es,a.s,"y-end") {
-            let across = s_kw(es,st,X_WRITING_MODE) == W_HORIZONTAL_TB;
-            let start = flow_prop(es,st,if across == x { X_LEFT } else { X_TOP });
-            reverse = (start == X_RIGHT || start == X_BOTTOM) != has_ascii_end(es,a.s,"-end");
-        }
-        return if reverse { free - offset } else { offset };
+        return axis_offset(es,st,x,a,last,fs,free);
     }
     return 0.0;
+}
+// A bare offset always starts at the left or top, even after an
+// entry measured from the opposite edge.
+fn axis_offset(es: Es&, st: i64, x: bool, a: VTok, last: VTok, fs: f64, free: f64) -> f64 {
+    if a.t != VT_IDENT { return side_part(es,a,fs,free); }
+    if a.s == W_CENTER { return free / 2.0; }
+    let offset = if last.t == VT_IDENT { 0.0 } else { side_part(es,last,fs,free) };
+    var reverse = a.s == W_RIGHT || a.s == W_BOTTOM;
+    if str_eq_ascii(es,a.s,"x-start") || str_eq_ascii(es,a.s,"x-end") ||
+        str_eq_ascii(es,a.s,"y-start") || str_eq_ascii(es,a.s,"y-end") {
+        let across = s_kw(es,st,X_WRITING_MODE) == W_HORIZONTAL_TB;
+        let start = flow_prop(es,st,if across == x { X_LEFT } else { X_TOP });
+        reverse = (start == X_RIGHT || start == X_BOTTOM) != has_ascii_end(es,a.s,"-end");
+    }
+    return if reverse { free - offset } else { offset };
 }
 // One image of a background (or a mask), in shape s.
 recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: Rect, mode: i64) {
