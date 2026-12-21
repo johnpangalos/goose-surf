@@ -98,24 +98,25 @@
 +// against the same captured test page. Nested chains are not traversed.
 +function readReftest() {
      const sel = '[rel="match"], [rel="mismatch"]';
-@@ -498,2 +514,6 @@
+@@ -498,2 +514,7 @@
        href,
 +      location: location.pathname + location.search,
-+      alternatives: Array.from(links).slice(1)
-+        .filter(el => el.getAttribute('rel') === 'match')
-+        .map(el => new URL(el.getAttribute('href'), document.baseURI).href),
++      alternatives: Array.from(links).slice(1).map(el => ({
++        rel: el.getAttribute('rel'),
++        href: new URL(el.getAttribute('href'), document.baseURI).href,
++      })),
        fuzzy: fuzzyEl ? fuzzyEl.getAttribute('content') : null,
-@@ -501,3 +521,2 @@
+@@ -501,3 +522,2 @@
      };
 -  })()`);
  }
-@@ -505,2 +524,5 @@
+@@ -505,2 +525,5 @@
  async function waitForReftestReady(page, deadline) {
 +  // Match WPT's test-wait.js. Some tests start their mutation only once
 +  // the harness reports the initial render. Signal once per navigation.
 +  let first = true;
    while (Date.now() < deadline) {
-@@ -508,7 +530,31 @@
+@@ -508,7 +531,31 @@
      try {
 -      waiting = await page.evaluate(`document.documentElement.classList.contains("reftest-wait")`);
 -    } catch {
@@ -151,8 +152,9 @@
 -    if (!waiting) return true;
 +    if (waiting === false) return true;
      await new Promise((r) => setTimeout(r, REFTEST_READY_POLL_INTERVAL_MS));
-@@ -643,7 +689,8 @@
-   const isMismatch = testInfo.rel === "mismatch";
+@@ -642,8 +689,8 @@
+   const fuzzy = parseFuzzy(testInfo.fuzzy);
+-  const isMismatch = testInfo.rel === "mismatch";
 -  // Print and screen references differ, so media belongs in the reference-cache key.
 -  const cacheKey = `${testInfo.media ?? ""}\n${testInfo.href}`;
 -
@@ -179,7 +181,7 @@
      const ready = await waitForReftestReady(page, Date.now() + timeoutMs);
 +    if (!ready) throw { actual: "TIMEOUT", reason: "reference reftest-wait did not clear", subtests: [] };
      const settled = await waitForImagesSettled(page, Date.now() + timeoutMs);
-@@ -679,21 +725,22 @@
+@@ -679,21 +725,31 @@
    };
 -  let refPng;
 -  let refCached;
@@ -196,10 +198,19 @@
 -  } catch (err) {
 -    if (err && typeof err === "object" && err.actual) return err;
 -    throw err;
-+  const alternatives = isMismatch ? [] : testInfo.alternatives.map(
-+    href => referenceUrlForVariant(href, testInfo.testPath));
-+  let refPng, refCached, cmp, href;
-+  for (href of [testInfo.href, ...alternatives]) {
++  // WPT requires one positive match (when present) AND every mismatch.
++  // Check the positive group first so a later negative cannot hide its failure.
++  const refs = [testInfo, ...testInfo.alternatives.map(({ rel, href }) => ({
++    rel, href: referenceUrlForVariant(href, testInfo.testPath),
++  }))];
++  const positives = refs.filter(ref => ref.rel === "match");
++  const negatives = refs.filter(ref => ref.rel === "mismatch");
++  let refPng, refCached, cmp, href, rel;
++  const checks = [];
++  for (const ref of [...positives, ...negatives]) {
++    if (ref.rel === "match" && cmp?.match) continue;
++    if (ref.rel === "mismatch" && cmp && !cmp.match) break;
++    ({ href, rel } = ref);
 +    const cacheKey = `${testInfo.media ?? ""}\n${href}`;
 +    try {
 +      ({ png: refPng, cached: refCached } = await getCachedRefScreenshot(
@@ -212,30 +223,38 @@
 +      if (err && typeof err === "object" && err.actual) return err;
 +      throw err;
 +    }
-+    cmp = comparePngs(testPng, refPng, fuzzy, isMismatch);
++    cmp = comparePngs(testPng, refPng, fuzzy, rel === "mismatch");
 +    lap("refCompareMs");
-+    if (cmp.match) break;
++    checks.push(`${rel}: ${cmp.reason}`);
    }
 -
 -  const cmp = comparePngs(testPng, refPng, fuzzy, isMismatch);
 -  lap("refCompareMs");
    if (!cmp.match && argv.saveDiff && cmp.diffData) {
-@@ -717,3 +764,3 @@
-       rel: testInfo.rel,
+@@ -712,3 +768,4 @@
+     actual: cmp.match ? "PASS" : "FAIL",
+-    reason: `reftest [${testInfo.rel}] ${cmp.reason}${refCached ? " (ref cached)" : ""}`,
++    reason: refs.length > 1 ? `reftest [${rel}] ${checks.join("; ")}`
++      : `reftest [${rel}] ${cmp.reason}${refCached ? " (ref cached)" : ""}`,
+     subtests: [],
+@@ -716,4 +773,4 @@
+     reftest: {
+-      rel: testInfo.rel,
 -      href: testInfo.href,
++      rel,
 +      href,
        fuzzy,
-@@ -726,3 +773,3 @@
+@@ -726,3 +783,3 @@
 
 -async function runCrashTest(page, testPath, deadline) {
 +async function runCrashTest(page, testPath, deadline, departed) {
    const probe = `(() => {
-@@ -730,3 +777,3 @@
+@@ -730,3 +787,3 @@
      return { waiting: !!de && de.classList.contains("test-wait"),
 -             path: location.pathname };
 +             path: location.pathname, url: location.href, ready: document.readyState };
    })()`;
-@@ -738,2 +785,8 @@
+@@ -738,2 +795,8 @@
      } catch (e) {
 +      // The old context can disappear between goto and the first probe.
 +      // Only a successful probe in a live document can finish the test.
@@ -244,7 +263,7 @@
 +        continue;
 +      }
        return {
-@@ -745,2 +798,10 @@
+@@ -745,2 +808,10 @@
      }
 +    if (departed() && last?.url === "about:blank" && last.ready === "complete" && !last.waiting) {
 +      return {
@@ -255,7 +274,7 @@
 +      };
 +    }
      if (last && last.path === testUrlPath && !last.waiting) {
-@@ -822,2 +883,15 @@
+@@ -822,2 +893,15 @@
    page.on("pageerror", onPageError);
 +  const marker = isCrashTest ? crypto.randomUUID() : null;
 +  let departed = false, original = null;
@@ -271,7 +290,7 @@
 +  };
 +  page.on("console", onConsole);
    let outcome;
-@@ -834,6 +908,21 @@
+@@ -834,6 +918,21 @@
        lap("mediaMs");
        try {
 -        bridge?.reset();
@@ -295,12 +314,12 @@
 +      await page.goto(url, { timeout: timeoutMs }).catch(() => { navigated = false; });
 +      if (hook) await page.removeScriptToEvaluateOnNewDocument(hook.identifier);
        lap("gotoMs");
-@@ -849,3 +938,3 @@
+@@ -849,3 +948,3 @@
        if (isCrashTest) {
 -        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs);
 +        const crashTestResult = await runCrashTest(page, testPath, t0 + timeoutMs, () => navigated && departed);
          lap("crashPollMs");
-@@ -856,6 +945,22 @@
+@@ -856,6 +955,22 @@
        try {
 -        reftest = await detectReftest(page);
 +        reftest = await page.evaluate(readReftest);
@@ -324,7 +343,7 @@
 +        reftest.origin = expectedUrl.origin;
 +        reftest.pathname = expectedUrlPath;
          reftest.testPath = testPath;
-@@ -882,4 +987,5 @@
+@@ -882,4 +997,5 @@
            lap("pathCheckMs");
 -          // Reused pages may retain an old #log; reject readable pathname mismatches only.
 -          if (livePath && livePath !== testUrlPath) {
@@ -332,7 +351,7 @@
 +          // installed on this test's original path can attest to that.
 +          if (livePath && livePath !== testUrlPath && scraped.value.initialPath !== testUrlPath) {
            } else {
-@@ -902,2 +1008,3 @@
+@@ -902,2 +1018,3 @@
    } finally {
 +    page.off("console", onConsole);
      page.off("pageerror", onPageError);
