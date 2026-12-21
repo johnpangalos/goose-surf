@@ -1,0 +1,196 @@
+name: Release binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.1.0-alpha.3)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark GitHub release as prerelease'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      verify_only:
+        description: 'Build and verify archives without publishing a GitHub release'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ubuntu-24-04:
+    name: Ubuntu 24.04 x64 (PGO)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KS_ENGINE_BACKEND: clang
+      KS_PGO: '1'
+      KS_WEBGL2: '1'
+      KS_BUILD_TIMINGS: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm lld binutils pkg-config \
+            libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev \
+            libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1 \
+            libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+          clang --version && llvm-profdata --version && ld.lld --version
+          npm ci --prefix examples
+      - name: Build PGO browser and run packaged tests
+        run: |
+          python3 -B test/table-order.py
+          time bash build.sh --browser
+          python3 -Bu tools/test-browser-package.py ubuntu-24.04-x64
+      - name: Pack and clean-verify Ubuntu 24.04 archive
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          rm -rf out/runtime-stage
+          mkdir -p dist
+          python3 -B tools/pack-assets.py --runtime out out/runtime-stage
+          python3 -B tools/package-release.py "$TAG" ubuntu-24.04-x64 --runtime out/runtime-stage --dest dist
+          name="goose-surf-${TAG#v}-ubuntu-24.04-x64"
+          (cd dist && sha256sum --strict -c "${name}.tar.gz.sha256")
+          rm -rf /tmp/verify-ubuntu
+          mkdir -p /tmp/verify-ubuntu
+          tar -xzf "dist/${name}.tar.gz" -C /tmp/verify-ubuntu
+          cd "/tmp/verify-ubuntu/${name}"
+          ./tools/check-runtime
+          ln -s "$GITHUB_WORKSPACE/examples/node_modules" examples/node_modules
+          node examples/screenshot.mjs
+          test -s out/first.png
+          ls -lh "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-ubuntu-24.04-x64
+          path: dist/*
+          if-no-files-found: error
+
+  build-linux-x64:
+    name: Linux x64 / CachyOS (PGO)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      KS_ENGINE_BACKEND: clang
+      KS_PGO: '1'
+      KS_WEBGL2: '1'
+      KS_BUILD_TIMINGS: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install example dependencies and build CachyOS container
+        run: |
+          python3 -B test/table-order.py
+          npm ci --prefix examples
+          docker build -t surf-cachyos-release - <<'DOCKER'
+          FROM cachyos/cachyos@sha256:9fcca854d7c106e9898333418ba8dd14b68d210fe6ebc84987bfda690b8b1288
+          RUN pacman -Syu --needed --noconfirm \
+            clang llvm lld gcc binutils pkgconf \
+            libsoup3 json-c fontconfig icu openssl brotli lz4 \
+            python nodejs-lts-krypton ttf-liberation ttf-dejavu noto-fonts-emoji \
+            mesa libglvnd curl
+          RUN pkg-config --modversion zlib libzstd
+          DOCKER
+      - name: Build PGO browser, test package, and clean-verify Linux x64 archive
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          EPOCH="$(git show -s --format=%ct HEAD)"
+          mkdir -p dist
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/project" --workdir /project \
+            --env HOME=/tmp --env TAG="$TAG" --env EPOCH="$EPOCH" \
+            --env KS_ENGINE_BACKEND --env KS_PGO --env KS_WEBGL2 --env KS_BUILD_TIMINGS \
+            surf-cachyos-release bash -ec '
+              set -euo pipefail
+              clang --version && llvm-profdata --version && ld.lld --version
+              node -e "process.exit(process.versions.node.split(\".\")[0] === \"24\" ? 0 : 1)"
+              time bash build.sh --browser
+              python3 -Bu tools/test-browser-package.py linux-x64
+              rm -rf out/runtime-stage
+              python3 -B tools/pack-assets.py --runtime out out/runtime-stage
+              python3 -B tools/package-release.py "$TAG" linux-x64 --runtime out/runtime-stage --dest dist --epoch "$EPOCH"
+              name="goose-surf-${TAG#v}-linux-x64"
+              (cd dist && sha256sum --strict -c "${name}.tar.gz.sha256")
+              rm -rf /tmp/verify-linux
+              mkdir -p /tmp/verify-linux
+              tar -xzf "dist/${name}.tar.gz" -C /tmp/verify-linux
+              cd "/tmp/verify-linux/${name}"
+              ./tools/check-runtime
+              ln -s /project/examples/node_modules examples/node_modules
+              node examples/screenshot.mjs
+              test -s out/first.png
+            '
+          ls -lh dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-linux-x64
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release assets
+    if: github.event_name == 'push' || github.event.inputs.verify_only == 'false'
+    permissions:
+      contents: write
+    needs: [build-ubuntu-24-04, build-linux-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b6e75b540449e92b4886f43607fa02 # v4.3.0
+        with:
+          path: artifacts
+      - name: Verify checksums and publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          PRERELEASE: ${{ github.event.inputs.prerelease || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find artifacts -type f -exec cp {} dist/ \;
+          (cd dist && for f in *.sha256; do sha256sum --strict -c "$f"; done)
+          ls -lh dist/
+
+          IS_PRE="$PRERELEASE"
+          if [ -z "$IS_PRE" ]; then
+            if [[ "$TAG" == *-* ]]; then IS_PRE="true"; else IS_PRE="false"; fi
+          fi
+          EXTRA=""
+          if [ "$IS_PRE" = "true" ]; then EXTRA="--prerelease"; fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif [ -f "docs/releases/${TAG}/RELEASE_NOTES.md" ]; then
+            gh release create "$TAG" dist/* --title "Goose Surf ${TAG}" --notes-file "docs/releases/${TAG}/RELEASE_NOTES.md" $EXTRA
+          else
+            gh release create "$TAG" dist/* --title "Goose Surf ${TAG}" --generate-notes $EXTRA
+          fi

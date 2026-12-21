@@ -7106,6 +7106,7 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
                 sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
                 sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR ||
                 sv(es, st, X_BORDER_SHAPE).k == CV_STR ||
+                sv(es, st, X_TEXT_DECORATION_LINE).a > 0.0 ||
                 s_kw(es, st, X_OUTLINE_STYLE) != W_NONE ||
                 native_look(es, d.box) || legend_of(es, d.box) >= 0 {
                 es.band_ranges.clear(); return false;
@@ -7189,14 +7190,23 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
                 sv(es, st, X_TEXT_SHADOW).k == CV_STR {
                 es.band_ranges.clear(); return false;
             }
+            var dp = f.box;
+            while dp >= 0 {
+                let dst = es.boxes[dp].st;
+                if dst >= 0 && sv(es, dst, X_TEXT_DECORATION_LINE).a > 0.0 {
+                    es.band_ranges.clear(); return false;
+                }
+                dp = es.boxes[dp].parent;
+            }
             let clip_id = if q.kind == BX_BLOCK { q.iclip } else { q.clip };
             if es.clips[max(clip_id, 0)].r >= 0 { es.band_ranges.clear(); return false; }
             let fs = s_fs(es, st);
             let fx = q.ax + f.x;
             let fy = q.ay + f.y;
-            let ypad = (ceil_f(fs * 0.5) as! i64) + 4;
-            let iy0 = (floor(fy - es.p_y) as! i64) - ypad;
-            let iy1 = (ceil_f(fy + f.h - es.p_y) as! i64) + ypad;
+            let y_top = min(fy, fy + f.base - fs * 1.5) - 4.0;
+            let y_bot = max(fy + f.h, fy + f.base + fs * 0.8) + 4.0;
+            let iy0 = floor(y_top - es.p_y) as! i64;
+            let iy1 = ceil_f(y_bot - es.p_y) as! i64;
             if iy1 <= 0 || iy0 >= es.ph { continue; }
             let b0 = max(0, iy0 / rows);
             let b1 = min(count - 1, (min(es.ph, iy1) - 1) / rows);
@@ -7213,14 +7223,6 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
             h = bh_f64(h, fs);
             h = bh_mix(h, s_color_own(es, st) as! u64);
             h = bh_f64(h, s_len(es, st, X_LETTER_SPACING, 0.0));
-            let dec = sv(es, st, X_TEXT_DECORATION_LINE).a;
-            if dec > 0.0 {
-                h = bh_f64(h, dec);
-                h = bh_mix(h, s_color(es, st, X_TEXT_DECORATION_COLOR) as! u64);
-                h = bh_mix(h, s_kw(es, st, X_TEXT_DECORATION_STYLE) as! u64);
-                h = bh_f64(h, s_len(es, st, X_TEXT_DECORATION_THICKNESS, 0.0));
-                h = band_hash_cval(es, h, sv(es, st, X_TEXT_UNDERLINE_OFFSET));
-            }
             h = bh_mix(h, f.n as! u64);
             let s0 = f.s as i64;
             for k in f.n { h = bh_mix(h, es.ltext[s0 + k] as u64); }
