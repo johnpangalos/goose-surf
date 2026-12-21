@@ -15,7 +15,16 @@
  "preserves-pitch": "missing",
  "paint-timing": "no PerformancePaintTiming",
  "server-timing": "no PerformanceServerTiming",
- "view-transition-interface": "no ViewTransition",
+ "view-transition-interface": "pass",
  "content-visibility-event": "missing",
- "video-playback-quality": "missing"
+ "video-playback-quality": "missing",
+ "bitmap-renderer": "not yet: recorded failing when the check was added",
+ "offscreen-transfer": "not yet: recorded failing when the check was added",
+ "storage-access": "not yet: recorded failing when the check was added",
+ "html-element-idl": "not yet: recorded failing when the check was added",
+ "svg-mathml-idl": "not yet: recorded failing when the check was added",
+ "date-to-temporal-instant": "not yet: recorded failing when the check was added",
+ "wake-lock-sentinel": "not yet: recorded failing when the check was added",
+ "gamepad-interfaces": "not yet: recorded failing when the check was added",
+ "media-timeranges": "not yet: recorded failing when the check was added"
 }
