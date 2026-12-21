@@ -766,10 +766,13 @@ async function templateText(page) {
       if (mode === 'static') doc.write('<div id="card">A &amp; B</div>');
       else if (mode === 'complete') doc.write(parts.join(''));
       else for (const part of parts) doc.write(part);
+      // The second update consumes the point marker. An unmatched template
+      // must stay inert, even when it uses the same name again.
+      doc.write('<template for="item">unused</template>');
       doc.close();
       const card = doc.getElementById('card');
       if (card.textContent === 'A & B') card.className = 'ready';
-      return [card.textContent,doc.querySelectorAll('template').length,
+      return [card.textContent,Array.from(doc.querySelectorAll('template'),t => t.content.textContent),
         Array.from(card.childNodes,n => n.nodeType),doc.defaultView.getComputedStyle(card).backgroundColor,
         card.getBoundingClientRect().width];
     },delivery);
@@ -779,7 +782,7 @@ async function templateText(page) {
   }
   console.log('template text',JSON.stringify(results));
   for (const [mode,[text,templates,types,color,width],match,pixel] of results) {
-    assert.deepEqual([text,templates,color,width,match,pixel],['A & B',0,'rgb(0, 102, 68)',160,true,'006644'],mode);
-    assert.ok(types.length && types.every(n => n === 3),mode);
+    assert.deepEqual([text,templates,types,color,width,match,pixel],
+      ['A & B',['unused'],[3],'rgb(0, 102, 68)',160,true,'006644'],mode);
   }
 }
