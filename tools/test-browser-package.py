@@ -50,6 +50,9 @@ def check(root, backend):
     # uncompressed JavaScript, or the development-only Node extension.
     for folder in ('host', 'test', 'fonts'):
         shutil.copytree(folder, root / folder)
+    # The test runner imports scene-stream.mjs, which needs this client outside out/.
+    (root / 'examples').mkdir()
+    shutil.copy('examples/scene-client.mjs', root / 'examples')
     workflow = Path('.github/workflows/browser-regressions.yml').read_text()
     selections = re.findall(r'^        run: node test/playwright-features\.mjs ([a-zA-Z0-9 ]+)$',
                             workflow, re.M)

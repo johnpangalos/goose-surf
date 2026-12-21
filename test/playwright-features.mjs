@@ -140,8 +140,10 @@ log.push('end'); window.done = true</script>
     addEventListener('load', () => events.push('parent'));
   </script><iframe src="/slow?ms=1200" onload="events.push('child')"></iframe>`,
 };
+const withBody = 'globalThis.withCount++; with ({ n: 7 }) { globalThis.withCount += n; }';
 const MODULES = {
   ...contractModules,
+  '/mod/strict-with.js': withBody,
   '/webcrypto-contract-worker.js': cryptoWorker,
   '/wasm-contract-worker.js': wasmWorker,
   '/timing-worker.js': timingWorker,
@@ -5533,6 +5535,41 @@ T.customPreviews = async ({page,context}) => {
   await assert.rejects(inspect(getter));
   await enable(false);
   assert.equal((await evaluate(subject,preview)).customPreview,undefined);
+};
+T.strictWith = async ({page, context}) => {
+  await page.goto(base + '/two');
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('Runtime.enable');
+    const expression = '"use strict"; ' + withBody;
+    await page.evaluate(() => { globalThis.withCount = 0; });
+    const count = () => page.evaluate(() => globalThis.withCount);
+    const compiled = await client.send('Runtime.compileScript', {
+      expression, sourceURL: 'strict-with.js', persistScript: true
+    });
+    const evaluated = await client.send('Runtime.evaluate', {expression});
+    const strictCount = await count();
+    // The very same body is strict as a module, with no directive.
+    const moduleError = await page.evaluate(() =>
+      import('/mod/strict-with.js').then(() => null, error => error.name));
+    const moduleCount = await count();
+    const sloppy = await client.send('Runtime.evaluate', {expression: withBody});
+    const observed = {
+      compileError: compiled.exceptionDetails?.exception?.className,
+      scriptCreated: compiled.scriptId !== undefined,
+      strictError: evaluated.exceptionDetails?.exception?.className,
+      strictCount, moduleError, moduleCount,
+      sloppyError: sloppy.exceptionDetails?.text ?? null, sloppyCount: await count(),
+    };
+    console.log('strictWith', JSON.stringify(observed));
+    assert.deepEqual(observed, {
+      compileError: 'SyntaxError', scriptCreated: false, strictError: 'SyntaxError',
+      strictCount: 0, moduleError: 'SyntaxError', moduleCount: 0,
+      sloppyError: null, sloppyCount: 8,
+    });
+  } finally {
+    await client.detach();
+  }
 };
 T.compiledScripts = async ({page, context}) => {
   const client = await context.newCDPSession(page);

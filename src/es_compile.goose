@@ -1085,7 +1085,7 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let spread = compile_args(c, p, es, n.b, n.c);
     if p.nodes[callee].k == N_DOT { mark_at(c, p.nodes[callee].end - es.strs[p.nodes[callee].b].len); } else { mark_at(c, n.pos); }
     if !spread && n.f == 0 && p.nodes[callee].k == N_IDENT && str_eq_ascii(es, p.nodes[callee].a, "eval") {
-        let site = record_eval_site(c, es);
+        let site = record_eval_site(c, es, n.d == FN_STRICT);
         emit2(c, OP_DIRECT_EVAL, n.c, site);
         return;
     }
@@ -1093,7 +1093,7 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
 }
 
 // Capture the visible lexical bindings at a direct eval() call site.
-fn record_eval_site(c: const Cs&, es: Es&) -> i64 {
+fn record_eval_site(c: const Cs&, es: Es&, strict: bool) -> i64 {
     let start = es.eval_binds.len;
     var max_hops: i64 = -1;
     var hops: i64 = 0;
@@ -1116,11 +1116,6 @@ fn record_eval_site(c: const Cs&, es: Es&) -> i64 {
             hops += 1;
         }
         s = c.scopes[s].parent;
-    }
-    var strict = false;
-    if c.fctx.len > 0 {
-        let tm = c.fctx[c.fctx.len - 1].tmpl;
-        strict = (es.tmpls[tm].flags & TF_STRICT) != 0;
     }
     let id = es.eval_sites.len;
     es.eval_sites.push(EvalSite { start: start as i32, count: (es.eval_binds.len - start) as i32, max_hops: max_hops as i32, strict: strict });
