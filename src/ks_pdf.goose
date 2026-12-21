@@ -1054,6 +1054,9 @@ fn pdf_contents(es: Es&, c: u8[>..]&, images: PdfImages&, page: const PrintSheet
         if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].fixed {
             clip.top = 0.0;
             clip.bottom = h;
+            // Fixed fills use the page area's origin on every sheet.
+            // Transformed output already has a sheet-space clip above.
+            clip.clip_sides = es.tforms.len == 0;
         } else if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].band >= 0 {
             let band = es.page_bands[es.page_boxes[b].band];
             if band.first_top >= 0.0 {
