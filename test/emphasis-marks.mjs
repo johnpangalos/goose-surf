@@ -89,6 +89,27 @@ export async function emphasisMarks({page, reference}, base) {
   const row = await capture('text-emphasis-style:"XY"', 'X<span style="color:green">#%&@</span>!.X');
   assert.deepEqual(solid(row, 'red'), [0,1,2,3,4,7].flatMap(i=>square(5 + i*20,20)).sort((a,b)=>a-b));
 
+  // CSS Text Decoration §3.1 skips bare spaces, but draws one mark on
+  // a space carrying combining characters. Keep the same two neighbors.
+  const outside = [...square(5,20), ...square(45,20)].sort((a,b)=>a-b);
+  const all = [...outside, ...square(25,20)].sort((a,b)=>a-b);
+  const samples = [
+    [' ',outside], ['\u00a0',outside], ['\u3000',outside], [' \u200d',outside], ['.\u0301',outside],
+    [' \u0301',all], [' \u0301\u0302',all], ['\u00a0\u0301',all], ['\u3000\u0301',all], ['#\u0301',all],
+    ['  \u0301',all,'normal'], [' \u0301',all,'normal'],
+  ];
+  const measured = [];
+  for (const [middle,, whitespace = 'pre'] of samples) {
+    const image = await capture('white-space:' + whitespace, 'X' + middle + 'X');
+    measured.push(solid(image,'red'));
+  }
+  // Chromium 159 skips the combined spaces and can shift the following letter.
+  console.log('emphasis pixels for spaces and controls',measured.map(m=>m.length).join(','));
+  for (const [i,[middle,expected]] of samples.entries()) {
+    if (!reference || middle.length === 1) assert.deepEqual(measured[i],expected,JSON.stringify(middle));
+    else if (middle === '#\u0301' || middle === '.\u0301') assert.equal(measured[i].length,expected.length);
+  }
+
   const current = await capture('text-emphasis-color:currentColor', 'X<span style="color:red">X</span>');
   assert.deepEqual(solid(current, 'red'), [...square(25,20), ...square(20,30,20)]);
   assert.deepEqual(solid(current, 'blue'), [...square(5,20), ...square(0,30,20)]);
