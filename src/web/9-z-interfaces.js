@@ -74,5 +74,30 @@ for (const cls of [G.Node, G.DOMImplementation, G.Range, G.CanvasRenderingContex
   if (cls) hide(cls.prototype, REALM_WIN, G);
 }
 
+// View Transitions level 1: the ViewTransition interface. Scripts cannot
+// construct one; Document.startViewTransition() makes them through K.startViewTransition.
+(() => {
+  const STATE = $.symbol('view transition');
+  const of = t => { if (!t || !t[STATE]) throw new TypeError('Illegal invocation'); return t[STATE]; };
+  class ViewTransition {
+    constructor() { illegal(); }
+    get updateCallbackDone() { return of(this).updateCallbackDone; }
+    get ready() { return of(this).ready; }
+    get finished() { return of(this).finished; }
+    skipTransition() { of(this); }
+  }
+  tag(ViewTransition, 'ViewTransition');
+  K.startViewTransition = cb => {
+    // The engine paints no transition effects, so the update callback is the whole transition.
+    const done = Promise.resolve().then(cb).then(() => {});
+    const ready = done.then(() => {}), finished = done.then(() => {});
+    // Per spec, ready and finished are marked handled, so only updateCallbackDone needs a handler.
+    ready.catch(() => {}); finished.catch(() => {});
+    const t = Object.create(ViewTransition.prototype);
+    hide(t, STATE, { updateCallbackDone: done, ready, finished });
+    return t;
+  };
+})();
+
 // Some interface members are installed after the class is exposed.
 for (const proto of PLATFORM) $.interfaceNames(proto);
