@@ -266,3 +266,9 @@ For packaging, Linux limits, network settings and standalone JavaScript,
 see the [native browser guide](docs/native.md). The [roadmap](ROADMAP.md)
 tracks the remaining gaps. The [original offline renderer](docs/offline-renderer.md)
 has its own guide and pipe protocol.
+
+## License
+
+Goose Surf’s original code is available under the [MIT License](LICENSE).
+Code adapted from Cloudflare Kitesurf retains its [Apache 2.0 license](licenses/Apache-2.0.txt).
+See [NOTICE](NOTICE) for third-party credits and terms.

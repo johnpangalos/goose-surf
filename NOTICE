@@ -172,7 +172,7 @@ JPEG encoder
     packages/scene-host-wasm (crates.io package; source:
     https://github.com/vstroebel/jpeg-encoder; pinned source:
     https://docs.rs/crate/jpeg-encoder/0.7.0/source/src/fdct.rs). The crate is
-    licensed (MIT OR Apache-2.0) AND IJG; the Apache 2.0 text is in LICENSE,
+    licensed (MIT OR Apache-2.0) AND IJG; the Apache 2.0 text is in licenses/Apache-2.0.txt,
     the MIT text is in licenses/MIT-jpeg-encoder-0.7.0.txt; IJG terms are in
     licenses/IJG-jpeg-encoder-0.7.0.txt. The IJG-derived FDCT code includes
     Copyright (C) 1991-2020 Thomas G. Lane and Guido Vollbeding, with
@@ -191,7 +191,7 @@ Cloudflare upstream todo fixture
   - fixtures/upstream-todo/index.html and app.js are the unmodified PAGE and
     SCRIPT template bodies from docker/examples/app/server.ts at upstream
     commit 7c050cb21480ae52cc9a811806bcdf9bc76f69be.
-  - Copyright (c) 2026 Cloudflare, Inc. Apache License 2.0; see LICENSE.
+  - Copyright (c) 2026 Cloudflare, Inc. Apache License 2.0; see licenses/Apache-2.0.txt.
 
 Editing commands
   - src/editing/commands.js is the reference implementation of the HTML editing

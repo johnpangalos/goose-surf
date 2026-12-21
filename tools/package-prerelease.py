@@ -78,9 +78,10 @@ def main():
         shutil.copytree(args.runtime, runtime)
         if hashlib.sha256(manifest(runtime)).hexdigest() != platform["manifestSha256"]:
             parser.error("Runtime differs from the one measured for this release. Check --runtime and the release record.")
-        for path in ("LICENSE", "FONT-LICENSE", "NOTICE", "fonts/LICENSE", "examples/screenshot.mjs",
+        for path in ("LICENSE", "licenses/Apache-2.0.txt", "NOTICE", "FONT-LICENSE", "fonts/LICENSE",
+                     "src/editing/LICENSE.md", "examples/screenshot.mjs",
                      "examples/package.json", "examples/package-lock.json", "tools/limited-browser", "tools/check-runtime"):
-            (stage / path).parent.mkdir(exist_ok=True)
+            (stage / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, stage / path)
         for path in ("metrics.json", "wpt-remaining.tsv", "playwright-remaining.tsv", "intl-remaining.tsv"):
             shutil.copyfile(release / path, stage / path)
