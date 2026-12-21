@@ -231,12 +231,21 @@ async function fixedMargins(browser, engine) {
     </style><div></div><div></div>`;
     const [sheet,...rest] = await print(browser,engine,mode,engine+'-fixed-'+mode,source,paper);
     assert(sheet && !rest.length,mode+' sheet count');
-    for (const x of [47,48,79,80,175,176,239,240]) {
+    // Report the full margin separately. The Chromium PDF clip can
+    // leave a one-column antialias fringe under Poppler at 96 dpi.
+    const outside = [];
+    for (let x=0;x<48;x++) {
+      const rows = bands(sheet,x)[2];
+      if (rows.some(([,rgb])=>rgb!=='ffffff')) outside.push([x,rows]);
+    }
+    console.log(engine,mode,'fixed ink in left margin',JSON.stringify(outside));
+    if (engine==='goose') assert.deepEqual(outside,[],mode+' left margin');
+    for (const x of [48,79,80,175,176,239,240]) {
       const ink = x>=48 && x<80 ? '0000ff' : x>=176 && x<240 ? '008000' : null;
       assert.deepEqual(bands(sheet,x),[480,288,ink ? [...white,[80,ink],[144,'ffffff']] : white],mode+' x='+x);
     }
   }
-  console.log(engine,'fixed overflow, page margins and in-bounds fills passed');
+  console.log(engine,'fixed overflow WPT and in-bounds fills passed');
 }
 
 async function check(browser, engine) {
