@@ -3,7 +3,9 @@
 const readAccessibility = ({method, frameId, base, offset, target, depth, role, accessibleName, fetchRelatives, rootOnly}) => {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
   const attr = (n, k) => $.attr(n, k);
-  const hidden = n => attr(n, 'aria-hidden') === 'true' || attr(n, 'inert') !== null ||
+  // An element's own attribute wins; otherwise the value its ElementInternals set applies.
+  const ariaValue = (n, k) => $.attr(n, k) ?? (n[ATTACHED_INTERNALS]?.[INTERNALS_TARGET].aria[k] ?? null);
+  const hidden = n => ariaValue(n, 'aria-hidden') === 'true' || attr(n, 'inert') !== null ||
     $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden';
   const children = n => {
     if ($.kind(n) === 1) {
@@ -23,7 +25,7 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const text = (n, referenced = false) => {
     if ($.kind(n) === 3) return $.data(n);
     if ($.kind(n) !== 1 || (!referenced && hidden(n))) return '';
-    return attr(n, 'aria-label') || attr(n, 'alt') ||
+    return ariaValue(n, 'aria-label') || attr(n, 'alt') ||
       generated(n, 'before') + children(n).map(c => text(c, referenced)).join(' ') + generated(n, 'after');
   };
   const refs = (n, key) => {
@@ -37,24 +39,24 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
     dialog:'dialog', summary:'button', fieldset:'group', hr:'separator', br:'LineBreak', search:'search'};
   const svgTitle = n => children(n).find(e => $.kind(e) === 1 && $.name(e) === 'title');
   const roleOf = (n, tag) => {
-    const explicit = clean(attr(n, 'role')).split(' ')[0];
+    const explicit = clean(ariaValue(n, 'role')).split(' ')[0];
     if (explicit) return explicit === 'presentation' ? 'none' : explicit;
     if (isPermissionTag(tag) && $.ns(n) === 0) return 'button';
     if (tag === 'td') {
       for (let p = n.parentElement; p; p = p.parentElement) {
-        const role = attr(p, 'role');
+        const role = ariaValue(p, 'role');
         if (role === 'grid' || role === 'treegrid') return 'gridcell';
         if ($.name(p) === 'table' || role === 'table') break;
       }
     }
     if ((tag === 'section' || tag === 'form') &&
-        (clean(attr(n, 'aria-label')) || refs(n, 'aria-labelledby') || clean(attr(n, 'title'))))
+        (clean(ariaValue(n, 'aria-label')) || refs(n, 'aria-labelledby') || clean(attr(n, 'title'))))
       return tag === 'section' ? 'region' : 'form';
     if (tag === 'g' && svgTitle(n)) return 'group';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'a' && attr(n, 'href') !== null) return 'link';
     if (tag === 'select') return n.multiple || n.size > 1 ? 'listbox' : 'combobox';
-    if (tag === 'img' && attr(n, 'alt') === '' && !attr(n, 'aria-label')) return 'none';
+    if (tag === 'img' && attr(n, 'alt') === '' && !ariaValue(n, 'aria-label')) return 'none';
     if (tag === 'input') {
       const type = n.type;
       if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
@@ -67,7 +69,7 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
     return Object.prototype.hasOwnProperty.call(tags, tag) ? tags[tag] : 'generic';
   };
   const nameOf = (n, tag, role) => {
-    const label = refs(n, 'aria-labelledby') || clean(attr(n, 'aria-label'));
+    const label = refs(n, 'aria-labelledby') || clean(ariaValue(n, 'aria-label'));
     if (label) return label;
     if (isPermissionTag(tag) && $.ns(n) === 0)
       return tag === 'geolocation' ? 'Use location' : tag === 'usermedia' ? 'Use microphone and camera' : 'Install';
@@ -88,22 +90,22 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const value = (type, value) => ({type, value});
   const describe = (n, tag, role, node) => {
     const prop = (name, type, v) => node.properties.push({name, value:value(type, v)});
-    const description = refs(n, 'aria-describedby') || attr(n, 'aria-description');
+    const description = refs(n, 'aria-describedby') || ariaValue(n, 'aria-description');
     if (description) node.description = value('computedString', description);
-    if (n.disabled || attr(n, 'aria-disabled') === 'true') prop('disabled', 'boolean', true);
+    if (n.disabled || ariaValue(n, 'aria-disabled') === 'true') prop('disabled', 'boolean', true);
     else if (focusable(n)) prop('focusable', 'boolean', true);
     if (n === $.focus()) prop('focused', 'boolean', true);
-    if (role === 'heading') prop('level', 'integer', +attr(n, 'aria-level') || +tag[1] || 2);
+    if (role === 'heading') prop('level', 'integer', +ariaValue(n, 'aria-level') || +tag[1] || 2);
     if (/^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/.test(role))
-      prop('checked', 'tristate', n.indeterminate ? 'mixed' : attr(n, 'aria-checked') || String(!!n.checked));
-    if (role === 'option') prop('selected', 'boolean', !!n.selected || attr(n, 'aria-selected') === 'true');
-    if (attr(n, 'aria-expanded') !== null) prop('expanded', 'booleanOrUndefined', attr(n, 'aria-expanded') === 'true');
+      prop('checked', 'tristate', n.indeterminate ? 'mixed' : ariaValue(n, 'aria-checked') || String(!!n.checked));
+    if (role === 'option') prop('selected', 'boolean', !!n.selected || ariaValue(n, 'aria-selected') === 'true');
+    if (ariaValue(n, 'aria-expanded') !== null) prop('expanded', 'booleanOrUndefined', ariaValue(n, 'aria-expanded') === 'true');
     if (/^(textbox|searchbox|combobox|slider|spinbutton)$/.test(role)) {
-      const v = attr(n, 'aria-valuetext') ?? attr(n, 'aria-valuenow') ?? n.value ?? '';
+      const v = ariaValue(n, 'aria-valuetext') ?? ariaValue(n, 'aria-valuenow') ?? n.value ?? '';
       node.value = value('string', n.type === 'password' ? '•'.repeat(v.length) : String(v));
-      prop('readonly', 'boolean', !!n.readOnly || attr(n, 'aria-readonly') === 'true');
-      prop('required', 'boolean', !!n.required || attr(n, 'aria-required') === 'true');
-      if (role === 'textbox') prop('multiline', 'boolean', tag === 'textarea' || attr(n, 'aria-multiline') === 'true');
+      prop('readonly', 'boolean', !!n.readOnly || ariaValue(n, 'aria-readonly') === 'true');
+      prop('required', 'boolean', !!n.required || ariaValue(n, 'aria-required') === 'true');
+      if (role === 'textbox') prop('multiline', 'boolean', tag === 'textarea' || ariaValue(n, 'aria-multiline') === 'true');
     }
   };
   const index = new Map(), queue = [[document, null]];
