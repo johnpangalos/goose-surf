@@ -7,6 +7,7 @@ on:
       - '.github/workflows/browser-regressions.yml'
       - 'build.sh'
       - 'tools/check-aot.py'
+      - 'tools/toolchain.sh'
       - 'tools/check-runtime'
       - 'tools/engine_layout.py'
       - 'tools/pack-assets.py'
