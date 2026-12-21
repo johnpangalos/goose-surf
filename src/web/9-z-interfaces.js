@@ -89,9 +89,12 @@ for (const cls of [G.Node, G.DOMImplementation, G.Range, G.CanvasRenderingContex
   tag(ViewTransition, 'ViewTransition');
   K.startViewTransition = cb => {
     // The engine paints no transition effects, so the update callback is the whole transition.
-    const done = Promise.resolve().then(cb).then(() => {});
-    const ready = done.then(() => {}), finished = done.then(() => {});
-    // Per spec, ready and finished are marked handled, so only updateCallbackDone needs a handler.
+    // `run` runs the callback and is handled by the three derived promises below. updateCallbackDone
+    // gets no handler of its own, so a callback that throws reports unhandledrejection as it did before.
+    const run = Promise.resolve().then(cb);
+    const done = run.then(() => {});
+    const ready = run.then(() => {}), finished = run.then(() => {});
+    // Per spec, ready and finished are marked handled.
     ready.catch(() => {}); finished.catch(() => {});
     const t = Object.create(ViewTransition.prototype);
     hide(t, STATE, { updateCallbackDone: done, ready, finished });
