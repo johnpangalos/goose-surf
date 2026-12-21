@@ -42,6 +42,39 @@ the historical #12 list. The [existing frame notes](../ROADMAP.md#nested-frames-
 describe the prior gains. These counts are read-only triage of existing
 reports. They do not establish policy or isolation correctness.
 
+### Historical iframe timeouts (#12)
+
+These are the six [alpha 1 timeouts](releases/v0.1.0-alpha.1/wpt-remaining.tsv)
+under `/html/semantics/embedded-content/the-iframe-element/`. The columns
+come from the [saved 6b154a0 ledger](issue-wpt-6b154a0.tsv). No case in
+this table was rerun for this accounting check.
+
+| Original file | Node | Native | Chromium 159 |
+| --- | --- | --- | --- |
+| `iframe_sandbox_allow_top_navigation-2.html` | PASS | PASS | PASS |
+| `iframe_sandbox_allow_top_navigation_by_user_activation_with_user_gesture.html` | TIMEOUT | TIMEOUT | TIMEOUT |
+| `iframe_sandbox_allow_top_navigation_by_user_activation_without_user_gesture.html` | PASS | PASS | TIMEOUT |
+| `iframe_sandbox_navigate_ancestor-1.html` | PASS | PASS | PASS |
+| `iframe_sandbox_navigate_descendants.html` | PASS | PASS | PASS |
+| `sandbox_002.htm` | TIMEOUT | TIMEOUT | TIMEOUT |
+
+The [alpha 2 Node report](releases/v0.1.0-alpha.2/wpt-remaining.tsv)
+also lists just the two shared timeouts among these six. The original ten
+setup errors were a different group. Neither surviving timeout has enough
+saved evidence to identify the last completed check or assign a cause.
+The shared result alone cannot establish a missing dependency, support
+for a policy or a browser defect. Independent review is still pending.
+
+For saved runner JSON, [compare-wpt.py](../tools/compare-wpt.py) with
+`--subtests --reference reference.json --out report` writes
+`report/progress.tsv` alongside the named differences. An error or timeout
+on either run produces two rows. Read the file outcome separately from
+reported passes, failures, timed-out, unrun and other subtests. A missing
+pass count displays as `unknown`. Zero reported checks cannot establish
+that setup failed. Run `python3 tools/test-compare-wpt.py` for the offline
+frame examples, including an identical pending check with different
+numbers of completed passes.
+
 ### Refused frame lifecycle (#12)
 
 With the same built Playwright checkout and environment as the frame

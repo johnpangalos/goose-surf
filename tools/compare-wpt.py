@@ -6,14 +6,21 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 
-def load(path, failures=None):
+class Subtests(NamedTuple):
+    actual: str
+    passed: Optional[int]
+    failures: Counter
+
+
+def load(path, subtests=None):
     # Historical per-file results are committed as TSVs. Require a named
     # column so that adding a new run never changes a previous comparison.
     table, sep, column = str(path).partition("::")
     if sep:
-        if failures is not None:
+        if subtests is not None:
             raise ValueError(f"{path} lacks subtest data. Use the runner JSON for --subtests")
         with Path(table).open(newline="") as f:
             reader = csv.DictReader(f, delimiter="\t")
@@ -38,7 +45,7 @@ def load(path, failures=None):
     for name, result in rows.items():
         if not name.startswith("/") or not isinstance(result, dict) or not result.get("actual"):
             raise ValueError(f"{path} has an invalid WPT result for {name}")
-        if failures is not None:
+        if subtests is not None:
             failed = result.get("failed")
             if not isinstance(failed, list) or any(
                 not isinstance(item, list) or len(item) != 3 or
@@ -46,25 +53,49 @@ def load(path, failures=None):
                 for item in failed
             ):
                 raise ValueError(f"{path} lacks a valid failed subtest list for {name}")
-            failures[name] = Counter((test, status) for test, status, _ in failed)
+            passed = result.get("pass")
+            if passed is not None and (type(passed) is not int or passed < 0):
+                raise ValueError(f"{path} has an invalid passing subtest count for {name}")
+            failures = Counter((test, status) for test, status, _ in failed)
+            subtests[name] = Subtests(result["actual"], passed, failures)
     return {name: result["actual"] for name, result in rows.items()}
 
 
 def compare_subtests(out, shared, after, reference):
-    # The runner records only non-passing subtests. A name missing from
+    # The runner names only non-passing subtests. A name missing from
     # one list might never have run there. Keep file outcomes unchanged.
     different = []
     with (out / "subtests.tsv").open("w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["path", "subtest", "status", "afterCount", "referenceCount"])
         for path in sorted(shared):
-            a, b = after[path], reference[path]
+            a, b = after[path].failures, reference[path].failures
             if a != b:
                 different.append(path)
             for name, status in sorted(a.keys() | b.keys()):
                 writer.writerow([path, name, status, a[name, status], b[name, status]])
     (out / "different_subtests.json").write_text(json.dumps(different, indent=2) + "\n")
     print(f"{len(different)} of {len(shared)} shared misses have different non-passing subtests")
+
+
+def write_progress(out, after, reference):
+    # Identical non-passing lists can hide progress before a timeout.
+    # Include both runs even when only one errored or timed out. A zero
+    # count describes the report and says nothing about the cause.
+    with (out / "progress.tsv").open("w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(["path", "run", "actual", "pass", "fail", "timeout", "notrun", "other"])
+        for path in sorted(after):
+            runs = (("after", after[path]), ("reference", reference[path]))
+            if not any(row.actual in {"TIMEOUT", "ERROR"} for _, row in runs):
+                continue
+            for role, row in runs:
+                counts = Counter()
+                for (_, status), count in row.failures.items():
+                    counts[status] += count
+                passed = row.passed if row.passed is not None else "unknown"
+                known = [counts[s] for s in ("FAIL", "TIMEOUT", "NOTRUN")]
+                writer.writerow([path, role, row.actual, passed, *known, sum(counts.values()) - sum(known)])
 
 
 def main():
@@ -78,18 +109,19 @@ def main():
     parser.add_argument("--out", type=Path, help="write status.tsv and JSON lists for TESTS and compare-reftests.mjs")
     parser.add_argument("--subtests", action="store_true",
                         help="compare non-passing subtest names and statuses in files missed by both "
-                             "after and reference runs (requires runner JSON and --out)")
+                             "after and reference runs, plus progress.tsv for timeouts and errors "
+                             "(requires runner JSON and --out)")
     parser.add_argument("--by-stem", action="store_true",
                         help="group numbered tests in each directory, e.g. flex-aspect-ratio-001.html")
     args = parser.parse_args()
     if args.subtests and not (args.out and args.reference):
         parser.error("--subtests requires --reference and --out")
-    after_failures = {} if args.subtests else None
-    reference_failures = {} if args.subtests else None
+    after_subtests = {} if args.subtests else None
+    reference_subtests = {} if args.subtests else None
     try:
         old = load(args.before)
-        new = load(args.after, after_failures)
-        reference = load(args.reference, reference_failures) if args.reference else None
+        new = load(args.after, after_subtests)
+        reference = load(args.reference, reference_subtests) if args.reference else None
         peer = load(args.peer) if args.peer else None
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -117,7 +149,8 @@ def main():
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         if args.subtests:
-            compare_subtests(args.out, groups["both_missed"], after_failures, reference_failures)
+            compare_subtests(args.out, groups["both_missed"], after_subtests, reference_subtests)
+            write_progress(args.out, after_subtests, reference_subtests)
         runs = {"before": old, "after": new}
         if peer is not None:
             runs["peer"] = peer
