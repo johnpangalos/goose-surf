@@ -112,6 +112,23 @@ export async function debuggerScriptIdentity({page, context, reference}, base) {
       assert.equal((await evaluate(main,'new Function("fresh", "return fresh + 1")(41)')).result.value,42);
     }
 
+    // A persisted ID must remain usable across packing and later ID reuse.
+    const pinned = await c.send('Runtime.compileScript', {
+      expression:'40 + 2', sourceURL:'pinned.js', executionContextId:main, persistScript:true
+    });
+    assert.equal(typeof pinned.scriptId,'string');
+    // After a second gap, keep a direct eval with an unscoped root and
+    // a child without local bindings. The pinned script has yet to run.
+    assert.equal((await evaluate(main,`
+      for (let i = 0; i < 140; i++) window.last = new Function("return " + i);
+      window.emptyScope = eval("() => 42");
+      last()
+    `)).result.value,139);
+    await c.send('HeapProfiler.collectGarbage');
+    assert.equal((await evaluate(main,'emptyScope()')).result.value,42);
+    const ran = await c.send('Runtime.runScript', {scriptId:pinned.scriptId, executionContextId:main});
+    assert.equal(ran.result.value,42);
+
     await page.goto(base + '/');
     const next = contexts.filter(w => w.auxData?.isDefault).at(-1).id;
     assert.notEqual(next,main);
