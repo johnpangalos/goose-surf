@@ -313,6 +313,9 @@ async function checkTabs(send, until) {
       addEventListener(type,e=>events.push([type,e.target.tagName||e.target.nodeName||'window',
         document.visibilityState,document.hasFocus()]),true);`;
   const a = await create();
+  // Full Chrome can attach before the first tab gains focus. Record only
+  // the transition triggered by opening the second tab.
+  if (reference) await until(() => a.evaluate('!document.hidden && document.hasFocus()'));
   await a.evaluate(`document.body.innerHTML='<input><button>ok</button>';
     document.querySelector('input').focus();${listen}`);
   const b = await create();
