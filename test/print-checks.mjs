@@ -248,11 +248,69 @@ async function fixedMargins(browser, engine) {
   console.log(engine,'fixed overflow WPT and in-bounds fills passed');
 }
 
+// Margin boxes live on the sheet, outside the document's page-area clip.
+// A missing box must differ from a generated box with an empty string.
+async function generatedMargins(browser, engine) {
+  const page = await browser.newPage();
+  const file = join(root,'css/css-page/margin-boxes/content-001-print');
+  const options = {width:'5in', height:'3in', printBackground:true, preferCSSPageSize:true,
+    margin:{left:'0.5in',right:'0.5in',top:'0.5in',bottom:'0.5in'}};
+  async function capture(name, html) {
+    const key = engine+'-margin-'+name;
+    await page.setContent(html);
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    if (engine === 'chromium')
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+    const screen = await page.screenshot();
+    await page.pdf({...options, path:join(out,key+'.pdf')});
+    assert(screen.equals(await page.screenshot()), key+' changed screen pixels after printing');
+    return {screen, sheets:await raster(key)};
+  }
+  try {
+    // Distinct in-flow page markers test order and detect accidental
+    // reservation of extra space by otherwise ungenerated boxes.
+    const markers = rules => `<!doctype html><style>
+      @page {size:400px; margin:100px; ${rules}}
+      body {margin:0; print-color-adjust:exact}
+      div {height:40px; background:blue}
+      div+div {break-before:page; background:green}
+    </style><div></div><div></div>`;
+    const plain = await capture('plain',markers(''));
+    const off = await capture('off',markers(`
+      @top-left {background:red}
+      @top-right {content:none; background:red}
+      @bottom-left {content:normal; background:red}`));
+    assert(plain.screen.equals(off.screen),engine+' margin rules affected screen');
+    assertSamePages(plain.sheets,off.sheets,engine+' non-generating margin rules');
+    assert.equal(off.sheets.length,2);
+    for (const [i,color] of ['0000ff','008000'].entries())
+      assert.deepEqual(bands(off.sheets[i],150),[400,400,[[0,'ffffff'],[100,color],[140,'ffffff']]]);
+
+    await page.setContent('<!doctype html>');
+    const blank = await page.screenshot();
+    const test = await capture('content',await readFile(file+'.html','utf8'));
+    const ref = await capture('reference',await readFile(file+'-ref.html','utf8'));
+    assert(blank.equals(test.screen),engine+' generated margin content on screen');
+    assert.equal(ref.sheets.length,1);
+    assertSamePages(ref.sheets,test.sheets,engine+' generated margin content');
+    for (const [left,color] of [[100,'ff69b4'],[200,'ffff00']]) {
+      assert.deepEqual(bands(test.sheets[0],left+80),[400,400,[[0,color],[100,'ffffff'],[300,'ffff00']]]);
+      // Detect missing glyphs even if the reference also loses generated text.
+      const rgb = test.sheets[0].subarray(-400*400*3);
+      let ink = false;
+      for (let y=0; y<100 && !ink; y++) for (let x=left; x<left+100; x++)
+        if (rgb.readUIntBE(3*(400*y+x),3) === 0) ink = true;
+      assert(ink,engine+' missing text at '+left);
+    }
+  } finally { await page.close(); }
+}
+
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
     if (engine === 'chromium') assert.equal(browser.version(), '159.0.8154.6');
     await fixedMargins(browser,engine);
+    await generatedMargins(browser,engine);
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);

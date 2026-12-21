@@ -1,6 +1,7 @@
 // Page.printToPDF: the display list as vector pages. The Liberation fonts
 // share their metrics with the PDF base fonts, so none are embedded.
 import ks_paint;
+import ks_page_margins;
 
 struct PdfPage { clip_sides: bool = false, clip_left: f64 = 0.0, width: f64 = 0.0, canvas: i64 = -1, x: f64, y: f64, k: f64, top: f64, bottom: f64 }
 
@@ -663,10 +664,13 @@ fn pdf_descriptor(es: Es&, page: PdfStyle&, key: i64, m: i64, n: i64, rank: i64,
         return;
     }
 }
+fn pdf_decl_rank(d: CssDecl, layer: i64, specificity: i64) -> i64 {
+    return (if d.imp { 10000 - layer } else { 1 + layer }) * 131072 + specificity;
+}
 // Use ordinary expanded CSS declarations, but keep the winners separate
 // from the document root. Page styles never cascade back to its children.
 fn pdf_collect(page: PdfStyle&, rules: PdfDecl[>..]&, d: CssDecl, layer: i64, specificity: i64) {
-    let rank = (if d.imp { 10000 - layer } else { 1 + layer }) * 131072 + specificity;
+    let rank = pdf_decl_rank(d, layer, specificity);
     if d.prop == X_WRITING_MODE || d.prop == X_DIRECTION || d.prop == X_FONT_SIZE {
         if rank >= page.priority[d.prop] {
             page.values[d.prop] = d.v;
@@ -1130,6 +1134,8 @@ fn pdf_document(es: Es&, id: i64, pages: i64, images: PdfImages&, bg: bool) {
     o.append(" 0 R/XObject "); push_int(o, 5 + 2 * pages);
     o.append(" 0 R>>\nendobj\n");
     let canvas = if bg && es.root_box >= 0 { canvas_source(es) } else { -1 };
+    var margins = PdfMargins {};
+    pdf_margin_rules(es, margins);
     es.page_sheets.resize(pages);
     var strip_width = 0.0;
     for sheet in es.page_sheets { strip_width += sheet.w; }
@@ -1147,7 +1153,16 @@ fn pdf_document(es: Es&, id: i64, pages: i64, images: PdfImages&, bg: bool) {
         push_int(o, 5 + i * 2);
         o.append(" 0 R>>\nendobj\n");
         var c: u8[>..] = [];
+        // Scope the existing document clip to its own graphics state.
+        // Margin boxes belong to the sheet and never participate in breaks.
+        var boxes = [PdfMarginBox {}; 16];
+        let generated = pdf_margin_layout(es, margins, page, i, boxes);
+        if generated { c.append("q\n"); }
         pdf_contents(es, c, images, page, canvas, bg, strip_width, strip_x);
+        if generated {
+            c.append("Q\n");
+            pdf_margin_paint(es, c, page, boxes, bg);
+        }
         strip_x += page.w;
         pdf_obj(o, at);
         o.append("<</Length ");
