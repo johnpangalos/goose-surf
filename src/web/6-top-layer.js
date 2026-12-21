@@ -246,11 +246,50 @@ const leaveTop = n => {
 };
 K.topLeft = n => { if (popShows(n) || isModal(n) || openDialogs.includes(n)) leaveTop(n); };
 
+// ------------------------------------------------------------ close watchers
+// A close watcher takes close requests from the list the Escape key uses, so the newest active one is asked first.
+const CW = $.symbol('close watcher');
+const watcherOf = n => (n && n[CW]) || null;
+const watchOf = w => { const s = watcherOf(w); if (!s) throw new TypeError('Illegal invocation'); return s; };
+// Destroys a watcher: it is inactive, and no event is fired.
+const watchStop = w => { const s = watcherOf(w); if (!s) return; s.active = false; dropFrom(closeable, w); };
+// Closes a watcher: it is inactive, and close fires once.
+const watchClose = w => { const s = watcherOf(w); if (!s || !s.active) return; watchStop(w); fireSimple(w, 'close'); };
+// A close request: cancel fires first, and a watcher not canceled closes.
+const watchRequest = (w, cancelable) => {
+  const s = watcherOf(w);
+  if (!s || !s.active || s.running) return;
+  s.running = true;
+  let proceed;
+  try { proceed = fireSimple(w, 'cancel', false, cancelable); } finally { s.running = false; }
+  if (proceed && s.active) watchClose(w);
+};
+class CloseWatcher extends EventTarget {
+  constructor(options = undefined) {
+    super();
+    const o = options ?? {};
+    if (typeof o !== 'object' && typeof o !== 'function') throw new TypeError("Failed to construct 'CloseWatcher': The provided value is not of type 'CloseWatcherOptions'.");
+    const signal = o.signal;
+    if (signal !== undefined && !isAbortSignal(signal)) throw new TypeError("Failed to construct 'CloseWatcher': Failed to read the 'signal' property from 'CloseWatcherOptions': Failed to convert value to 'AbortSignal'.");
+    const live = !(signal && signal.aborted);
+    hide(this, CW, { active: live, running: false });
+    if (!live) return;
+    closeable.push(this);
+    if (signal) onAbort(signal, () => watchStop(this));
+  }
+  requestClose() { watchOf(this); watchRequest(this, true); }
+  close() { watchOf(this); watchClose(this); }
+  destroy() { watchOf(this); watchStop(this); }
+}
+onHandlers(CloseWatcher.prototype, ['cancel', 'close']);
+tag(CloseWatcher, 'CloseWatcher');
+
 // ------------------------------------------------------------ closing by hand
 K.escape = () => {
   const n = closeable[closeable.length - 1];
   if (!n) return false;
-  if (popShows(n)) hidePop(n, true, true, false, null);
+  if (watcherOf(n)) watchRequest(n, K.consumeActivation());
+  else if (popShows(n)) hidePop(n, true, true, false, null);
   else if (closedBy(n) !== 'none') requestClose(n, '', null, K.consumeActivation());
   return true;
 };
