@@ -247,6 +247,7 @@ root struct Ps {
     err_msg: u8[>..] = [],
     err_pos: i64 = 0,
     in_func_flags: i64 = 0,
+    strict: bool = false,   // inherited by nested code, including parameter expressions
     ub: u16[>..] = [],
     raw: u16[>..] = [],
     no_in: bool = false,
@@ -1487,6 +1488,9 @@ recursive fn parse_call_tail(p: Ps&, es: Es&, start: i64, pos: i64, no_call: boo
             next(p, es);
             let s, n = parse_args(p, es);
             e = node3(p, N_CALL, pos, e, s, n);
+            // Direct eval inherits lexical strictness, including in a
+            // class body but not automatically in an object method.
+            if p.strict { p.nodes[e].d = FN_STRICT as i32; }
         } else if p.tok.t == T_TEMPLATE {
             let t = parse_template(p, es, p.tok.start);
             e = node2(p, N_TAGGED, pos, e, t);
@@ -1669,20 +1673,34 @@ recursive fn parse_function_expr(p: Ps&, es: Es&, pos: i64, flags: i64, decl: bo
     return id;
 }
 
+// Only a bare string expression continues the directive prologue. Compare
+// source text so an escape that cooks to "use strict" is not a directive.
+fn record_directive(p: Ps&, fi: i64, stmt: i64) -> bool {
+    if p.err || p.nodes[stmt].k != N_EXPR { return false; }
+    let expr = p.nodes[p.nodes[stmt].a];
+    if expr.k != N_STR { return false; }
+    if p.s[expr.pos..expr.end] == "\"use strict\"" || p.s[expr.pos..expr.end] == "'use strict'" {
+        p.strict = true;
+        p.funcs[fi].flags = p.funcs[fi].flags | FN_STRICT;
+    }
+    return true;
+}
+
 recursive fn parse_function_body(p: Ps&, es: Es&, fi: i64) {
     expect(p, es, P_LBRACE);
     let mark = p.stk.len;
     let no_in = p.no_in;
     p.no_in = false;
     var directive = true;
+    let prev_strict = p.strict;
     let prev_using = p.allow_using;
     while !is_p(p, P_RBRACE) && p.tok.t != T_EOF {
-        if directive && p.tok.t == T_STR {
-            if str_eq_ascii(es, p.tok.sv, "use strict") { p.funcs[fi].flags = p.funcs[fi].flags | FN_STRICT; }
-        } else { directive = false; }
         p.allow_using = true;
-        p.stk.push(parse_statement(p, es));
+        let stmt = parse_statement(p, es);
+        if directive { directive = record_directive(p, fi, stmt); }
+        p.stk.push(stmt);
     }
+    p.strict = prev_strict;
     p.allow_using = prev_using;
     p.no_in = no_in;
     expect(p, es, P_RBRACE);
@@ -1692,6 +1710,8 @@ recursive fn parse_function_body(p: Ps&, es: Es&, fi: i64) {
 }
 
 recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
+    let prev_strict = p.strict;
+    p.strict = true;
     let pos = p.tok.start;
     next(p, es); // class
     var name: i64 = -1;
@@ -1808,6 +1828,7 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
     expect(p, es, P_RBRACE);
     let s, n = take_list(p, mark);
     let id = node(p, N_CLASS, pos);
+    p.strict = prev_strict;
     p.nodes[id].a = name as i32;
     p.nodes[id].b = sup as i32;
     p.nodes[id].c = s as i32;
@@ -2176,7 +2197,11 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
             return node3(p, N_SWITCH, pos, disc, s, n);
         }
         if str_eq_ascii(es, a, "debugger") { next(p, es); semicolon(p, es); return node(p, N_DEBUGGER, pos); }
-        if str_eq_ascii(es, a, "with") { 
+        if str_eq_ascii(es, a, "with") {
+            if p.strict {
+                ps_error(p, "Strict mode code may not include a with statement");
+                return node(p, N_EMPTY, pos);
+            }
             next(p, es);
             expect(p, es, P_LPAREN);
             let obj = parse_expression(p, es);
@@ -2493,15 +2518,15 @@ fn parse_script(p: Ps&, es: Es&, flags: i64) -> i64 {
     p.funcs.push(FnRec { flags: FN_SCRIPT | flags, src_start: p.base, src_end: p.base + p.s.len });
     p.in_func_flags = flags & (FN_ASYNC | FN_MODULE);
     p.module = (flags & FN_MODULE) != 0;
+    p.strict = (flags & FN_STRICT) != 0;
     next(p, es);
     let mark = p.stk.len;
     var directive = true;
     while p.tok.t != T_EOF {
-        if directive && p.tok.t == T_STR {
-            if str_eq_ascii(es, p.tok.sv, "use strict") { p.funcs[fi].flags = p.funcs[fi].flags | FN_STRICT; }
-        } else { directive = false; }
         p.allow_using = p.module;
-        p.stk.push(parse_statement(p, es));
+        let stmt = parse_statement(p, es);
+        if directive { directive = record_directive(p, fi, stmt); }
+        p.stk.push(stmt);
     }
     let s, n = take_list(p, mark);
     p.funcs[fi].body = s;

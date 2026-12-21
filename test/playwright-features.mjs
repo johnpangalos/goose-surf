@@ -5534,6 +5534,28 @@ T.customPreviews = async ({page,context}) => {
   await enable(false);
   assert.equal((await evaluate(subject,preview)).customPreview,undefined);
 };
+T.strictWith = async ({page, context}) => {
+  const client = await context.newCDPSession(page);
+  try {
+    await client.send('Runtime.enable');
+    const body = 'globalThis.withCount++; with ({ n: 7 }) { globalThis.withCount += n; }';
+    const expression = '"use strict"; ' + body;
+    await page.evaluate(() => { globalThis.withCount = 0; });
+    const compiled = await client.send('Runtime.compileScript', {
+      expression, sourceURL: 'strict-with.js', persistScript: true
+    });
+    assert.equal(compiled.exceptionDetails?.exception?.className, 'SyntaxError');
+    assert.equal(compiled.scriptId, undefined);
+    const evaluated = await client.send('Runtime.evaluate', {expression});
+    assert.equal(evaluated.exceptionDetails?.exception?.className, 'SyntaxError');
+    assert.equal(await page.evaluate(() => globalThis.withCount), 0);
+    const sloppy = await client.send('Runtime.evaluate', {expression: body});
+    assert.equal(sloppy.exceptionDetails, undefined);
+    assert.equal(await page.evaluate(() => globalThis.withCount), 8);
+  } finally {
+    await client.detach();
+  }
+};
 T.compiledScripts = async ({page, context}) => {
   const client = await context.newCDPSession(page);
   const other = await context.newCDPSession(page);
