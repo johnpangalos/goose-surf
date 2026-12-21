@@ -1530,6 +1530,12 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     }
     if id == X_ANIMATION_NAME || id == X_TRANSITION_DURATION { es.css_motion = true; }
     if n == 2 && id >= X_BORDER_TOP_LEFT_RADIUS && id <= X_BORDER_BOTTOM_LEFT_RADIUS { css_radii(es, id, m, m + 1, imp); return; }
+    if id == X_CURSOR {
+        // a keyword, checked against the word list, or [url(...) [x y]? ,]* keyword
+        if n == 1 && t.t == VT_IDENT { css_push(es, id, cv_kw(t.s), imp); return; }
+        if css_cursor_ok(es, m, n) { css_push(es, id, CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp); }
+        return;
+    }
     if ty == 's' {
         if id == X_HYPHENATE_CHARACTER && !(n == 1 && (t.t == VT_STR || t.t == VT_IDENT && t.s == W_AUTO)) { return; }
         if id == X_TRANSFORM && !css_transform_ok(es, m, n) { return; }
@@ -1787,6 +1793,20 @@ fn text_alignment(es: const Es&, st: i64) -> i64 {
     if v == W_WEBKIT_CENTER { return W_CENTER; }
     if v == W_WEBKIT_RIGHT { return W_RIGHT; }
     return v;
+}
+// The value of cursor, past a single keyword: any number of url() images,
+// each with up to two numbers, and a comma after each, then one keyword.
+fn css_cursor_ok(es: Es&, m: i64, n: i64) -> bool {
+    var i = m;
+    let end = m + n;
+    while i < end && es.vt[i].t == VT_FUNC && str_eq_ascii(es, es.vt[i].s, "url") {
+        i += 1;
+        var nums = 0;
+        while i < end && es.vt[i].t == VT_NUM && nums < 2 { i += 1; nums += 1; }
+        if i >= end || es.vt[i].t != VT_CHAR || es.vt[i].s != ',' { return false; }
+        i += 1;
+    }
+    return end - i == 1 && es.vt[i].t == VT_IDENT && !css_wide(es, es.vt[i]) && css_takes(es, X_CURSOR, cv_kw(es.vt[i].s));
 }
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
