@@ -136,15 +136,20 @@ class Buffer {
 }
 const decoderFor = () => null;
 class TextDecoder {
-  constructor(label = 'utf-8') {
+  constructor(label = 'utf-8', {fatal = false} = {}) {
     this.encoding = encodingOf(label);
     if (!this.encoding) throw RangeError('Unsupported encoding');
+    this.fatal = !!fatal;
   }
   decode(bytes, {stream = false} = {}) {
     // The Goose decoder returns the unfinished byte sequence and shift
     // state along with each chunk. Each response owns its own state.
-    const decoded = bridge(28, stream ? 2 : 0, this.encoding, bytes.toString('latin1'), this.state || 0);
-    if (decoded === null) throw TypeError('Invalid encoded text');
+    // Channel bit 0 is fatal (invalid bytes give null), bit 1 is stream.
+    const decoded = bridge(28, (stream ? 2 : 0) | (this.fatal ? 1 : 0), this.encoding, bytes.toString('latin1'), this.state || 0);
+    if (decoded === null) {
+      this.state = 0;
+      throw TypeError('Invalid encoded text');
+    }
     const text = stream ? decoded[0] : decoded;
     this.state = stream ? decoded[1] : 0;
     const strip = !this.started && this.encoding.startsWith('UTF-');

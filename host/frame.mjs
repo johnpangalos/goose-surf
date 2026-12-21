@@ -5,7 +5,7 @@ import { site } from './cookies.mjs';
 import { displayable } from './network.mjs';
 import { Worker, SharedWorkers } from './worker.mjs';
 import { ServiceWorkers } from './service-worker.mjs';
-import { answer, decodeAs, documentEncoding, streamDecoder } from './encoding.mjs';
+import { answer, decodeAs, decodeFatal, documentEncoding, streamDecoder } from './encoding.mjs';
 import { Sockets } from './socket.mjs';
 import { basename } from 'node:path';
 import { newId, now, safeDecode } from './common.mjs';
@@ -775,14 +775,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
+    let crossed = false, undecodable = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster, undecodable });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -837,7 +837,8 @@ export class Frame {
           if (bytes.length < 3) return;
           const name = encoding(bytes, r, true);
           if (!name) return;
-          if (!prepare(r) || !(decoder = streamDecoder(name))) {
+          // XML is decoded fatally from the whole body, so it never streams.
+          if (!prepare(r) || isXML(mime) || !(decoder = streamDecoder(name))) {
             disabled = true;
             chunks = [];
             return;
@@ -880,7 +881,12 @@ export class Frame {
       if (!prepare(r, true)) return stop('net::ERR_BLOCKED_BY_RESPONSE');
       if (!mime.startsWith('image/') || isXML(mime)) {
         charset = encoding(r.bytes, r, false);
-        html = decodeAs(r.bytes, charset);
+        // Bytes that are not valid in the encoding give the parser error document.
+        if (isXML(mime)) {
+          const text = decodeFatal(r.bytes, charset);
+          undecodable = text === null;
+          html = text ?? '';
+        } else html = decodeAs(r.bytes, charset);
       } else imageResponse = r;
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
@@ -933,7 +939,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, undecodable = false }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -1004,6 +1010,7 @@ export class Frame {
       opts: {
         ...(refresh ? { refresh } : {}),
         ...(lang ? { lang } : {}),
+        ...(undecodable ? { undecodable } : {}),
         toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
