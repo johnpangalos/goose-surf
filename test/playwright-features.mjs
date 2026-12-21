@@ -3,6 +3,7 @@
 // mathematical digits must be intact even when ICU splits surrogate pairs.
 //   node test/playwright-features.mjs [--chromium | --chromium-experimental] [name...]
 import assert from 'node:assert/strict';
+import { inlineImageLifetime } from './inline-image-lifetime.mjs';
 import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
@@ -2753,6 +2754,7 @@ T.inlineStyleLifetime = async ({page,context}) => {
 
 // Keep several independent owners of large strings while cycling enough
 // declarations to compact the cache and reuse the image and text slots.
+T.inlineImageLifetime = inlineImageLifetime;
 T.imageTextLifetime = async ({page,context}) => {
   await page.setViewportSize({width:64,height:32});
   await page.setContent('<style>body{margin:0}div{float:left;width:32px;height:32px}</style><div></div><div></div>');
