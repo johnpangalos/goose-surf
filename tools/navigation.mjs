@@ -2,10 +2,11 @@
 // process lifetimes, including fresh Chromium profiles and Surf host selection.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { gitRev, loadManifest, sha256File } from '../test/manifest.mjs';
 import { colors } from './reference-png.mjs';
 
@@ -53,10 +54,31 @@ const cases = {
   },
 };
 
-async function fixtures(root) {
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+
+// Hash relative names and bytes, independent of the location and enumeration order.
+async function assetDigest(assets) {
+  const names = [];
+  for (const entry of await readdir(assets,{recursive:true,withFileTypes:true})) {
+    if (entry.isDirectory()) continue;
+    assert(entry.isFile(), 'Expected regular files in the Surf assets tree');
+    names.push(relative(assets,join(entry.parentPath,entry.name)));
+  }
+  return sha256(JSON.stringify(names.sort().map(name => [name,sha256File(join(assets,name))])));
+}
+
+export async function navigationInputs(root, assets) {
+  const sources = {
+    'fonts/Ahem.ttf':'font/ttf',
+    'fonts/CanvasTest.ttf':'font/ttf',
+    'images/green-16x16.png':'image/png',
+  };
+  execFileSync('git',['-C',root,'diff','--exit-code','HEAD','--',...Object.keys(sources)]);
+  const fixtureSha256 = {};
   const files = new Map();
-  for (const [path, mime] of [['fonts/Ahem.ttf','font/ttf'], ['fonts/CanvasTest.ttf','font/ttf'], ['images/green-16x16.png','image/png']]) {
+  for (const [path, mime] of Object.entries(sources)) {
     const data = await readFile(join(root,path));
+    fixtureSha256[path] = sha256(data);
     files.set('/'+path, [mime, data]);
   }
   const page = '<!doctype html><style>body{margin:0;background:white}</style>';
@@ -70,13 +92,14 @@ async function fixtures(root) {
       files.set(path, ['text/html',body+marker]);
     }
   }
-  return createServer((req,res) => {
+  const server = createServer((req,res) => {
     const file = files.get(req.url);
     if (!file) return res.writeHead(404).end();
     const [type,data] = file;
     res.writeHead(200, {'Content-Type':type, 'Cache-Control':type==='text/html' ? 'no-store' : 'max-age=3600'});
     res.end(data);
   });
+  return {server, assetsSha256:await assetDigest(assets), fixtureSha256};
 }
 
 async function ready({name,selector}) {
@@ -178,25 +201,25 @@ export async function navigationBuild({KS_ENGINE='out/ks-engine', KS_HOST} = pro
   };
 }
 
-export async function navigation({launch, stop, treeSample, runs, playwright}) {
+export async function navigation({launch, stop, treeSample, runs, playwright, assets}) {
   const {CHROMIUM, WPT_SRC, FIREFOX='0'} = process.env;
   assert(CHROMIUM && WPT_SRC, 'Set CHROMIUM and WPT_SRC (docs/navigation.md)');
   assert.equal(playwright,'1.65.1');
   assert.match(execFileSync(CHROMIUM,['--version'],{encoding:'utf8'}),/\b159\.0\.8154\.6\b/);
   assert.equal(gitRev(WPT_SRC),loadManifest().revisions.wpt);
-  execFileSync('git',['-C',WPT_SRC,'diff','--exit-code','HEAD','--','fonts/Ahem.ttf','images/green-16x16.png']);
   assert(['0','1'].includes(FIREFOX));
   const kinds=['chromium','goose'];
   if (FIREFOX==='1') kinds.push('firefox');
   const output=process.env.NAV_OUTPUT || 'out/navigation';
   await mkdir(output,{recursive:true});
+  const {server, assetsSha256, fixtureSha256}=await navigationInputs(WPT_SRC,assets);
   const report = {
     revision:gitRev('.'), ...await navigationBuild(), playwright,
+    assets, assetsSha256, fixtureSha256,
     passed:false, reference:'Chromium 159.0.8154.6', wpt:gitRev(WPT_SRC), viewport, dpr:1,
     firefox:FIREFOX==='1'?'required 159.0':'not requested',
     kitesurf:'unavailable for fresh launches', runs, checks:[], firstUse:[], timings:[],
   };
-  const server=await fixtures(WPT_SRC);
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;

@@ -97,6 +97,24 @@ and records that file's SHA-256 too. `hostSha256` identifies the native host
 executable or the Node entry script. `benchmarkSha256` identifies the driver,
 navigation workload and PNG decoder. These hashes are outside the timed visits.
 
+`assets` is the resolved directory passed to the host through `--assets`.
+Set `KS_ASSETS` to select it. Review that local path before sharing reports.
+`assetsSha256` covers every regular file recursively, including nested fonts.
+The digest hashes the compact JSON array of `[relative path, file SHA-256]`
+pairs sorted by path. Use plain package files without internal symlinks.
+`fixtureSha256` covers the exact Ahem, CanvasTest and green PNG bytes served
+from the pinned WPT checkout. All three must be clean.
+
+### Future backend comparisons
+
+No Clang versus AOT timing comparison has been performed here. For a future
+comparison, build both from the same source tree in separate immutable
+directories. Use an ordinary clean loader environment without library path
+or preload overrides. For each run set `KS_HOST`, `KS_ENGINE` and `KS_ASSETS`
+to the matching files and directory from one build. Keep the browser pins,
+fixtures, workload and run count fixed. Verify the recorded inputs and
+correctness results before comparing any timings.
+
 ## Measurements
 
 One trial launches a fresh process for one page, navigates and captures it,
