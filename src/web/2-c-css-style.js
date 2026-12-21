@@ -158,6 +158,8 @@ for (const group of ['margin', 'padding', 'scroll-margin', 'scroll-padding', 'in
     [...SHORTS.get(group + '-block').longs, ...SHORTS.get(group + '-inline').longs]);
 }
 registerMappingGroup(['width', 'height'], ['inline-size', 'block-size']);
+registerMappingGroup(['min-width', 'min-height'], ['min-inline-size', 'min-block-size']);
+registerMappingGroup(['max-width', 'max-height'], ['max-inline-size', 'max-block-size']);
 const prepareMappedWrite = (map, p) => {
   if (map.size < 2 || !map.has(p)) return;
   const others = oppositeMappings.get(p);
