@@ -139,6 +139,21 @@ const fragmentURL = url => {
     const index = searchable(run);
     return terms.map(term => find(run, index, term)).filter(Boolean);
   };
+  // HTML ancestor revealing for element fragments. Only the first summary
+  // is visible while closed. Collect before opening, innermost first.
+  const revealDetails = target => {
+    const closed = [];
+    for (let child = target, p = flatUp(child); p; child = p, p = flatUp(child)) {
+      if (!isHTML(p) || $.name(p) !== 'details' || opened(p)) continue;
+      if (isHTML(child) && $.name(child) === 'summary' &&
+          $.kids(p, true).find(c => isHTML(c) && $.name(c) === 'summary') === child) continue;
+      closed.push(p);
+    }
+    for (const details of closed) {
+      if (opened(details)) return;
+      setStringAttribute(details, 'open', '');
+    }
+  };
   K.revealFragment = ({n, id, range}, force) => {
     if (range) {
       const {sc, so, ec, eo} = range[R];
@@ -150,7 +165,10 @@ const fragmentURL = url => {
         // Center a one-pixel marker at the start of the line.
         return [rect[0], rect[1], rect[2], 1];
       });
-    } else if (n) K.reveal(n, {block:'start'});
+    } else if (n) {
+      revealDetails(n);
+      K.reveal(n, {block:'start'});
+    }
     else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   };
 }
