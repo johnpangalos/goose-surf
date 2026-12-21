@@ -1367,7 +1367,7 @@ jobs:
           checks+=(nestedActivation nestedEventGlobals eventTimeAndHandlers shadowEventActivation pseudoTargets clicks)
           checks+=(parsedDocuments parsedNamespaces templateInstructions)
           checks+=(namespaceCollections namespaceReceivers adoptedTagQueries slottedTextChanges detachedObservations collapsedRanges)
-          checks+=(frameMoves frameReplacement frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
+          checks+=(frameMoves frameReplacement frameFragment frameNodeAdoption frameDocumentLifetime frameDisposal navigationDuringFrameCreation lazyFrame popupAdoption)
           checks+=(slotLifecycle manualSlotTransfer shadowGeometry shadowRelatedTargets shadowRoundTrip shadowScrollRestore shadowKeys shadowTabOrder shadowWheelHits shadowWheelOrigin shadowReflection shadowReflectionPages shadow locators)
           checks+=(caretLines liveTextSelection composedRemoval selectionVisibility inlineMovement backwardDrag selectionColors)
           checks+=(richComposition compositionHistory editEvents fillFocus handledFill contenteditable)

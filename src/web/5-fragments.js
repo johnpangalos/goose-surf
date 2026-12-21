@@ -168,7 +168,6 @@ const fragmentURL = url => {
     } else if (n) {
       revealDetails(n);
       K.reveal(n, {block:'start'});
-    }
-    else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
+    } else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   };
 }
