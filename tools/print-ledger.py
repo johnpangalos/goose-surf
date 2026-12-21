@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 from io import BytesIO
+from itertools import zip_longest
 import json
 from pathlib import Path
 from zipfile import ZipFile
@@ -54,8 +55,10 @@ def inventory(raw):
 
     historical = paths('fragmentation-print') | paths('print-page-checks')
     required = paths('rendering-checks') | {FIXED}
+    data = json.loads(raw)
+    require(data['version'] == 9 and data['url_base'] == '/', 'expected root-relative WPT manifest v9')
     rows = {}
-    for url, refs, meta in leaves(json.loads(raw)['items']['print-reftest']):
+    for url, refs, meta in leaves(data['items']['print-reftest']):
         require(url not in rows, 'duplicate print URL')
         rows[url] = dict(url=url, refs=refs, meta=meta, required=url in required,
                          historical=url in historical, sample='page_ranges' in meta or url in CONTROLS,
@@ -67,16 +70,35 @@ def inventory(raw):
 
 def verify_pages(archive, prefix, document):
     require(sha256(archive.read(prefix + '.pdf')).hexdigest() == document['pdf'], 'PDF mismatch')
-    pages = document['pages']
-    require(pages, 'empty PDF receipt')
-    for number, page in enumerate(pages, 1):
-        path = prefix + '-' + str(number).zfill(len(str(len(pages)))) + '.ppm'
+    pages = document.get('pages')
+    require(isinstance(pages, list) and pages, 'empty PDF receipt')
+    paths = [prefix + '-' + str(i+1).zfill(len(str(len(pages)))) + '.ppm' for i in range(len(pages))]
+    rasters = [n for n in archive.namelist() if n.startswith(prefix + '-') and n.endswith('.ppm')]
+    require(sorted(rasters) == paths, 'missing or extra page raster')
+    for number, (page, path) in enumerate(zip(pages, paths), 1):
+        require(isinstance(page, dict) and all(type(page.get(k)) is int and page[k] > 0
+                for k in ('number', 'width', 'height')), 'invalid page metadata')
         header, size, maximum, rgb = archive.read(path).split(b'\n', 3)
         require(header == b'P6' and maximum == b'255' and page['number'] == number and
                 list(map(int, size.split())) == [page['width'], page['height']] and
                 len(rgb) == 3 * page['width'] * page['height'] and
-                sha256(rgb).hexdigest() == page['rgb'], 'page order, dimensions or pixels differ')
+                sha256(rgb).hexdigest() == page.get('rgb'), 'page order, dimensions or pixels differ')
     return len(pages)
+
+
+def verify_pairs(row, counts, pairs):
+    # The pinned sample selects single pages and closed ranges. Audit
+    # the indices on each side without inferring a verdict from the pixels.
+    ranges = row['meta'].get('page_ranges', {})
+    selected = []
+    for url, count in zip((row['url'], row['refs'][0][0]), counts):
+        spans = ranges.get(url, [[1, count]])
+        require(all(1 <= span[0] <= span[-1] <= count for span in spans), 'missing selected page')
+        selected.append([n for n in range(1, count+1) if any(s[0] <= n <= s[-1] for s in spans)])
+    require(isinstance(pairs, list) and all(isinstance(p, dict) and
+            {'testPage', 'refPage', 'difference'} <= p.keys() for p in pairs), 'missing pair metadata')
+    require([(p['testPage'], p['refPage']) for p in pairs] == list(zip_longest(*selected)),
+            'incomplete or reordered page pairs')
 
 
 def attach(raw, pin, rows):
@@ -101,6 +123,7 @@ def attach(raw, pin, rows):
                         row['meta'] == receipt['meta'], 'duplicate or changed comparison')
                 prefix = filename.rsplit('/', 1)[0] + '/' + str(index)
                 counts = [verify_pages(archive, prefix + '-' + side, receipt[side]) for side in ('test', 'ref')]
+                verify_pairs(row, counts, receipt.get('pairs'))
                 row['receipts'][host] = dict(status=receipt['status'], pages=counts, pairs=receipt['pairs'])
     covered = {url for url, row in rows.items() if row['receipts']}
     require(len(covered) == 22 and covered == {url for url, row in rows.items() if row['sample']}
