@@ -3668,8 +3668,11 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         block_baselines(es, b, c);
         let mb = bx_mbo(es, c);
         if through {
-            // margins collapse through an empty box
-            if !at_top { pm = margin_join(gap, mb); }
+            // margins collapse through an empty box. Before any in-flow
+            // content, its bottom margin still joins the pending margins
+            // (8.3.1: the top and bottom margins of a box that is empty
+            // collapse together, including through its own children).
+            if at_top { pm = margin_join(pm, mb); } else { pm = margin_join(gap, mb); }
         } else {
             previous = c;
             y = cy + es.boxes[c].h;
