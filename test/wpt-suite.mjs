@@ -94,7 +94,7 @@ async function reserveServer() {
 }
 const testId = r => r.testPath ?? r.test ?? r.path;
 const rows = [];
-async function batch(base, list) {
+async function batch(base, list, concurrency) {
   if (!list.length) return;
   // A long HTTP run can exhaust a host. Start the HTTPS batch with
   // fresh processes and a separate output file, even after a failure.
@@ -104,7 +104,7 @@ async function batch(base, list) {
   writeFileSync(selection, JSON.stringify(list));
   const hosts = [], browsers = [], endpoints = [];
   try {
-    for (let i = 0; i < Math.min(lanes, list.length); i++) {
+    for (let i = 0; i < Math.min(concurrency, list.length); i++) {
       if (reference) {
         const puppeteer = createRequire(runner)('puppeteer-core');
         const browser = await puppeteer.launch({
@@ -155,6 +155,15 @@ async function batch(base, list) {
   }
 }
 
+// Dedicated worker tests run two engines at once. On small CI runners,
+// let the page drain worker messages without competing with other tests.
+async function runProtocol(base, list) {
+  if (!flag('--serial-workers')) return batch(base, list, lanes);
+  const worker = path => path.includes('.worker.');
+  await batch(base, list.filter(worker), 1);
+  await batch(base, list.filter(path => !worker(path)), lanes);
+}
+
 const lock = await reserveServer();
 let server;
 try {
@@ -167,8 +176,8 @@ try {
     server = spawn('python3', ['wpt', 'serve', '--config', join(out, 'config.json'), '--no-h2'], { cwd: wpt, stdio: 'ignore', detached: true });
     for (let i = 0; i < 300 && !(await up()); i++) await delay(200);
   }
-  await batch(`http://${wptHost}:8000`, spread.filter(t => !t.includes('.https.')));
-  if (!nativeHost) await batch(`https://${wptHost}:8443`, spread.filter(t => t.includes('.https.')));
+  await runProtocol(`http://${wptHost}:8000`, spread.filter(t => !t.includes('.https.')));
+  if (!nativeHost) await runProtocol(`https://${wptHost}:8443`, spread.filter(t => t.includes('.https.')));
 } finally {
   try {
     if (server && server.exitCode === null && server.signalCode === null) {
@@ -225,6 +234,7 @@ if (process.env.SUMMARY) {
     build: reference ? { ...(experimental && {experimentalWebPlatformFeatures:true}), chromium: execFileSync(process.env.CHROMIUM, ['--version'], {encoding:'utf8'}).trim() } : buildIds({ hostPath: nativeHost }),
     manifest: manifestCheck,
     workers: lanes,
+    ...(flag('--serial-workers') && { serialWorkers: true }),
     timeoutMs: Number(process.env.TIMEOUT ?? 12000),
     once: Boolean(process.env.ONCE),
     freshContext: flag('--fresh-context'),

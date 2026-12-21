@@ -164,7 +164,7 @@ class CSSNumericValue extends CSSStyleValue {
     return x;
   }
 }
-const unitName = u => { const l = lc(u); if (l === 'number' || l === 'percent') return l; return UNITS[l] && l !== 'x' ? l : null; };
+const unitName = u => { const l = lc(u); if (l === 'number' || l === 'percent') return l; return UNITS[l] ? l : null; };
 const negated = x => (x instanceof CSSUnitValue ? unit(-x[V].v, x[V].u) : x instanceof CSSMathNegate ? x[V].value : new CSSMathNegate(x));
 const alike = (a, b) => { if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false; if (a instanceof CSSUnitValue) return a[V].v === b[V].v && a[V].u === b[V].u; const x = partsOf(a), y = partsOf(b); return x.length === y.length && x.every((v, i) => alike(v, y[i])); };
 const partsOf = a => (a instanceof CSSMathClamp ? [a[V].lower, a[V].value, a[V].upper] : a[V].list || [a[V].value]);
@@ -614,6 +614,6 @@ const computedMap = el => {
   return o;
 };
 const CSSFACTORIES = {};
-for (const u of ['number', 'percent', 'em', 'ex', 'ch', 'ic', 'rem', 'lh', 'rlh', 'cap', 'rcap', 'rch', 'rex', 'ric', 'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax', 'lvw', 'lvh', 'lvi', 'lvb', 'lvmin', 'lvmax', 'dvw', 'dvh', 'dvi', 'dvb', 'dvmin', 'dvmax', 'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'Q', 'in', 'pt', 'pc', 'px', 'deg', 'grad', 'rad', 'turn', 's', 'ms', 'Hz', 'kHz', 'dpi', 'dpcm', 'dppx', 'fr']) CSSFACTORIES[u] = { [u](v) { need(1, arguments, `'${u}' on 'CSS'`); return new CSSUnitValue(v, u); } }[u];
+for (const u of ['number', 'percent', 'em', 'ex', 'ch', 'ic', 'rem', 'lh', 'rlh', 'cap', 'rcap', 'rch', 'rex', 'ric', 'vw', 'vh', 'vi', 'vb', 'vmin', 'vmax', 'svw', 'svh', 'svi', 'svb', 'svmin', 'svmax', 'lvw', 'lvh', 'lvi', 'lvb', 'lvmin', 'lvmax', 'dvw', 'dvh', 'dvi', 'dvb', 'dvmin', 'dvmax', 'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'Q', 'in', 'pt', 'pc', 'px', 'deg', 'grad', 'rad', 'turn', 's', 'ms', 'Hz', 'kHz', 'dpi', 'dpcm', 'dppx', 'x', 'fr']) CSSFACTORIES[u] = { [u](v) { need(1, arguments, `'${u}' on 'CSS'`); return new CSSUnitValue(v, u); } }[u];
 return { declaredMap, computedMap, CSSFACTORIES };
 })();

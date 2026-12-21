@@ -12,6 +12,7 @@ lookups = {
     'node_ext': 'nd_ext_at',
     'style_ext': 'st_ext_at',
     'props': 'own_prop',
+    'emojis': 'emoji_pic',
 }
 direct = re.compile('|'.join(
     rf'\b{table}\s*\[\s*{lookup}\s*\(' for table, lookup in lookups.items()

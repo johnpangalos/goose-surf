@@ -107,23 +107,23 @@ jobs:
       - &js_checks
         name: Run deterministic JavaScript regressions
         run: |
-          python3 -B test/table-order.py
           node test/performance-timeline.mjs
           node test/event-dispatch-state.mjs
+          python3 -B test/table-order.py
           python3 tools/chromium-oracle-cache.py --self-test
       - &deps
         name: Install browser build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
+          sudo apt-get install -y --no-install-recommends clang binutils pkg-config libsoup-3.0-dev libjson-c-dev libfontconfig1-dev libicu-dev libssl-dev libbrotli-dev zlib1g-dev libzstd-dev liblz4-1
           npm ci --prefix examples
       - &compile_browser
         name: Build from source
         id: build
         env:
           KS_BUILD_TIMINGS: '1'
-          # Main and explicit runtime diagnostics keep the regular build.
-          KS_SPLIT_BROWSER: ${{ (github.event_name == 'pull_request' || (inputs.cold_pr_baseline && !inputs.runtime_benchmarks && !inputs.frame_retention && !inputs.cold_canvas && !inputs.repaint_ab && !inputs.animation_ab)) && '1' || '0' }}
+          # Clang keeps the normal split selection. AOT always splits the native host.
+          KS_SPLIT_BROWSER: ${{ (env.KS_ENGINE_BACKEND == 'aot' || github.event_name == 'pull_request' || (inputs.cold_pr_baseline && !inputs.runtime_benchmarks && !inputs.frame_retention && !inputs.cold_canvas && !inputs.repaint_ab && !inputs.animation_ab)) && '1' || '0' }}
         run: |
           time bash build.sh --browser
           python3 -B tools/engine_layout.py out "$KS_ENGINE_BACKEND"
@@ -546,17 +546,20 @@ jobs:
           WPT_SRC: ${{ github.workspace }}/.wpt-ci
           KITESURF_SRC: ${{ github.workspace }}/.kitesurf-wpt-ci
           ONCE: '1'
-          WORKERS: '5'
+          WORKERS: ${{ env.KS_ENGINE_BACKEND == 'aot' && '3' || '5' }}
           TIMEOUT: '31000'
           VERIFY_MANIFEST: '1'
         run: |
           export TESTS="$PWD/out/pr-wpt/tests.json"
           # The runner can return 1 for known conformance misses. A missing
           # outcome or a mismatched selection is still a CI failure.
+          # AOT dedicated workers occupy both a page engine and a worker engine.
+          scheduling=()
+          if [[ "$KS_ENGINE_BACKEND" == aot ]]; then scheduling+=(--serial-workers); fi
           run_wpt() {
             local host="$1" code=0
             RESULTS="$PWD/out/pr-wpt/$host.json" SUMMARY="$PWD/out/pr-wpt/$host-summary.json" \
-              node test/wpt-suite.mjs --list || code=$?
+              node test/wpt-suite.mjs --list "${scheduling[@]}" || code=$?
             test "$code" -le 1
             python3 - "$host" <<'PY'
           import collections

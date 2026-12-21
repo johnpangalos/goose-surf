@@ -238,7 +238,9 @@ paper size and margins to every page.
 
 Goose Surf is an independent browser inspired by
 [Cloudflare Kitesurf](https://github.com/cloudflare/kitesurf).
-GooseW compiles the browser through C to two native executables.
+By default, GooseW compiles the browser through C to two native executables.
+An [opt-in AOT page engine](docs/native.md#opt-in-aot-engine) is available
+for Linux x86-64-v3 builds with `--browser`.
 The [packed runtime](docs/runtime-size.json) includes a separate host,
 page engine, fonts, browser scripts, optional service modules and a
 WebAssembly player for recorded scenes.

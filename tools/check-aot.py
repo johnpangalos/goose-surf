@@ -36,6 +36,28 @@ def signature(types):
     return b''.join(codes[t] for t in params) + b'>' + b''.join(codes[t] for t in results)
 
 
+# Goosew v2026.6-1 allocates global regions first, then main's line buffer,
+# then one region per growing array or dictionary in Es, in declaration order.
+GLOBAL_REGIONS = 14
+
+
+def profile():
+    source = Path('src/es_core.goose').read_text()
+    fields = source.split('root struct Es {', 1)[1].split('\n}', 1)[0]
+    fields = re.sub(r'//.*', '', fields)
+    owners = re.findall(r'(\w+):\s*(?:dictionary<|\w+\[>\.\.)', fields)
+    # Extra shares within 16 GiB. Keep collector scratch space proportional
+    # to the tables it compacts, including gc_index for every entry in els.
+    weights = {
+        'objs': 10, 'props': 4, 'pmap_slots': 3, 'els': 4, 'gc_index': 4,
+        'envs': 3, 'env_vals': 6, 'gc_env': 3,
+        'units': 8, 'jout': 4, 'out': 2,
+        'nodes': 2, 'bytes': 5, 'fdata': 3,
+    }
+    for name, weight in weights.items():
+        print(GLOBAL_REGIONS + 1 + owners.index(name), weight)
+
+
 def wasm(fixed):
     # Only inspect the interface of the pinned Goose output. The compiler
     # validates the module. Never synthesize the host policy from this input.
@@ -48,6 +70,14 @@ def wasm(fixed):
                 require(tag[0] not in sections, 'duplicate section')
                 sections[tag[0]] = io.BytesIO(payload)
     require(8 not in sections, 'unexpected start section')
+    # Global 3 initializes the pinned compiler's first local region index.
+    globals_section = sections[6]
+    require(number(globals_section) >= 4, 'missing region globals')
+    for _ in range(4):
+        globals_section.read(3)  # type, mutability, constant opcode
+        initial = number(globals_section)
+        require(globals_section.read(1) == b'\x0b', 'global initializer')
+    require(initial == GLOBAL_REGIONS, 'global region count changed, check the Es profile')
     types, functions = [], []
     t, imports, definitions, memory, exports = (sections[i] for i in (1, 2, 3, 5, 7))
     for _ in range(number(t)):
@@ -107,7 +137,9 @@ def linked():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['linked']:
+    if sys.argv[1:] == ['profile']:
+        profile()
+    elif sys.argv[1:] == ['linked']:
         linked()
     else:
         phase, adapter = sys.argv[1:]

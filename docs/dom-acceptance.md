@@ -280,6 +280,74 @@ KS_HOST= node test/playwright-features.mjs --chromium "${checks[@]}"
 python3 tools/dom-wpt.py --issue 78 --tests out/message-tests.json
 ```
 
+## Text updates before capture (#184)
+
+The [HTML marker algorithm](https://github.com/whatwg/html/blob/0162cee0c42a82267354d38fbc6a2503ee295b77/source#L70514-L70630)
+matches a named point or a range. Goose supports a subset for the final
+state of an active HTML document. A template directly inside the body with only a
+nonempty `for` attribute can replace text between `<?start name="item"?>`
+and `<?end?>` (or the end of the parent), or insert text before
+`<?marker name="item"?>`. Targets are HTML `div`, `span` and `p` elements.
+Use a single literal name on each start or point instruction. Text can
+supply another marker for a later update.
+
+The parser checks the contents at the explicit closing template tag.
+This gives up incremental visibility while the template is still open.
+It does not implement the standard's open-tag removal timing or mutation
+record sequence. Nested ranges, general element and stylesheet updates,
+script streaming APIs and shadow scopes remain outside this subset. Ordinary
+templates and fragment parsing keep their existing behavior.
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50775498284)
+failed the new image check on both Goose hosts. After complete and split
+writes each still showed a red 100px card with loading text. Chromium
+showed a green 160px card with the final text. The
+[control](../test/dom-acceptance.mjs) uses preloaded CSS and sets the
+ready class only when the expected text is present. It compares the DOM,
+computed background and width, a solid pixel and all RGB pixels against
+each browser's static page. A second use of a consumed marker must leave
+an ordinary inert template. This tests the first capture after the
+application check. It measures no navigation or capture speedup.
+
+The [focused comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50776314215)
+on `bc98aaa` used the parser and test from `8f560e0`. All three browsers
+matched their static images exactly in both delivery modes. On each
+Goose host the 55 partial-update files went from 6 to 12 passes and
+48 to 74 of 543 assertions. The broader 76 template files went from
+26 to 32 passes and 744 to 770 of 1,243 assertions. No named failures
+were added. Chromium 159 remained at 51/55 and 71/76.
+
+The recovered `template-for-` cases are `prepend-text`, `gradual-append`,
+`replace-children-with-text`, `case-sensitive`, `case-sensitive-dom-inserted`
+and `empty`. The `multiple-cases` file gains 20 assertions and still fails.
+The original `style` case inserts a stylesheet and remains unsupported.
+
+### A label styled by the existing page
+
+For a point or text range in an HTML `div`, the update can also contain
+one bare HTML `span` with one text child, optionally preceded by plain
+text. The [HTML insertion rule](https://github.com/whatwg/html/blob/0162cee0c42a82267354d38fbc6a2503ee295b77/source#L147707-L147727)
+places content before the end marker or at the end of the target. Surf
+reproduces this final state at the closing tag with a fresh span and the
+already parsed text. It never moves nodes from the template or parses
+that text again. Attributes on the span, nested markup or multiple spans
+leave the whole update inert, including any leading text.
+
+The `templateChunkAdoption` control samples after `document.close()`.
+An existing `#card > span` rule supplies the green background. The test
+checks text and child types, ownership, template removal, computed color,
+the 160 × 40 box and a solid pixel. It compares every RGB pixel to a
+static label in the same renderer for complete and split writes. This
+checks the first finished image without measuring capture latency.
+
+The [baseline](https://github.com/mewhhaha/goose-surf/actions/runs/50800347747)
+kept the red placeholder on both Surf hosts. In the
+[focused comparison](https://github.com/mewhhaha/goose-surf/actions/runs/50800496352)
+both hosts and Chromium 159 matched their static images. Both hosts
+recovered `template-for-append-text-and-element.html` and
+`template-for-prepend-element.html`. The two spans in
+`template-for-append-element.html` still exceed this subset.
+
 ## Reproduction
 
 Use the [pinned runners](../ROADMAP.md#animation-checks), build with

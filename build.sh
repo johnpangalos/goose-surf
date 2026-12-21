@@ -86,13 +86,16 @@ compile_aot() {
   fetch "https://raw.githubusercontent.com/mewhhaha/wtime/$rev/tests/fixtures/aot/surf-host.c" \
     "$host" 2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc
 
+  python3 -B tools/check-aot.py profile > out/engine.regions
   build_phase goose-to-wasm/ks-engine "toolchain/$goose/bin/goosew" src/ks_engine.goose \
-    --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 -O2 -o out/engine.wasm
+    --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 \
+    --wasm-region-profile out/engine.regions -O2 -o out/engine.wasm
   build_phase verify/wasm python3 -B tools/check-aot.py wasm "$host"
+  # CI shares engine.so across runners. A native target can require AVX-512.
   build_phase wtime-aot/ks-engine "$dir/wtime-aot" out/engine.wasm --backend x64 \
-    --cdylib --typed-callbacks -o out/engine.so
+    --target-cpu x86-64-v3 --cdylib --typed-callbacks -o out/engine.so
   build_phase verify/library python3 -B tools/check-aot.py library "$host"
-  rm out/engine.wasm
+  rm out/engine.wasm out/engine.regions
   build_phase clang-object/typed-host "$cc" -O2 -fstack-protector-strong -fPIE \
     -c "$host" -o out/ks-engine.o
 }

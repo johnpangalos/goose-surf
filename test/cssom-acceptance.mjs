@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
-export async function cssomValues({page,reference}) {
+export async function cssomValues({page,reference,base}) {
   await page.setContent(`<!doctype html><style>body { color: rgb(12, 34, 56) } #rule {}</style>
     <div id="inline"></div><div id="rule"></div>`);
   const result = await page.evaluate(() => {
@@ -102,6 +102,52 @@ export async function cssomValues({page,reference}) {
       'margin-left: 1px; margin-inline-start: 2px; margin-top: 3px; margin-right: 4px; margin-bottom: 5px;';
     assert.deepEqual(logical,[text,'2px','1px','4px']);
   }
+  await page.goto(base + '/local-worker/');
+  await numericConversions(page,reference);
+}
+
+// Run the same pure conversions in both realms. Chromium 159 has numeric
+// constructors in workers but lacks the CSS namespace used by WPT factories.
+function resolutionUnits() {
+  const pair = v => [v.value,v.unit];
+  const alias = new CSSUnitValue(2,'x'), dpi = new CSSUnitValue(96,'dpi');
+  const sum = new CSSMathSum(alias,dpi);
+  function error(unit) {
+    try { alias.to(unit); } catch (e) { return e.name; }
+    return 'accepted';
+  }
+  return {
+    source:pair(alias), resolution:alias.type().resolution,
+    dpi:pair(alias.to('dpi')), inverse:pair(dpi.to('x')),
+    canonical:Array.from(sum.toSum().values,pair),
+    requested:Array.from(sum.toSum('x','dpi').values,pair),
+    ratio:pair(alias.div(dpi).to('number')),
+    errors:[error('px'),error('bogus')],
+    factory:typeof CSS === 'undefined' ? null : pair(CSS.x(2)),
+    parsers:[typeof CSSNumericValue.parse,typeof CSSStyleValue.parse,typeof CSSStyleValue.parseAll]
+  };
+}
+
+async function numericConversions(page,reference) {
+  const expected = {
+    source:[2,'x'], resolution:1, dpi:[192,'dpi'], inverse:[1,'x'],
+    canonical:[[3,'dppx']], requested:[[3,'x'],[0,'dpi']], ratio:[2,'number'],
+    errors:['TypeError','SyntaxError'], factory:[2,'x']
+  };
+  assert.deepEqual(await page.evaluate(resolutionUnits),{...expected,parsers:Array(3).fill('function')});
+  assert.equal(await page.evaluate(() => CSSNumericValue.parse('2x').to('dpi').value),192);
+  const workerResult = await page.evaluate(async source => {
+    const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    try {
+      return await new Promise((resolve,reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = e => reject(new Error(e.message));
+      });
+    } finally { worker.terminate(); URL.revokeObjectURL(url); }
+  }, 'postMessage((' + resolutionUnits + ')())');
+  assert.deepEqual(workerResult,{...expected,factory:reference ? null : expected.factory,
+    parsers:Array(3).fill('undefined')});
 }
 
 // Sample the endpoints and midpoint of each CSS Syntax identifier range,
