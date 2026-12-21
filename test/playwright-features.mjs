@@ -6505,39 +6505,6 @@ T.collation = async ({page}) => {
   assert.deepEqual(await page.evaluate(values),values());
 };
 T.cssomValues = cssomValues;
-T.axisLayerProbe = async ({page}) => {
-  await page.setViewportSize({width:96,height:80});
-  await page.setContent('<!doctype html><style>body{margin:0}div{width:96px;height:80px}#rule{}</style><div id="sample"></div>');
-  const ink=['#ff0000','#00ff00','#0000ff','#00ffff','#ff00ff','#ffff00'];
-  for(const rule of [false,true]) for(const [x,y,layers] of [
-    ['8px, 36px','5px',2],['8px','5px, 21px',2],['8px, 36px','5px, 21px, 37px',6],
-    ['8px, 36px','5px, 21px, 37px',1],['8px, 36px','5px, 21px, 37px',3],
-    ['8px, 36px',null,2],[null,'5px, 21px',2],['right 8px, 36px','bottom 5px',2],
-    ['8px, 36px','5px, 21px',4],['8px, 36px','5px, 21px',1],['8px','5px',2]]) {
-    const result=await page.evaluate(({rule,x,y,ink})=>{
-      const el=document.querySelector('div'),r=document.styleSheets[0].cssRules[2];
-      el.id=rule?'rule':'sample';r.style.cssText=el.style.cssText='';
-      const s=rule?r.style:el.style,m=rule?r.styleMap:el.attributeStyleMap;
-      s.backgroundImage=ink.map(c=>'linear-gradient('+c+','+c+')').join(',');
-      s.backgroundSize='8px 8px';s.backgroundRepeat='no-repeat';
-      if(x)m.set('background-position-x',x);
-      if(y)m.set('background-position-y',y);
-      const cs=getComputedStyle(el),cm=el.computedStyleMap(),p='background-position';
-      const axes=o=>[o.backgroundPositionX,o.backgroundPositionY,o.backgroundPosition];
-      const copy=document.createElement('div');
-      copy.style.cssText=s.cssText;
-      return {decl:axes(s),copy:axes(copy.style),typed:String(m.get(p)),computed:axes(cs),map:[...['-x','-y',''].map(i=>cm.getAll(p+i).map(String))],full:s.background};
-    },{rule,x,y,ink:ink.slice(0,layers)});
-    const rgb=colors(await page.screenshot(),96,80), points=[];
-    for(const c of ink.slice(0,layers)){
-      const n=parseInt(c.slice(1),16);let count=0,x0=96,y0=80;
-      for(let j=0;j<96*80;j++)if(rgb.readUIntBE(3*j,3)===n){count++;x0=Math.min(x0,j%96);y0=Math.min(y0,Math.floor(j/96));}
-      points.push(count?[x0,y0,count]:[]);
-    }
-    console.log('AXIS52 '+JSON.stringify({rule,x,y,layers,...result,points}));
-  }
-};
-
 T.numericStages = numericStages;
 T.decorationLines = options => decorationLines(options,base);
 T.gridDeclarations = gridDeclarations;
