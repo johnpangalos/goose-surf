@@ -796,17 +796,24 @@ fn h_text_patch(es: Es&, tpl: i64) {
     // elements out of inert template content or reparse text as markup.
     let content = nd_content(es, tpl);
     if content < 0 { return; }
-    var label: i64 = -1;
-    var child: i64 = es.nodes[content].first;
+    let first = es.nodes[content].first;
+    let last = es.nodes[content].last;
+    // A pair must occupy the entire update. Validate both labels below.
+    let pair = first >= 0 && last >= 0 && es.nodes[first].next == last &&
+               es.nodes[first].kind == NK_ELEMENT && es.nodes[last].kind == NK_ELEMENT;
+    var has_label = false;
+    var child: i64 = first;
     while child >= 0 {
         let d = es.nodes[child];
         if d.kind == NK_ELEMENT {
-            // One final bare HTML span containing only text. Its only
-            // optional sibling is a preceding text run, never a marker.
-            if d.ns != 0 || d.name != A_SPAN || d.attr >= 0 || d.next >= 0 ||
+            if d.ns != 0 || d.name != A_SPAN || d.attr >= 0 ||
                d.first < 0 || d.first != d.last || es.nodes[d.first].kind != NK_TEXT { return; }
-            if d.prev >= 0 && (es.nodes[d.prev].kind != NK_TEXT || es.nodes[d.prev].prev >= 0) { return; }
-            label = child;
+            // Only a single label can have a preceding text run.
+            if !pair {
+                if d.next >= 0 { return; }
+                if d.prev >= 0 && (es.nodes[d.prev].kind != NK_TEXT || es.nodes[d.prev].prev >= 0) { return; }
+            }
+            has_label = true;
         } else if d.kind != NK_TEXT && !(d.kind == 7 && (str_eq_ascii(es, d.name, "start") ||
            str_eq_ascii(es, d.name, "end") || str_eq_ascii(es, d.name, "marker"))) { return; }
         child = d.next;
@@ -824,7 +831,7 @@ fn h_text_patch(es: Es&, tpl: i64) {
     let parent = es.nodes[start].parent;
     let target = es.nodes[parent];
     if target.ns != 0 || (target.name != A_DIV && target.name != A_SPAN && target.name != A_P) { return; }
-    if label >= 0 && target.name != A_DIV { return; }
+    if has_label && target.name != A_DIV { return; }
     let point = str_eq_ascii(es, es.nodes[start].name, "marker");
     let prev = es.nodes[start].prev;
     var after: i64 = es.nodes[start].next;
@@ -851,7 +858,7 @@ fn h_text_patch(es: Es&, tpl: i64) {
     }
     while child >= 0 {
         let d = es.nodes[child];
-        if child == label {
+        if d.kind == NK_ELEMENT {
             // Materialize a fresh label from parsed character data only.
             let span = h_new(es, A_SPAN, 0);
             node_append(es, span, text_new(es, es.nodes[d.first].data));
