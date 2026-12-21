@@ -113,6 +113,7 @@ export async function cssomValues({page,reference,base}) {
     return {checks,props,valid,conversions};
   });
   console.log('cssom',JSON.stringify(result));
+  await sizeLimitOrder(page);
   await identifierMaps(page,reference);
   await escapedIdentifiers(page);
   await backgroundPositions(page,reference);
@@ -167,6 +168,57 @@ export async function cssomValues({page,reference,base}) {
   }
   await page.goto(base + '/local-worker/');
   await numericConversions(page,reference);
+}
+
+// Constrain a smaller or larger box so the winning size limit affects layout.
+async function sizeLimitOrder(page) {
+  const cases = [];
+  for (const mode of ['horizontal-tb','vertical-rl']) {
+    for (const axis of ['width','height']) {
+      const flow = (axis === 'width') === (mode === 'horizontal-tb') ? 'inline-size' : 'block-size';
+      for (const limit of ['min','max']) {
+        const min = limit === 'min';
+        const base = `writing-mode: ${mode}; ${axis}: ${min ? 10 : 120}px; `;
+        cases.push({base,axis,physical:limit+'-'+axis,logical:limit+'-'+flow,
+          other:(min ? 'max-' : 'min-') + flow + (min ? ': 160px;' : ': 5px;')});
+      }
+    }
+  }
+  const results = await page.evaluate(cases => {
+    const results = [];
+    for (const id of ['inline','rule']) {
+      const el = document.getElementById(id), rule = document.styleSheets[0].cssRules[1];
+      const style = id === 'inline' ? el.style : rule.style;
+      const map = id === 'inline' ? el.attributeStyleMap : rule.styleMap;
+      for (const {base,axis,physical,logical,other} of cases) {
+        const read = () => [style.cssText,getComputedStyle(el)[axis],el.getBoundingClientRect()[axis]];
+        style.cssText = base + physical + ': 32px; ' + logical + ': 80px;';
+        const rows = [read()];
+        style.setProperty(physical,'4deg');
+        rows.push(read());
+        style.setProperty(physical,'32px');
+        rows.push(read());
+        map.set(logical,CSS.px(64));
+        rows.push(read());
+        // Preserve the existing order across minimum and maximum groups.
+        style.cssText = base + physical + ': 32px; ' + other;
+        style.setProperty(physical,'40px');
+        rows.push(read());
+        results.push(rows);
+      }
+    }
+    return results;
+  },cases);
+  assert.equal(results.length,2 * cases.length);
+  for (const id of ['inline','rule']) {
+    for (const {base,physical,logical,other} of cases) {
+      const first = [base + physical + ': 32px; ' + logical + ': 80px;','80px',80];
+      assert.deepEqual(results.shift(),[first,first,
+        [base + logical + ': 80px; ' + physical + ': 32px;','32px',32],
+        [base + physical + ': 32px; ' + logical + ': 64px;','64px',64],
+        [base + physical + ': 40px; ' + other,'40px',40]],id + ' ' + base + physical);
+    }
+  }
 }
 
 // Run the same pure conversions in both realms. Chromium 159 has numeric
