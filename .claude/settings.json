@@ -1,6 +1,42 @@
 {
   "permissions": {
-    "allow": ["mcp__claude-code-remote__archive_session"],
+    "allow": [
+      "mcp__claude-code-remote__archive_session",
+      "Edit",
+      "Write",
+      "Bash(git fetch *)",
+      "Bash(git checkout -b *)",
+      "Bash(git switch -c *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push origin bfw/*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git rev-parse*)",
+      "Bash(sh scripts/check.sh*)",
+      "Bash(git restore --source=refs/bfw/runners *)",
+      "Bash(node .bfw/runner.ts *)",
+      "Bash(sh tests/acceptance/check.sh*)",
+      "Bash(sh scripts/cloud-setup.sh*)",
+      "Bash(npm ci *)",
+      "Bash(bash build.sh *)",
+      "Bash(KS_SPLIT_BROWSER=1 bash build.sh *)",
+      "Bash(toolchain/*)",
+      "Bash(./toolchain/*)",
+      "Bash(out/ks-engine *)",
+      "Bash(node test/*)",
+      "Bash(node tools/*)",
+      "Bash(node test-*)",
+      "Bash(python3 tools/*)",
+      "Bash(python3 test-*)",
+      "Bash(KITESURF_TEST_DEPS=* node *)",
+      "Bash(KS_HOST=* node *)",
+      "Bash(RUNS=* node tools/*)",
+      "Bash(export KITESURF_TEST_DEPS=*)",
+      "Bash(export KS_HOST=*)"
+    ],
     "deny": [
       "Edit(/tests/acceptance/**)",
       "Edit(/REVIEW.md)",
@@ -14,7 +50,11 @@
       "Bash(git worktree remove --force*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
-      "Bash(gh pr merge *)"
+      "Bash(gh pr merge *)",
+      "Bash(git push *--force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)",
+      "Bash(git push origin main*)"
     ]
   },
   "hooks": {

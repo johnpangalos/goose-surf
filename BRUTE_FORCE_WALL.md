@@ -15,7 +15,8 @@ Node (`.mjs`) and Python scripts that start the built browser.
 - Every turn (`scripts/check.sh`, ~3 s): `goosew --check` type-checks the three browser programs
   (`ks_engine`, `ks_host`, `scene_host`), then the deterministic JavaScript regressions CI runs
   before it builds. It does not build the browser.
-- Full, a task's done check and the run's gate: `sh tests/acceptance/check.sh` (on an idle
+- Full, a task's done check and the run's gate: `sh tests/acceptance/check.sh`, which each run's
+  lead writes on its integration branch (on an idle
   machine ~1.5 min to build with `KS_SPLIT_BROWSER=1`, ~2 min of checks; 3 builds at once on
   4 CPUs take ~4 min). It builds, then checks identical pixels, layout and script results against
   the baseline (`tests/acceptance/same-output.mjs`), retained paint against full redraws, the
@@ -31,6 +32,8 @@ and frameworks; how to run one test; the settings and config that trip agents up
 needs to run inside Claude Code's sandbox; and what earlier runs learned. The driver puts this
 section into every worker's brief, so keep it short and true of every task.
 
+- A cloud session has none of the system packages the build needs (`build.sh` stops with "ks-serve needs Python 3, pkg-config, libsoup-3.0, …"). Install them once per machine from the repo's parent folder: `sh goose-surf/scripts/cloud-setup.sh` (apt packages, then `npm ci --prefix examples`).
+- Chromium is installed in cloud sessions at `/opt/pw-browsers/chromium`. When it isn't clear what a page should do, run it there (`chromium.launch({ executablePath: '/opt/pw-browsers/chromium' })` with the `playwright-core` from `examples/`) and compare with `out/ks-serve`.
 - Linux x86-64 only. Goose is its own language: read `toolchain/goose-to-wasm-v2026.6-1-linux-x64/bin/goosew guide rules` (and `guide types`, `guide refs`, `guide --cheatsheet`) before writing Goose. Copy the patterns of the file you are editing.
 - Build: `KS_SPLIT_BROWSER=1 bash build.sh --browser`. Always pass `--browser`; without it build.sh also downloads wtime and builds the wasm targets. `KS_SPLIT_BROWSER=1` splits the C into 12 units compiled 4 at a time (~80 s idle); without it one clang process takes ~5 min.
 - Fast feedback while editing: `toolchain/goose-to-wasm-v2026.6-1-linux-x64/bin/goosew src/ks_engine.goose --check` (2 s) catches Goose type errors without building; `ks_host.goose` is the CDP host, `scene_host.goose` the scene player.
