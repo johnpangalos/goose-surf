@@ -1366,6 +1366,20 @@ const imageOptions = n => {
     credentials: co === null || lc(co) === 'use-credentials' ? 'include' : 'same-origin',
     policy: policy ? lc(policy) : undefined};
 };
+// Both synchronous data URLs and completed requests own a cache entry.
+// Eviction drops only that entry. Live elements keep their own descriptors.
+const accountImage = (url, key, load) => {
+  const {image, body} = load.result;
+  const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (body || '').length);
+  const cache = url.startsWith('data:') ? inlineCache : imageCache;
+  cache.queue.push({key, load, bytes});
+  cache.bytes += bytes;
+  while (cache.queue.length > 64 || cache.bytes > cache.limit) {
+    const old = cache.queue.shift();
+    if (imageLoads.get(old.key) === old.load) imageLoads.delete(old.key);
+    cache.bytes -= old.bytes;
+  }
+};
 const loadImage = (url, cb, options) => {
   const key = imageLoadKey(url, options);
   const l = imageLoads.get(key);
@@ -1388,17 +1402,7 @@ const loadImage = (url, cb, options) => {
       const image = r.image || $.decodeImage(r.body || '', -1, false, opaque);
       r = load.result = { opaque, status: r.status, mime:r.mime || (!image && mimeOf({list:lowerHeaders(r.headers || [])})?.essence), width: r.width, height: r.height, image, body: image ? '' : r.body };
       if (current && K.cacheDisabled) imageLoads.delete(key);
-      if (current && !K.cacheDisabled) {
-        const bytes = 2 * url.length + (image ? 4 * image[1] * image[2] : 2 * (r.body || '').length);
-        const cache = url.startsWith('data:') ? inlineCache : imageCache;
-        cache.queue.push({ key, bytes });
-        cache.bytes += bytes;
-        while (cache.queue.length > 64 || cache.bytes > cache.limit) {
-          const old = cache.queue.shift();
-          imageLoads.delete(old.key);
-          cache.bytes -= old.bytes;
-        }
-      }
+      else if (current) accountImage(url, key, load);
     }
     for (const f of waiting) f(r);
   });
@@ -1553,7 +1557,12 @@ const runImageUpdate = (n, force) => {
   if (url.startsWith('data:')) {
     const r = inlineImage(url);
     if (r) {
-      if (!K.cacheDisabled) imageLoads.set(key, { result: r, waiting: null });
+      // A pending CSS load with this key still owns its waiting callbacks.
+      if (!K.cacheDisabled && !imageLoads.has(key)) {
+        const load = { result: r, waiting: null };
+        imageLoads.set(key, load);
+        accountImage(url, key, load);
+      }
       show(r);
       setTimeout(told, 0);
       return;
