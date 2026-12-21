@@ -515,6 +515,17 @@
   }
   expose('Temporal', Temporal);
 
+  // Date.prototype.toTemporalInstant: the Date's time value as a Temporal.Instant.
+  // The native getTime performs the thisTimeValue brand check, so a non-Date receiver throws TypeError.
+  const dateTimeValue = Date.prototype.getTime;
+  hide(Date.prototype, 'toTemporalInstant', {
+    toTemporalInstant() {
+      const t = dateTimeValue.call(this);
+      if (t !== t) throw new RangeError('Cannot convert an invalid Date to a Temporal.Instant');
+      return Instant.fromEpochMilliseconds(t);
+    },
+  }.toTemporalInstant);
+
   // Hooks used by Intl.DateTimeFormat and Intl.DurationFormat in 1-z-lang.js.
   const DATE_TIME_KINDS = new Set(['Instant', 'PlainDate', 'PlainTime', 'PlainDateTime', 'PlainYearMonth', 'PlainMonthDay', 'ZonedDateTime']);
   K.isTemporalDateTime = v => !!(v && typeof v === 'object' && v[TEMPORAL] && DATE_TIME_KINDS.has(v[TEMPORAL].kind));
