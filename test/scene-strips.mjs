@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { colors } from '../tools/reference-png.mjs';
+import { sceneCapabilities, startImageStream } from '../examples/scene-client.mjs';
 import { scenePlayer, fields, missingImage } from './scene-stream.mjs';
 
 const width = 1280, height = 720;
@@ -60,7 +61,7 @@ try {
 
 async function check(ws) {
   const pending = new Map(), frames = [];
-  let next = 0, session, batch, resets = 0, wire;
+  let next = 0, session, batch, resets = 0, wire, packets;
   function count(data, outgoing) {
     if (!wire) return;
     const n = Buffer.byteLength(data);
@@ -86,6 +87,7 @@ async function check(ws) {
     if (sessionId !== session || method !== 'Kitesurf.sceneFrame') return;
     count(data,false);
     const packet = b64(params.data);
+    if (packet[0] !== 2) packets?.push(packet);
     if (packet[0] === 2) {
       if (JSON.parse(packet.subarray(11)).t === 'sceneReset') resets++;
     } else if (packet[0] === 4) {
@@ -323,6 +325,71 @@ async function check(ws) {
   await scene('stopSceneStream');
   await send('Target.closeTarget',{targetId});
   report.recovery = 'passed';
+  // Compare entire resource and frame payloads. Fresh targets give each
+  // recorder the same sequence numbers without rewriting any wire bytes.
+  const {abi,wireVersion} = manifest;
+  const basic = {abi,wireVersion};
+  const unknown = {...basic,retainedFrames:1,scrollDeltas:'yes',future:true};
+  assert.deepEqual(sceneCapabilities(manifest),{representations:['image'],retainedFrames:true,scrollDeltas:true});
+  assert.throws(()=>sceneCapabilities({...manifest,wireVersion:19}),/version 18/);
+  assert.throws(()=>sceneCapabilities({...manifest,abi:5}),/ABI 4/);
+  const options = {width,height,fps:60,allowPartial:true};
+  const request = {...options,verticalScrollStrips:1};
+  for (const echo of [undefined,2,1]) {
+    const reply = await startImageStream(async (method,p)=>{
+      assert.equal(method,'Kitesurf.startSceneStream');
+      assert.deepEqual(p,request);
+      return {heartbeatMs:1000,verticalScrollStrips:echo};
+    },manifest,request);
+    assert.equal(reply.verticalScrollStrips,echo===1);
+  }
+
+  const reference = ref && await scenePlayer(ref);
+  let legacy;
+  report.fallback = [];
+  for (const [name,direct,caps=manifest,prefer] of [
+    ['legacy',options],['legacy terminal',{...request,terminal:true}],
+    ['legacy text',{...request,text:true}],['unknown strip version',{...request,verticalScrollStrips:2}],
+    ['absent capabilities',null,basic],['unknown capabilities',null,unknown],
+    ['retained only',null,{...basic,retainedFrames:true}],
+    ...['vector','glyph','terminal','unknown'].map(mode=>[mode,null,manifest,mode]),
+  ]) {
+    const target = await send('Target.createTarget',{url:'about:blank'});
+    session = (await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+    await call('Page.enable');
+    await call('Runtime.enable');
+    await viewport(width);
+    await reset();
+    packets = [];
+    if (direct) {
+      assert.deepEqual(await scene('startSceneStream',direct),{heartbeatMs:1000});
+    } else {
+      const result = await startImageStream((method,p)=>{
+        assert.equal(method,'Kitesurf.startSceneStream');
+        assert.deepEqual(p,caps.retainedFrames===true ? options : {width,height,fps:60});
+        return call(method,p);
+      },caps,{...request,prefer});
+      assert.deepEqual(result,{representation:'image',fallback:!!prefer,heartbeatMs:1000,verticalScrollStrips:false});
+    }
+    const initial = await receive(3);
+    const missingB64 = missingImage(initial.batch.subarray(5,13));
+    assert.equal((await scene('getSceneResources',{missingB64})).batchB64,initial.batch.toString('base64'));
+    replay(play,initial,null,gold[0]);
+    if (reference) replay(reference,initial,null,gold[0]);
+    await scroll(9);
+    await ack(initial.seq);
+    const moved = await receive(3);
+    replay(play,moved,null,gold[2]);
+    if (reference) replay(reference,moved,null,gold[2]);
+    assert.equal(packets.length,4);
+    legacy ??= packets;
+    assert(packets.every((p,i)=>p.equals(legacy[i])),name+' changed image stream bytes');
+    report.fallback.push({name,sha256:createHash('sha256').update(Buffer.concat(packets)).digest('hex')});
+    packets = undefined;
+    await send('Target.detachFromTarget',{sessionId:session});
+    await send('Target.closeTarget',{targetId:target.targetId});
+  }
+
   mkdirSync('out/pr-wpt',{recursive:true});
   writeFileSync('out/pr-wpt/scene-strips-'+report.host+'.json',JSON.stringify(report,null,2)+'\n');
   console.log('PASS scene strips, exact pixels and recovery',report.host);
