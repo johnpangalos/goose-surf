@@ -24,6 +24,18 @@ export const decodeAs = (bytes, name) => {
   if (name === 'replacement') return bytes.length ? '�' : '';
   return (decoderFor(name) ?? new TextDecoder(name)).decode(bytes);
 };
+// The text of bytes that are valid in `name`, or null when they are not.
+// Only the TypeError of invalid data is null; x-user-defined and replacement
+// never fail, so they decode as decodeAs does.
+export const decodeFatal = (bytes, name) => {
+  if (name === 'x-user-defined' || name === 'replacement') return decodeAs(bytes, name);
+  try {
+    return (decoderFor(name, true) ?? new TextDecoder(name, {fatal: true})).decode(bytes);
+  } catch (e) {
+    if (e instanceof TypeError) return null;
+    throw e;
+  }
+};
 const bom = b => (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'UTF-8' : b[0] === 0xfe && b[1] === 0xff ? 'UTF-16BE' : b[0] === 0xff && b[1] === 0xfe ? 'UTF-16LE' : null);
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const trimHttpWs = s => s.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');

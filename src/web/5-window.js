@@ -2256,7 +2256,11 @@ K.start = (url, html, o) => {
     Object.setPrototypeOf(document, XMLDocument.prototype);
     parser.rest = '';
     $.quirks(false);
-    parser.xml = xmlReader(html, document, { seen: n => parser.seen.push(n) });
+    // Bytes that are not valid in their encoding are a well-formedness error,
+    // raised by the parse loop like any other, so the parsererror document and
+    // the load after it are the same as for a broken document.
+    parser.xml = o.undecodable ? () => { throw Object.assign(new Error('Document is not valid in its encoding'), { xml: true }); } :
+      xmlReader(html, document, { seen: n => parser.seen.push(n) });
     return;
   }
   parser.network = o.documentStream;
