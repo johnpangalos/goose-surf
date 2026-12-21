@@ -1329,7 +1329,10 @@ fn box_fixup(es: Es&, b: i64) {
         if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 &&
                 es.nodes[es.boxes[b].node].style == es.boxes[b].st {
             let fst = st_first_line(es, es.boxes[b].st);
-            if fst >= 0 { es.b_ext[bx_ext_at(es, b)].fl_st = fst as i32; }
+            if fst >= 0 {
+                let ext = bx_ext_at(es, b);
+                es.b_ext[ext].fl_st = fst as i32;
+            }
         }
         box_fixup_block(es, b);
         let slot = es.boxes[b].ext;
@@ -3361,7 +3364,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         let next = bx_part(es, b);
         if next >= 0 {
             h = min(h, content + ve);
-            es.b_ext[bx_ext_at(es, next)].column_used = (max(0.0, used as f64) + max(0.0, h - ve)) as f32;
+            let next_ext = bx_ext_at(es, next);
+            es.b_ext[next_ext].column_used = (max(0.0, used as f64) + max(0.0, h - ve)) as f32;
         }
     }
     es.boxes[b].h = h;
@@ -4742,7 +4746,8 @@ recursive fn first_line_children(es: Es&, root: i64, parent: i64) {
             style_apply(es, ps, inl);
             style_building = false;
             style_fix(es, ps, n);
-            es.b_ext[bx_ext_at(es, b)].fl_st = ps as i32;
+            let ext = bx_ext_at(es, b);
+            es.b_ext[ext].fl_st = ps as i32;
             first_line_children(es, b, ps);
         } else if q.out == 0 && q.kind == BX_BLOCK && !q.inl {
             if first_line_style(es, b) == parent { first_line_children(es, b, parent); }
@@ -5818,7 +5823,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             let legacy = es.clamp.root == b && str_eq_ascii(es, s_kw(es, st, X_CONTINUE), "-webkit-legacy");
             if legacy && visible_height < 0.0 {
                 visible_height = y;
-                es.b_ext[bx_ext_at(es, b)].visible_frags = (lf - es.boxes[b].f0) as i32;
+                let line_ext = bx_ext_at(es, b);
+                es.b_ext[line_ext].visible_frags = (lf - es.boxes[b].f0) as i32;
             }
             if !legacy {
                 // Discard any clearance introduced by this rejected line.
@@ -6928,7 +6934,10 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 let forced = (!row || item.line != prev.line) &&
                     (es.styles[x.st].broken && says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") ||
                     !prior.anon && es.styles[prior.st].broken && says_column(es, prior.st, "break-after", "-webkit-column-break-after", "break-after"));
-                if forced || x.ext >= 0 { es.b_ext[bx_ext_at(es, item.box)].flex_margin_break = forced; }
+                if forced || x.ext >= 0 {
+                    let item_ext = bx_ext_at(es, item.box);
+                    es.b_ext[item_ext].flex_margin_break = forced;
+                }
             }
             if x.anon || !es.styles[x.st].broken { continue; }
             let ext = bx_ext_at(es, item.box);

@@ -3841,6 +3841,8 @@ fn pin_scripts(es: Es&) {
     es.gc_pack_at = 128;
 }
 
+// The *_at helpers may append to the table being written. Keep the lookup
+// after the default-value guard and finish it before indexing the table.
 // LBox side-arena accessors: allocate side records only when non-default values are written.
 fn bx_edges_at(es: Es&, b: i64) -> i64 {
     var e: i64 = es.boxes[b].edges;
@@ -3871,18 +3873,18 @@ fn bx_br(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { r
 fn bx_bb(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].bb; }
 fn bx_bl(es: const Es&, b: i64) -> f64 { let e = es.boxes[b].edges; if e < 0 { return 0.0; } return es.b_edges[e].bl; }
 
-fn bx_set_mt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mt = v; }
-fn bx_set_mr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mr = v; }
-fn bx_set_mb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].mb = v; }
-fn bx_set_ml(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].ml = v; }
-fn bx_set_pt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pt = v; }
-fn bx_set_pr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pr = v; }
-fn bx_set_pb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pb = v; }
-fn bx_set_pl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].pl = v; }
-fn bx_set_bt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bt = v; }
-fn bx_set_br(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].br = v; }
-fn bx_set_bb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bb = v; }
-fn bx_set_bl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } es.b_edges[bx_edges_at(es, b)].bl = v; }
+fn bx_set_mt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].mt = v; }
+fn bx_set_mr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].mr = v; }
+fn bx_set_mb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].mb = v; }
+fn bx_set_ml(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].ml = v; }
+fn bx_set_pt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].pt = v; }
+fn bx_set_pr(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].pr = v; }
+fn bx_set_pb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].pb = v; }
+fn bx_set_pl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].pl = v; }
+fn bx_set_bt(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].bt = v; }
+fn bx_set_br(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].br = v; }
+fn bx_set_bb(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].bb = v; }
+fn bx_set_bl(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].edges < 0 { return; } let at = bx_edges_at(es, b); es.b_edges[at].bl = v; }
 
 fn bx_mbo(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return 0.0; } return es.b_lay[l].mbo; }
 fn bx_b0(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -1.0; } return es.b_lay[l].b0; }
@@ -3893,14 +3895,14 @@ fn bx_lw(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { ret
 fn bx_lh(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -2.0; } return es.b_lay[l].lh; }
 fn bx_lc(es: const Es&, b: i64) -> f64 { let l = es.boxes[b].lay; if l < 0 { return -2.0; } return es.b_lay[l].lc; }
 
-fn bx_set_mbo(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].mbo = v; }
-fn bx_set_b0(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].b0 = v; }
-fn bx_set_b1(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].b1 = v; }
-fn bx_set_line_fit(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].line_fit = v; }
-fn bx_set_flow_cw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].flow_cw = v; }
-fn bx_set_lw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lw = v; }
-fn bx_set_lh(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lh = v; }
-fn bx_set_lc(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } es.b_lay[bx_lay_at(es, b)].lc = v; }
+fn bx_set_mbo(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].mbo = v; }
+fn bx_set_b0(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].b0 = v; }
+fn bx_set_b1(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].b1 = v; }
+fn bx_set_line_fit(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].line_fit = v; }
+fn bx_set_flow_cw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].flow_cw = v; }
+fn bx_set_lw(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].lw = v; }
+fn bx_set_lh(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].lh = v; }
+fn bx_set_lc(es: Es&, b: i64, v: f64) { if v == -2.0 && es.boxes[b].lay < 0 { return; } let at = bx_lay_at(es, b); es.b_lay[at].lc = v; }
 
 fn bx_top(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].top; }
 fn bx_t0(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].t0; }
@@ -3927,47 +3929,47 @@ fn bx_sdy(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { re
 fn bx_stx(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].stx; }
 fn bx_sty(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].sty; }
 
-fn bx_set_top(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].top = v as i32; }
-fn bx_set_t0(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].t0 = v as i32; }
-fn bx_set_t1(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].t1 = v as i32; }
-fn bx_set_part(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].part = v as i32; }
-fn bx_set_imin(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imin = v; }
-fn bx_set_imax(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imax = v; }
-fn bx_set_imh(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].imh = v; }
-fn bx_set_sw(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sw = v; }
-fn bx_set_sh(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sh = v; }
-fn bx_set_sux(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sux = v; }
-fn bx_set_suy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].suy = v; }
-fn bx_set_cdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cdy = v; }
-fn bx_set_alpha(es: Es&, b: i64, v: f64) { if v == 1.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].alpha = v; }
-fn bx_set_cspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cspan = v as i32; }
-fn bx_set_rspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].rspan = v as i32; }
-fn bx_set_marker(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].marker = v as i32; }
-fn bx_set_mkind(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].mkind = v as i32; }
-fn bx_set_mst(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].mst = v as i32; }
-fn bx_set_grid(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].grid = v as i32; }
-fn bx_set_garea(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].garea = v as i32; }
-fn bx_set_tf(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].tf = v as i32; }
-fn bx_set_ln(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ln = v as i32; }
-fn bx_set_ln_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ln_n = v as i32; }
-fn bx_set_sl(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sl = v as i32; }
-fn bx_set_sl_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sl_n = v as i32; }
-fn bx_set_cr(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cr = v as i32; }
-fn bx_set_cr_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cr_n = v as i32; }
-fn bx_set_tbl(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].tbl = v as i32; }
-fn bx_set_cap_t(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cap_t = v; }
-fn bx_set_cap_b(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cap_b = v; }
-fn bx_set_m3(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].m3 = v as i32; }
-fn bx_set_sub(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sub = v as i32; }
-fn bx_set_leg(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].leg = v; }
-fn bx_set_leg_off(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].leg_off = v; }
-fn bx_set_cont(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].cont = v; }
-fn bx_set_sdx(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sdx = v; }
-fn bx_set_sdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sdy = v; }
-fn bx_set_ostx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].ostx = v as i32; }
-fn bx_set_osty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].osty = v as i32; }
-fn bx_set_stx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].stx = v as i32; }
-fn bx_set_sty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } es.b_ext[bx_ext_at(es, b)].sty = v as i32; }
+fn bx_set_top(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].top = v as i32; }
+fn bx_set_t0(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].t0 = v as i32; }
+fn bx_set_t1(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].t1 = v as i32; }
+fn bx_set_part(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].part = v as i32; }
+fn bx_set_imin(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].imin = v; }
+fn bx_set_imax(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].imax = v; }
+fn bx_set_imh(es: Es&, b: i64, v: f64) { if v == -1.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].imh = v; }
+fn bx_set_sw(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sw = v; }
+fn bx_set_sh(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sh = v; }
+fn bx_set_sux(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sux = v; }
+fn bx_set_suy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].suy = v; }
+fn bx_set_cdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cdy = v; }
+fn bx_set_alpha(es: Es&, b: i64, v: f64) { if v == 1.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].alpha = v; }
+fn bx_set_cspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cspan = v as i32; }
+fn bx_set_rspan(es: Es&, b: i64, v: i64) { if v == 1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].rspan = v as i32; }
+fn bx_set_marker(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].marker = v as i32; }
+fn bx_set_mkind(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].mkind = v as i32; }
+fn bx_set_mst(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].mst = v as i32; }
+fn bx_set_grid(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].grid = v as i32; }
+fn bx_set_garea(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].garea = v as i32; }
+fn bx_set_tf(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].tf = v as i32; }
+fn bx_set_ln(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].ln = v as i32; }
+fn bx_set_ln_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].ln_n = v as i32; }
+fn bx_set_sl(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sl = v as i32; }
+fn bx_set_sl_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sl_n = v as i32; }
+fn bx_set_cr(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cr = v as i32; }
+fn bx_set_cr_n(es: Es&, b: i64, v: i64) { if v == 0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cr_n = v as i32; }
+fn bx_set_tbl(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].tbl = v as i32; }
+fn bx_set_cap_t(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cap_t = v; }
+fn bx_set_cap_b(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cap_b = v; }
+fn bx_set_m3(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].m3 = v as i32; }
+fn bx_set_sub(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sub = v as i32; }
+fn bx_set_leg(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].leg = v; }
+fn bx_set_leg_off(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].leg_off = v; }
+fn bx_set_cont(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].cont = v; }
+fn bx_set_sdx(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sdx = v; }
+fn bx_set_sdy(es: Es&, b: i64, v: f64) { if v == 0.0 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sdy = v; }
+fn bx_set_ostx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].ostx = v as i32; }
+fn bx_set_osty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].osty = v as i32; }
+fn bx_set_stx(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].stx = v as i32; }
+fn bx_set_sty(es: Es&, b: i64, v: i64) { if v == -1 && es.boxes[b].ext < 0 { return; } let at = bx_ext_at(es, b); es.b_ext[at].sty = v as i32; }
 
 // Direct readers from a loaded LBox value.
 fn lb_mt(es: const Es&, q: const LBox&) -> f64 { if q.edges < 0 { return 0.0; } return es.b_edges[q.edges].mt; }
@@ -4062,17 +4064,17 @@ fn clear_sheet_sources(es: Es&, n: i64) {
 fn nd_value(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].value; }
 fn nd_sx(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 || es.node_ext[x].suspend_x { return 0.0; } return es.node_ext[x].sx; }
 fn nd_sy(es: const Es&, n: i64) -> f64 { let x = es.nodes[n].ext; if x < 0 || es.node_ext[x].suspend_y { return 0.0; } return es.node_ext[x].sy; }
-fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].backend = v as! u32; }
-fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].content = v as i32; }
-fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow = v as i32; }
-fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].host = v as i32; }
-fn nd_set_slot_node(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_node = v as i32; }
+fn nd_set_backend(es: Es&, n: i64, v: i64) { if v == 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].backend = v as! u32; }
+fn nd_set_content(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].content = v as i32; }
+fn nd_set_shadow(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].shadow = v as i32; }
+fn nd_set_host(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].host = v as i32; }
+fn nd_set_slot_node(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].slot_node = v as i32; }
 fn nd_set_slot_span(es: Es&, n: i64, s0: i64, sn: i64) { let x = nd_ext_at(es, n); es.node_ext[x].slot_start = s0 as i32; es.node_ext[x].slot_len = sn as i32; }
-fn nd_set_slot_manual(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].slot_manual = v; }
-fn nd_set_shadow_closed(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].shadow_closed = v; }
-fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].value = v as i32; }
-fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sx = v; }
-fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } es.node_ext[nd_ext_at(es, n)].sy = v; }
+fn nd_set_slot_manual(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].slot_manual = v; }
+fn nd_set_shadow_closed(es: Es&, n: i64, v: bool) { if !v && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].shadow_closed = v; }
+fn nd_set_value(es: Es&, n: i64, v: i64) { if v < 0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].value = v as i32; }
+fn nd_set_sx(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].sx = v; }
+fn nd_set_sy(es: Es&, n: i64, v: f64) { if v == 0.0 && es.nodes[n].ext < 0 { return; } let at = nd_ext_at(es, n); es.node_ext[at].sy = v; }
 
 // Side-arena accessors for rare Style fields.
 fn st_ext_at(es: Es&, st: i64) -> i64 {
@@ -4089,14 +4091,14 @@ fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; i
 fn st_backdrop(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].backdrop; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
-fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].full = v as i32; }
-fn st_set_zoom(es: Es&, st: i64, v: f64) { if v == 1.0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].zoom = v; }
-fn st_set_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].before = v as i32; }
-fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].after = v as i32; }
-fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].marker = v as i32; }
-fn st_set_first_line(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].first_line = v as i32; }
-fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_before = v as i32; }
-fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].bare_after = v as i32; }
+fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].full = v as i32; }
+fn st_set_zoom(es: Es&, st: i64, v: f64) { if v == 1.0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].zoom = v; }
+fn st_set_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].before = v as i32; }
+fn st_set_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].after = v as i32; }
+fn st_set_marker(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].marker = v as i32; }
+fn st_set_first_line(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].first_line = v as i32; }
+fn st_set_bare_before(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].bare_before = v as i32; }
+fn st_set_bare_after(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].bare_after = v as i32; }
 
 // Grow es.bytes by n zero bytes using memcpy-backed chunks instead of a
 // scalar resize fill loop.

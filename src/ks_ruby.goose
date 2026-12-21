@@ -272,7 +272,10 @@ fn ruby_column(es: Es&, b: i64, first: i32, stop: i32) -> i64 {
     es.boxes[base].ruby = 2;
     var c = first;
     while c != stop { let n = es.boxes[c].next; box_append(es, base, c); c = n; }
-    if ruby_has_tab(es, base) { es.b_ext[bx_ext_at(es, base)].ruby_tabs = true; }
+    if ruby_has_tab(es, base) {
+        let ext = bx_ext_at(es, base);
+        es.b_ext[ext].ruby_tabs = true;
+    }
     return col;
 }
 fn ruby_annotate(es: Es&, col: i64, t: i64) {

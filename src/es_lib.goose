@@ -325,8 +325,10 @@ recursive fn init_intrinsics(es: Es&, target: i64) {
     let poison = make_native(es, 207, "", 0);
     P_THROW_TYPE_ERROR = poison;
     es.objs[poison].extensible = false;
-    es.props[own_prop(es, poison, A_LENGTH)].flags = 0;
-    es.props[own_prop(es, poison, A_NAME)].flags = 0;
+    let length_prop = own_prop(es, poison, A_LENGTH);
+    es.props[length_prop].flags = 0;
+    let name_prop = own_prop(es, poison, A_NAME);
+    es.props[name_prop].flags = 0;
     put_accessor(es, P_FUNCTION, A_ARGUMENTS, poison, poison, PF_CONF);
     put_accessor(es, P_FUNCTION, atom(es, "caller"), poison, poison, PF_CONF);
     put_prop(es, P_FUNCTION, A_LENGTH, v_int(0), PF_CONF);

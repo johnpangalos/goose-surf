@@ -37,11 +37,13 @@ fn box_unlink(es: Es&, b: i64, c: i64) -> i64 {
     if before < 0 { es.boxes[b].first = after; } else { es.boxes[before].next = after; }
     if es.boxes[b].last == c { es.boxes[b].last = before as i32; }
     es.boxes[c].next = -1;
-    es.b_ext[bx_ext_at(es, b)].legend_detached = true;
+    let ext = bx_ext_at(es, b);
+    es.b_ext[ext].legend_detached = true;
     return before;
 }
 fn box_relink(es: Es&, b: i64, c: i64, before: i64) {
-    es.b_ext[bx_ext_at(es, b)].legend_detached = false;
+    let ext = bx_ext_at(es, b);
+    es.b_ext[ext].legend_detached = false;
     if before < 0 { es.boxes[c].next = es.boxes[b].first; es.boxes[b].first = c as i32; }
     else { let after = es.boxes[before].next; es.boxes[c].next = after; es.boxes[before].next = c as i32; }
     if es.boxes[b].last == before { es.boxes[b].last = c as i32; }

@@ -7507,7 +7507,8 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
         if bits == 6 {
             let align = if text >= 0 && str_eq_ascii(es, text, "text-top") { W_TEXT_TOP }
                 else if text >= 0 && str_eq_ascii(es, text, "text-bottom") { W_TEXT_BOTTOM } else { -1 };
-            es.style_ext[st_ext_at(es, st)].alignment = align as i32;
+            let ext = st_ext_at(es, st);
+            es.style_ext[ext].alignment = align as i32;
             return;
         }
         if bits == 5 { es.has_text_trim = true; }
