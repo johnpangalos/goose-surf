@@ -36,7 +36,7 @@ def signature(types):
     return b''.join(codes[t] for t in params) + b'>' + b''.join(codes[t] for t in results)
 
 
-# Goosew v2026.6-1 allocates global regions first, then main's line buffer,
+# Goosew v2026.6-13 allocates global regions first, then main's line buffer,
 # then one region per growing array or dictionary in Es, in declaration order.
 GLOBAL_REGIONS = 14
 

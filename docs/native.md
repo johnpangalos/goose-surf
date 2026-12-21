@@ -41,14 +41,14 @@ KS_ENGINE_BACKEND=aot KS_BUILD_TIMINGS=1 bash build.sh --browser
 python3 -B tools/engine_layout.py out aot
 ```
 
-This builds `src/ks_engine.goose` with Goosew v2026.6-1, wtime-aot
-v0.18.21 and the fixed typed adapter from that release. The build pins
+This builds `src/ks_engine.goose` with Goosew v2026.6-13, wtime-aot
+v0.18.25 and the fixed typed adapter from that release. The build pins
 the CPU target to x86-64-v3 even on machines with AVX-512. The region
 profile assigns extra space to growing tables within the existing
-16 GiB Wasm limit. The build checks
-the archive, compiler and adapter hashes, the 40 callbacks, memory limits,
-entry points and native link before recording startup data. It fails if
-the requested backend or either embedded startup program is unavailable.
+16 GiB Wasm limit. The build checks the archive, compiler and adapter
+hashes, the 40 callbacks, memory limits, entry points and native link
+before recording startup data. Missing tools or either missing embedded
+startup program stop the build.
 The native controller, sandbox, prelude and optional modules use the
 usual build. Profile-guided compilation applies only to the native path.
 
@@ -59,7 +59,9 @@ a new directory after switching backends.
 The separate **Browser AOT qualification** workflow runs on changes to
 the build and packaging paths or by manual dispatch. It calls the same
 Browser workflow with AOT selected and tests each Linux package using
-both the Node and native hosts. On AOT, the pinned issue selection runs
+both the Node and native hosts. The Clang and AOT builds use the same
+Goosew release and browser sources. The Clang path with `--browser` skips
+the wtime download. On AOT, the pinned issue selection runs
 dedicated worker tests one at a time and other files three at a time.
 All deadlines and required results stay the same. A passing package check
 alone does not establish browser parity.
