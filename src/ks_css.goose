@@ -1162,11 +1162,18 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
+            let first = es.decls.len;
             es.quirks_color_prop = es.doc_quirks && css_quirky_color_prop(id);
             if id == X_TEXT_ALIGN && !str_eq_ascii(es, name, "text-align-all") {
                 if n == 1 { css_text_align(es, es.vt[mark], imp); }
             } else { css_longhand(es, id, mark, n, lo, hi, imp); }
             es.quirks_color_prop = false;
+            // Keep the accepted pair in cascade order alongside the separate
+            // axes. A later position shorthand resets both of them.
+            if id == X_BACKGROUND_POSITION && es.decls.len > first {
+                let pair = es.decls[first].v;
+                es.decls.push(CssDecl { prop: -4, name: name as i32, v: pair, imp: imp });
+            }
             // layout takes less than all of these
             let t = es.vt[mark];
             if id == X_TEXT_TRANSFORM || id == X_TEXT_OVERFLOW || (id == X_MIN_WIDTH || id == X_MAX_WIDTH || id == X_MIN_HEIGHT || id == X_MAX_HEIGHT) && t.t == VT_FUNC && str_eq_ascii(es, t.s, "fit-content") {
@@ -1181,6 +1188,8 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             es.quirks_color_prop = false;
             if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
+            if nm.len == 21 && str_starts_ascii(es, name, "background-position-") &&
+                !background_axis_ok(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
             if code <= 0 || code == SH_BACKGROUND || code == SH_FONT || code == SH_DECO || code == SH_BORDER || code == SH_ANIMATION || code == SH_ALL || code == SH_LIST || code == SH_MASK || code == SH_BIMAGE || code == SH_LINE_CLAMP || code == SH_TEXT_WRAP || code == SH_WRAP || code == SH_COLLAPSE {
                 es.decls.push(CssDecl { prop: -4, name: name as i32, v: CVal { k: CV_STR, s: css_text(es, lo, hi) as i32 }, imp: imp });
@@ -1188,6 +1197,35 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         }
     }
     es.vt.resize(mark);
+}
+// An axis is a list of offsets, optionally measured from an edge.
+// Reject the whole declaration if any entry is malformed.
+fn background_axis_ok(es: Es&, name: i64, m: i64, n: i64) -> bool {
+    let x = str_eq_ascii(es, name, "background-position-x");
+    if !x && !str_eq_ascii(es, name, "background-position-y") { return true; }
+    if n == 1 && css_wide(es, es.vt[m]) { return true; }
+    var i = m;
+    while i < m + n {
+        let a = es.vt[i];
+        i += 1;
+        if a.t == VT_IDENT {
+            let side = if x { a.s == W_LEFT || a.s == W_RIGHT || str_eq_ascii(es,a.s,"x-start") || str_eq_ascii(es,a.s,"x-end") }
+                else { a.s == W_TOP || a.s == W_BOTTOM || str_eq_ascii(es,a.s,"y-start") || str_eq_ascii(es,a.s,"y-end") };
+            if !side && a.s != W_CENTER { return false; }
+            if side && i < m + n && es.vt[i].t != VT_CHAR && es.vt[i].t != VT_IDENT { i += 1; }
+        }
+        let t = es.vt[i - 1];
+        if t.t != VT_IDENT {
+            if t.t == VT_FUNC {
+                if !css_is_math(es,t.s) || cq_dimension(es,t) == CQ_NUMBER { return false; }
+            } else if css_value(es,t,'l').k != CV_DIM { return false; }
+        }
+        if i == m + n { return true; }
+        let sep = es.vt[i];
+        if sep.t != VT_CHAR || sep.s != ',' { return false; }
+        i += 1;
+    }
+    return false;
 }
 // These properties stay in the cascade's text store. Reject invalid
 // declarations before they can hide an earlier valid gutter.
