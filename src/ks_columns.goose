@@ -149,7 +149,8 @@ recursive fn split_column_blocks(es: Es&, b: i64, root: i64) {
                 es.boxes[tail].parent = q.parent;
                 es.boxes[tail].first = child.next;
                 es.boxes[tail].next = q.next;
-                es.b_ext[bx_ext_at(es, tail)].column_used = 0.0;
+                let tail_ext = bx_ext_at(es, tail);
+                es.b_ext[tail_ext].column_used = 0.0;
                 bx_set_part(es, run, tail);
                 es.boxes[run].last = prev as i32;
                 if prev < 0 { es.boxes[run].first = -1; }
@@ -330,7 +331,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                 // The in-flow content is finished, but a following
                 // positioned child still has a static position in the
                 // new column. Keep the empty continuation for geometry.
-                if es.boxes[x.last].out >= 3 { es.b_ext[bx_ext_at(es, c)].column_tail = true; }
+                if es.boxes[x.last].out >= 3 {
+                    let ext = bx_ext_at(es, c);
+                    es.b_ext[ext].column_tail = true;
+                }
             }
         }
         // A nested column set establishes a formatting context, but
@@ -446,7 +450,8 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             // An item starting exactly at the border can still
             // produce a zero-height continuation of its parent.
             if (constrained || continuation >= end) && continuation > top {
-                es.b_ext[bx_ext_at(es, c)].col_end = (continuation - top) as f32;
+                let ext = bx_ext_at(es, c);
+                es.b_ext[ext].col_end = (continuation - top) as f32;
             }
             // Distributed free space consumes column height. Explicit
             // row gaps can instead be discarded at a column break.
@@ -1398,7 +1403,10 @@ fn column_row_advance(es: Es&, b: i64, height: f64, start: f64) -> f64 {
                     end = min(end, ceil((extent - over) / height) * height);
                 }
                 es.boxes[c].h = end;
-                if last_overflow == longest && over == 0.0 { es.b_ext[bx_ext_at(es, c)].column_tail = true; }
+                if last_overflow == longest && over == 0.0 {
+                    let ext = bx_ext_at(es, c);
+                    es.b_ext[ext].column_tail = true;
+                }
             }
             c = item.next;
         }
@@ -1413,13 +1421,18 @@ fn column_row_advance(es: Es&, b: i64, height: f64, start: f64) -> f64 {
             if specified > 0.0 { longest = min(extent, max(longest, specified - y)); }
         }
     }
-    es.b_ext[bx_ext_at(es, row)].parallel_columns = true;
+    let row_ext = bx_ext_at(es, row);
+    es.b_ext[row_ext].parallel_columns = true;
     // A row that ends in indivisible overflow can leave an empty
     // continuation beside the next sibling in the following column.
     if last_overflow == longest {
-        es.b_ext[bx_ext_at(es, row)].column_tail = true;
-        es.b_ext[bx_ext_at(es, b)].column_tail = true;
-        if row != b && track.parent != b { es.b_ext[bx_ext_at(es, track.parent)].column_tail = true; }
+        es.b_ext[row_ext].column_tail = true;
+        let box_ext = bx_ext_at(es, b);
+        es.b_ext[box_ext].column_tail = true;
+        if row != b && track.parent != b {
+            let parent_ext = bx_ext_at(es, track.parent);
+            es.b_ext[parent_ext].column_tail = true;
+        }
     }
     let delta = longest - extent;
     es.boxes[b].h += delta;
@@ -1547,7 +1560,8 @@ fn column_float_space(es: Es&, f: i64, py: f64, height: f64) {
     es.boxes[candidate].y += room;
     es.boxes[c].y = start;
     es.boxes[c].h += a.h;
-    es.b_ext[bx_ext_at(es, c)].col_skip = a.h as f32;
+    let ext = bx_ext_at(es, c);
+    es.b_ext[ext].col_skip = a.h as f32;
 }
 // A break before an indivisible child uses the remaining space
 // in the current column. It counts against a fixed parent height.
@@ -1723,7 +1737,10 @@ fn column_flex_breaks(es: Es&, b: i64, height: f64, start: f64) -> f64 {
     }
     // Preserve the empty continuation in getClientRects even if
     // the break is exactly at the end of the last occupied column.
-    if last_edge > 0.0 && last_edge >= end + shift { es.b_ext[bx_ext_at(es, b)].column_tail = true; }
+    if last_edge > 0.0 && last_edge >= end + shift {
+        let ext = bx_ext_at(es, b);
+        es.b_ext[ext].column_tail = true;
+    }
     if shift <= 0.0 && last_edge <= q.h { return 0.0; }
     let h = clamp_h(es, b, max(q.h, end + shift + lb_bb(es, q) + lb_pb(es, q)), -1.0);
     es.boxes[b].h = h;
@@ -2390,7 +2407,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             (after_row || anchor < es.cuts[es.cut_m + k - 1].start + es.cut_h - 0.01) { k -= 1; }
         if x.parent >= 0 && lb_sl_n(es, es.boxes[x.parent]) > 1 &&
             visible_axis(es, x.parent, X_OVERFLOW_X) && s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
-            es.b_ext[bx_ext_at(es, c)].col_first = k as i32;
+            let ext = bx_ext_at(es, c);
+            es.b_ext[ext].col_first = k as i32;
         }
         bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
         bx_set_suy(es, c, oy + xsuy - cut_origin(es, k, oy + xsuy) + column_y(es, k) - ny);
@@ -2441,7 +2459,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     // The physical x may include a margin or a relative offset. Record
     // the actual column, including in RTL, before applying those offsets.
     if !positioned && k > 0 && x.kind == BX_BLOCK && x.first >= 0 && !x.anon && s_kw(es, x.st, X_POSITION) != W_STATIC {
-        es.b_ext[bx_ext_at(es, c)].col_first = k as i32;
+        let ext = bx_ext_at(es, c);
+        es.b_ext[ext].col_first = k as i32;
     }
     var mx = fx + column_x(es, k);
     var my = column_y(es, k) + (if moved { 0.0 } else { fy - cut_origin(es, k, fy) });
@@ -2488,7 +2507,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         z = column_item_overflow(es, c, fy, k, z);
     }
     if z == k && es.cuts[es.cut_m + k].before_clip >= 0 {
-        es.b_ext[bx_ext_at(es, c)].before_clip = es.cuts[es.cut_m + k].before_clip;
+        let ext = bx_ext_at(es, c);
+        es.b_ext[ext].before_clip = es.cuts[es.cut_m + k].before_clip;
     }
     if z > k {
         var x0 = mx;
@@ -2826,9 +2846,13 @@ fn balance_flex_stacks(es: Es&, b: i64, n: i64) -> f64 {
         es.boxes[c].y += shift;
         let extent = if item.first < 0 { item.h } else { max(item.h, es.boxes[item.first].h) };
         total = max(total, item.y + shift + extent);
-        if extent > item.h { es.b_ext[bx_ext_at(es, c)].col_end = (extent - 0.03) as f32; }
+        if extent > item.h {
+            let ext = bx_ext_at(es, c);
+            es.b_ext[ext].col_end = (extent - 0.03) as f32;
+        }
     }
-    es.b_ext[bx_ext_at(es, b)].col_end = (total - 0.03) as f32;
+    let box_ext = bx_ext_at(es, b);
+    es.b_ext[box_ext].col_end = (total - 0.03) as f32;
     cut_unit(es, 0.0, total, true);
     return height;
 }

@@ -2610,7 +2610,10 @@ fn fragment_lane_rows(es: Es&, s: GridS, ge: i64, depth: f64, inset: f64, fixed:
             let g = es.gi[i];
             let item = es.boxes[g.box];
             es.boxes[g.box].y += advance;
-            if lb_mt(es, item) < 0.0 { es.b_ext[bx_ext_at(es, g.box)].flex_margin_break = true; }
+            if lb_mt(es, item) < 0.0 {
+                let ext = bx_ext_at(es, g.box);
+                es.b_ext[ext].flex_margin_break = true;
+            }
             if g.rs == 1 && !item.ifc && item.first >= 0 && !column_monolith(es, g.box) && !vertical_context(es, g.box) {
                 lane_breaks(es, g.box, item.y + advance, depth, 0.0, true, true);
                 if !clips_content(es, g.box) {
@@ -2621,7 +2624,10 @@ fn fragment_lane_rows(es: Es&, s: GridS, ge: i64, depth: f64, inset: f64, fixed:
                         if x.out == 0 && !column_monolith(es, child) { end = max(end, x.y + x.h); }
                         child = x.next;
                     }
-                    if end > item.h + growth { es.b_ext[bx_ext_at(es, g.box)].col_end = (end - 0.03) as f32; }
+                    if end > item.h + growth {
+                        let ext = bx_ext_at(es, g.box);
+                        es.b_ext[ext].col_end = (end - 0.03) as f32;
+                    }
                 }
             }
             i = links[i - s.gm];
@@ -2648,7 +2654,10 @@ fn fragment_lane_rows(es: Es&, s: GridS, ge: i64, depth: f64, inset: f64, fixed:
         } else if g.rs == 1 && !item.ifc && item.first >= 0 { extra = gains[g.r]; }
         if extra != 0.0 {
             es.boxes[g.box].h = max(0.0, item.h + extra);
-            if extra < 0.0 { es.b_ext[bx_ext_at(es, g.box)].column_tail = true; }
+            if extra < 0.0 {
+                let ext = bx_ext_at(es, g.box);
+                es.b_ext[ext].column_tail = true;
+            }
         }
     }
     return true, advance;
@@ -2810,7 +2819,8 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64, gap: f64)
         // the advance of later items in these lanes.
         if q.ext >= 0 { es.b_ext[q.ext].col_end = 0.0; }
         if full > size && !clips_content(es, g.box) {
-            es.b_ext[bx_ext_at(es, g.box)].col_end = (full - 0.03) as f32;
+            let ext = bx_ext_at(es, g.box);
+            es.b_ext[ext].col_end = (full - 0.03) as f32;
         } else if q.first >= 0 && !expand && !whole && !clips_content(es, g.box) {
             var end = 0.0;
             var c = q.first;
@@ -2819,7 +2829,10 @@ fn lane_fragments(es: Es&, s: GridS, ge: i64, height: f64, inset: f64, gap: f64)
                 if x.out == 0 && !column_monolith(es, c) { end = max(end, x.y + x.h); }
                 c = x.next;
             }
-            if end > size { es.b_ext[bx_ext_at(es, g.box)].col_end = (end - 0.03) as f32; }
+            if end > size {
+                let ext = bx_ext_at(es, g.box);
+                es.b_ext[ext].col_end = (end - 0.03) as f32;
+            }
         }
         // The row gap belongs to this fragment. It cannot indent the
         // first item after a column break or extend the last lane.
