@@ -843,12 +843,16 @@ const {observers, pending:pendingObservers, slots:slotsSignalled} = watches;
 const ownObservers = new Set();
 // Records are exposed in the callback realm, or in the method's realm
 // when the caller takes them before the microtask checkpoint.
+// Queued records are plain data; a script sees a MutationRecord wrapping one.
+const MREC = $.symbol('mutation record');
 const mutationList = queue => {
   const list = [];
-  for (const r of queue) {
-    if (Object.getPrototypeOf(r.addedNodes) !== NodeList.prototype) r.addedNodes = nodeList([...r.addedNodes]);
-    if (Object.getPrototypeOf(r.removedNodes) !== NodeList.prototype) r.removedNodes = nodeList([...r.removedNodes]);
-    list.push(Object.setPrototypeOf(r, MutationRecord.prototype));
+  for (const d of queue) {
+    if (Object.getPrototypeOf(d.addedNodes) !== NodeList.prototype) d.addedNodes = nodeList([...d.addedNodes]);
+    if (Object.getPrototypeOf(d.removedNodes) !== NodeList.prototype) d.removedNodes = nodeList([...d.removedNodes]);
+    const r = Object.create(MutationRecord.prototype);
+    hide(r, MREC, d);
+    list.push(r);
   }
   return list;
 };
@@ -954,6 +958,18 @@ class MutationObserver {
 }
 tag(MutationObserver, 'MutationObserver');
 class MutationRecord { constructor() { illegal(); } }
+const recordOf = r => { const d = r?.[MREC]; if (!d) throw new TypeError('Illegal invocation'); return d; };
+getters(MutationRecord.prototype, {
+  type() { return recordOf(this).type; },
+  target() { return recordOf(this).target; },
+  addedNodes() { return recordOf(this).addedNodes; },
+  removedNodes() { return recordOf(this).removedNodes; },
+  previousSibling() { return recordOf(this).previousSibling; },
+  nextSibling() { return recordOf(this).nextSibling; },
+  attributeName() { return recordOf(this).attributeName; },
+  attributeNamespace() { return recordOf(this).attributeNamespace; },
+  oldValue() { return recordOf(this).oldValue; },
+});
 tag(MutationRecord, 'MutationRecord');
 
 // ------------------------------------------------------------- node lists
