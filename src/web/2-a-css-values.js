@@ -33,7 +33,7 @@ const ident = (text, p, re) => {
   while (q < text.length) {
     const c = text[q];
     if (c === '\\') {
-      const x = /^\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^]))/i.exec(text.slice(q, q + 10));
+      const x = /^\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^]))/iu.exec(text.slice(q, q + 10));
       if (!x || /[\n\r\f]/.test(x[2] || '')) break;
       q += x[0].length; o += x[1] ? escChar(x[1]) : x[2];
     } else { const ch = at(RE_ID_CH, text, q); if (ch) { o += ch; q += ch.length; } else break; }

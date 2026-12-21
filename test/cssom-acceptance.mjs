@@ -83,6 +83,7 @@ export async function cssomValues({page,reference,base}) {
   });
   console.log('cssom',JSON.stringify(result));
   await identifierMaps(page,reference);
+  await escapedIdentifiers(page);
   await backgroundPositions(page,reference);
   await backgroundLayers(page,reference);
   const errors = n => Array(n).fill('TypeError');
@@ -167,6 +168,46 @@ async function numericConversions(page,reference) {
   }, 'postMessage((' + resolutionUnits + ')())');
   assert.deepEqual(workerResult,{...expected,factory:reference ? null : expected.factory,
     parsers:Array(3).fill('undefined')});
+}
+
+// A simple escape consumes one Unicode code point, even when it spans two
+// UTF-16 code units. Check both ends of the token and the following text.
+async function escapedIdentifiers(page) {
+  const cases = [
+    ['f😀oo','f😀oo'], ['f\\1f600 oo','f😀oo'], ['f\\éoo','féoo'],
+    ['f\\😀oo','f😀oo'], ['\\𐍈tail','𐍈tail'], ['end\\😀','end😀'],
+  ];
+  const rows = await page.evaluate(inputs => {
+    const rows = [], p = 'animation-name';
+    for (const id of ['inline','rule']) {
+      const el = document.getElementById(id), rule = document.styleSheets[0].cssRules[1];
+      const style = id === 'inline' ? el.style : rule.style;
+      const map = id === 'inline' ? el.attributeStyleMap : rule.styleMap;
+      const read = () => [style.getPropertyValue(p),String(map.get(p)),
+        getComputedStyle(el).getPropertyValue(p),String(el.computedStyleMap().get(p))];
+      for (const input of inputs) {
+        style.setProperty(p,'old');
+        style.setProperty(p,input);
+        const specified = read();
+        style.setProperty(p,'two words');
+        const afterInvalid = read();
+        style.setProperty(p,'old');
+        map.set(p,input);
+        const typed = read();
+        let invalid;
+        try { map.set(p,'two words'); } catch (e) { invalid = e.name; }
+        rows.push([id,input,specified,afterInvalid,typed,invalid,read()]);
+      }
+      style.removeProperty(p);
+    }
+    return rows;
+  },cases.map(([input]) => input));
+  for (const id of ['inline','rule']) {
+    for (const [input,name] of cases) {
+      const values = Array(4).fill(name);
+      assert.deepEqual(rows.shift(),[id,input,values,values,values,'TypeError',values]);
+    }
+  }
 }
 
 // Sample the endpoints and midpoint of each CSS Syntax identifier range,
