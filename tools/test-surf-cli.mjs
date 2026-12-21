@@ -4,6 +4,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -110,14 +111,105 @@ test('pending browser close cannot keep the owned host running', {timeout:1000},
   assert.deepEqual(calls, ['SIGTERM']);
 });
 
+// The client chooses targets from completed JSON responses. Any error is terminal.
+async function feedback(read, write) {
+  async function next(command = 'start') {
+    const row = JSON.parse(await read());
+    assert.equal(row.version, 1);
+    assert.equal(row.command, command);
+    if (row.ok !== true) throw new Error(row.error?.code ?? 'missing status');
+    return row;
+  }
+  async function send(line) {
+    write(line + '\n');
+    return next(line.split(' ')[0]);
+  }
+  function ref(snapshot, id) {
+    const matches = snapshot.elements.filter(e => e.id === id);
+    assert.equal(matches.length, 1);
+    assert.match(matches[0].ref, /^@[1-9]\d*$/);
+    return matches[0].ref;
+  }
+  const start = await next();
+  const {page} = await send('open /replace');
+  await send('wait #result Ready');
+  const before = await send('snapshot');
+  assert.equal(before.page, page);
+  const original = ref(before, 'save');
+  await send('fill ' + ref(before, 'name') + ' Ada Lovelace');
+  await send('wait #result Replaced');
+  const after = await send('snapshot');
+  assert.equal(after.page, page);
+  const replacement = ref(after, 'save');
+  assert.notEqual(replacement, original);
+  assert.equal((await send('click ' + replacement)).target, replacement);
+  await send('wait #result Saved Ada Lovelace');
+  await send('screenshot feedback.png');
+  await send('quit');
+  return start;
+}
+
+test('feedback uses the returned replacement ref exactly once and stops on error', async () => {
+  for (const failure of [null, 'stale', 'origin', 'host', 'action']) {
+    const sent = [];
+    let pending = 'start', snapshot = 0;
+    const run = feedback(async () => {
+      await Promise.resolve();
+      const command = pending;
+      pending = null;
+      const row = {version:1, ok:true, command, page:'p4'};
+      if (command === 'snapshot') row.elements = [
+        {id:'save', ref:++snapshot === 1 ? '@31' : '@96'}, {id:'name', ref:'@22'},
+      ];
+      if (command === 'click') {
+        row.target = '@96';
+        if (failure) Object.assign(row, {ok:false, error:{code:failure}});
+      }
+      return JSON.stringify(row);
+    }, line => {
+      assert.equal(pending, null);
+      pending = line.split(/[ \n]/)[0];
+      sent.push(line.trim());
+    });
+    if (failure) await assert.rejects(run, {message:failure});
+    else await run;
+    assert.deepEqual(sent.filter(s => /^(fill|click) /.test(s)), ['fill @22 Ada Lovelace', 'click @96']);
+    assert.equal(sent.at(-1), failure ? 'click @96' : 'quit');
+  }
+});
+
 const live = process.argv.includes('--live');
 const lifecycle = process.argv.includes('--lifecycle');
 if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and clean exit' : 'native CLI startup and clean exit', {timeout:60000}, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'surf-cli-'));
   t.after(() => rm(dir, {recursive:true, force:true}));
   const style = '<!doctype html><style>body{font:24px sans-serif;background:#e1efff;color:#152244;margin:30px}</style>';
+  let submissions = 0;
   const server = createServer((request, response) => {
+    if (request.method === 'POST' && request.url === '/submit') {
+      response.end(String(++submissions));
+      return;
+    }
     response.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
+    if (request.url === '/replace') {
+      response.end(style + `<form id="entry"><label>Name <input id="name"></label><button id="save">Save</button></form>
+        <main id="result">Ready</main><script>
+        const nameField = document.getElementById('name');
+        const result = document.getElementById('result');
+        nameField.oninput = function () {
+          const old = document.getElementById('save');
+          old.replaceWith(old.cloneNode(true));
+          result.textContent = 'Replaced';
+        };
+        document.getElementById('entry').onsubmit = async function (event) {
+          event.preventDefault();
+          const reply = await fetch('/submit', {method:'POST'});
+          result.textContent = (await reply.text()) === '1' ? 'Saved ' + nameField.value : 'Duplicate';
+          this.remove();
+        };
+        </script>`);
+      return;
+    }
     response.end(style + (request.url === '/expected' ? '<main id="result">Saved Ada Lovelace</main>' :
       `<form id="entry"><label>Name <input id="name"></label><button id="save">Save</button></form>
       <main id="result">Ready</main><script>
@@ -132,14 +224,17 @@ if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and cle
   await once(server, 'listening');
   t.after(() => server.close());
   const fixture = 'http://127.0.0.1:' + server.address().port;
-  async function drive(commands, code = 0, timeout = 5000) {
-    const child = spawn(process.execPath, [cli, '--json', '--viewport', '640x360', '--timeout', String(timeout), fixture],
+  function launch(timeout = 5000) {
+    return spawn(process.execPath, [cli, '--json', '--viewport', '640x360', '--timeout', String(timeout), fixture],
       {cwd:dir, stdio:['pipe','pipe','inherit'], timeout:20000});
+  }
+  async function drive(commands, code = 0, timeout = 5000, trailing = []) {
+    const child = launch(timeout);
     let stdout = '';
     child.stdout.setEncoding('utf8').on('data', s => stdout += s);
     const closed = once(child, 'close');
     // A terminal agent can keep stdin open. Quit and errors must still terminate.
-    child.stdin.write(commands.join('\n') + '\n');
+    child.stdin.write(commands.concat(trailing).join('\n') + '\n');
     const [actual] = await closed;
     const rows = stdout.trim().split('\n').map(s => JSON.parse(s));
     assert.equal(actual, code, JSON.stringify(rows.at(-1)));
@@ -178,8 +273,29 @@ if (live || lifecycle) test(live ? 'native CLI from form to matching PNG and cle
   const existing = await drive(['open /', 'screenshot saved.png'], 1);
   assert.equal(existing.at(-1).error.code, 'output');
   assert.deepEqual(await readFile(join(dir,'saved.png')), png);
-  const stale = await drive(['open /', 'snapshot', 'reload', 'click @2'], 1);
+  const stale = await drive(['open /', 'snapshot', 'reload', 'click @2'], 1, 5000, ['screenshot unexpected.png']);
   assert.equal(stale.at(-1).error.code, 'stale');
+  await assert.rejects(readFile(join(dir, 'unexpected.png')), {code:'ENOENT'});
   const timeout = await drive(['open /', 'wait #later'], 3, 2000);
   assert.equal(timeout.at(-1).error.code, 'timeout');
+
+  const child = launch();
+  const closed = once(child, 'close');
+  const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  try {
+    const start = await feedback(async () => {
+      const {value, done} = await lines.next();
+      assert.equal(done, false, 'CLI exited before its reply');
+      return value;
+    }, line => child.stdin.write(line));
+    assert.equal((await lines.next()).done, true);
+    assert.equal((await closed)[0], 0);
+    assert.ok(Number.isInteger(start.pid) && start.pid > 0);
+    assert.throws(() => process.kill(start.pid, 0), {code:'ESRCH'});
+  } finally {
+    child.stdin.end();
+    await closed;
+  }
+  assert.equal(submissions, 1);
+  assert.deepEqual(await readFile(join(dir, 'feedback.png')), png);
 });
