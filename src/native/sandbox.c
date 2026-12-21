@@ -602,60 +602,69 @@ static void serve(void) {
         break;
       }
     }
-    if (draw < 0 && media_draw < 0) {
-      if (!(ends[1].revents & POLLIN)) continue;
-      to = accept(listener, 0, 0);
-      if (to < 0) continue;
-    }
-    if (used == capacity) {
-      size_t count = capacity ? capacity * 2 : 16;
-      struct page_usage *more = reallocarray(children, count, sizeof *children);
-      if (!more) { close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to)); continue; }
-      children = more;
-      capacity = count;
-    }
-    int pair[2] = {-1,-1};
-    int mpair[2] = {-1,-1};
-    if (to >= 0 && renderer[0] && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
-      pair[0] = pair[1] = -1;
-    if (to >= 0 && (media_has_audio || media_has_video) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, mpair) < 0)
-      mpair[0] = mpair[1] = -1;
-    pid_t child = fork();
-    if (!child) {
-      prctl(PR_SET_PDEATHSIG, SIGKILL);
-      if (getppid() != self) _exit(0);
-      page_limits();
-      for (size_t i = 0; i < used; i++) {
-        if (children[i].graphics >= 0) close(children[i].graphics);
-        if (children[i].media >= 0) close(children[i].media);
+    int accept_burst = 0;
+    do {
+      if (draw < 0 && media_draw < 0) {
+        if (!(ends[1].revents & POLLIN)) break;
+        to = accept(listener, 0, 0);
+        if (to < 0) break;
+        int sockbuf = 1048576;
+        setsockopt(to, SOL_SOCKET, SO_SNDBUF, &sockbuf, sizeof sockbuf);
+        setsockopt(to, SOL_SOCKET, SO_RCVBUF, &sockbuf, sizeof sockbuf);
       }
-      close(listener);
-      if (draw >= 0) serve_graphics(draw);
-      if (media_draw >= 0) serve_media(media_draw);
-      if (pair[0] >= 0) {
-        close(pair[0]);
-        graphics = pair[1];
-        signal(SIGPIPE, SIG_IGN);
+      if (used == capacity) {
+        size_t count = capacity ? capacity * 2 : 16;
+        struct page_usage *more = reallocarray(children, count, sizeof *children);
+        if (!more) { close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to)); break; }
+        children = more;
+        capacity = count;
       }
-      if (mpair[0] >= 0) {
-        close(mpair[0]);
-        media_fd = mpair[1];
-        signal(SIGPIPE, SIG_IGN);
+      int pair[2] = {-1,-1};
+      int mpair[2] = {-1,-1};
+      if (to >= 0 && renderer[0] && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
+        pair[0] = pair[1] = -1;
+      if (to >= 0 && (media_has_audio || media_has_video) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, mpair) < 0)
+        mpair[0] = mpair[1] = -1;
+      pid_t child = fork();
+      if (!child) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != self) _exit(0);
+        page_limits();
+        for (size_t i = 0; i < used; i++) {
+          if (children[i].graphics >= 0) close(children[i].graphics);
+          if (children[i].media >= 0) close(children[i].media);
+        }
+        close(listener);
+        if (draw >= 0) serve_graphics(draw);
+        if (media_draw >= 0) serve_media(media_draw);
+        if (pair[0] >= 0) {
+          close(pair[0]);
+          graphics = pair[1];
+          signal(SIGPIPE, SIG_IGN);
+        }
+        if (mpair[0] >= 0) {
+          close(mpair[0]);
+          media_fd = mpair[1];
+          signal(SIGPIPE, SIG_IGN);
+        }
+        if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
+        close(to);
+        dprintf(1, "{\"pid\":%d}\n", getpid());
+        confine(assets_dir);
+        return;
       }
-      if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
-      close(to);
-      dprintf(1, "{\"pid\":%d}\n", getpid());
-      confine(assets_dir);
-      return;
-    }
-    if (child < 0) {
-      if (pair[0] >= 0) close(pair[0]);
-      if (mpair[0] >= 0) close(mpair[0]);
-      perror("ks-engine: fork");
-    } else children[used++] = (struct page_usage){ .pid = child, .graphics = pair[0], .media = mpair[0] };
-    if (pair[1] >= 0) close(pair[1]);
-    if (mpair[1] >= 0) close(mpair[1]);
-    close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to));
+      if (child < 0) {
+        if (pair[0] >= 0) close(pair[0]);
+        if (mpair[0] >= 0) close(mpair[0]);
+        perror("ks-engine: fork");
+      } else children[used++] = (struct page_usage){ .pid = child, .graphics = pair[0], .media = mpair[0] };
+      if (pair[1] >= 0) close(pair[1]);
+      if (mpair[1] >= 0) close(mpair[1]);
+      close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to));
+      if (draw >= 0 || media_draw >= 0) break;
+      to = -1;
+      accept_burst++;
+    } while (accept_burst < 64);
   }
 }
 static ssize_t read_input(void *waiting, char *to, size_t n) {
@@ -674,8 +683,8 @@ static void listen_at(char *path) {
   struct sockaddr_un at = { .sun_family = AF_UNIX };
   if (strlen(path) >= sizeof at.sun_path) { fprintf(stderr, "ks-engine: %s is too long\n", path); _exit(70); }
   strcpy(at.sun_path, path);
-  listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) || listen(listener, 128)) { perror("ks-engine: socket"); _exit(70); }
+  listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (listener < 0 || bind(listener, (struct sockaddr *)&at, sizeof at) || listen(listener, 256)) { perror("ks-engine: socket"); _exit(70); }
   socket_path = path;
   stdin = fopencookie(&waiting, "r", (cookie_io_functions_t){ .read = read_input });
   if (write(1, "\n", 1) != 1) _exit(70);

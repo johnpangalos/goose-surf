@@ -2521,7 +2521,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             if at >= 0 {
                 es.attrs[at].ns = a2.n as! i32;
                 let lo = intern(es, web_str(es, arg(es, ab, argc, 3)));
-                if lo != es.attrs[at].name { es.attrs[at].local = lo as i32; }
+                if lo != es.attrs[at].name {
+                    es.attrs[at].local = lo as i32;
+                    attr_note_bloom(es, lo);
+                }
             }
             return v_undef(), true;
         }

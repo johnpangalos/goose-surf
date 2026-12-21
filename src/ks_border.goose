@@ -284,14 +284,41 @@ fn draw_sides(es: Es&, f: const Sides&, o: const Shape&) {
     let d1_ = shape_inset(o, 0.0, f.w[0] - thin[0], f.w[1] - thin[1], f.w[2] - thin[2], f.w[3] - thin[3]);
     let dm = shape_inset(o, 0.0, mid[0], mid[1], mid[2], mid[3]);
     let empty = i.x1 <= i.x0 || i.y1 <= i.y0;
+    let bx0 = max(o.x0, i.x0);
+    let bx1 = min(o.x1, i.x1);
+    let by0 = max(o.y0, i.y0);
+    let by1 = min(o.y1, i.y1);
+    let can_skip = !empty && bx1 > bx0 + 2.0 && by1 > by0 + 2.0;
+    let hr_x = if can_skip { max(max(max(o.tl, o.tr), max(o.br, o.bl)), max(max(i.tl, i.tr), max(i.br, i.bl))) } else { 0.0 };
+    let hr_y = if can_skip { max(
+        max(max(down_of(o.tl, o.tlv), down_of(o.tr, o.trv)), max(down_of(o.br, o.brv), down_of(o.bl, o.blv))),
+        max(max(down_of(i.tl, i.tlv), down_of(i.tr, i.trv)), max(down_of(i.br, i.brv), down_of(i.bl, i.blv)))) } else { 0.0 };
+    let in_y0 = if can_skip { ceil_f(by0 + 1.0) as! i64 } else { 0 };
+    let in_y1 = if can_skip { floor(by1 - 1.0) as! i64 } else { 0 };
+    let mid_y0 = if can_skip { ceil_f(by0 + hr_y + 1.0) as! i64 } else { 0 };
+    let mid_y1 = if can_skip { floor(by1 - hr_y - 1.0) as! i64 } else { 0 };
+    let in_x0 = if can_skip { ceil_f(bx0 + 1.0) as! i64 } else { 0 };
+    let in_x1 = if can_skip { floor(bx1 - 1.0) as! i64 } else { 0 };
+    let mid_x0 = if can_skip { ceil_f(bx0 + hr_x + 1.0) as! i64 } else { 0 };
+    let mid_x1 = if can_skip { floor(bx1 - hr_x - 1.0) as! i64 } else { 0 };
+    let rx0 = max(es.cx0, floor(o.x0) as! i64);
+    let rx1 = min(es.cx1, ceil_f(o.x1) as! i64);
     for y in max(es.cy0, floor(o.y0) as! i64)..min(es.cy1, ceil_f(o.y1) as! i64) {
-        for x in max(es.cx0, floor(o.x0) as! i64)..min(es.cx1, ceil_f(o.x1) as! i64) {
+        var sx0: i64 = rx1;
+        var sx1: i64 = rx1;
+        if can_skip && y >= in_y0 && y < in_y1 {
+            if y >= mid_y0 && y < mid_y1 { sx0 = in_x0; sx1 = in_x1; }
+            else { sx0 = mid_x0; sx1 = mid_x1; }
+        }
+        var x = rx0;
+        while x < rx1 {
+            if x >= sx0 && x < sx1 { x = sx1; continue; }
             let px = (x as f64) + 0.5;
             let py = (y as f64) + 0.5;
             let outer = shape_cov(o, px, py);
             var cov = outer;
             if cov > 0.0 && !empty { cov -= shape_cov(i, px, py); }
-            if cov <= 0.0 { continue; }
+            if cov <= 0.0 { x += 1; continue; }
             // the two sides it is the nearest to
             var d0 = 1.0e9; var d1 = 1.0e9; var s0: i64 = -1; var s1: i64 = -1; var w0 = 1.0; var w1 = 1.0;
             for j in 4 {
@@ -303,23 +330,24 @@ fn draw_sides(es: Es&, f: const Sides&, o: const Shape&) {
                 if d < d0 { d1 = d0; s1 = s0; w1 = w0; d0 = d; s0 = j; w0 = w; }
                 else if d < d1 { d1 = d; s1 = j; w1 = w; }
             }
-            if s0 < 0 { continue; }
-            if twice && f.k[s0] == W_DOUBLE && f.w[s0] >= 3.0 { cov -= max(0.0, min(cov, shape_cov(d0_, px, py) - shape_cov(d1_, px, py))); if cov <= 0.0 { continue; } }
+            if s0 < 0 { x += 1; continue; }
+            if twice && f.k[s0] == W_DOUBLE && f.w[s0] >= 3.0 { cov -= max(0.0, min(cov, shape_cov(d0_, px, py) - shape_cov(d1_, px, py))); if cov <= 0.0 { x += 1; continue; } }
             var deep = 0.0;
             if half && shape_cov(dm, px, py) > 0.5 { deep = 1.0; }
             let a = side_tone(es, if f.w[s0] < 2.0 && is_carved(es, f.k[s0]) { W_SOLID } else { f.k[s0] }, f.c[s0], s0, deep);
             var mix = 1.0;
             if s1 >= 0 && (s0 % 2) != (s1 % 2) { mix = min(1.0, 0.5 + (d1 - d0) / sqrt(1.0 / (w0 * w0) + 1.0 / (w1 * w1))); }
-            if mix >= 1.0 { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
+            if mix >= 1.0 { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); x += 1; continue; }
             let c = side_tone(es, if f.w[s1] < 2.0 && is_carved(es, f.k[s1]) { W_SOLID } else { f.k[s1] }, f.c[s1], s1, deep);
-            if a == c { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); continue; }
+            if a == c { blend(es, x, y, a, cov * ((a & 255) as f64) / 255.0); x += 1; continue; }
             let ka = cov * mix * ((a & 255) as f64) / 255.0;
             let kc = cov * (1.0 - mix) * ((c & 255) as f64) / 255.0;
             let sum = ka + kc;
-            if sum <= 0.0 { continue; }
+            if sum <= 0.0 { x += 1; continue; }
             var q: i64 = 0;
             for n in 3 { let sh = 24 - n * 8; let va = ((a >> sh) & 255) as f64; let vc = ((c >> sh) & 255) as f64; q = q * 256 + clamp8((va * ka + vc * kc) / sum); }
             blend(es, x, y, q * 256 + 255, sum);
+            x += 1;
         }
     }
 }

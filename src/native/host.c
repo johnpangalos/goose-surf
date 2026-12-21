@@ -483,14 +483,19 @@ fail:
     buf_free(out);
     return 0;
 }
-static int j_skip(JCursor *c) {
+static int j_skip_depth(JCursor *c, int depth) {
+    if (depth > 64) return 0;
     j_ws(c);
     if (c->p >= c->end) return 0;
     char ch = *c->p;
     if (ch == '"') {
         c->p++;
         while (c->p < c->end) {
-            if (*c->p == '\\') { c->p += 2; continue; }
+            if (*c->p == '\\') {
+                if (c->p + 1 >= c->end) return 0;
+                c->p += 2;
+                continue;
+            }
             if (*c->p++ == '"') return 1;
         }
         return 0;
@@ -502,12 +507,12 @@ static int j_skip(JCursor *c) {
         if (c->p < c->end && *c->p == close) { c->p++; return 1; }
         for (;;) {
             if (ch == '{') {
-                if (!j_skip(c)) return 0;
+                if (!j_skip_depth(c, depth + 1)) return 0;
                 j_ws(c);
                 if (c->p >= c->end || *c->p != ':') return 0;
                 c->p++;
             }
-            if (!j_skip(c)) return 0;
+            if (!j_skip_depth(c, depth + 1)) return 0;
             j_ws(c);
             if (c->p >= c->end) return 0;
             if (*c->p == ',') { c->p++; continue; }
@@ -518,6 +523,7 @@ static int j_skip(JCursor *c) {
     while (c->p < c->end && !strchr(",}] \t\r\n", *c->p)) c->p++;
     return 1;
 }
+static int j_skip(JCursor *c) { return j_skip_depth(c, 0); }
 
 /* ----------------------------------------------------------- runtime & events */
 typedef struct { void *data; int64_t len; } Slice;
@@ -690,8 +696,36 @@ static int ensure_net(void) {
     return 1;
 }
 
-static void *lazy_dec_new(const char *encoding) {
-    if (!ensure_net()) return NULL;
+static int encoding_needs_decoder(const char *encoding) {
+    if (!encoding) return 0;
+    const char *p = encoding;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        const char *start = p;
+        while (*p && *p != ',' && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0) continue;
+        if ((len == 4 && !strncasecmp(start, "gzip", 4)) ||
+            (len == 6 && !strncasecmp(start, "x-gzip", 6)) ||
+            (len == 7 && !strncasecmp(start, "deflate", 7)) ||
+            (len == 2 && !strncasecmp(start, "br", 2)) ||
+            (len == 4 && !strncasecmp(start, "zstd", 4)))
+            return 1;
+    }
+    return 0;
+}
+
+static int net_module_available(void) {
+    char path[PATH_MAX];
+    return exe_module_path("net.so", path, sizeof path) && access(path, R_OK) == 0;
+}
+
+static void *lazy_dec_new(const char *encoding, int *err) {
+    if (err) *err = 0;
+    if (!ensure_net()) {
+        if (err && encoding_needs_decoder(encoding)) *err = 1;
+        return NULL;
+    }
     return net_mod.dec_new(encoding);
 }
 static void lazy_dec_push(void *dec, const uint8_t *data, size_t len, int eof) {
@@ -843,6 +877,7 @@ static int load_origins(void) {
 
 typedef struct Client {
     struct Client *prev, *next;
+    struct Client *hnext;
     int id;
     int fd;
     int ws_open;
@@ -855,10 +890,45 @@ typedef struct Client {
     int frag_op;
 } Client;
 
+#define CLI_BUCKETS 64
 static Client *clients_head, *clients_tail;
+static Client *cli_buckets[CLI_BUCKETS];
+static Client **cli_by_fd;
+static size_t cli_by_fd_cap;
+
+static void cli_fd_set(int fd, Client *c) {
+    if (fd < 0) return;
+    if ((size_t)fd >= cli_by_fd_cap) {
+        size_t nc = cli_by_fd_cap ? cli_by_fd_cap * 2 : 256;
+        while (nc <= (size_t)fd) nc *= 2;
+        Client **p = realloc(cli_by_fd, nc * sizeof *p);
+        if (!p) _exit(70);
+        memset(p + cli_by_fd_cap, 0, (nc - cli_by_fd_cap) * sizeof *p);
+        cli_by_fd = p;
+        cli_by_fd_cap = nc;
+    }
+    cli_by_fd[fd] = c;
+}
+
+static void cli_hash_add(Client *c) {
+    unsigned b = (unsigned)c->id & (CLI_BUCKETS - 1);
+    c->hnext = cli_buckets[b];
+    cli_buckets[b] = c;
+}
+
+static void cli_hash_remove(Client *c) {
+    if (c->id <= 0) return;
+    unsigned b = (unsigned)c->id & (CLI_BUCKETS - 1);
+    Client **pp = &cli_buckets[b];
+    while (*pp) {
+        if (*pp == c) { *pp = c->hnext; c->hnext = NULL; return; }
+        pp = &(*pp)->hnext;
+    }
+}
 
 static Client *find_client(int id) {
-    for (Client *c = clients_head; c; c = c->next)
+    if (id <= 0) return NULL;
+    for (Client *c = cli_buckets[(unsigned)id & (CLI_BUCKETS - 1)]; c; c = c->hnext)
         if (c->id == id) return c;
     return NULL;
 }
@@ -868,8 +938,12 @@ static void drop_client(Client *c, int notify) {
     else clients_head = c->next;
     if (c->next) c->next->prev = c->prev;
     else clients_tail = c->prev;
+    cli_hash_remove(c);
     if (notify && c->ws_open && c->id > 0) post_event(3, c->id, NULL, 0);
-    if (c->fd >= 0) close(c->fd);
+    if (c->fd >= 0) {
+        cli_fd_set(c->fd, NULL);
+        close(c->fd);
+    }
     buf_free(&c->in);
     buf_free(&c->out);
     buf_free(&c->frag);
@@ -1074,6 +1148,7 @@ static void handle_client_http(Client *c) {
             c->in_off = 0;
             c->ws_open = 1;
             c->id = ++serial;
+            cli_hash_add(c);
             post_event(1, c->id, NULL, 0);
         }
         free(req);
@@ -1206,6 +1281,7 @@ static void accept_clients(void) {
         Client *c = calloc(1, sizeof *c);
         if (!c) { close(fd); break; }
         c->fd = fd;
+        cli_fd_set(fd, c);
         c->prev = clients_tail;
         if (clients_tail) clients_tail->next = c;
         else clients_head = c;
@@ -1216,20 +1292,41 @@ static void accept_clients(void) {
 /* ----------------------------------------------------------- engine pages */
 typedef struct Page {
     struct Page *prev, *next;
+    struct Page *hnext;
     int id, fd, pidfd;
     Buf input, output;
     size_t out_off;
+    char *reply_buf;
     char *reply;
     size_t reply_len;
     int string_reply;
     int started;
 } Page;
 
+#define PAGE_BUCKETS 256
 static Page *pages_head, *pages_tail;
+static Page *page_buckets[PAGE_BUCKETS];
+static Page **page_by_fd;
+static size_t page_by_fd_cap;
 static size_t pages_count;
 
+static void page_fd_set(int fd, Page *p) {
+    if (fd < 0) return;
+    if ((size_t)fd >= page_by_fd_cap) {
+        size_t nc = page_by_fd_cap ? page_by_fd_cap * 2 : 256;
+        while (nc <= (size_t)fd) nc *= 2;
+        Page **arr = realloc(page_by_fd, nc * sizeof *arr);
+        if (!arr) _exit(70);
+        memset(arr + page_by_fd_cap, 0, (nc - page_by_fd_cap) * sizeof *arr);
+        page_by_fd = arr;
+        page_by_fd_cap = nc;
+    }
+    page_by_fd[fd] = p;
+}
+
 static Page *find_page(int id) {
-    for (Page *p = pages_head; p; p = p->next)
+    if (id <= 0) return NULL;
+    for (Page *p = page_buckets[(unsigned)id & (PAGE_BUCKETS - 1)]; p; p = p->hnext)
         if (p->id == id) return p;
     return NULL;
 }
@@ -1239,13 +1336,23 @@ static void drop_page(Page *p) {
     else pages_head = p->next;
     if (p->next) p->next->prev = p->prev;
     else pages_tail = p->prev;
+    unsigned b = (unsigned)p->id & (PAGE_BUCKETS - 1);
+    Page **pp = &page_buckets[b];
+    while (*pp) {
+        if (*pp == p) { *pp = p->hnext; p->hnext = NULL; break; }
+        pp = &(*pp)->hnext;
+    }
     pages_count--;
     if (p->pidfd >= 0) {
         syscall(SYS_pidfd_send_signal, p->pidfd, SIGKILL, NULL, 0);
         close(p->pidfd);
     }
-    free(p->reply);
-    if (p->fd >= 0) close(p->fd);
+    free(p->reply_buf);
+    p->reply_buf = p->reply = NULL;
+    if (p->fd >= 0) {
+        page_fd_set(p->fd, NULL);
+        close(p->fd);
+    }
     buf_free(&p->input);
     buf_free(&p->output);
     free(p);
@@ -1257,13 +1364,25 @@ static int plain_text(const char *data, size_t n) {
     return utf8_valid(data, n);
 }
 
+static const uint8_t B64_OK[256] = {
+    ['+']=1, ['/']=1, ['=']=1,
+    ['0']=1,['1']=1,['2']=1,['3']=1,['4']=1,['5']=1,['6']=1,['7']=1,['8']=1,['9']=1,
+    ['A']=1,['B']=1,['C']=1,['D']=1,['E']=1,['F']=1,['G']=1,['H']=1,['I']=1,['J']=1,
+    ['K']=1,['L']=1,['M']=1,['N']=1,['O']=1,['P']=1,['Q']=1,['R']=1,['S']=1,['T']=1,
+    ['U']=1,['V']=1,['W']=1,['X']=1,['Y']=1,['Z']=1,
+    ['a']=1,['b']=1,['c']=1,['d']=1,['e']=1,['f']=1,['g']=1,['h']=1,['i']=1,['j']=1,
+    ['k']=1,['l']=1,['m']=1,['n']=1,['o']=1,['p']=1,['q']=1,['r']=1,['s']=1,['t']=1,
+    ['u']=1,['v']=1,['w']=1,['x']=1,['y']=1,['z']=1,
+};
+
 static const char image_prefix[] = ",\"result\":{\"data\":\"";
 static const char string_prefix[] = ",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"";
 
-static void page_message(Page *page, const char *line, size_t len) {
+/* Returns 1 if ownership of page->input.data was stolen into page->reply_buf. */
+static int page_message(Page *page, const char *line, size_t len, size_t tail) {
     if (len >= 4096 && !page->reply && !strncmp(line, "{\"id\":", 6)) {
         const char *id = line + 6, *sep = id;
-        while (sep < line + len && isdigit((unsigned char)*sep)) sep++;
+        while (sep < line + len && (unsigned char)*sep >= '0' && (unsigned char)*sep <= '9') sep++;
         if (sep > id && sep - id < 16) {
             size_t rem = (size_t)(line + len - sep);
             int text = rem >= sizeof(string_prefix) - 1 && !memcmp(sep, string_prefix, sizeof(string_prefix) - 1);
@@ -1279,25 +1398,41 @@ static void page_message(Page *page, const char *line, size_t len) {
                     else {
                         ok = 1;
                         for (size_t i = 0; i < n; i++) {
-                            unsigned char ch = (unsigned char)data[i];
-                            if (!(isalnum(ch) || ch == '+' || ch == '/' || ch == '=')) { ok = 0; break; }
+                            if (!B64_OK[(unsigned char)data[i]]) { ok = 0; break; }
                         }
                     }
                     if (ok) {
-                        page->reply = malloc(n + 1);
-                        if (!page->reply) _exit(70);
-                        memcpy(page->reply, data, n);
-                        page->reply[n] = '\0';
+                        size_t id_len = (size_t)(sep - id);
+                        post_event(text ? 16 : 8, page->id, id, id_len);
+                        if (line == page->input.data && tail <= 1024) {
+                            /* Zero-copy ownership transfer of the read buffer. */
+                            char *stolen = page->input.data;
+                            char *dst = (char *)data;
+                            dst[n] = '\0';
+                            page->reply_buf = stolen;
+                            page->reply = dst;
+                            page->reply_len = n;
+                            page->string_reply = text;
+                            buf_init(&page->input);
+                            if (tail > 0) buf_append(&page->input, stolen + len + 1, tail);
+                            return 1;
+                        }
+                        char *copy = malloc(n + 1);
+                        if (!copy) _exit(70);
+                        memcpy(copy, data, n);
+                        copy[n] = '\0';
+                        page->reply_buf = copy;
+                        page->reply = copy;
                         page->reply_len = n;
                         page->string_reply = text;
-                        post_event(text ? 16 : 8, page->id, id, (size_t)(sep - id));
-                        return;
+                        return 0;
                     }
                 }
             }
         }
     }
     post_event(4, page->id, line, len);
+    return 0;
 }
 
 static void page_ended(Page *p) {
@@ -1307,42 +1442,46 @@ static void page_ended(Page *p) {
 }
 
 static void page_read(Page *page) {
-    char tmp[32768];
     for (;;) {
-        ssize_t n = read(page->fd, tmp, sizeof tmp);
+        buf_reserve(&page->input, 65536);
+        ssize_t n = read(page->fd, page->input.data + page->input.len, 65536);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
         if (n <= 0) { page_ended(page); return; }
 
         size_t start = page->input.len;
-        buf_append(&page->input, tmp, (size_t)n);
+        page->input.len += (size_t)n;
+        page->input.data[page->input.len] = '\0';
         char *end;
         while ((end = memchr(page->input.data + start, '\n', page->input.len - start))) {
             size_t len = (size_t)(end - page->input.data);
             if (len > max_page_bytes) { page_ended(page); return; }
+            size_t tail = page->input.len - len - 1;
+            int stolen = 0;
             if (!page->started) {
                 int pid = 0;
                 if (sscanf(page->input.data, "{\"pid\":%d}", &pid) == 1 && pid > 1)
                     page->pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
                 page->started = 1;
             } else if (len > 0) {
-                page_message(page, page->input.data, len);
+                stolen = page_message(page, page->input.data, len, tail);
             }
-            size_t tail = page->input.len - len - 1;
-            if (len >= (1 << 20)) {
-                Buf nb; buf_init(&nb);
-                if (tail) buf_append(&nb, end + 1, tail);
-                buf_free(&page->input);
-                page->input = nb;
-            } else {
-                if (tail) memmove(page->input.data, end + 1, tail);
-                page->input.len = tail;
-                if (page->input.data) page->input.data[tail] = '\0';
+            if (!stolen) {
+                if (len >= (1 << 20)) {
+                    Buf nb; buf_init(&nb);
+                    if (tail) buf_append(&nb, end + 1, tail);
+                    buf_free(&page->input);
+                    page->input = nb;
+                } else {
+                    if (tail) memmove(page->input.data, end + 1, tail);
+                    page->input.len = tail;
+                    if (page->input.data) page->input.data[tail] = '\0';
+                }
             }
             start = 0;
         }
         if (page->input.len > max_page_bytes) { page_ended(page); return; }
-        if ((size_t)n < sizeof tmp) return;
+        if ((size_t)n < 65536) return;
     }
 }
 
@@ -1375,6 +1514,9 @@ static int open_page(void) {
         close(fd);
         return -1;
     }
+    int sockbuf = 1048576;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sockbuf, sizeof sockbuf);
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sockbuf, sizeof sockbuf);
     Page *p = calloc(1, sizeof *p);
     if (!p) { close(fd); return -1; }
     p->id = ++serial;
@@ -1384,6 +1526,10 @@ static int open_page(void) {
     if (pages_tail) pages_tail->next = p;
     else pages_head = p;
     pages_tail = p;
+    unsigned b = (unsigned)p->id & (PAGE_BUCKETS - 1);
+    p->hnext = page_buckets[b];
+    page_buckets[b] = p;
+    page_fd_set(fd, p);
     pages_count++;
     return p->id;
 }
@@ -1405,7 +1551,8 @@ static int poll_event(int64_t due) {
             timeout_ms = rem > INT32_MAX ? INT32_MAX : (int)rem;
         }
 
-        int needed = 2 + (int)pages_count + 128;
+        int h1_need = http1_poll_count();
+        int needed = 2 + (int)pages_count + h1_need + 64;
         for (Client *c = clients_head; c; c = c->next) needed++;
         if (needed > pfds_cap) {
             pfds_cap = needed + 64;
@@ -1443,6 +1590,12 @@ static int poll_event(int64_t due) {
         int net_n = 0;
         if (net_mod.ok) {
             net_n = net_mod.poll_prep(pfds + idx, pfds_cap - idx, &timeout_ms);
+            if (idx + net_n > pfds_cap) {
+                pfds_cap = idx + net_n + 64;
+                pfds = realloc(pfds, (size_t)pfds_cap * sizeof *pfds);
+                if (!pfds) _exit(70);
+                net_n = net_mod.poll_prep(pfds + idx, pfds_cap - idx, &timeout_ms);
+            }
             idx += net_n;
         }
 
@@ -1457,9 +1610,8 @@ static int poll_event(int64_t due) {
         for (int i = cli_start; i < cli_end; i++) {
             short rev = pfds[i].revents;
             if (!rev) continue;
-            Client *c = NULL;
-            for (Client *x = clients_head; x; x = x->next)
-                if (x->fd == pfds[i].fd) { c = x; break; }
+            int fd = pfds[i].fd;
+            Client *c = (fd >= 0 && (size_t)fd < cli_by_fd_cap) ? cli_by_fd[fd] : NULL;
             if (!c) continue;
             if (rev & POLLOUT) client_flush(c);
             if (!c->closing && (rev & (POLLIN | POLLHUP | POLLERR))) client_read(c);
@@ -1478,9 +1630,8 @@ static int poll_event(int64_t due) {
         for (int i = page_start; i < page_end; i++) {
             short rev = pfds[i].revents;
             if (!rev) continue;
-            Page *p = NULL;
-            for (Page *x = pages_head; x; x = x->next)
-                if (x->fd == pfds[i].fd) { p = x; break; }
+            int fd = pfds[i].fd;
+            Page *p = (fd >= 0 && (size_t)fd < page_by_fd_cap) ? page_by_fd[fd] : NULL;
             if (!p) continue;
             if (rev & POLLOUT) page_flush(p);
             if (rev & (POLLIN | POLLHUP | POLLERR)) page_read(p);
@@ -1525,6 +1676,7 @@ static int handle_http_request(Slice data) {
         cur.p++;
         j_ws(&cur);
 
+        if (cur.p >= cur.end) { buf_free(&key); goto parse_fail; }
         if (!strcmp(key.data, "url") && *cur.p == '"') {
             has_url = j_string(&cur, &url_b);
         } else if (!strcmp(key.data, "method") && *cur.p == '"') {
@@ -1634,6 +1786,7 @@ static int handle_ws_open(Slice data) {
         if (cur.p >= cur.end || *cur.p != ':') { buf_free(&key); break; }
         cur.p++;
         j_ws(&cur);
+        if (cur.p >= cur.end) { buf_free(&key); break; }
         if (!strcmp(key.data, "url") && *cur.p == '"') has_url = j_string(&cur, &url_b);
         else if (!j_skip(&cur)) { buf_free(&key); break; }
         buf_free(&key);
@@ -1759,6 +1912,7 @@ static int start_host(void) {
         .dec_push = lazy_dec_push,
         .dec_read = lazy_dec_read,
         .dec_free = lazy_dec_free,
+        .has_decoders = net_module_available(),
     };
     http1_init(&cb);
     set_current_copy(assets, strlen(assets));
@@ -1825,6 +1979,7 @@ static int handle_download(Slice data) {
         if (cur.p >= cur.end || *cur.p != ':') { buf_free(&key); goto fail; }
         cur.p++;
         j_ws(&cur);
+        if (cur.p >= cur.end) { buf_free(&key); goto fail; }
         if (!strcmp(key.data, "dir") && *cur.p == '"') hdir = j_string(&cur, &dir);
         else if (!strcmp(key.data, "file") && *cur.p == '"') hfile = j_string(&cur, &file);
         else if (!strcmp(key.data, "body") && *cur.p == '"') hbody = j_string(&cur, &body);
@@ -1893,6 +2048,7 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         char ready;
         ssize_t n;
         do { n = read(factory_stdout, &ready, 1); } while (n < 0 && errno == EINTR);
+        if (factory_stdout >= 0) { close(factory_stdout); factory_stdout = -1; }
         if (n != 1) {
             fprintf(stderr, "ks-serve: engine did not start\n");
             return -1;
@@ -1907,6 +2063,17 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         return 0;
     }
     if (op == 2) return poll_event(id);
+    if (op == 31) {
+        if (!ev_head) return 0;
+        Event *e = ev_head;
+        ev_head = e->next;
+        if (!ev_head) ev_tail = NULL;
+        current.id = e->id;
+        set_current_take(e->data, e->len);
+        int kind = e->kind;
+        free(e);
+        return kind;
+    }
     if (op == 3 || op == 4) {
         Client *c = find_client((int)id);
         if (c && c->ws_open && !c->closing) {
@@ -2084,13 +2251,20 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     if (op == 14 || op == 15) {
         Page *page = find_page((int)id);
         if (!page || !page->reply) return -1;
+        char *rbuf = page->reply_buf;
         char *reply = page->reply;
         size_t rlen = page->reply_len;
         int is_str = page->string_reply;
+        page->reply_buf = NULL;
         page->reply = NULL;
         page->reply_len = 0;
         if (op == 15) {
-            set_current_take(reply, rlen);
+            if (reply == rbuf) {
+                set_current_take(rbuf, rlen);
+            } else {
+                set_current_copy(reply, rlen);
+                free(rbuf);
+            }
             return -2;
         }
         /* Zero-copy writev: [ws_hdr, cdp_hdr[:-1], prefix, reply, suffix]. */
@@ -2115,7 +2289,7 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
             }
         }
         free(header);
-        free(reply);
+        free(rbuf);
         return 0;
     }
     if (op == 13) return handle_download(data);

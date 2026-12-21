@@ -786,9 +786,36 @@ fn fill_ring(es: Es&, o: const Shape&, i: const Shape&, color: i64, alpha: f64) 
     let y0 = max(es.cy0, floor(o.y0) as! i64);
     let x1 = min(es.cx1, ceil_f(o.x1) as! i64);
     let y1 = min(es.cy1, ceil_f(o.y1) as! i64);
+    if x1 <= x0 || y1 <= y0 { return; }
+    // Skip pixels strictly inside both `o` and `i`, where both coverages are
+    // 1.0 across all 4x4 subsamples so (shape_cov(o) - shape_cov(i)) == 0.
+    let bx0 = max(o.x0, i.x0);
+    let bx1 = min(o.x1, i.x1);
+    let by0 = max(o.y0, i.y0);
+    let by1 = min(o.y1, i.y1);
+    let can_skip = bx1 > bx0 + 2.0 && by1 > by0 + 2.0;
+    let hr_x = if can_skip { max(max(max(o.tl, o.tr), max(o.br, o.bl)), max(max(i.tl, i.tr), max(i.br, i.bl))) } else { 0.0 };
+    let hr_y = if can_skip { max(
+        max(max(down_of(o.tl, o.tlv), down_of(o.tr, o.trv)), max(down_of(o.br, o.brv), down_of(o.bl, o.blv))),
+        max(max(down_of(i.tl, i.tlv), down_of(i.tr, i.trv)), max(down_of(i.br, i.brv), down_of(i.bl, i.blv)))) } else { 0.0 };
+    let in_y0 = if can_skip { ceil_f(by0 + 1.0) as! i64 } else { 0 };
+    let in_y1 = if can_skip { floor(by1 - 1.0) as! i64 } else { 0 };
+    let mid_y0 = if can_skip { ceil_f(by0 + hr_y + 1.0) as! i64 } else { 0 };
+    let mid_y1 = if can_skip { floor(by1 - hr_y - 1.0) as! i64 } else { 0 };
+    let in_x0 = if can_skip { ceil_f(bx0 + 1.0) as! i64 } else { 0 };
+    let in_x1 = if can_skip { floor(bx1 - 1.0) as! i64 } else { 0 };
+    let mid_x0 = if can_skip { ceil_f(bx0 + hr_x + 1.0) as! i64 } else { 0 };
+    let mid_x1 = if can_skip { floor(bx1 - hr_x - 1.0) as! i64 } else { 0 };
     for y in y0..y1 {
+        var sx0: i64 = x1;
+        var sx1: i64 = x1;
+        if can_skip && y >= in_y0 && y < in_y1 {
+            if y >= mid_y0 && y < mid_y1 { sx0 = in_x0; sx1 = in_x1; }
+            else { sx0 = mid_x0; sx1 = mid_x1; }
+        }
         var x = x0;
         while x < x1 {
+            if x >= sx0 && x < sx1 { x = sx1; continue; }
             let px = (x as f64) + 0.5;
             let py = (y as f64) + 0.5;
             let c = shape_cov(o, px, py) - shape_cov(i, px, py);
@@ -1241,15 +1268,37 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         if rect_blur {
             for x in x0..x1 { es.cv_cov.push(shadow_span((x as f64) + 0.5, o.x0, o.x1, blur)); }
         }
+        // For outer shadows, skip the guaranteed interior of `hole` where all
+        // 4x4 subsamples have coverage 1.0 (bit-exact with calling shape_cov).
+        let skip_outer = !inset && hole.x1 > hole.x0 + 2.0 && hole.y1 > hole.y0 + 2.0;
+        let hr_x = if skip_outer { max(max(hole.tl, hole.tr), max(hole.br, hole.bl)) } else { 0.0 };
+        let hr_y = if skip_outer { max(max(down_of(hole.tl, hole.tlv), down_of(hole.tr, hole.trv)),
+            max(down_of(hole.br, hole.brv), down_of(hole.bl, hole.blv))) } else { 0.0 };
+        let in_y0 = if skip_outer { ceil_f(hole.y0 + 1.0) as! i64 } else { 0 };
+        let in_y1 = if skip_outer { floor(hole.y1 - 1.0) as! i64 } else { 0 };
+        let mid_y0 = if skip_outer { ceil_f(hole.y0 + hr_y + 1.0) as! i64 } else { 0 };
+        let mid_y1 = if skip_outer { floor(hole.y1 - hr_y - 1.0) as! i64 } else { 0 };
+        let in_x0 = if skip_outer { ceil_f(hole.x0 + 1.0) as! i64 } else { 0 };
+        let in_x1 = if skip_outer { floor(hole.x1 - 1.0) as! i64 } else { 0 };
+        let mid_x0 = if skip_outer { ceil_f(hole.x0 + hr_x + 1.0) as! i64 } else { 0 };
+        let mid_x1 = if skip_outer { floor(hole.x1 - hr_x - 1.0) as! i64 } else { 0 };
         for y in y0..y1 {
             var row = 0.0;
             if rect_blur { row = shadow_span((y as f64) + 0.5, o.y0, o.y1, blur); }
-            for x in x0..x1 {
+            var sx0: i64 = x1;
+            var sx1: i64 = x1;
+            if skip_outer && y >= in_y0 && y < in_y1 {
+                if y >= mid_y0 && y < mid_y1 { sx0 = in_x0; sx1 = in_x1; }
+                else { sx0 = mid_x0; sx1 = mid_x1; }
+            }
+            var x = x0;
+            while x < x1 {
+                if x >= sx0 && x < sx1 { x = sx1; continue; }
                 let px = (x as f64) + 0.5;
                 let py = (y as f64) + 0.5;
                 var under = shape_cov(hole, px, py);
                 if inset { under = 1.0 - under; }
-                if under >= 1.0 { continue; }
+                if under >= 1.0 { x += 1; continue; }
                 var cov = 0.0;
                 if rect_blur { cov = row * es.cv_cov[base + x - x0]; }
                 else if blur <= 0.0 { if o.x1 > o.x0 && o.y1 > o.y0 { cov = shape_cov(o, px, py); } }
@@ -1263,6 +1312,7 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
                 }
                 if inset { cov = 1.0 - cov; }
                 blend(es, x, y, color, a * cov * (1.0 - under));
+                x += 1;
             }
         }
         es.cv_cov.resize(base);
@@ -6451,6 +6501,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let tracks = track_x > 0.0 || track_y > 0.0;
     es.frame_partial = false;
     es.frame_direct = !grouped && !tracks && capture_regions(es, bg);
+    es.frame_key[5] = bg as f64;
     es.frame_ready = es.frame_direct && es.frame_allow;
     es.cm_for = -1;
     es.span_ready = !grouped && !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
@@ -6842,18 +6893,20 @@ fn encode_fb_band_tiled(es: Es&, band_idx: i64, band_count: i64, start: i64, end
 
     var row_lo: i32[24] = [0; 24];
     var row_hi: i32[24] = [0; 24];
-    for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
-    for k in es.frame_layers.len {
-        let r = es.frame_layers[k].tight;
-        if r.x >= r.end || r.bottom <= start || r.y >= end { continue; }
-        let rx0 = max(0, r.x) as! i32;
-        let rx1 = min(w, r.end) as! i32;
-        if rx1 <= rx0 { continue; }
-        let d0 = max(0, r.y - start);
-        let d1 = min(h, r.bottom - start);
-        for dy in d0..d1 {
-            if rx0 < row_lo[dy] { row_lo[dy] = rx0; }
-            if rx1 > row_hi[dy] { row_hi[dy] = rx1; }
+    if es.frame_ready {
+        for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
+        for k in es.frame_layers.len {
+            let r = es.frame_layers[k].tight;
+            if r.x >= r.end || r.bottom <= start || r.y >= end { continue; }
+            let rx0 = max(0, r.x) as! i32;
+            let rx1 = min(w, r.end) as! i32;
+            if rx1 <= rx0 { continue; }
+            let d0 = max(0, r.y - start);
+            let d1 = min(h, r.bottom - start);
+            for dy in d0..d1 {
+                if rx0 < row_lo[dy] { row_lo[dy] = rx0; }
+                if rx1 > row_hi[dy] { row_hi[dy] = rx1; }
+            }
         }
     }
 
@@ -7066,18 +7119,20 @@ fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
 
     var row_lo: i32[24] = [0; 24];
     var row_hi: i32[24] = [0; 24];
-    for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
-    for k in es.frame_layers.len {
-        let r = es.frame_layers[k].tight;
-        if r.x >= r.end || r.bottom <= start || r.y >= end { continue; }
-        let rx0 = max(0, r.x) as! i32;
-        let rx1 = min(w, r.end) as! i32;
-        if rx1 <= rx0 { continue; }
-        let d0 = max(0, r.y - start);
-        let d1 = min(h, r.bottom - start);
-        for dy in d0..d1 {
-            if rx0 < row_lo[dy] { row_lo[dy] = rx0; }
-            if rx1 > row_hi[dy] { row_hi[dy] = rx1; }
+    if es.frame_ready {
+        for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
+        for k in es.frame_layers.len {
+            let r = es.frame_layers[k].tight;
+            if r.x >= r.end || r.bottom <= start || r.y >= end { continue; }
+            let rx0 = max(0, r.x) as! i32;
+            let rx1 = min(w, r.end) as! i32;
+            if rx1 <= rx0 { continue; }
+            let d0 = max(0, r.y - start);
+            let d1 = min(h, r.bottom - start);
+            for dy in d0..d1 {
+                if rx0 < row_lo[dy] { row_lo[dy] = rx0; }
+                if rx1 > row_hi[dy] { row_hi[dy] = rx1; }
+            }
         }
     }
 
@@ -7769,10 +7824,8 @@ fn png_bands(es: Es&) {
     var band_hi: i32[128] = [0; 128];
     let prev = keep && es.frame_partial && es.png_bands.len == count;
     let bucket_spans = es.span_ready && keep && !prev && count <= 128;
-    if keep || es.frame_direct {
-        let bg = if es.span_ready { es.span_bg } else { es.frame_key[5] as! i64 };
-        empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
-    }
+    let bg = if es.span_ready { es.span_bg } else { es.frame_key[5] as! i64 };
+    empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, es.pw);
     if es.span_ready && keep {
         prepare_span_row(es);
         if bucket_spans {
@@ -7830,12 +7883,12 @@ fn png_bands(es: Es&) {
                 b64_cap = item.b64_cap;
             }
             var direct: i64 = -1;
-            if keep || es.frame_direct {
-                if es.span_ready {
-                    let slo = if bucket_spans { band_lo[i] as i64 } else { 0 };
-                    let shi = if bucket_spans { band_hi[i] as i64 } else { es.spans.len };
-                    direct = encode_span_band(es, start, end, row_stride, end == es.ph, empty_row_adler, slo, shi);
-                } else if prev {
+            if es.span_ready && keep {
+                let slo = if bucket_spans { band_lo[i] as i64 } else { 0 };
+                let shi = if bucket_spans { band_hi[i] as i64 } else { es.spans.len };
+                direct = encode_span_band(es, start, end, row_stride, end == es.ph, empty_row_adler, slo, shi);
+            } else if !es.span_ready {
+                if prev && (keep || es.frame_direct) {
                     direct = encode_fb_band_tiled(es, i, count, start, end, row_stride, end == es.ph, empty_row_adler);
                 } else {
                     direct = encode_fb_band(es, start, end, row_stride, end == es.ph, empty_row_adler);
@@ -8580,18 +8633,21 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     out(es, "\"}");
     reply_close(es);
     out_flush(es);
+    let scratch_peak = max(es.fb.len, max(es.lay.len + es.zin.len + es.zout.len, es.cv_cov.len * 8 + es.acc.len * 8));
+    es.capture_peak = max(es.capture_peak, scratch_peak);
     es.fa.clear();
     es.lay.clear();
     es.la.clear();
     es.zin.clear();
     es.zout.clear();
+    es.cv_cov.clear();
+    es.acc.clear();
     es.frame_direct = false;
     if !es.frame_ready { es.fb.clear(); }
     // A thumbnail or single capture should not keep full-page scratch pages
     // resident. Trim once after flushing a full-frame reply so warm partial
     // frames and zero-framebuffer span captures stay free of madvise overhead
     // while freed scratch and layer buffers return unused pages.
-    es.capture_peak = max(es.capture_peak, es.fb.len);
     if (!paint_partial && es.capture_peak >= 524288) {
         let _trimmed = trim_memory();
         es.capture_peak = es.fb.len;

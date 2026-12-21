@@ -44,10 +44,11 @@ typedef struct {
 
 typedef struct {
     void (*post)(int kind, int id, const void *data, size_t len);
-    void *(*dec_new)(const char *encoding);
+    void *(*dec_new)(const char *encoding, int *err);
     void (*dec_push)(void *dec, const uint8_t *data, size_t len, int eof);
     int (*dec_read)(void *dec, uint8_t *out, size_t cap, size_t *out_len);
     void (*dec_free)(void *dec);
+    int has_decoders;
 } Http1Callbacks;
 
 void http1_init(const Http1Callbacks *cb);
@@ -55,6 +56,7 @@ int http1_send(int id, const Http1Req *req);
 int http1_read(int id);
 int http1_cancel(int id);
 int http1_has(int id);
+int http1_poll_count(void);
 int http1_poll_fill(struct pollfd *fds, int cap, int *timeout_ms);
 void http1_poll_handle(const struct pollfd *fds, int nfds);
 void http1_tick(void);

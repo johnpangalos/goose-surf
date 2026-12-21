@@ -318,8 +318,19 @@ fn prelude_append_seed(es: const Es&, prev_units: i64, prev_strs: i64, prev_syms
         }
         if (fl & 16) != 0 { enc_u64(sec3, o.pv); }
     }
+    var seed_origin_sp: i64 = -1;
+    let sh_idx = -2 - SEED_LINKS - es.seed_hooks;
+    if sh_idx >= 0 && sh_idx < es.seed_objs.len {
+        let so = es.seed_objs[sh_idx];
+        for j in (so.count as i64) {
+            if str_eq_ascii(es, es.seed_props[(so.first as i64) + j].key as i64, "origin") {
+                seed_origin_sp = (so.first as i64) + j;
+                break;
+            }
+        }
+    }
     enc_u32(sec3, es.seed_props.len);
-    for sp in es.seed_props {
+    for sp, sp_i in es.seed_props {
         enc_sv(sec3, sp.key as i64);
         if (sp.flags & PF_ACCESSOR) != 0 {
             sec3.push(sp.flags);
@@ -328,10 +339,11 @@ fn prelude_append_seed(es: const Es&, prev_units: i64, prev_strs: i64, prev_syms
             enc_sv(sec3, g_id as i64);
             enc_sv(sec3, s_id as i64);
         } else {
-            let kind = saved_kind(sp.v);
+            let spv = if sp_i == seed_origin_sp { 0 as u64 } else { sp.v };
+            let kind = saved_kind(spv);
             sec3.push(((kind << 4) | (sp.flags as i64)) as! u8);
-            if kind == VK_NUM { enc_u64(sec3, sp.v); }
-            else { enc_sv(sec3, pv_r(sp.v) as i64); }
+            if kind == VK_NUM { enc_u64(sec3, spv); }
+            else { enc_sv(sec3, pv_r(spv) as i64); }
         }
     }
     enc_u32(sec3, es.seed_vals.len);
@@ -441,7 +453,8 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.pmap_count = 0;
         pmap_base_init(es, pmap_ents);
         var mcap: i64 = 16;
-        while mcap < map_ents { mcap *= 2; }
+        let mtarget = if !es.gc_host { max(8192, map_ents * 2) } else { map_ents };
+        while mcap < mtarget { mcap *= 2; }
         es.map_buckets.resize(mcap, -1);
         es.objs.resize(n_objs, Obj {});
         es.props.resize(n_props, Prop { key: 0, v: PV_UNDEF });
@@ -744,11 +757,12 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
                 es.seed_env_dir_len = (es.seed_envs.len + SEED_CHUNK - 1) / SEED_CHUNK;
                 es.seed_valid = true;
                 es.seed_tried = true;
+                ensure_intrinsic_slots(es);
             }
         }
         if r.bad || r.pos != src.len { return false; }
 
-        es.gc_free = gc_free;
+        es.gc_free = if !es.gc_host { -1 } else { gc_free };
         es.dom_watch = dom_watch;
         es.dom_document = dom_doc;
         es.dom_doc_getter = dom_doc_getter as i32;
@@ -762,7 +776,17 @@ fn prelude_load(es: Es&, base: PreludeBase) -> bool {
         es.proto_bits.clear();
         pin_scripts(es);
         es.gc_floor = if es.gc_host { es.objs.len } else { base.objects };
-        if !es.gc_host { es.gc_base_objs = es.objs.len; }
+        if !es.gc_host {
+            es.gc_base_objs = es.objs.len;
+            es.gc_base_props = es.props.len;
+            es.gc_base_accessors = max(1, es.accessors.len);
+            es.gc_base_els = es.els.len;
+            es.gc_base_envs = es.envs.len;
+            es.gc_base_env_vals = es.env_vals.len;
+            es.gc_base_maptabs = es.maptabs.len;
+            es.gc_base_mapents = es.mapents.len;
+            es.map_rehashed = false;
+        }
         es.recent_text.clear();
         gc_budget(es);
     }

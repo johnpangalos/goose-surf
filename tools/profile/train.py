@@ -163,7 +163,7 @@ capture("motion", """
 </script>""", *(step for i in range(3, 16, 3) for step in (f"slide({i})", None)))
 
 capture("frames", '<body><iframe srcdoc="<b>One</b>"></iframe><iframe srcdoc="<p>Two</p>"></iframe>',
-        "Array.from(document.querySelectorAll('iframe'),f=>f.contentWindow.String('ready'))", None)
+        "Array.from(document.querySelectorAll('iframe'),f=>{const w=f.contentWindow;if(!(w.eval('[]') instanceof w.Array)||w.eval('[]') instanceof Array)throw new Error('realm mismatch');return w.String('ready');})", None)
 
 capture("table", """
 <table><thead><tr><th>Name</th><th>Quantity</th><th>Price</th></tr></thead><tbody></tbody></table>

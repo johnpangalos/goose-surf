@@ -30,14 +30,17 @@ fn host_now_ms(es: Es&) -> f64 { return (time_ns() as f64) / 1000000.0; }
 fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {}
 recursive fn host_report(es: Es&, e: Val) { report_uncaught(es, e); }
 
+var host_in_buf: u8[>..] = [];
+var host_out_buf: u8[>..] = [];
+
 fn incoming(es: Es&) -> Val {
     let n = payload_size();
     if n == 0 { return v_str(A_EMPTY); }
-    var bytes: u8[>..] = [];
-    bytes.resize(n, 0);
-    copy_payload(bytes[..]);
+    host_in_buf.resize(n, 0);
+    copy_payload(host_in_buf[..]);
     let start = es.units.len;
-    utf8_to_units(es.units, bytes[..]);
+    utf8_to_units(es.units, host_in_buf[..]);
+    if n > 262144 { host_in_buf.clear(); }
     return v_str(js_tail(es, start));
 }
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
@@ -53,9 +56,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let state = if argc > 4 { arg(es, ab, argc, 4).n as! i64 } else { 0 };
         return charset_decode(es, kind, bytes.r, (channel & 1) != 0, (channel & 2) != 0, state), true;
     }
-    var buf: u8[>..] = [];
-    if data.k == VK_STR { str_utf8(es, data.r, buf); }
-    let result = transport(op, channel, buf[..]);
+    host_out_buf.clear();
+    if data.k == VK_STR { str_utf8(es, data.r, host_out_buf); }
+    let result = transport(op, channel, host_out_buf[..]);
+    if host_out_buf.len > 262144 { host_out_buf.clear(); }
     if result == -2 { return incoming(es), true; }
     return v_int(result), true;
 }
@@ -112,16 +116,19 @@ recursive fn start_host(es: Es&, directory: const u8[:], recording: bool, used_s
 fn main() {
     var dir: u8[>..] = [];
     var mode: u8[>..] = [];
-    var option: u8[>..] = [];
+    // Always allocate both pre-Es scratch regions before var es = Es {} so
+    // VM region indices match --record-pages regardless of CLI arguments.
+    dir.push(0); dir.clear();
+    mode.push(0); mode.clear();
     if arg_count() == 3 { arg(1, mode); }
     let recording = mode[..] == "--record-host";
     let record_pages = mode[..] == "--record-pages";
     if recording || record_pages { arg(2, dir); }
     else {
         for i in 1..arg_count() {
-            option.clear();
-            arg(i, option);
-            let _arg = transport(-1, i, option[..]);
+            mode.clear();
+            arg(i, mode);
+            let _arg = transport(-1, i, mode[..]);
         }
         let status = transport(0, 0, "");
         if status < 0 { return; }
@@ -150,13 +157,18 @@ fn main() {
     loop {
         var due: i64 = -1;
         for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
-        let kind = transport(2, due, "");
+        var kind = transport(2, due, "");
         if kind < 0 { break; }
         host_clock(es);
-        if kind > 0 {
+        var burst: i64 = 0;
+        while kind > 0 {
             let msg = incoming(es);
             let result, success = call3(es, dispatch, v_undef(), v_int(kind), v_int(event_id()), msg);
             if !success { let e = es.exc; host_report(es, e); }
+            run_microtasks(es);
+            burst += 1;
+            if burst >= 32 { break; }
+            kind = transport(31, 0, "");
         }
         run_event_loop(es, 0);
         flush_logs(es);

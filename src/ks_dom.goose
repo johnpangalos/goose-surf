@@ -27,7 +27,7 @@ var A_ROWS: i64 = -1; var A_COLS: i64 = -1; var A_COLSPAN: i64 = -1; var A_ROWSP
 var A_ALIGN: i64 = -1; var A_VALIGN: i64 = -1; var A_BGCOLOR: i64 = -1; var A_BORDER: i64 = -1;
 var A_START_ATTR: i64 = -1; var A_VALUE_ATTR: i64 = -1; var A_NAME_ATTR: i64 = -1;
 var A_TEXT: i64 = -1; var A_DOC_FRAG: i64 = -1;
-var A_PROGRESS: i64 = -1; var A_METER: i64 = -1; var A_EMBED: i64 = -1;
+var A_PROGRESS: i64 = -1; var A_METER: i64 = -1; var A_EMBED: i64 = -1; var A_NONE: i64 = -1;
 var style_row_gen: i64 = 1;
 var font_cache_gen: i64 = 1;
 var style_building: bool = false;
@@ -68,7 +68,7 @@ fn dom_init(es: Es&) {
     A_ALIGN = atom(es, "align"); A_VALIGN = atom(es, "valign"); A_BGCOLOR = atom(es, "bgcolor"); A_BORDER = atom(es, "border");
     A_START_ATTR = atom(es, "start"); A_VALUE_ATTR = atom(es, "value"); A_NAME_ATTR = atom(es, "name");
     A_TEXT = atom(es, "#text"); A_DOC_FRAG = atom(es, "#document-fragment");
-    A_PROGRESS = atom(es, "progress"); A_METER = atom(es, "meter"); A_EMBED = atom(es, "embed");
+    A_PROGRESS = atom(es, "progress"); A_METER = atom(es, "meter"); A_EMBED = atom(es, "embed"); A_NONE = atom(es, "none");
     es.doc = node_new(es, NK_DOCUMENT, atom(es, "#document"));
 }
 
@@ -350,7 +350,13 @@ fn noop_style_in_head(es: const Es&, parent: i64, n: i64) -> bool {
     if nd.kind != NK_ELEMENT || nd.name != A_STYLE || nd.ns != 0 || nd.attr >= 0 || nd.next >= 0 { return false; }
     let pd = es.nodes[parent];
     if pd.kind != NK_ELEMENT || pd.name != A_HEAD || pd.ns != 0 || pd.box >= 0 { return false; }
-    if es.layout_ver < 0 || es.sx_has > 0 || es.sx_reverse || es.sx_empty || es.sx_auto_dir { return false; }
+    if es.layout_ver < 0 || es.layout_ver < es.render_all || es.layout_ver < es.render_tree ||
+       es.sx_has > 0 || es.sx_reverse || es.sx_empty || es.sx_auto_dir { return false; }
+    // Require established display:none on <head>; display:contents produces no
+    // box on <head> while still allowing visible <style> children.
+    if pd.style < 0 { return false; }
+    let pv = es.styles[pd.style].values;
+    if pv < 0 || es.cvals[pv].k != CV_KW || es.cvals[pv].s != A_NONE { return false; }
     if nd_shadow(es, n) >= 0 || nd_shadow(es, parent) >= 0 || nd_value(es, n) >= 0 || es.sheet_base.contains(n) { return false; }
     if node_root(es, parent) != es.doc { return false; }
     var c = nd.first;
@@ -615,15 +621,14 @@ fn node_has_on_attr(es: const Es&, n: i64) -> bool {
     }
     return false;
 }
+fn attr_note_bloom(es: Es&, id: i64) {
+    if id < 0 { return; }
+    es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((id & 63) as u64));
+    if !es.any_on_attr && is_on_attr_name(es, id) { es.any_on_attr = true; }
+}
 fn attr_new(es: Es&, attr: DAttr) -> i64 {
-    if attr.name >= 0 {
-        es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((attr.name & 63) as u64));
-        if !es.any_on_attr && is_on_attr_name(es, attr.name) { es.any_on_attr = true; }
-    }
-    if attr.local >= 0 {
-        es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((attr.local & 63) as u64));
-        if !es.any_on_attr && is_on_attr_name(es, attr.local) { es.any_on_attr = true; }
-    }
+    attr_note_bloom(es, attr.name);
+    attr_note_bloom(es, attr.local);
     if es.free_attr >= 0 {
         let id = es.free_attr;
         es.free_attr = es.attrs[id].next;
@@ -767,6 +772,7 @@ recursive fn node_clone(es: Es&, n: i64, deep: bool) -> i64 {
             let at = attr_find(es, id, es.attrs[a].name);
             es.attrs[at].ns = es.attrs[a].ns;
             es.attrs[at].local = es.attrs[a].local;
+            attr_note_bloom(es, es.attrs[at].local);
         }
         a = es.attrs[a].next;
     }

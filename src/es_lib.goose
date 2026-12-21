@@ -211,16 +211,22 @@ fn restore_intrinsics(roots: i64[INTRINSICS]) {
     C_FUNCTION = roots[39]; C_ARRAY = roots[40]; C_PROMISE = roots[41];
     P_SUPPRESSED_ERROR = roots[42]; C_REGEXP = roots[43];
 }
+// Initialize the reverse lookup table from primary-realm intrinsic IDs to
+// slot indices. Required before any child realm uses intrinsic_in(), even
+// when a pre-recorded seed skips install_language().
+fn ensure_intrinsic_slots(es: Es&) {
+    if es.intrinsic_slot.len != 0 { return; }
+    let saved = intrinsic_roots();
+    var top: i64 = 0;
+    for id in saved { top = max(top, id); }
+    es.intrinsic_slot.resize(top + 1, -1);
+    for id, i in saved { es.intrinsic_slot[id] = i as i32; }
+}
 // The installer only defines native properties. No script runs until
 // the process-wide root IDs and the main global have been restored.
 recursive fn install_language(es: Es&, r: i64, g: i64) {
     let saved = intrinsic_roots();
-    if es.intrinsic_slot.len == 0 {
-        var top: i64 = 0;
-        for id in saved { top = max(top, id); }
-        es.intrinsic_slot.resize(top + 1, -1);
-        for id, i in saved { es.intrinsic_slot[id] = i as i32; }
-    }
+    ensure_intrinsic_slots(es);
     let main = es.global;
     es.installing_realm = r;
     init_intrinsics(es, g);

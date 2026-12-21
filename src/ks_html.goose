@@ -721,6 +721,7 @@ fn h_attr_ns(es: Es&, n: i64, an: i64) {
     if cut > 0 {
         let local = intern(es, str_slice(es, an, cut, s.len));
         es.attrs[at].local = local as i32;
+        attr_note_bloom(es, local);
     }
 }
 fn h_foreign_end(es: Es&, name: i64, c: i64) -> bool {

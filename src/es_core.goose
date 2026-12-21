@@ -918,7 +918,10 @@ root struct Es {
     gc_nodes: bool[>..] = [], gc_tree: i64[>..] = [], gc_pixel_next: i64 = 0,
     collections: i64 = 0, heap_peak: i64 = 0, heap_initial: i64 = 0,
     gc_retired: i64 = 0, gc_finish: bool = false,
-    gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_base_objs: i64 = 0, gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
+    gc_byte_next: i64 = 0, gc_floor: i64 = 0, gc_base_objs: i64 = 0,
+    gc_base_props: i64 = 0, gc_base_accessors: i64 = 1, gc_base_els: i64 = 0, gc_base_envs: i64 = 0, gc_base_env_vals: i64 = 0,
+    gc_base_maptabs: i64 = 0, gc_base_mapents: i64 = 0, map_rehashed: bool = false,
+    gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
     gc_units_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
@@ -2978,6 +2981,7 @@ fn map_new_tab(es: Es&) -> i64 {
     return t;
 }
 fn map_rehash(es: Es&, cap: i64) {
+    es.map_rehashed = true;
     es.map_buckets.clear();
     es.map_buckets.resize(cap, -1);
     let mask = (cap - 1) as u64;

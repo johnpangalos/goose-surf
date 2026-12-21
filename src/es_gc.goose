@@ -150,6 +150,14 @@ fn gc_init(es: Es&, roots: i64) {
         atom_freeze(es);
         pmap_freeze(es);
         es.gc_base_objs = es.objs.len;
+        es.gc_base_props = es.props.len;
+        es.gc_base_accessors = max(1, es.accessors.len);
+        es.gc_base_els = es.els.len;
+        es.gc_base_envs = es.envs.len;
+        es.gc_base_env_vals = es.env_vals.len;
+        es.gc_base_maptabs = es.maptabs.len;
+        es.gc_base_mapents = es.mapents.len;
+        es.map_rehashed = false;
         es.gc_free = -1;
     }
     gc_budget(es);
@@ -743,6 +751,81 @@ fn gc_compact_maps(es: Es&) {
         for i in es.mapents.len { if !es.mapents[i].live { dirty = true; break; } }
     }
     if !dirty { return; }
+    let base_mt = min(es.gc_base_maptabs, es.gc_tables.len);
+    let base_me = min(es.gc_base_mapents, es.mapents.len);
+    var pre_tables_intact = base_mt > 0;
+    for i in base_mt { if es.gc_tables[i] < 0 { pre_tables_intact = false; break; } }
+    var pre_ents_intact = pre_tables_intact && base_me > 0 && !es.map_rehashed && es.map_buckets.len > 0;
+    if pre_ents_intact {
+        for i in base_mt {
+            if es.maptabs[i].last >= base_me { pre_ents_intact = false; break; }
+        }
+    }
+    if pre_ents_intact {
+        for i in base_me {
+            if !es.mapents[i].live { pre_ents_intact = false; break; }
+        }
+    }
+    if pre_ents_intact {
+        // Preserve all pre-fork maptabs and mapents in shared RO pages;
+        // prune post-fork bucket heads first while old chain links are intact,
+        // then compact only post-fork tables and entries and re-insert them.
+        for s in es.map_buckets.len {
+            var cur: i64 = es.map_buckets[s];
+            if cur >= base_me {
+                while cur >= base_me { cur = es.mapents[cur].chain; }
+                es.map_buckets[s] = cur as i32;
+            }
+        }
+        for i in base_mt { es.gc_tables[i] = i; }
+        var count: i64 = base_mt;
+        for i in base_mt..es.gc_tables.len {
+            if es.gc_tables[i] < 0 { continue; }
+            es.gc_tables[i] = count;
+            es.maptabs[count] = MapTab {};
+            count += 1;
+        }
+        es.maptabs.resize(count);
+        es.gc_index.clear();
+        es.gc_index.resize(es.mapents.len, -2);
+        for i in base_me { es.gc_index[i] = i; }
+        var n: i64 = base_me;
+        for i in base_me..es.mapents.len {
+            let item = es.mapents[i];
+            let tab = es.gc_tables[item.tab];
+            if tab < 0 { continue; }
+            let last = es.maptabs[tab].last;
+            if !item.live {
+                if last >= 0 { es.gc_index[i] = last; }
+                continue;
+            }
+            es.gc_index[i] = n;
+            es.mapents[n] = MapEnt { key: item.key, v: item.v, tab: tab as i32, chain: -1 };
+            if last >= 0 { es.mapents[last].next = n as i32; } else { es.maptabs[tab].first = n as i32; }
+            es.maptabs[tab].last = n as i32;
+            es.maptabs[tab].size += 1;
+            n += 1;
+        }
+        es.mapents.resize(n);
+        es.map_live = n;
+        let mask = (es.map_buckets.len - 1) as u64;
+        for i in base_me..n {
+            let item = es.mapents[i];
+            let slot = (map_slot(item.tab, map_key_hash_pv(es, item.key)) & mask) as! i64;
+            es.mapents[i].chain = es.map_buckets[slot];
+            es.map_buckets[slot] = i as i32;
+        }
+        for i in es.objs.len {
+            if !es.gc_live[i] { continue; }
+            let o = es.objs[i];
+            if gc_is_collection(o.cls) && o.a >= base_mt && es.gc_tables[o.a] != o.a { es.objs[i].a = es.gc_tables[o.a]; }
+            if gc_collection_iterator(o) {
+                if es.gc_tables[o.b] != o.b { es.objs[i].b = es.gc_tables[o.b]; }
+                if o.c >= base_me && es.gc_index[o.c] != o.c { es.objs[i].c = es.gc_index[o.c]; }
+            }
+        }
+        return;
+    }
     var count: i64 = 0;
     for i in es.gc_tables.len {
         if es.gc_tables[i] < 0 { continue; }
@@ -754,6 +837,7 @@ fn gc_compact_maps(es: Es&) {
     es.gc_index.clear();
     es.gc_index.resize(es.mapents.len, -2);
     es.map_buckets.clear();
+    es.map_rehashed = true;
     var n: i64 = 0;
     for i in es.mapents.len {
         let item = es.mapents[i];
@@ -788,10 +872,10 @@ fn gc_compact_maps(es: Es&) {
     for i in es.objs.len {
         if !es.gc_live[i] { continue; }
         let o = es.objs[i];
-        if gc_is_collection(o.cls) && o.a >= 0 { es.objs[i].a = es.gc_tables[o.a]; }
+        if gc_is_collection(o.cls) && o.a >= 0 && es.gc_tables[o.a] != o.a { es.objs[i].a = es.gc_tables[o.a]; }
         if gc_collection_iterator(o) {
-            es.objs[i].b = es.gc_tables[o.b];
-            if o.c >= 0 { es.objs[i].c = es.gc_index[o.c]; }
+            if es.gc_tables[o.b] != o.b { es.objs[i].b = es.gc_tables[o.b]; }
+            if o.c >= 0 && es.gc_index[o.c] != o.c { es.objs[i].c = es.gc_index[o.c]; }
         }
     }
 }
@@ -1087,10 +1171,14 @@ fn gc_drain(es: Es&) {
 // Parents precede children, so each parent already has a new index when
 // its child moves. Only live closures and suspended frames need rewriting.
 fn gc_scopes(es: Es&) {
-    var n: i64 = 0;
-    var at: i64 = 0;
+    // Keep pre-fork environment slots pinned in place so GC never shifts
+    // shared read-only prelude pages or rewrites pre-fork closure env links.
+    let base_e = min(es.gc_base_envs, es.envs.len);
+    for i in base_e { es.gc_env[i] = i; }
+    var n: i64 = base_e;
+    var at: i64 = min(es.gc_base_env_vals, es.env_vals.len);
     var ngk: i64 = 0;
-    for i in es.envs.len {
+    for i in base_e..es.envs.len {
         let old = es.envs[i];
         let gk = env_gkey(es, old);
         if es.gc_env[i] < 0 {
@@ -1119,7 +1207,7 @@ fn gc_scopes(es: Es&) {
     es.env_vals.resize(at);
     for i in es.objs.len {
         let o = es.objs[i];
-        if es.gc_live[i] && o.cls == OC_FUNC && o.b >= 0 && es.gc_env[o.b] != o.b {
+        if es.gc_live[i] && o.cls == OC_FUNC && o.b >= base_e && es.gc_env[o.b] != o.b {
             es.objs[i].b = es.gc_env[o.b];
         }
     }
@@ -1223,8 +1311,9 @@ fn gc_sweep(es: Es&) {
     es.gc_free = -1;
     // A discarded suffix needs no free list entries or tombstone writes.
     // Drop its side table entries before shrinking the object store.
+    let min_end = max(es.gc_floor, es.gc_base_objs);
     var end = es.objs.len;
-    while end > es.gc_floor && !es.gc_live[end - 1] { end -= 1; }
+    while end > min_end && !es.gc_live[end - 1] { end -= 1; }
     for i in es.objs.len {
         if !es.gc_live[i] {
             // Replaying the first frame's snapshot replaces its document
@@ -1247,7 +1336,12 @@ fn gc_sweep(es: Es&) {
                 }
             }
             if i >= end { continue; }
-            if i < es.gc_base_objs && es.objs[i].cls == -1 { continue; }
+            // Never place pre-fork object slots on gc_free so runtime
+            // allocations stay in private post-fork pages without COW.
+            if i < es.gc_base_objs {
+                if es.objs[i].cls != -1 { es.objs[i] = Obj { cls: -1, a: -1 }; }
+                continue;
+            }
             if es.objs[i].cls != -1 || es.objs[i].a != es.gc_free {
                 es.objs[i] = Obj { cls: -1, a: es.gc_free };
             }
@@ -1264,9 +1358,13 @@ fn gc_sweep(es: Es&) {
         while p >= 0 { es.gc_index[p] = 0; p = es.props[p].next; }
     }
     es.objs.resize(end);
-    var n: i64 = 0;
+    // Keep pre-fork property slots pinned in place so prelude objects,
+    // props, and base_pmap stay Shared_Clean across GC cycles.
+    let base_p = min(es.gc_base_props, es.props.len);
+    for i in base_p { es.gc_index[i] = i; }
+    var n: i64 = base_p;
     var first = es.props.len;
-    for i in es.props.len {
+    for i in base_p..es.props.len {
         if es.gc_index[i] < 0 { continue; }
         es.gc_index[i] = n;
         if i != n {
@@ -1317,15 +1415,17 @@ fn gc_sweep(es: Es&) {
     }
     // Remap live accessor pairs before the next collection reuses
     // getter and setter object slots. Index zero denotes a data property.
-    if es.accessors.len > 1 {
+    let base_a = min(max(1, es.gc_base_accessors), es.accessors.len);
+    if es.accessors.len > base_a {
         es.gc_index.clear();
         es.gc_index.resize(es.accessors.len, -1);
+        for i in 1..base_a { es.gc_index[i] = i; }
         for p in es.props {
             let a = prop_access(p);
-            if a > 0 { es.gc_index[a] = 0; }
+            if a >= base_a { es.gc_index[a] = 0; }
         }
-        var keep: i64 = 1;
-        for i in 1..es.accessors.len {
+        var keep: i64 = base_a;
+        for i in base_a..es.accessors.len {
             if es.gc_index[i] < 0 { continue; }
             es.gc_index[i] = keep;
             if keep != i { es.accessors[keep] = es.accessors[i]; }
@@ -1334,22 +1434,23 @@ fn gc_sweep(es: Es&) {
         es.accessors.resize(keep);
         for i in es.props.len {
             let a = prop_access(es.props[i]);
-            if a > 0 && es.gc_index[a] != a {
+            if a >= base_a && es.gc_index[a] != a {
                 es.props[i].v = pv_tag(VK_UNDEF, es.gc_index[a] as i32);
             }
         }
     }
     // Array storage can include abandoned blocks after growth. Copy only
-    // occupied ranges in ascending order, always toward lower addresses.
+    // occupied post-fork ranges in ascending order, always toward lower addresses.
+    let base_el = min(es.gc_base_els, es.els.len);
     es.gc_index.resize(0);
     es.gc_index.resize(es.els.len, -1);
     for i in es.objs.len {
         if !es.gc_live[i] { continue; }
         let o = es.objs[i];
-        if o.el_cap > 0 { es.gc_index[o.el_start] = i; }
+        if o.el_cap > 0 && (o.el_start as i64) >= base_el { es.gc_index[o.el_start] = i; }
     }
-    n = 0;
-    for start in es.els.len {
+    n = base_el;
+    for start in base_el..es.els.len {
         let id = es.gc_index[start];
         if id < 0 { continue; }
         let len = min(es.objs[id].el_len as i64, es.objs[id].el_cap as i64);
@@ -1427,7 +1528,8 @@ fn gc_bytes(es: Es&) {
     for i in es.objs.len {
         if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
             let o = es.objs[i];
-            es.objs[i].a = if buffer_capacity(o) > 0 { es.gc_index[o.a / 256] + o.a % 256 } else { n };
+            let na = if buffer_capacity(o) > 0 { es.gc_index[o.a / 256] + o.a % 256 } else { n };
+            if na != o.a { es.objs[i].a = na; }
         }
     }
     es.bytes.resize(n);

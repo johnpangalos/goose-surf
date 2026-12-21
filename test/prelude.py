@@ -27,9 +27,13 @@ probe = """(() => {
     document.querySelectorAll('iframe').length,
     W.parent === window,
     W.document.createElement('p') instanceof W.HTMLElement,
+    W.eval('[]') instanceof W.Array,
+    !(W.eval('[]') instanceof Array),
+    W.Array.prototype.slice.call([1]) instanceof W.Array,
     [...W.Array.from('ABC').entries()].map(v => v[1]).join(''),
     new W.URL('../b','https://fixture.invalid/a/').pathname,
     new W.TextDecoder().decode(new Uint8Array([0x61,0xc3,0xa9])),
+    W.performance.timeOrigin,
     performance.timeOrigin
   ];
   iframe.remove();
@@ -51,7 +55,8 @@ def check(directory, edited=False):
     replies = [r for r in rows if r.get('id') == 1]
     assert len(replies) == 1, (run.stderr, rows[:3])
     values = replies[0]['result']['result']['value']
-    assert values[:-1] == ['edited' if edited else None, 'Local page', 1, True, True, 'ABC', '/b', 'aé'], values
+    assert values[:-2] == ['edited' if edited else None, 'Local page', 1, True, True, True, True, True, 'ABC', '/b', 'aé'], values
+    assert before - 1 <= values[-2] <= after + 1, (before, values[-2], after)
     assert before - 1 <= values[-1] <= after + 1, (before, values[-1], after)
 
 

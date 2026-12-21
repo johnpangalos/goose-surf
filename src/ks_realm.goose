@@ -197,6 +197,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
 // Objects, properties, closure environments and DOM prototypes are
 // materialized on first use with strict per-realm object identity.
 fn seed_restore(es: Es&, r: i64) -> bool {
+    ensure_intrinsic_slots(es);
     if !seed_links(es, r) { return false; }
     for i in SEED_LINKS { es.realms[r].seed_links[i] = es.seed_refs[i] as i32; }
     seed_map_alloc(es, r);
@@ -227,5 +228,9 @@ fn seed_restore(es: Es&, r: i64) -> bool {
     let _doc = seed_obj_for(es, r, -2 - SEED_LINKS - es.seed_doc_idx);
     let hooks = seed_obj_for(es, r, es.seed_hooks);
     es.realms[r].hooks = hooks;
+    let origin_prop = own_prop(es, hooks, atom(es, "origin"));
+    if origin_prop >= 0 {
+        es.props[origin_prop].v = val_pack_num(floor((time_ns() as f64) / 1000000.0));
+    }
     return true;
 }

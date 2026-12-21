@@ -429,9 +429,10 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
     let op = es.cv_num[q + 2] as! i64;
     let evenodd = es.cv_num[q + 3] != 0.0;
     cv_flatten(es, pf, pn, true);
-    // Fast path for integer axis-aligned solid fillRect / clearRect without shadow or clip.
-    if hdr < 0 && hn == 0 && clips.k != VK_OBJ && qn >= 14 && (es.cv_num[q] as! i64) == CV_SOLID &&
-       (op == 0 || op == 6) && alpha == 1.0 && es.cv_num[q + 13] == 1.0 && es.segs.len == 16 {
+    // Fast path for integer axis-aligned solid fillRect / clearRect without shadow or active clip.
+    let no_clip = clips.k != VK_OBJ || es.objs[clips.r].el_len == 0;
+    if hdr < 0 && hn == 0 && no_clip && qn >= 14 && (es.cv_num[q] as! i64) == CV_SOLID &&
+       (op == 0 || (op == 6 && alpha == 1.0 && es.cv_num[q + 13] == 1.0)) && es.segs.len == 16 {
         let s = es.segs[0..16];
         let closed = s[2] == s[4] && s[3] == s[5] && s[6] == s[8] && s[7] == s[9] &&
                      s[10] == s[12] && s[11] == s[13] && s[14] == s[0] && s[15] == s[1];
@@ -448,34 +449,87 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
                 let ix0 = max(0, rx0 as! i64); let ix1 = min(m.w, rx1 as! i64);
                 let iy0 = max(0, ry0 as! i64); let iy1 = min(m.h, ry1 as! i64);
                 if ix1 <= ix0 || iy1 <= iy0 { return; }
+                let eff_a = alpha * es.cv_num[q + 13];
+                if op == 0 && eff_a <= 0.0 { return; }
                 bitmap_written(es, img, iy0, iy1);
-                let r8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 10]) * 255.0) as! u8 };
-                let g8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 11]) * 255.0) as! u8 };
-                let b8 = if op == 6 { 0 as u8 } else { clamp8(min(1.0, es.cv_num[q + 12]) * 255.0) as! u8 };
-                let a8 = if op == 6 { 0 as u8 } else { 255 as u8 };
+                let sr_f = min(1.0, es.cv_num[q + 10]);
+                let sg_f = min(1.0, es.cv_num[q + 11]);
+                let sb_f = min(1.0, es.cv_num[q + 12]);
                 let rw = ix1 - ix0;
                 let row_bytes = rw * 4;
-                for y in iy0..iy1 {
-                    let base = m.at + (y * m.w + ix0) * 4;
-                    let dst = es.ipix[base..base + row_bytes];
-                    var off: i64 = 0;
-                    if op == 6 {
-                        while off + 16 <= row_bytes {
-                            let d = dst[off..off + 16];
-                            const for <J> in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] { d[J] = 0; }
-                            off += 16;
-                        }
-                        while off < row_bytes { dst[off] = 0; off += 1; }
-                    } else {
-                        while off + 16 <= row_bytes {
-                            let d = dst[off..off + 16];
-                            const for <J> in [0, 4, 8, 12] {
-                                d[J] = r8; d[J + 1] = g8; d[J + 2] = b8; d[J + 3] = a8;
+                if op == 6 || eff_a >= 1.0 {
+                    let r8 = if op == 6 { 0 as u8 } else { clamp8(sr_f * 255.0) as! u8 };
+                    let g8 = if op == 6 { 0 as u8 } else { clamp8(sg_f * 255.0) as! u8 };
+                    let b8 = if op == 6 { 0 as u8 } else { clamp8(sb_f * 255.0) as! u8 };
+                    let a8 = if op == 6 { 0 as u8 } else { 255 as u8 };
+                    for y in iy0..iy1 {
+                        let base = m.at + (y * m.w + ix0) * 4;
+                        let dst = es.ipix[base..base + row_bytes];
+                        var off: i64 = 0;
+                        if op == 6 {
+                            while off + 16 <= row_bytes {
+                                let d = dst[off..off + 16];
+                                const for <J> in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] { d[J] = 0; }
+                                off += 16;
                             }
-                            off += 16;
+                            while off < row_bytes { dst[off] = 0; off += 1; }
+                        } else {
+                            while off + 16 <= row_bytes {
+                                let d = dst[off..off + 16];
+                                const for <J> in [0, 4, 8, 12] {
+                                    d[J] = r8; d[J + 1] = g8; d[J + 2] = b8; d[J + 3] = a8;
+                                }
+                                off += 16;
+                            }
+                            while off < row_bytes {
+                                dst[off] = r8; dst[off + 1] = g8; dst[off + 2] = b8; dst[off + 3] = a8;
+                                off += 4;
+                            }
                         }
+                    }
+                } else {
+                    let pr = sr_f * eff_a;
+                    let pg = sg_f * eff_a;
+                    let pb = sb_f * eff_a;
+                    let inv_a = 1.0 - eff_a;
+                    let r8_0 = clamp8(sr_f * 255.0) as! u8;
+                    let g8_0 = clamp8(sg_f * 255.0) as! u8;
+                    let b8_0 = clamp8(sb_f * 255.0) as! u8;
+                    let a8_0 = clamp8(eff_a * 255.0) as! u8;
+                    for y in iy0..iy1 {
+                        let base = m.at + (y * m.w + ix0) * 4;
+                        let dst = es.ipix[base..base + row_bytes];
+                        var off: i64 = 0;
                         while off < row_bytes {
-                            dst[off] = r8; dst[off + 1] = g8; dst[off + 2] = b8; dst[off + 3] = a8;
+                            let da8 = dst[off + 3];
+                            if da8 == 0 {
+                                if eff_a >= 0.001 {
+                                    dst[off] = r8_0; dst[off + 1] = g8_0; dst[off + 2] = b8_0; dst[off + 3] = a8_0;
+                                }
+                            } else if da8 == 255 {
+                                let nr = pr + ((dst[off] as f64) / 255.0) * inv_a;
+                                let ng = pg + ((dst[off + 1] as f64) / 255.0) * inv_a;
+                                let nb = pb + ((dst[off + 2] as f64) / 255.0) * inv_a;
+                                dst[off] = clamp8(min(1.0, nr) * 255.0) as! u8;
+                                dst[off + 1] = clamp8(min(1.0, ng) * 255.0) as! u8;
+                                dst[off + 2] = clamp8(min(1.0, nb) * 255.0) as! u8;
+                                dst[off + 3] = 255;
+                            } else {
+                                let da = (da8 as f64) / 255.0;
+                                let na = min(1.0, eff_a + da * inv_a);
+                                if na < 0.001 {
+                                    dst[off] = 0; dst[off + 1] = 0; dst[off + 2] = 0; dst[off + 3] = 0;
+                                } else {
+                                    let daf = da * inv_a;
+                                    let nr = min(na, pr + ((dst[off] as f64) / 255.0) * daf);
+                                    let ng = min(na, pg + ((dst[off + 1] as f64) / 255.0) * daf);
+                                    let nb = min(na, pb + ((dst[off + 2] as f64) / 255.0) * daf);
+                                    dst[off] = clamp8(nr / na * 255.0) as! u8;
+                                    dst[off + 1] = clamp8(ng / na * 255.0) as! u8;
+                                    dst[off + 2] = clamp8(nb / na * 255.0) as! u8;
+                                    dst[off + 3] = clamp8(na * 255.0) as! u8;
+                                }
+                            }
                             off += 4;
                         }
                     }
@@ -568,6 +622,10 @@ fn cv_draw(es: Es&, img: i64, path: Val, paint: Val, stop_list: Val, clips: Val,
             cv_mix(es, 0, hdr + pixel * 16, op, r * k, g * k, b * k, a * k, c);
         }
     } }
+    let cv_bytes = es.cv_cov.len * 8 + es.acc.len * 8;
+    if cv_bytes > es.capture_peak { es.capture_peak = cv_bytes; }
+    es.cv_cov.clear();
+    es.acc.clear();
 }
 
 // --------------------------------------------------------------- strokes

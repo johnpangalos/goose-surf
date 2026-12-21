@@ -22,8 +22,8 @@
 #define MAX_BODY (64 * 1024 * 1024)
 #define IDLE_MS 2000
 #define REQ_TIMEOUT_MS 60000
-#define MAX_IDLE 16
-#define MAX_ACTIVE 64
+#define MAX_IDLE 64
+#define MAX_ACTIVE 256
 #define PER_ORIGIN 6
 
 static Http1Callbacks hcb;
@@ -79,6 +79,7 @@ typedef enum {
 
 typedef struct Http1Conn {
     struct Http1Conn *prev, *next;
+    struct Http1Conn *hnext;
     int id;
     ReqState state;
     int fd;
@@ -127,11 +128,45 @@ typedef struct IdleConn {
     int64_t expires_ms;
 } IdleConn;
 
+#define H1_BUCKETS 256
 static Http1Conn *conns_head, *conns_tail;
+static Http1Conn *conn_buckets[H1_BUCKETS];
+static Http1Conn **conn_by_fd;
+static size_t conn_by_fd_cap;
 static IdleConn *idle_head, *idle_tail;
+static IdleConn **idle_by_fd;
+static size_t idle_by_fd_cap;
 static int idle_count;
 static int running_count;
 static uint32_t next_conn_id;
+
+static void h1_conn_fd_set(int fd, Http1Conn *c) {
+    if (fd < 0) return;
+    if ((size_t)fd >= conn_by_fd_cap) {
+        size_t nc = conn_by_fd_cap ? conn_by_fd_cap * 2 : 256;
+        while (nc <= (size_t)fd) nc *= 2;
+        Http1Conn **p = realloc(conn_by_fd, nc * sizeof *p);
+        if (!p) _exit(70);
+        memset(p + conn_by_fd_cap, 0, (nc - conn_by_fd_cap) * sizeof *p);
+        conn_by_fd = p;
+        conn_by_fd_cap = nc;
+    }
+    conn_by_fd[fd] = c;
+}
+
+static void h1_idle_fd_set(int fd, IdleConn *i) {
+    if (fd < 0) return;
+    if ((size_t)fd >= idle_by_fd_cap) {
+        size_t nc = idle_by_fd_cap ? idle_by_fd_cap * 2 : 256;
+        while (nc <= (size_t)fd) nc *= 2;
+        IdleConn **p = realloc(idle_by_fd, nc * sizeof *p);
+        if (!p) _exit(70);
+        memset(p + idle_by_fd_cap, 0, (nc - idle_by_fd_cap) * sizeof *p);
+        idle_by_fd = p;
+        idle_by_fd_cap = nc;
+    }
+    idle_by_fd[fd] = i;
+}
 
 static void conn_list_add(Http1Conn *c) {
     c->prev = conns_tail;
@@ -139,6 +174,9 @@ static void conn_list_add(Http1Conn *c) {
     if (conns_tail) conns_tail->next = c;
     else conns_head = c;
     conns_tail = c;
+    unsigned b = (unsigned)c->id & (H1_BUCKETS - 1);
+    c->hnext = conn_buckets[b];
+    conn_buckets[b] = c;
 }
 
 static void conn_list_remove(Http1Conn *c) {
@@ -147,10 +185,17 @@ static void conn_list_remove(Http1Conn *c) {
     if (c->next) c->next->prev = c->prev;
     else conns_tail = c->prev;
     c->prev = c->next = NULL;
+    unsigned b = (unsigned)c->id & (H1_BUCKETS - 1);
+    Http1Conn **pp = &conn_buckets[b];
+    while (*pp) {
+        if (*pp == c) { *pp = c->hnext; c->hnext = NULL; break; }
+        pp = &(*pp)->hnext;
+    }
 }
 
 static Http1Conn *find_conn(int id) {
-    for (Http1Conn *c = conns_head; c; c = c->next)
+    if (id <= 0) return NULL;
+    for (Http1Conn *c = conn_buckets[(unsigned)id & (H1_BUCKETS - 1)]; c; c = c->hnext)
         if (c->id == id) return c;
     return NULL;
 }
@@ -168,7 +213,10 @@ static void idle_discard(IdleConn *i) {
     if (i->next) i->next->prev = i->prev;
     else idle_tail = i->prev;
     idle_count--;
-    if (i->fd >= 0) close(i->fd);
+    if (i->fd >= 0) {
+        h1_idle_fd_set(i->fd, NULL);
+        close(i->fd);
+    }
     free(i->origin);
     free(i->context);
     free(i);
@@ -191,7 +239,9 @@ static void park_conn(Http1Conn *c) {
     if (!i) return;
     i->origin = c->origin; c->origin = NULL;
     i->context = c->context; c->context = NULL;
+    h1_conn_fd_set(c->fd, NULL);
     i->fd = c->fd; c->fd = -1;
+    h1_idle_fd_set(i->fd, i);
     i->conn_id = c->conn_id;
     i->expires_ms = monotonic_ms() + IDLE_MS;
     i->next = idle_head;
@@ -218,7 +268,10 @@ static void finish_conn(Http1Conn *c, int ok, const char *err_code) {
         hcb.post(7, c->id, err_code, err_code ? strlen(err_code) : 0);
     }
     if (c->dec) hcb.dec_free(c->dec);
-    if (c->fd >= 0) close(c->fd);
+    if (c->fd >= 0) {
+        h1_conn_fd_set(c->fd, NULL);
+        close(c->fd);
+    }
     buf_free(&c->req_buf);
     buf_free(&c->req_headers_json);
     buf_free(&c->in_buf);
@@ -257,6 +310,7 @@ static int start_connect(Http1Conn *c, int use_v6) {
         return -1;
     }
     c->fd = fd;
+    h1_conn_fd_set(fd, c);
     c->conn_id = ++next_conn_id;
     c->state = (rc == 0) ? ST_WRITING : ST_CONNECTING;
     return 0;
@@ -275,6 +329,7 @@ static void try_write_request(Http1Conn *c) {
                          c->req_buf.len - c->req_sent, MSG_NOSIGNAL);
         if (n > 0) {
             c->req_sent += (size_t)n;
+            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
@@ -284,6 +339,7 @@ static void try_write_request(Http1Conn *c) {
     }
     buf_free(&c->req_buf);
     c->state = ST_HEAD;
+    c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
 }
 
 static void start_exchange(Http1Conn *c) {
@@ -301,11 +357,14 @@ static void start_exchange(Http1Conn *c) {
         int same_ctx = (!i->context && !c->context) ||
                        (i->context && c->context && !strcmp(i->context, c->context));
         if (same_ctx) {
+            h1_idle_fd_set(i->fd, NULL);
             c->fd = i->fd; i->fd = -1;
+            h1_conn_fd_set(c->fd, c);
             c->conn_id = i->conn_id;
             c->reused = 1;
             idle_discard(i);
             c->state = ST_WRITING;
+            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
             try_write_request(c);
             return;
         }
@@ -410,7 +469,7 @@ int http1_send(int id, const Http1Req *req) {
         if (!strcasecmp(k, "Accept-Encoding")) has_accept_enc = 1;
         add_req_header(&c->req_buf, &c->req_headers_json, k, v);
     }
-    if (!has_accept_enc)
+    if (!has_accept_enc && hcb.has_decoders)
         add_req_header(&c->req_buf, &c->req_headers_json, "Accept-Encoding", "gzip, deflate, br, zstd");
     if (req->has_body || !strcmp(req->method, "POST") || !strcmp(req->method, "PUT")) {
         char sz[32];
@@ -542,7 +601,15 @@ static int parse_head(Http1Conn *c, char *head, size_t len, size_t count) {
     c->reusable = persistent && !http10 && !c->empty && !c->eof_mode && status >= 200 && status <= 599;
     if (!c->empty && encoding.len > 0) {
         buf_putc(&encoding, '\0');
-        c->dec = hcb.dec_new(encoding.data);
+        int dec_err = 0;
+        c->dec = hcb.dec_new(encoding.data, &dec_err);
+        if (dec_err) {
+            free(cl_val);
+            free(lines);
+            buf_free(&headers_json);
+            buf_free(&encoding);
+            return -2;
+        }
     }
 
     Buf resp; buf_init(&resp);
@@ -586,6 +653,7 @@ static void try_read_head(Http1Conn *c) {
         char tmp[16384];
         ssize_t got = recv(c->fd, tmp, sizeof tmp, 0);
         if (got > 0) {
+            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
             if (c->in_buf.len - c->in_off + (size_t)got > MAX_HEAD + 16384) {
                 finish_conn(c, 0, "EMPTY_RESPONSE");
                 return;
@@ -628,6 +696,7 @@ static void try_read_head(Http1Conn *c) {
             int r = parse_head(c, head, hlen, count);
             free(head);
             if (r == 1) return;
+            if (r == -2) { finish_conn(c, 0, "CONTENT_DECODING_FAILED"); return; }
             if (r < 0) { finish_conn(c, 0, "EMPTY_RESPONSE"); return; }
         }
     }
@@ -713,7 +782,11 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
                 compact_in(c);
                 char tmp[16384];
                 ssize_t got = recv(c->fd, tmp, sizeof tmp, 0);
-                if (got > 0) { buf_append(&c->in_buf, tmp, (size_t)got); continue; }
+                if (got > 0) {
+                    c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
+                    buf_append(&c->in_buf, tmp, (size_t)got);
+                    continue;
+                }
                 if (got == 0) return -1;
                 if (errno == EINTR) continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
@@ -743,6 +816,7 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
 
         ssize_t got = recv(c->fd, out, want, 0);
         if (got > 0) {
+            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
             if (!c->eof_mode) c->chunk_left -= (uint64_t)got;
             c->wire_received += (uint64_t)got;
             return got;
@@ -759,7 +833,7 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
 
 static void try_read_body(Http1Conn *c) {
     if (!c->read_pending) return;
-    uint8_t out[65536];
+    static uint8_t out[262144];
     if (!c->dec) {
         ssize_t n = pull_raw_body(c, out, sizeof out);
         if (n == -2) { c->state = ST_BODY_READING; return; }
@@ -825,6 +899,7 @@ int http1_read(int id) {
     Http1Conn *c = find_conn(id);
     if (!c || c->state != ST_BODY_IDLE || c->read_pending) return -1;
     c->read_pending = 1;
+    c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
     try_read_body(c);
     return 0;
 }
@@ -848,6 +923,14 @@ void http1_tick(void) {
             finish_conn(c, 0, "ETIMEDOUT");
         }
     }
+}
+
+int http1_poll_count(void) {
+    int n = idle_count;
+    for (Http1Conn *c = conns_head; c; c = c->next) {
+        if (c->fd >= 0 && c->state != ST_QUEUED && c->state != ST_BODY_IDLE) n++;
+    }
+    return n;
 }
 
 int http1_poll_fill(struct pollfd *fds, int cap, int *timeout_ms) {
@@ -880,25 +963,20 @@ void http1_poll_handle(const struct pollfd *fds, int nfds) {
     for (int k = 0; k < nfds; k++) {
         if (!fds[k].revents) continue;
         int fd = fds[k].fd;
-        /* Check idle sockets first. */
-        IdleConn *found_idle = NULL;
-        for (IdleConn *i = idle_head; i; i = i->next) {
-            if (i->fd == fd) { found_idle = i; break; }
-        }
+        /* Check idle sockets first in O(1). */
+        IdleConn *found_idle = (fd >= 0 && (size_t)fd < idle_by_fd_cap) ? idle_by_fd[fd] : NULL;
         if (found_idle) {
             idle_discard(found_idle);
             continue;
         }
-        Http1Conn *c = NULL;
-        for (Http1Conn *x = conns_head; x; x = x->next) {
-            if (x->fd == fd) { c = x; break; }
-        }
+        Http1Conn *c = (fd >= 0 && (size_t)fd < conn_by_fd_cap) ? conn_by_fd[fd] : NULL;
         if (!c) continue;
         if (c->state == ST_CONNECTING) {
             int err = 0;
             socklen_t elen = sizeof err;
             if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) < 0) err = errno;
             if (err != 0) {
+                h1_conn_fd_set(c->fd, NULL);
                 close(c->fd);
                 c->fd = -1;
                 if (c->try_v6_fallback && (err == ECONNREFUSED || err == ENETUNREACH)) {
@@ -913,6 +991,7 @@ void http1_poll_handle(const struct pollfd *fds, int nfds) {
                 continue;
             }
             c->state = ST_WRITING;
+            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
             try_write_request(c);
         } else if (c->state == ST_WRITING) {
             try_write_request(c);

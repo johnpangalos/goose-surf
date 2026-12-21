@@ -431,32 +431,39 @@ int ks_net_ws_close(int id, int code, const char *reason) {
     return 0;
 }
 
-/* Integrate GLib's default GMainContext into host.c's poll() loop. */
+/* Integrate GLib's default GMainContext into host.c's poll() loop.
+   Returns the required descriptor count; if larger than `cap`, the caller
+   grows its pollfd array and calls again while g_ctx_queried stays set. */
 static gboolean g_ctx_acquired;
+static gboolean g_ctx_queried;
+static gint g_ctx_timeout;
 
 int ks_net_poll_prepare(struct pollfd *fds, int cap, int *timeout_ms) {
     GMainContext *ctx = g_main_context_default();
-    if (!g_ctx_acquired) g_ctx_acquired = g_main_context_acquire(ctx);
-    if (!g_ctx_acquired) return 0;
-    gboolean ready = g_main_context_prepare(ctx, &g_max_prio);
-    gint t = -1;
-    gint n = g_main_context_query(ctx, g_max_prio, &t, g_fds, g_fds_cap);
-    if (n > g_fds_cap) {
-        g_fds_cap = n + 16;
-        g_fds = g_realloc(g_fds, (size_t)g_fds_cap * sizeof(GPollFD));
-        n = g_main_context_query(ctx, g_max_prio, &t, g_fds, g_fds_cap);
+    if (!g_ctx_queried) {
+        if (!g_ctx_acquired) g_ctx_acquired = g_main_context_acquire(ctx);
+        if (!g_ctx_acquired) return 0;
+        gboolean ready = g_main_context_prepare(ctx, &g_max_prio);
+        gint t = -1;
+        gint n = g_main_context_query(ctx, g_max_prio, &t, g_fds, g_fds_cap);
+        if (n > g_fds_cap) {
+            g_fds_cap = n + 16;
+            g_fds = g_realloc(g_fds, (size_t)g_fds_cap * sizeof(GPollFD));
+            n = g_main_context_query(ctx, g_max_prio, &t, g_fds, g_fds_cap);
+        }
+        g_fds_len = n;
+        g_ctx_timeout = ready ? 0 : t;
+        g_ctx_queried = TRUE;
     }
-    g_fds_len = n;
-    if (ready) t = 0;
-    if (t >= 0 && (*timeout_ms < 0 || t < *timeout_ms)) *timeout_ms = t;
-    int out = 0;
-    for (int i = 0; i < n && out < cap; i++) {
-        fds[out].fd = g_fds[i].fd;
-        fds[out].events = (short)g_fds[i].events;
-        fds[out].revents = 0;
-        out++;
+    if (g_ctx_timeout >= 0 && (*timeout_ms < 0 || g_ctx_timeout < *timeout_ms))
+        *timeout_ms = g_ctx_timeout;
+    if (g_fds_len > cap) return g_fds_len;
+    for (int i = 0; i < g_fds_len; i++) {
+        fds[i].fd = g_fds[i].fd;
+        fds[i].events = (short)g_fds[i].events;
+        fds[i].revents = 0;
     }
-    return out;
+    return g_fds_len;
 }
 
 void ks_net_poll_dispatch(struct pollfd *fds, int nfds) {
@@ -469,6 +476,7 @@ void ks_net_poll_dispatch(struct pollfd *fds, int nfds) {
     while (g_main_context_iteration(ctx, FALSE)) {}
     g_main_context_release(ctx);
     g_ctx_acquired = FALSE;
+    g_ctx_queried = FALSE;
 }
 
 /* Pull-based Content-Encoding adapter for plain HTTP/1.1 using http_decode(). */

@@ -25,7 +25,7 @@ const $ = {
     if (!u) {
       u = parseURL(text);
       if (!u || u.username || u.password) return u;
-      if (parsedURLs.size >= 32) parsedURLs.clear();
+      if (parsedURLs.size >= 512) parsedURLs.clear();
       parsedURLs.set(text, u);
     }
     return { scheme:u.scheme, username:u.username, password:u.password, host:u.host, port:u.port,

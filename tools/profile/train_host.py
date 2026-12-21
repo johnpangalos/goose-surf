@@ -1,7 +1,7 @@
 """Collect PGO execution counts for ks-serve over local HTTP and CDP WebSocket."""
 
 import base64
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -91,7 +91,7 @@ class WsClient:
             if op == 8:
                 raise EOFError("WS closed")
 
-    def send_cdp(self, method, params=None, session_id=None):
+    def send_raw(self, method, params=None, session_id=None):
         self.next_id += 1
         cid = self.next_id
         msg = {"id": cid, "method": method}
@@ -114,17 +114,28 @@ class WsClient:
         hdr.extend(mask)
         masked = bytes(b ^ mask[i & 3] for i, b in enumerate(raw))
         self.sock.sendall(bytes(hdr) + masked)
-        while True:
+        return cid
+
+    def wait_ids(self, pending):
+        results = {}
+        while len(results) < len(pending):
             reply = self.recv_json()
-            if reply.get("id") == cid:
+            rid = reply.get("id")
+            if rid in pending:
                 assert "error" not in reply, reply
-                return reply.get("result", {})
+                results[rid] = reply.get("result", {})
+        return results
+
+    def send_cdp(self, method, params=None, session_id=None):
+        cid = self.send_raw(method, params, session_id)
+        return self.wait_ids({cid})[cid]
 
     def close(self):
         self.sock.close()
 
 
-srv = HTTPServer(("127.0.0.1", 0), Handler)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+srv.daemon_threads = True
 port = srv.server_address[1]
 t = threading.Thread(target=srv.serve_forever, daemon=True)
 t.start()
@@ -141,29 +152,37 @@ try:
     m = re.search(r"(ws://\S+)", line)
     assert m, f"ks-serve failed to start: {line}"
     ws = WsClient(m.group(1))
+    # Concurrent multi-target burst: create, navigate, evaluate, and screenshot 8 targets in parallel.
+    cids = [ws.send_raw("Target.createTarget", {"url": "about:blank"}) for _ in range(8)]
+    res = ws.wait_ids(set(cids))
+    tids = [res[c]["targetId"] for c in cids]
+    aids = [ws.send_raw("Target.attachToTarget", {"targetId": tid, "flatten": True}) for tid in tids]
+    ares = ws.wait_ids(set(aids))
+    sids = [ares[c]["sessionId"] for c in aids]
+    setup = []
+    for sid in sids:
+        setup.append(ws.send_raw("Page.enable", {}, sid))
+        setup.append(ws.send_raw("Runtime.enable", {}, sid))
+        setup.append(ws.send_raw("Emulation.setDeviceMetricsOverride",
+                                 {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False}, sid))
+    ws.wait_ids(set(setup))
+    navs = [ws.send_raw("Page.navigate", {"url": f"http://127.0.0.1:{port}/{'frame' if i % 4 == 3 else 'rows'}"}, sid)
+            for i, sid in enumerate(sids)]
+    ws.wait_ids(set(navs))
     for _ in range(3):
-        tid = ws.send_cdp("Target.createTarget", {"url": "about:blank"})["targetId"]
-        sid = ws.send_cdp("Target.attachToTarget", {"targetId": tid, "flatten": True})["sessionId"]
-        ws.send_cdp("Page.enable", {}, sid)
-        ws.send_cdp("Runtime.enable", {}, sid)
-        ws.send_cdp(
-            "Emulation.setDeviceMetricsOverride",
-            {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
-            sid,
-        )
-        ws.send_cdp("Page.navigate", {"url": f"http://127.0.0.1:{port}/rows"}, sid)
-        for _ in range(4):
-            ws.send_cdp(
-                "Runtime.evaluate",
-                {"expression": "document.querySelectorAll('.r').length", "returnByValue": True},
-                sid,
-            )
-            shot = ws.send_cdp("Page.captureScreenshot", {"format": "png"}, sid)
-            assert shot.get("data")
-        ws.send_cdp("Page.navigate", {"url": f"http://127.0.0.1:{port}/frame"}, sid)
-        shot2 = ws.send_cdp("Page.captureScreenshot", {"format": "png"}, sid)
-        assert shot2.get("data")
-        ws.send_cdp("Target.closeTarget", {"targetId": tid})
+        evals = [ws.send_raw("Runtime.evaluate",
+                             {"expression": "document.querySelectorAll('.r').length || document.querySelectorAll('iframe').length",
+                              "returnByValue": True}, sid) for sid in sids]
+        eres = ws.wait_ids(set(evals))
+        for i, c in enumerate(evals):
+            expected = 1 if i % 4 == 3 else 120
+            assert eres[c]["result"]["value"] == expected, (i, eres[c])
+        shots = [ws.send_raw("Page.captureScreenshot", {"format": "png"}, sid) for sid in sids]
+        sres = ws.wait_ids(set(shots))
+        for c in shots:
+            assert sres[c].get("data")
+    closes = [ws.send_raw("Target.closeTarget", {"targetId": tid}) for tid in tids]
+    ws.wait_ids(set(closes))
     ws.close()
 finally:
     proc.send_signal(signal.SIGTERM)

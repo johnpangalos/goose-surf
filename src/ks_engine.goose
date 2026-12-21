@@ -523,6 +523,14 @@ fn main() {
     // CSSOM, media and @supports can run before the first layout. Share
     // the property tables and UA sheet with each fork of this engine.
     if es.ua_sheet < 0 { css_init(es); }
+    // Pre-load common built-in Liberation faces (Sans/Serif Regular & Bold,
+    // Mono Regular) and page-align es.fdata before freezing ks_ro_pages so
+    // every forked page shares them zero-copy with 0 KiB private dirty RAM.
+    const for <F> in [0, 1, 4, 5, 8] {
+        face_load(es, F);
+        let _ok = ascii_prepare(es, F);
+    }
+    while (es.fdata.len & 4095) != 0 { es.fdata.push(0); }
     // Preserve clean namespace copies for lazy child isolated worlds before any page script runs.
     let jp = own_prop(es, es.global, atom(es, "JSON"));
     if jp >= 0 && pv_k(es.props[jp].v) == VK_OBJ {
@@ -538,6 +546,17 @@ fn main() {
     if rp >= 0 && pv_k(es.props[rp].v) == VK_OBJ {
         es.clean_reflect = plain_obj(es);
         copy_props(es, pv_r(es.props[rp].v), es.clean_reflect);
+    }
+    if !es.gc_host {
+        es.gc_base_objs = es.objs.len;
+        es.gc_base_props = es.props.len;
+        es.gc_base_accessors = max(1, es.accessors.len);
+        es.gc_base_els = es.els.len;
+        es.gc_base_envs = es.envs.len;
+        es.gc_base_env_vals = es.env_vals.len;
+        es.gc_base_maptabs = es.maptabs.len;
+        es.gc_base_mapents = es.mapents.len;
+        es.map_rehashed = false;
     }
     es.heap_initial = heap_slots(es);
     // Drop the parser and compiler scratch pages before forking. Their
