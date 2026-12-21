@@ -39,7 +39,9 @@ export async function frameFragment({page},base) {
       }
       await new Promise(resolve => requestAnimationFrame(resolve));
       const doc = frame.contentDocument, win = frame.contentWindow;
-      const node = doc.getElementById('target'), details = doc.querySelector('details');
+      // Measure the visible box. A closed disclosure may skip descendant layout.
+      const node = mode === 'summary' ? doc.querySelector('summary') : doc.getElementById('target');
+      const details = doc.querySelector('details');
       const {x,y,width,height} = node.getBoundingClientRect();
       return [initial,doc.readyState,win.location.hash,details && details.open,node.textContent,
         [x,y,width,height],[scrollY,frames[0].scrollY,win.scrollY]];
@@ -52,7 +54,7 @@ export async function frameFragment({page},base) {
   for (const [mode,state,match,pixel] of results) {
     const summary = mode === 'summary', plain = mode === 'static';
     assert.deepEqual(state,[['complete',false],'complete',plain?'':summary?'#caption':'#target',
-      plain?null:!summary,'Ready',summary?[0,0,0,0]:[0,0,144,32],[0,0,plain||summary?0:144]],mode);
+      plain?null:!summary,summary?'Section':'Ready',summary?[0,0,144,16]:[0,0,144,32],[0,0,plain||summary?0:144]],mode);
     assert.equal(match,!summary,mode);
     assert.equal(pixel,summary?0xff0000:0x006644,mode);
   }
