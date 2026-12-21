@@ -23,6 +23,8 @@ export KITESURF_TEST_DEPS="$PWD/examples" KS_HOST=out/ks-serve
 # Pixels, layout boxes and script results of 30 pages, against the baseline build.
 step same-output node tests/acceptance/same-output.mjs
 # Retained (incremental) paint against full redraws.
+# Acid1, Acid2 and Acid3, offline: no subtest or pixel region worse than test/fixtures/acid/baseline.json.
+step acid timeout 300 node test/acid.mjs
 step retained timeout 300 node test/retained.mjs
 step gc timeout 120 python3 test-engine-gc.py
 step target-start timeout 60 node test/target-start.mjs

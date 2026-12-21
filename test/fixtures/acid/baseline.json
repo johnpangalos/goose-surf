@@ -1,0 +1,39 @@
+{
+ "acid1": {
+  "differingPixels": 3189,
+  "of": 161700
+ },
+ "acid2": {
+  "differingPixels": 9784,
+  "regions": {
+   "text": 0,
+   "row0": 0,
+   "row1": 0,
+   "row2": 0,
+   "row3": 8,
+   "row4": 8,
+   "row5": 0,
+   "row6": 24,
+   "row7": 24,
+   "row8": 0,
+   "row9": 1728,
+   "row10": 1296,
+   "row11": 1296,
+   "row12": 1008,
+   "row13": 1224,
+   "below": 3168
+  }
+ },
+ "acid3": {
+  "score": 94,
+  "of": 100,
+  "failing": {
+   "43": "expected '0' but got '1' - text field matched :checked",
+   "47": "expected 'auto' but got 'bogus' - control failed",
+   "70": "UTF-8 encoded XML document with invalid character did not have a well-formedness error",
+   "77": "expected '3' but got '0' - getNumberOfChars returned incorrect string length.",
+   "88": "\\u002b was not considered a parse error in script",
+   "93": "expected '1' but got '2' - semantics of FunctionExpression: function Identifier ... not followed"
+  }
+ }
+}
