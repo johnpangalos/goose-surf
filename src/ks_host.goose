@@ -85,7 +85,7 @@ recursive fn record_host(es: Es&, source: const u8[:]) -> bool {
     gc_init(es, base.objects);
     return prelude_record(es, base, source);
 }
-recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> bool {
+recursive fn start_host(es: Es&, directory: const u8[:], recording: bool, used_snapshot: bool&) -> bool {
     var path: u8[>..] = [];
     path.append(directory);
     path.append("/host.js");
@@ -97,6 +97,7 @@ recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> boo
             write_stderr("ks-serve: cannot restore the embedded controller\n");
             return false;
         }
+        used_snapshot = true;
         return true;
     }
     if !found {
@@ -111,12 +112,14 @@ recursive fn start_host(es: Es&, directory: const u8[:], recording: bool) -> boo
 fn main() {
     var dir: u8[>..] = [];
     var mode: u8[>..] = [];
+    var option: u8[>..] = [];
     if arg_count() == 3 { arg(1, mode); }
     let recording = mode[..] == "--record-host";
-    if recording { arg(2, dir); }
+    let record_pages = mode[..] == "--record-pages";
+    if recording || record_pages { arg(2, dir); }
     else {
         for i in 1..arg_count() {
-            var option: u8[>..] = [];
+            option.clear();
             arg(i, option);
             let _arg = transport(-1, i, option[..]);
         }
@@ -129,13 +132,20 @@ fn main() {
     es_init(es);
     es.gc_host = true;
     host_clock(es);
-    let ok = start_host(es, dir[..], recording);
+    var used_snapshot = false;
+    let ok = start_host(es, dir[..], recording, used_snapshot);
     flush_logs(es);
     if recording || !ok { return; }
     let dispatch, found = get(es, v_obj(es.global), atom(es, "dispatch"));
     if !found || dispatch.k != VK_OBJ { return; }
     // Release temporary decoding or compiler pages before the first client.
     let _trimmed = trim_memory();
+    if record_pages {
+        if used_snapshot { ks_prelude_release(-2, 0); }
+        return;
+    }
+    if used_snapshot { ks_prelude_release(-1, 0); }
+    else { ks_prelude_release(-3, 0); }
     if transport(1, 0, "") < 0 { return; }
     loop {
         var due: i64 = -1;

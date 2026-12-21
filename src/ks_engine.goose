@@ -437,23 +437,33 @@ fn main() {
     let start = es.src.len;
     let files = es.srcs.len;
     var path: u8[>..] = [];
+    var re_buf = false;
+    var record = false;
+    var record_prelude = false;
+    var record_pages = false;
+    if arg_count() == 3 {
+        arg(1, path);
+        re_buf = path[..] == "--regexp-buffer-boundaries";
+        record = path[..] == "--record-startup";
+        record_prelude = path[..] == "--record-prelude";
+        record_pages = path[..] == "--record-pages";
+        path.clear();
+    }
+    re_buffer_boundaries = re_buf;
     arg(arg_count() - 1, path);
-    var mode: u8[>..] = [];
-    if arg_count() == 3 { arg(1, mode); }
-    re_buffer_boundaries = mode[..] == "--regexp-buffer-boundaries";
-    let record = mode[..] == "--record-startup";
-    let record_prelude = mode[..] == "--record-prelude";
     var web_bytes: u8[>..] = [];
     let dir = path.len;
     path.append("/web.js");
     let found = read_asset(path[..], web_bytes);
     path.resize(dir);
+    var used_snapshot = false;
     if !record && !record_prelude && use_snapshot(path[..], web_bytes[..], found, "/web.seal") {
         // Loading writes arena state in place. Never compile on a partial VM.
         if !prelude_load(es, base) {
             write_stderr("cannot restore embedded web prelude\n");
             return;
         }
+        used_snapshot = true;
     } else {
         if !found { write_stderr("cannot read web.js\n"); return; }
         if !record {
@@ -488,8 +498,23 @@ fn main() {
         gc_init(es, roots);
         if record { boot_record(es, roots); return; }
         if record_prelude {
-            if es.prelude < 0 || !prelude_record(es, base, web_bytes[..]) {
+            var sec0: u8[>..] = [];
+            var sec1: u8[>..] = [];
+            var sec2: u8[>..] = [];
+            var sec3: u8[>..] = [];
+            if es.prelude < 0 || !encode_program_sections(es, base, es.prelude, sec0, sec1, sec2) ||
+               !prelude_encode_heap(es, base, sec3) {
                 write_stderr("cannot record prelude\n");
+                return;
+            }
+            let prev_units = es.units.len;
+            let prev_strs = es.strs.len;
+            let prev_syms = es.syms.len;
+            let seed_slot = place_new(es, true);
+            let _seed_r = realm_new(es, seed_slot);
+            if !prelude_append_seed(es, prev_units, prev_strs, prev_syms, sec3) ||
+               !write_program(false, web_bytes[..], sec0[..], sec1[..], sec2[..], sec3[..]) {
+                write_stderr("cannot record prelude seed\n");
             }
             return;
         }
@@ -518,6 +543,12 @@ fn main() {
     // Drop the parser and compiler scratch pages before forking. Their
     // high-water marks would otherwise be inherited by every new page.
     let _trimmed = trim_memory();
+    if record_pages {
+        if used_snapshot { ks_prelude_release(-2, 0); }
+        return;
+    }
+    if used_snapshot { ks_prelude_release(-1, 0); }
+    else { ks_prelude_release(-3, 0); }
     if !read_line(line) { return; }
     es.start_ticks = ks_clock_ticks();
     es.random_state = random_seed() | 1;

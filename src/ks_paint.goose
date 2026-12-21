@@ -8579,17 +8579,21 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     else if height > 0 { out_png_base64(es, width, height); }
     out(es, "\"}");
     reply_close(es);
+    out_flush(es);
     es.fa.clear();
+    es.lay.clear();
+    es.la.clear();
     es.zin.clear();
     es.zout.clear();
-    // A thumbnail after a full-page capture should not keep the full-page
-    // buffers resident. Preserve the active RGB area for the next frame and
-    // avoid repeated page faults when capturing the same size in a loop.
+    es.frame_direct = false;
+    if !es.frame_ready { es.fb.clear(); }
+    // A thumbnail or single capture should not keep full-page scratch pages
+    // resident. Trim once after flushing a full-frame reply so warm partial
+    // frames and zero-framebuffer span captures stay free of madvise overhead
+    // while freed scratch and layer buffers return unused pages.
     es.capture_peak = max(es.capture_peak, es.fb.len);
-    if es.capture_peak - es.fb.len >= 4194304 && es.fb.len * 2 <= es.capture_peak {
+    if (!paint_partial && es.capture_peak >= 524288) {
         let _trimmed = trim_memory();
         es.capture_peak = es.fb.len;
     }
-    es.frame_direct = false;
-    if !es.frame_ready { es.fb.clear(); }
 }

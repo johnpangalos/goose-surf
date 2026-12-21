@@ -584,6 +584,7 @@ const removeListener = (t, type, l) => {
 };
 // document.open() clears the old tree's registrations. An event in
 // progress may still hold a snapshot of the listener array.
+let anyNodeListeners = false;
 const clearListeners = t => {
   const map = t[LIST];
   if (map) {
@@ -593,7 +594,7 @@ const clearListeners = t => {
   if (t[HAND]) t[HAND] = null;
   // Inline handlers can be compiled lazily. Leave the content attribute
   // intact while disabling its handler until the next attribute write.
-  if (t !== G && $.kind(t) === 1) {
+  if (t !== G && $.kind(t) === 1 && $.walkNext(t, t, -3)) {
     for (const name of $.attrNames(t)) if (name.startsWith('on'))
       (t[HAND] || hide(t, HAND, {}))[name.slice(2)] = null;
   }
@@ -728,6 +729,7 @@ const listOf = (t, key) => {
     K.watchSwap = true;
     $.post('watchSwap','{}');
   }
+  if (t !== G) anyNodeListeners = true;
   const map = t[LIST] || hide(t, LIST, new Map());
   let arr = map.get(key);
   if (!arr) map.set(key, arr = []);
@@ -824,6 +826,7 @@ const onHandlers = (proto, names, types = handlerTypes) => {
           if ((owns && !owns.call(proto, this)) || (isNodeProto && !$.isNode(this))) { if (lenient) return; throw new TypeError('Illegal invocation'); }
           target = handlerTarget(this, n);
         }
+        if (target !== G) anyNodeListeners = true;
         const h = target[HAND] || hide(target, HAND, {});
         h[type] = typeof v === 'function' || (v && typeof v === 'object') ? v : null;
         const arr = listOf(target, type), i = arr.findIndex(l => l.handler);

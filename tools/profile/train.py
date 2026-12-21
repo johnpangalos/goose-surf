@@ -233,3 +233,155 @@ capture("badges", """
   });
 </script>""", *(step for i in (31,82,129,231,342,455)
                for step in (f'badges.forEach((v,j)=>v.currentTime={i}+j*29)', None)))
+
+# Full-viewport screenshot workloads (CSS variables, partial repaints, effects, canvas).
+def capture_sized(name, width, height, html, *actions):
+    requests = [dict(t="commit", url="https://fixture.invalid/",
+                     html="<!doctype html><meta charset=utf-8>" + html,
+                     metrics=dict(width=width, height=height, deviceScaleFactor=1))]
+    for i, action in enumerate(actions, 1):
+        call = (dict(method="Runtime.evaluate", params=dict(expression=action, returnByValue=True))
+                if action else dict(method="Page.captureScreenshot", params=dict(format="png")))
+        requests.append(dict(t="cdp", id=i, **call))
+    data = ''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in requests)
+    with (work / f"run-{name}.profraw").open("wb") as profile:
+        result = subprocess.run([engine, assets], cwd=work, input=data.encode(), stdout=subprocess.PIPE,
+                                stderr=profile, timeout=120, check=True)
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    replies = {item["id"]: item for item in records if "id" in item}
+    for i, action in enumerate(actions, 1):
+        reply = replies.get(i, {}).get("result", {})
+        if not reply or "exceptionDetails" in reply or (not action and not reply.get("data")):
+            raise RuntimeError(f"Training page {name} failed on action {i}")
+
+vars_css = ''.join(f'--v{i}:{i+1}px;' for i in range(250))
+rows_html = ''.join(f'<div class="row"><span>Item {i}</span><b>Details</b></div>' for i in range(500))
+capture_sized("rows", 1280, 800, f"""
+<style>
+  :root{{{vars_css}}}body{{margin:0;font:14px Arial}}
+  main{{width:720px}}.row{{height:var(--v23);background:#eee}}
+  .row:nth-child(odd){{background:#ddd}}
+  .row span{{display:inline-block;width:var(--v179)}}
+  .row b{{color:#145}} .row.selected{{height:32px}}
+</style><main>{rows_html}</main>""",
+    "document.querySelector('main').offsetHeight",
+    "(()=>{const m=document.querySelector('main');let t=0;for(let j=0;j<20;j++){m.firstElementChild.className=j%2?'row':'row selected';t+=m.offsetHeight;}return t;})()",
+    "(()=>{const m=document.querySelector('main');const l=m.lastElementChild;let t=0;for(let j=0;j<10;j++){m.style.width=j%2?'720px':'744px';t+=l.offsetWidth+m.offsetHeight;}return t;})()",
+    None)
+
+capture_sized("effects", 1280, 800, """
+<style>
+  body{margin:0;background:#112139;font:14px Arial;color:#fff}
+  .card{position:absolute;width:140px;height:80px;border-radius:12px;
+        background:linear-gradient(135deg,#2a5298,#1e3c72);box-shadow:0 4px 12px #0006;
+        padding:10px;filter:drop-shadow(0 2px 4px #0005)}
+  .glass{position:absolute;top:40px;width:160px;height:90px;background:#ffffff22;
+         backdrop-filter:blur(6px);border-radius:10px}
+</style><body><script>
+  window.anims = [];
+  for (let i=0; i<32; i++) {
+    const d = document.createElement('div');
+    d.className = 'card'; d.textContent = 'Card ' + i;
+    d.style.left = (20 + (i%8)*155) + 'px'; d.style.top = (20 + Math.floor(i/8)*120) + 'px';
+    document.body.append(d);
+    if (i < 8) {
+      const a = d.animate([{transform:'translateX(0px)'},{transform:'translateX(80px)'}],{duration:1000,fill:'both'});
+      a.pause(); window.anims.push(a);
+    }
+  }
+  for (let i=0; i<3; i++) {
+    const g = document.createElement('div'); g.className = 'glass'; g.style.left = (100 + i*320) + 'px';
+    document.body.append(g);
+  }
+</script>""", *(step for f in range(5) for step in (f"window.anims.forEach((a,i)=>a.currentTime={f*50}+10*i)", None)))
+
+capture_sized("canvasbar", 1280, 800, """
+<style>body{margin:0;background:#112139}canvas{display:block}</style>
+<canvas id=c width=1280 height=800></canvas>
+<script>
+  const ctx = document.getElementById('c').getContext('2d');
+  window.drawBar = f => {
+    ctx.fillStyle = '#112139'; ctx.fillRect(0, 0, 1280, 800);
+    ctx.fillStyle = '#22bcaa'; ctx.fillRect(60 + f*18, 60, 120, 60);
+    ctx.fillRect(840, 60, 120, 60);
+    return f;
+  };
+</script>""", *(step for f in range(5) for step in (f"window.drawBar({f})", None)))
+
+capture_sized("paint_cards", 1280, 800, """
+<style>
+  body{margin:0;background:#112139;font:14px Arial;color:#fff}
+  .card{position:absolute;width:140px;height:96px;border-radius:10px;
+        background:linear-gradient(145deg,#2a5298,#1e3c72);box-shadow:0 3px 8px #0005;padding:8px}
+  .badge{display:inline-block;padding:2px 6px;border-radius:6px;background:#22bcaa;color:#0b172a;font-weight:bold}
+</style><body><script>
+  window.anims = [];
+  for (let i=0; i<24; i++) {
+    const d = document.createElement('div'); d.className = 'card';
+    d.style.left = (20 + (i%6)*200) + 'px'; d.style.top = (20 + Math.floor(i/6)*130) + 'px';
+    d.innerHTML = '<span class=badge>#'+i+'</span><div>Card '+i+'</div>';
+    if (i === 10) {
+      const cv = document.createElement('canvas'); cv.width = 56; cv.height = 23;
+      d.append(cv); window.chart = cv.getContext('2d');
+    }
+    document.body.append(d);
+    if (i < 10) {
+      const a = d.animate([{transform:'translate(0px,0px) rotate(0deg)',opacity:0.75},
+                           {transform:'translate(90px,18px) rotate(12deg)',opacity:1}],
+                           {duration:1000,fill:'both'});
+      a.pause(); window.anims.push(a);
+    }
+  }
+</script>""", *(step for f in range(6) for step in (
+    f"window.chart.clearRect(0,0,56,23);window.chart.fillStyle={f}%2?'orange':'lime';window.chart.fillRect({f},1,24,16);window.anims.forEach((a,i)=>a.currentTime={f*50}+10*i)",
+    None,
+)))
+
+# Exercise Playwright's standard CDP session lifecycle so those handlers stay
+# out of .text.unlikely / .text.split.
+def capture_playwright_cdp():
+    doc_html = (
+        f'<!doctype html><style>:root{{{vars_css}}}body{{margin:0;font:14px Arial}}'
+        f'main{{width:720px}}.row{{height:var(--v23);background:#eee}}'
+        f'.row:nth-child(odd){{background:#ddd}}.row span{{display:inline-block;width:var(--v179)}}'
+        f'.row b{{color:#145}}</style><main>{rows_html}</main>'
+    )
+    requests = [
+        dict(t="commit", url="about:blank", html="", metrics=dict(width=1280, height=800, deviceScaleFactor=1)),
+        dict(t="cdp", id=1, method="Page.enable", params={}),
+        dict(t="cdp", id=2, method="Runtime.enable", params={}),
+        dict(t="cdp", id=3, method="Emulation.setDeviceMetricsOverride",
+             params=dict(width=1280, height=800, deviceScaleFactor=1, mobile=False)),
+        dict(t="cdp", id=4, method="Runtime.evaluate",
+             params=dict(expression="({ evaluate(fn, arg) { return eval(fn)(arg); } })", returnByValue=False)),
+        dict(t="cdp", id=5, method="Runtime.evaluate",
+             params=dict(expression=f"document.open();document.write({json.dumps(doc_html)});document.close();document.querySelector('main').offsetHeight",
+                         returnByValue=True)),
+        dict(t="cdp", id=6, method="Page.getLayoutMetrics", params={}),
+        dict(t="cdp", id=7, method="Page.captureScreenshot",
+             params=dict(format="png", clip=dict(x=0, y=0, width=1280, height=800, scale=1))),
+    ]
+    data = ''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in requests)
+    with (work / "run-pwcdp.profraw").open("wb") as profile:
+        result = subprocess.run([engine, assets], cwd=work, input=data.encode(), stdout=subprocess.PIPE,
+                                stderr=profile, timeout=120, check=True)
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    replies = {item["id"]: item for item in records if "id" in item}
+    obj_id = replies.get(4, {}).get("result", {}).get("result", {}).get("objectId")
+    if not obj_id or not replies.get(7, {}).get("result", {}).get("data"):
+        raise RuntimeError("Training page pwcdp failed")
+    # Also train Runtime.callFunctionOn on an object handle.
+    requests2 = requests[:5] + [
+        dict(t="cdp", id=8, method="Runtime.callFunctionOn",
+             params=dict(objectId=obj_id, functionDeclaration="function(x){return this.evaluate('a=>a+1', x);}",
+                         arguments=[dict(value=41)], returnByValue=True)),
+    ]
+    data2 = ''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in requests2)
+    with (work / "run-pwcall.profraw").open("wb") as profile:
+        result2 = subprocess.run([engine, assets], cwd=work, input=data2.encode(), stdout=subprocess.PIPE,
+                                 stderr=profile, timeout=120, check=True)
+    replies2 = {item["id"]: item for item in (json.loads(l) for l in result2.stdout.splitlines()) if "id" in item}
+    if replies2.get(8, {}).get("result", {}).get("result", {}).get("value") != 42:
+        raise RuntimeError("Training page pwcall failed")
+
+capture_playwright_cdp()

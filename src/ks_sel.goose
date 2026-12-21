@@ -1946,8 +1946,36 @@ recursive fn sel_list_match(es: Es&, n: i64, l: i64, scope: i64) -> bool {
     }
     return false;
 }
+fn sel_complex_possible(es: const Es&, c: i64) -> bool {
+    if es.sel[c + 1] >= 0 || es.sel[c + 3] == 's' || es.sel[c + 3] == 'p' { return false; }
+    let simples = es.sel[c + 4];
+    let nsimples = es.sel[c + 5];
+    for j in nsimples {
+        let at = simples + j * 5;
+        let kind = es.sel[at];
+        if kind == SK_TAG {
+            let a = es.sel[at + 1];
+            let b = es.sel[at + 2];
+            let mask = ((1 as u64) << ((a & 63) as u64)) | (if b >= 0 { (1 as u64) << ((b & 63) as u64) } else { 0 as u64 });
+            if (es.doc_tags_bloom & mask) == 0 { return false; }
+        } else if kind == SK_ATTR {
+            let lower = es.sel[at + 1];
+            let raw = es.sel[at + 4] / 256;
+            let mask = ((1 as u64) << ((lower & 63) as u64)) | (if raw >= 0 { (1 as u64) << ((raw & 63) as u64) } else { 0 as u64 });
+            if (es.doc_attrs_bloom & mask) == 0 { return false; }
+        }
+    }
+    return true;
+}
+fn sel_list_possible(es: const Es&, l: i64) -> bool {
+    for i in es.sel[l] {
+        if sel_complex_possible(es, es.sel[l + 1 + i]) { return true; }
+    }
+    return false;
+}
 // Append matches below root (in document order) to es.sel_out.
 recursive fn sel_query(es: Es&, root: i64, l: i64, all: bool) {
+    if !sel_list_possible(es, l) { return; }
     var n = node_next(es, root, root);
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT && sel_list_match(es, n, l, root) {

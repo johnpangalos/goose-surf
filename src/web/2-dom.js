@@ -1078,7 +1078,7 @@ class Element extends Node {
     if (registry !== undefined) checkRegistry(registry);
     return makeShadow(this, mode, { registry, delegatesFocus: !!init.delegatesFocus, slotAssignment: slots, clonable: !!init.clonable, serializable: !!init.serializable, referenceTarget: init.referenceTarget === undefined || init.referenceTarget === null ? null : str(init.referenceTarget) });
   }
-  get shadowRoot() { const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
+  get shadowRoot() { if (!K.shadows && !K.realms) return null; const r = $.shadow(this, false); return r && this[SMODE] !== 'closed' ? r : null; }
   closest(s) { need(1, arguments, "'closest' on 'Element'"); const r = $.closest(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'closest' on 'Element': '${s}' is not a valid selector.`); return r; }
   matches(s) { need(1, arguments, "'matches' on 'Element'"); const r = $.matches(this, str(s), docOf(this).compatMode === 'BackCompat'); if (r === undefined) fail('SyntaxError', `Failed to execute 'matches' on 'Element': '${s}' is not a valid selector.`); return r; }
   webkitMatchesSelector(s) { need(1, arguments, "'webkitMatchesSelector' on 'Element'"); return this.matches(s); }

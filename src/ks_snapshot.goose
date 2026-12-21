@@ -135,7 +135,7 @@ fn prelude_base(es: const Es&) -> PreludeBase {
     };
 }
 
-fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8[:], heap: const u8[:]) -> bool {
+fn encode_program_sections(es: const Es&, base: PreludeBase, entry: i64, sec0: u8[>..]&, sec1: u8[>..]&, sec2: u8[>..]&) -> bool {
     if entry < 0 || es.mark_pc.len != 0 || es.mark_pos.len != 0 { return prelude_error("prelude/marks"); }
     if es.wide_base.len != (es.code.len + 255) / 256 { return prelude_error("wide_base"); }
     var n_atoms: i64 = 0;
@@ -153,7 +153,6 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
         if t.world != 0 { return prelude_error("tmpl world"); }
     }
     // Block 0. Guards + Units (Latin-1 bulk + non-Latin-1 patches) + Strings + Symbols
-    var sec0: u8[>..] = [];
     enc_u32(sec0, base.objects);
     enc_u32(sec0, base.strings);
     enc_u32(sec0, base.units);
@@ -209,7 +208,6 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
     }
 
     // Block 1. Constants + Templates (delta code_start + compact slot layout)
-    var sec1: u8[>..] = [];
     enc_u32(sec1, es.consts.len);
     for v in es.consts { enc_u64(sec1, v); }
     enc_u32(sec1, es.tmpls.len);
@@ -244,7 +242,6 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
     }
 
     // Block 2. Bytecode (pack224) + explicit wide block positions + Reductions
-    var sec2: u8[>..] = [];
     enc_u32(sec2, es.code.len);
     enc_u32(sec2, es.wide_code.len);
     var wide_blks: i64[>..] = [];
@@ -275,10 +272,13 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
         enc_sv(sec2, red.left); enc_sv(sec2, red.right); enc_sv(sec2, red.exit);
         enc_sv(sec2, red.term_op); enc_sv(sec2, red.acc_op); enc_sv(sec2, red.warmup);
     }
+    return true;
+}
 
+fn write_program(is_host: bool, source: const u8[:], sec0: const u8[:], sec1: const u8[:], sec2: const u8[:], heap: const u8[:]) -> bool {
     // The build packs each section using the same codec as bundled fonts.
     var hdr: u8[>..] = [];
-    enc_u32(hdr, if es.gc_host { HOST_MAGIC } else { PRELUDE_MAGIC });
+    enc_u32(hdr, if is_host { HOST_MAGIC } else { PRELUDE_MAGIC });
     enc_u32(hdr, sec0.len);
     enc_u32(hdr, sec1.len);
     enc_u32(hdr, sec2.len);
@@ -288,11 +288,19 @@ fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8
     prelude_hash(source, dig);
     write_stdout(dig[..]);
     write_stdout(hdr[..]);
-    write_stdout(sec0[..]);
-    write_stdout(sec1[..]);
-    write_stdout(sec2[..]);
+    write_stdout(sec0);
+    write_stdout(sec1);
+    write_stdout(sec2);
     write_stdout(heap);
     return true;
+}
+
+fn record_program(es: const Es&, base: PreludeBase, entry: i64, source: const u8[:], heap: const u8[:]) -> bool {
+    var sec0: u8[>..] = [];
+    var sec1: u8[>..] = [];
+    var sec2: u8[>..] = [];
+    if !encode_program_sections(es, base, entry, sec0, sec1, sec2) { return false; }
+    return write_program(es.gc_host, source, sec0[..], sec1[..], sec2[..], heap);
 }
 
 // Read compressed bytes directly from this executable. Only byte and

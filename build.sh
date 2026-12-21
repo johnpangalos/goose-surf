@@ -45,6 +45,22 @@ split_browser=0
 if [[ "${1:-}" == --browser && "${KS_SPLIT_BROWSER:-0}" == 1 && "${KS_PGO:-0}" != 1 ]]; then
   split_browser=1
 fi
+append_region_hooks() {
+  cat >> "$1" <<'EOF'
+#if defined(__linux__)
+long ks_rt_region_count(void) { return gs_nregions; }
+int ks_rt_region_span(long i, void **base, size_t *used) {
+    if (i < 0 || i >= gs_nregions || !gs_regions[i].stack) return 0;
+    uintptr_t b = (uintptr_t)gs_regions[i].base;
+    uintptr_t t = (uintptr_t)gs_regions[i].stack->top;
+    if (t < b || t - b > gs_regions[i].usable) return 0;
+    *base = (void *)b;
+    *used = (size_t)(t - b);
+    return 1;
+}
+#endif
+EOF
+}
 compile_split() (
   local source=$1 binary=$2 units=12 dir
   shift 2
@@ -53,12 +69,13 @@ compile_split() (
   trap 'rm -rf -- "$dir"' EXIT
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
     --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
+  if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "$dir/runtime.c"; fi
   cd "$dir"
   # The compiler lists runtime.c and unit-entry.c before the numbered units.
   local -a files
   mapfile -t files < manifest.txt
   (( ${#files[@]} == units + 2 ))
-  build_phase "clang-object/$binary" xargs -P 4 -n 1 "$cc" "$@" -w -fstack-protector-strong -fPIE -c < manifest.txt
+  build_phase "clang-object/$binary" xargs -P "${KS_BUILD_JOBS:-4}" -n 1 "$cc" "$@" -w -fstack-protector-strong -fPIE -c < manifest.txt
   build_phase "combine/$binary" "$cc" -r "${files[@]/%.c/.o}" -o "../$binary.o"
 )
 compile_native() {
@@ -66,6 +83,7 @@ compile_native() {
   local source=$1 binary=$2
   shift 2
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
+  if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "out/$binary.c"; fi
   build_phase "clang-object/$binary" "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
   rm "out/$binary.c"
 }
@@ -91,19 +109,41 @@ compile_aot() {
 # cannot run the program or compress its image, keep the source loader.
 embed_program() {
   local binary=$1 asset=$2 record=$3 pack=$4 link=$5
-  rm -f "out/assets/$asset.seal" out/ks-prelude.h
+  rm -f "out/assets/$asset.seal" out/ks-prelude.h out/ks-pages-1.raw out/ks-pages-2.raw out/ks-pages.bin out/ks-pages.S out/ks-pages.o
   if "out/$binary" "$record" out/assets > out/ks-prelude.raw && [[ -s out/ks-prelude.raw ]]; then
     python3 tools/pack-assets.py "$pack" out/assets out/ks-prelude.h < out/ks-prelude.raw
     if [[ -s out/ks-prelude.h ]]; then
       "$link" -DKS_PRELUDE_EMBEDDED -Iout
       mv "out/$binary.new" "out/$binary"
+      if [[ $backend == clang && $(uname -s) == Linux ]]; then
+        if "out/$binary" --record-pages out/assets > out/ks-pages-1.raw &&
+           "out/$binary" --record-pages out/assets > out/ks-pages-2.raw &&
+           [[ -s out/ks-pages-1.raw && -s out/ks-pages-2.raw ]]; then
+          python3 tools/pack-assets.py --pages out/ks-pages-2.raw out/ks-pages-1.raw out/ks-pages.bin
+          if [[ -s out/ks-pages.bin ]]; then
+            cat > out/ks-pages.S <<'EOF'
+.section .rodata.ks_pages,"a",@progbits
+.balign 4096
+.globl ks_ro_pages
+ks_ro_pages:
+.incbin "out/ks-pages.bin"
+.globl ks_ro_pages_end
+ks_ro_pages_end:
+.section .note.GNU-stack,"",@progbits
+EOF
+            "$cc" -c out/ks-pages.S -o out/ks-pages.o
+            "$link" -DKS_PRELUDE_EMBEDDED -DKS_PAGES_EMBEDDED -Iout out/ks-pages.o
+            mv "out/$binary.new" "out/$binary"
+          fi
+        fi
+      fi
     fi
   fi
   if [[ $backend == aot && ! -s out/assets/$asset.seal ]]; then
     echo "AOT requires embedded $asset startup data and liblz4" >&2
     exit 1
   fi
-  rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw
+  rm -f "out/$binary.o" out/ks-prelude.h out/ks-prelude.raw out/ks-pages-1.raw out/ks-pages-2.raw out/ks-pages.bin out/ks-pages.S out/ks-pages.o
 }
 font_cflags=()
 font_libs=()
@@ -121,7 +161,7 @@ elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
   echo 'KS_BROTLI=1 requires libbrotlidec development files' >&2
   exit 1
 fi
-"$cc" "${font_cflags[@]}" -O2 -w -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+"$cc" "${font_cflags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
 build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
@@ -131,6 +171,13 @@ cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/asse
 # The standalone engine uses the same cache operations as the host.
 sed 's/^export //' host/cache-store.mjs > out/assets/web.js
 cat src/web/*.js >> out/assets/web.js
+lld_flags=()
+if [[ $(uname -s) == Linux ]] && command -v ld.lld >/dev/null; then
+  lld_flags=(-fuse-ld=lld -Wl,--icf=safe,-z,keep-text-section-prefix)
+  if "$cc" -fPIE -pie -fuse-ld=lld -Wl,-z,pack-relative-relocs -x c - -o /dev/null <<< 'int main(void){return 0;}' 2>/dev/null; then
+    lld_flags+=(-Wl,-z,pack-relative-relocs)
+  fi
+fi
 engine_ld=()
 engine_libs=()
 if [[ $backend == aot ]]; then
@@ -141,13 +188,13 @@ if [[ $backend == aot ]]; then
 elif [[ "${KS_PGO:-0}" == 1 ]]; then
   source tools/profile/engine.sh
   train_engine
-  engine_ld=(-Wl,--gc-sections,--as-needed)
-  if command -v ld.lld >/dev/null; then engine_ld+=(-fuse-ld=lld -Wl,--icf=safe); fi
+  engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
 else
-  compile_native ks_engine ks-engine -O2
+  compile_native ks_engine ks-engine -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
+  engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
 fi
 link_engine() {
-  build_phase "native-link/ks-engine" "$cc" -O2 -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
+  build_phase "native-link/ks-engine" "$cc" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new "${engine_libs[@]}" -ldl -lm "${font_libs[@]}"
   if [[ $backend == aot ]]; then
     build_phase verify/linked python3 -B tools/check-aot.py linked
@@ -253,16 +300,21 @@ build_node_intl() {
   mv out/ks-intl.node.new out/ks-intl.node
 }
 
-# Use the system HTTP/WebSocket implementation on supported Linux builds.
+# Pure POSIX native CDP host with lazy optional modules (including net.so for
+# HTTPS/HTTP2, outbound WebSockets, and HTTP Content-Encoding).
 # KS_NATIVE_HOST=1 requires this target, 0 builds only the original targets.
 if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
   if command -v python3 >/dev/null && command -v pkg-config >/dev/null &&
       pkg-config --exists libsoup-3.0 json-c zlib libbrotlidec libzstd; then
     python3 tools/bundle-host.py > out/assets/host.js
-    read -r -a host_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c zlib libbrotlidec libzstd)"
-    # Avoid loading locale, font and crypto libraries on jobs that never
-    # use them. The host resolves these modules beside its own executable.
+    read -r -a net_flags <<< "$(pkg-config --cflags --libs libsoup-3.0 json-c zlib libbrotlidec libzstd)"
+    host_defs=()
+    # Avoid loading locale, font, crypto and TLS/HTTP2 libraries on jobs that
+    # never use them. The host resolves these modules beside its own executable.
     mkdir -p out/ks-modules
+    "$cc" -O2 -fstack-protector-strong -fPIC -shared -Wl,-s,-z,relro,-z,now,-z,defs \
+      src/native/net.c src/native/http-decoder.c -o out/ks-modules/net.so.new "${net_flags[@]}" -lm
+    mv out/ks-modules/net.so.new out/ks-modules/net.so
     build_service() {
       local name=$1 flag=$2 opt=-O2
       local module="out/ks-modules/$name.so"
@@ -288,25 +340,30 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
         "${sources[@]}" -o "$module.new" "${libs[@]}" -lm
       mv "$module.new" "$module"
       if [[ $name == intl ]]; then rm -f out/ks-locale.o; fi
-      host_flags+=("-D$flag")
+      host_defs+=("-D$flag")
     }
     build_service font KS_FONTCONFIG fontconfig
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
     build_node_intl
-    host_cc=(-O2)
-    if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then
-      host_cc=(-Os -ffunction-sections -fdata-sections)
-      host_flags+=(-Wl,--gc-sections)
+    host_cc=(-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
+    host_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
+    host_objs=(out/ks-serve.o src/native/host.c src/native/http1.c)
+    if [[ "${KS_PGO:-0}" == 1 ]]; then
+      source tools/profile/engine.sh
+      train_host
+      host_objs=(out/ks-serve.o out/ks-host-c.o out/ks-http1.o)
+    else
+      compile_native ks_host ks-serve "${host_cc[@]}"
     fi
-    compile_native ks_host ks-serve "${host_cc[@]}"
     link_host() {
-      build_phase "native-link/ks-serve" "$cc" "${host_cc[@]}" -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
-        out/ks-serve.o src/native/host.c src/native/http1.c src/native/http-decoder.c src/native/prelude.c "$@" "${host_flags[@]}" -ldl -o out/ks-serve.new -lm
+      build_phase "native-link/ks-serve" "$cc" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now \
+        "${host_ld[@]}" "${host_objs[@]}" src/native/prelude.c "$@" "${host_defs[@]}" -ldl -lpthread -lm -o out/ks-serve.new
     }
     link_host
     mv out/ks-serve.new out/ks-serve
     embed_program ks-serve host --record-host --embed-host link_host
+    rm -f out/ks-host-c.o out/ks-http1.o
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
     echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0, json-c, zlib, libbrotlidec and libzstd development files' >&2
     exit 1

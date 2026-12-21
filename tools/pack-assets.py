@@ -41,16 +41,87 @@ def embed(raw, dest, seal, host):
             out.write(";\n")
 
 
+def pack_pages(raw1_path, raw2_path, dest):
+    def read_dump(path):
+        data = path.read_bytes()
+        if len(data) < 8 or data[:4] != b"KSPG":
+            raise ValueError(f"Invalid page dump {path}")
+        pos = 8
+        regions = {}
+        while pos + 24 <= len(data):
+            idx, npages, used, probe_hash = struct.unpack_from("<IIQQ", data, pos)
+            pos += 24
+            nbytes = npages * 4096
+            if pos + nbytes > len(data):
+                raise ValueError(f"Truncated page dump {path}")
+            regions[idx] = (used, probe_hash, data[pos:pos + nbytes])
+            pos += nbytes
+        return regions
+
+    r1 = read_dump(raw1_path)
+    r2 = read_dump(raw2_path)
+    zero_page = bytes(4096)
+    runs = []  # (idx, start_page, num_pages, kind, used, probe_hash, payload_bytes)
+    for idx in sorted(r1):
+        if idx not in r2:
+            continue
+        used1, h1, b1 = r1[idx]
+        used2, h2, b2 = r2[idx]
+        if used1 != used2 or h1 != h2 or len(b1) != len(b2):
+            continue
+        npages = len(b1) // 4096
+        p = 0
+        while p < npages:
+            s = p * 4096
+            p1 = b1[s:s + 4096]
+            p2 = b2[s:s + 4096]
+            if p1 != p2:
+                p += 1
+                continue
+            kind = 0 if p1 == zero_page else 1
+            start = p
+            chunks = []
+            while p < npages:
+                ps = p * 4096
+                a = b1[ps:ps + 4096]
+                b = b2[ps:ps + 4096]
+                if a != b or (kind == 0) != (a == zero_page):
+                    break
+                if kind == 1:
+                    chunks.append(a)
+                p += 1
+            runs.append((idx, start, p - start, kind, used1, h1, b"".join(chunks)))
+
+    # Format: 4 KiB-aligned header [magic "KSR1", nruns, hdr_bytes, 0] + PageRun[] + 4 KiB pages.
+    raw_hdr_len = 16 + len(runs) * 40
+    hdr_bytes = (raw_hdr_len + 4095) & ~4095
+    ro_off = hdr_bytes
+    header = bytearray(struct.pack("<4sIII", b"KSR1", len(runs), hdr_bytes, 0))
+    payload = bytearray()
+    for idx, start, num, kind, used, h, chunk in runs:
+        off = ro_off if kind == 1 else 0
+        header.extend(struct.pack("<IIIIQQQ", idx, start, num, kind, used, h, off))
+        if kind == 1:
+            payload.extend(chunk)
+            ro_off += len(chunk)
+    header.extend(bytes(hdr_bytes - len(header)))
+    dest.write_bytes(bytes(header) + bytes(payload))
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("src", type=Path)
 parser.add_argument("dest", type=Path)
 parser.add_argument("--all-fonts", action="store_true", help="also compress regular and bold Liberation Sans")
+parser.add_argument("--pages", type=Path, help="second --record-pages dump; intersect with src and write raw rodata image to dest")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--embed", action="store_true", help="write the engine image header from --record-prelude on stdin")
 mode.add_argument("--embed-host", action="store_true", help="write the controller header from --record-host on stdin")
 mode.add_argument("--runtime", action="store_true", help="pack binaries, optional services and assets from a build directory")
 args = parser.parse_args()
 src, dest = args.src, args.dest
+if args.pages:
+    pack_pages(src, args.pages, dest)
+    sys.exit(0)
 if args.runtime:
     src, dest = src / "assets", dest / "assets"
 try:
@@ -80,7 +151,7 @@ if args.runtime:
     if (args.src / "ks-modules").is_dir():
         modules = args.dest / "ks-modules"
         modules.mkdir()
-        for name in ("font.so", "crypto.so", "intl.so", "graphics.so", "video.so", "audio.so"):
+        for name in ("net.so", "font.so", "crypto.so", "intl.so", "graphics.so", "video.so", "audio.so"):
             service = args.src / "ks-modules" / name
             if service.is_file():
                 shutil.copy(service, modules / name)

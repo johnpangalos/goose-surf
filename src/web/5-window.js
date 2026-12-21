@@ -2040,10 +2040,11 @@ const fetchAhead = html => {
 // document.open, write and close.
 const clearDocumentListeners = (d, keepWindow = false) => {
   if (d === document && !keepWindow) clearListeners(G);
+  if (!anyNodeListeners && !$.walkNext(d, d, -4)) return;
   const roots = [d];
   while (roots.length) {
     const root = roots.pop();
-    for (let n = root; n; n = $.walkNext(n, root, -1)) {
+    for (let n = root; n; n = $.walkNext(n, root, -2)) {
       clearListeners(n);
       if (K.shadows && $.kind(n) === 1) {
         const shadow = $.shadow(n, false);

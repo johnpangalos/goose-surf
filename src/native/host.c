@@ -1,786 +1,2010 @@
-/* Linux I/O for the Goose CDP host. No callbacks enter the VM. The driver
-   dequeues one message at a time and drains JS microtasks between messages. */
+/* Pure POSIX Linux I/O for the Goose CDP host (ks-serve).
+   Links only libc, libm, libdl, and libpthread. HTTPS/HTTP2, outbound
+   WebSockets, and compressed Content-Encoding lazy-load ks-modules/net.so.
+   Optional font, locale, and crypto services lazy-load their own modules. */
+#define _GNU_SOURCE
 #include "http1.h"
-#include <glib-unix.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <sys/syscall.h>
+#include "net.h"
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <link.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
-#include <signal.h>
-#include <json-c/json.h>
-#include <dlfcn.h>
 
-/* The main loop is single-threaded. Resolve each optional service at
-   most once and keep it resident for the lifetime of the host. Module
-   names are constants and the directory belongs to this executable.
-   The working directory and --assets only supply data. */
-typedef struct { gboolean tried; void *entry; } Service;
-typedef GBytes *(*JsonService)(const char *, gsize);
-typedef GBytes *(*FontService)(int64_t, gboolean, gboolean, gboolean);
-
-static void *load_service(Service *service, const char *file, const char *entry) {
-    if (service->tried) return service->entry;
-    service->tried = TRUE;
-    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
-    if (!exe) return NULL;
-    g_autofree char *dir = g_path_get_dirname(exe);
-    g_autofree char *path = g_build_filename(dir, "ks-modules", file, NULL);
-    void *module = dlopen(path, RTLD_LOCAL | RTLD_NOW);
-    if (module) service->entry = dlsym(module, entry);
-    if (!service->entry) {
-        g_printerr("ks-serve: %s unavailable (%s)\n", file, dlerror());
-        if (module) dlclose(module);
+static int host_advise_phdr(struct dl_phdr_info *info, size_t size, void *data) {
+    (void)size; (void)data;
+    if (info->dlpi_name && info->dlpi_name[0]) return 0;
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0) return 0;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+        if (ph->p_type != PT_LOAD || (ph->p_flags & PF_W)) continue;
+        uintptr_t lo = (info->dlpi_addr + ph->p_vaddr) & ~(uintptr_t)(ps - 1);
+        uintptr_t hi = (info->dlpi_addr + ph->p_vaddr + ph->p_memsz + (uintptr_t)(ps - 1)) & ~(uintptr_t)(ps - 1);
+        if (hi > lo) madvise((void *)lo, (size_t)(hi - lo), MADV_RANDOM);
     }
-    return service->entry;
+    return 1;
 }
+__attribute__((weak)) extern void ks_prelude_open_self(void);
 
-typedef struct { void *data; int64_t len; } Slice;
-typedef struct { int kind, id; GBytes *data; } Event;
-static GQueue queue;
-static Event current;
-static GHashTable *clients, *pages;
-static guint64 max_engines = 128, max_page_bytes = 128 * 1024 * 1024;
-static int serial, port = 8787;
-static const char *program = "out/ks-engine", *assets = "out/assets";
-static char *socket_path;
-static SoupServer *server;
-static SoupSession *http;
-static GSubprocess *factory;
-static SoupSession *ensure_http(void) {
-    if (!http) http = soup_session_new_with_options("proxy-resolver", NULL, "timeout", 60, "max-conns-per-host", 6, "max-conns", 64, NULL);
-    return http;
-}
-#define KEY(n) GINT_TO_POINTER((int)(n))
-
-static void post(int kind, int id, GBytes *data) {
-    Event *e = g_new(Event, 1);
-    *e = (Event){kind, id, data};
-    g_queue_push_tail(&queue, e);
-}
-int64_t monotonic_ms(void) { return g_get_monotonic_time() / 1000; }
-int64_t event_id(void) { return current.id; }
-int64_t payload_size(void) { return current.data ? g_bytes_get_size(current.data) : 0; }
-void copy_payload(Slice out) {
-    if (out.len && out.len == payload_size()) memcpy(out.data, g_bytes_get_data(current.data, NULL), out.len);
-}
-static gboolean wake(gpointer p) { *(int *)p = 0; return G_SOURCE_REMOVE; }
-static int poll_event(int64_t due) {
-    int64_t delay = due < 0 ? -1 : MAX(0, due - monotonic_ms());
-    int timer = 0;
-    if (delay > 0) timer = g_timeout_add(MIN(delay, G_MAXINT), wake, &timer);
-    while (g_queue_is_empty(&queue) && (timer || delay < 0)) g_main_context_iteration(NULL, TRUE);
-    if (timer) g_source_remove(timer);
-    Event *e = g_queue_pop_head(&queue);
-    if (!e) return 0;
-    current = *e;
-    g_free(e);
-    return current.kind;
-}
-static void message(SoupWebsocketConnection *ws, int type, GBytes *data, gpointer key) {
-    if (type == SOUP_WEBSOCKET_DATA_TEXT) post(2, GPOINTER_TO_INT(key), g_bytes_ref(data));
-}
-static void closed(SoupWebsocketConnection *ws, gpointer key) {
-    post(3, GPOINTER_TO_INT(key), NULL);
-    g_hash_table_remove(clients, key);
-}
-static void connected(SoupServer *s, SoupServerMessage *m, const char *path, SoupWebsocketConnection *ws, gpointer p) {
-    int id = ++serial;
-    soup_websocket_connection_set_max_incoming_payload_size(ws, 64 << 20);
-#if SOUP_CHECK_VERSION(3,8,0)
-    soup_websocket_connection_set_max_total_message_size(ws, 64 << 20);
+#ifdef KS_PGO_TRAIN
+static volatile sig_atomic_t pgo_stop;
+static void pgo_on_term(int sig) { (void)sig; pgo_stop = 1; }
 #endif
-    g_hash_table_insert(clients, KEY(id), g_object_ref(ws));
-    g_signal_connect(ws, "message", G_CALLBACK(message), KEY(id));
-    g_signal_connect(ws, "closed", G_CALLBACK(closed), KEY(id));
-    post(1, id, NULL);
-}
-static gboolean is_browser_ws_path(const char *path) {
-    if (strncmp(path, "/devtools/browser", 17) != 0) return FALSE;
-    const char *p = path + 17;
-    if (*p == '\0') return TRUE;
-    if (*p != '/') return FALSE;
-    for (p++; *p; p++) {
-        if (!g_ascii_isalnum(*p) && *p != '_' && *p != '-') return FALSE;
-    }
-    return TRUE;
-}
-static gboolean is_json_list_path(const char *path) {
-    return !strcmp(path, "/json") || !strcmp(path, "/json/") ||
-           !strcmp(path, "/json/list") || !strcmp(path, "/json/list/");
-}
-static void route(SoupServer *s, SoupServerMessage *m, const char *path, GHashTable *q, gpointer p) {
-    SoupMessageHeaders *h = soup_server_message_get_request_headers(m);
-    if (soup_message_headers_get_one(h, "Upgrade")) {
-        if (soup_message_headers_get_one(h, "Origin"))
-            soup_server_message_set_status(m, 403, NULL);
-        else if (!is_browser_ws_path(path))
-            soup_server_message_set_status(m, 404, NULL);
-        return;
-    }
-    const char *body = NULL;
-    g_autofree char *version = NULL;
-    if (!strcmp(path, "/json/version") || !strcmp(path, "/json/version/"))
-        body = version = g_strdup_printf("{\"Browser\":\"Chrome/151.0.0.0\",\"Protocol-Version\":\"1.3\",\"User-Agent\":\"Kitesurf-Goose\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}", port);
-    else if (!strcmp(path, "/health") || !strcmp(path, "/")) body = "{\"ok\":true}";
-    else if (is_json_list_path(path)) body = "[]";
-    soup_server_message_set_status(m, body ? 200 : 404, NULL);
-    if (body) soup_server_message_set_response(m, "application/json", SOUP_MEMORY_COPY, body, strlen(body));
+
+__attribute__((constructor)) static void host_mem_init(void) {
+#ifdef PR_SET_THP_DISABLE
+    prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+#endif
+    dl_iterate_phdr(host_advise_phdr, NULL);
+    if (ks_prelude_open_self) ks_prelude_open_self();
+    signal(SIGPIPE, SIG_IGN);
+#ifdef KS_PGO_TRAIN
+    signal(SIGTERM, pgo_on_term);
+    signal(SIGINT, pgo_on_term);
+#endif
 }
 
-// Each connection to the preloaded factory forks a sandboxed page. Writes
-// are nonblocking so large documents cannot hold up an unrelated page.
-typedef struct {
-    int id, fd, pidfd;
-    guint reader, writer;
-    GString *input, *output;
-    GBytes *reply;
-    gboolean string_reply;
-    gboolean started;
-} Page;
-static void drop_page(gpointer p) {
-    Page *page = p;
-    if (page->reader) g_source_remove(page->reader);
-    if (page->writer) g_source_remove(page->writer);
-    if (page->pidfd >= 0) {
-        syscall(SYS_pidfd_send_signal, page->pidfd, SIGKILL, NULL, 0);
-        close(page->pidfd);
-    }
-    g_clear_pointer(&page->reply, g_bytes_unref);
-    close(page->fd);
-    g_string_free(page->input, TRUE);
-    g_string_free(page->output, TRUE);
-    g_free(page);
+/* ----------------------------------------------------------- buffers & base64 */
+void buf_init(Buf *b) { b->data = NULL; b->len = b->cap = 0; }
+void buf_free(Buf *b) { free(b->data); b->data = NULL; b->len = b->cap = 0; }
+void buf_reserve(Buf *b, size_t extra) {
+    if (b->len + extra + 1 <= b->cap) return;
+    size_t nc = b->cap ? b->cap * 2 : 256;
+    while (nc < b->len + extra + 1) nc *= 2;
+    char *p = realloc(b->data, nc);
+    if (!p) _exit(70);
+    b->data = p;
+    b->cap = nc;
 }
-// Keep one large payload per engine outside the string arena until the CDP
-// header is ready. Only forward a single, unescaped string. Other replies
-// (including exceptions with extra fields) still go through the JSON parser.
-static gboolean plain_text(const char *data, gsize n) {
-    for (gsize i = 0; i < n; i++)
-        if ((unsigned char)data[i] < 32 || data[i] == '"' || data[i] == '\\') return FALSE;
-    return g_utf8_validate(data, n, NULL);
+void buf_append(Buf *b, const void *src, size_t n) {
+    if (!n) return;
+    buf_reserve(b, n);
+    memcpy(b->data + b->len, src, n);
+    b->len += n;
+    b->data[b->len] = '\0';
 }
-static const char image_prefix[] = ",\"result\":{\"data\":\"";
-static const char string_prefix[] = ",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"";
-static void page_message(Page *page, const char *line, gsize len) {
-    if (len >= 4096 && !page->reply && g_str_has_prefix(line, "{\"id\":")) {
-        const char *id = line + 6, *sep = id;
-        while (g_ascii_isdigit(*sep)) sep++;
-        if (sep > id && sep - id < 16) {
-            gboolean text = g_str_has_prefix(sep, string_prefix);
-            const char *suffix = text ? "\"}}}" : "\"}}";
-            const char *end = line + len - strlen(suffix);
-            const char *data = sep + (text ? sizeof(string_prefix) : sizeof(image_prefix)) - 1;
-            gsize n = end - data;
-            if ((text || g_str_has_prefix(sep, image_prefix)) && !memcmp(end, suffix, strlen(suffix)) &&
-                (text ? plain_text(data, n) : strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") == n)) {
-                page->reply = g_bytes_new(data, n);
-                page->string_reply = text;
-                post(text ? 16 : 8, page->id, g_bytes_new(id, sep - id));
-                return;
-            }
+void buf_puts(Buf *b, const char *s) { buf_append(b, s, strlen(s)); }
+void buf_putc(Buf *b, char c) { buf_reserve(b, 1); b->data[b->len++] = c; b->data[b->len] = '\0'; }
+
+static void append_json_escaped(Buf *b, const char *s, size_t n, int latin1) {
+    buf_putc(b, '"');
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') buf_puts(b, "\\\"");
+        else if (c == '\\') buf_puts(b, "\\\\");
+        else if (c == '\b') buf_puts(b, "\\b");
+        else if (c == '\f') buf_puts(b, "\\f");
+        else if (c == '\n') buf_puts(b, "\\n");
+        else if (c == '\r') buf_puts(b, "\\r");
+        else if (c == '\t') buf_puts(b, "\\t");
+        else if (c < 0x20) {
+            char esc[8];
+            snprintf(esc, sizeof esc, "\\u%04x", c);
+            buf_puts(b, esc);
+        } else if (latin1 && c >= 0x80) {
+            buf_putc(b, (char)(0xC0 | (c >> 6)));
+            buf_putc(b, (char)(0x80 | (c & 0x3F)));
+        } else {
+            buf_putc(b, (char)c);
         }
     }
-    post(4, page->id, g_bytes_new(line, len));
+    buf_putc(b, '"');
 }
-static gboolean page_ended(Page *page) {
-    post(5, page->id, NULL);
-    page->reader = 0;
-    g_hash_table_remove(pages, KEY(page->id));
-    return G_SOURCE_REMOVE;
-}
-static gboolean receive_line(int fd, GIOCondition cond, gpointer p) {
-    Page *page = p;
-    char buf[32768];
-    ssize_t n = read(fd, buf, sizeof(buf));
-    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
-    if (n <= 0) return page_ended(page);
-    GString *in = page->input;
-    gsize start = in->len;
-    g_string_append_len(in, buf, n);
-    char *end;
-    while ((end = memchr(in->str + start, '\n', in->len - start))) {
-        gsize len = end - in->str;
-        if (len > max_page_bytes) return page_ended(page);
-        if (!page->started) {
-            int pid;
-            if (sscanf(in->str, "{\"pid\":%d}", &pid) == 1 && pid > 1)
-                page->pidfd = syscall(SYS_pidfd_open, pid, 0);
-            page->started = TRUE;
-        } else if (len) page_message(page, in->str, len);
-        if (len >= (1 << 20)) {
-            page->input = g_string_new_len(end + 1, in->len - len - 1);
-            g_string_free(in, TRUE);
-            in = page->input;
-        } else g_string_erase(in, 0, len + 1);
-        start = 0;
+void buf_append_json_str(Buf *b, const char *s, size_t n) { append_json_escaped(b, s, n, 0); }
+void buf_append_latin1_json_str(Buf *b, const char *s, size_t n) { append_json_escaped(b, s, n, 1); }
+
+static const char B64_ENC[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+void buf_append_b64(Buf *b, const uint8_t *src, size_t n) {
+    size_t out_n = ((n + 2) / 3) * 4;
+    buf_reserve(b, out_n);
+    char *o = b->data + b->len;
+    size_t i = 0;
+    while (i + 3 <= n) {
+        uint32_t v = ((uint32_t)src[i] << 16) | ((uint32_t)src[i + 1] << 8) | src[i + 2];
+        o[0] = B64_ENC[(v >> 18) & 63];
+        o[1] = B64_ENC[(v >> 12) & 63];
+        o[2] = B64_ENC[(v >> 6) & 63];
+        o[3] = B64_ENC[v & 63];
+        o += 4;
+        i += 3;
     }
-    if (in->len > max_page_bytes) return page_ended(page);
-    return G_SOURCE_CONTINUE;
-}
-static gboolean flush_page(int fd, GIOCondition cond, gpointer p) {
-    Page *page = p;
-    GString *out = page->output;
-    ssize_t sent = send(fd, out->str, out->len, MSG_NOSIGNAL);
-    if (sent > 0) g_string_erase(out, 0, sent);
-    else if (sent < 0 && errno != EAGAIN && errno != EINTR) shutdown(fd, SHUT_RDWR);
-    if (out->len && (sent > 0 || errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
-    page->writer = 0;
-    return G_SOURCE_REMOVE;
-}
-static int open_page(void) {
-    if (g_hash_table_size(pages) >= max_engines) return -1;
-    struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    g_strlcpy(addr.sun_path, socket_path, sizeof(addr.sun_path));
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || !g_unix_set_fd_nonblocking(fd, TRUE, NULL)) {
-        if (fd >= 0) close(fd);
-        return -1;
+    if (i < n) {
+        uint32_t v = (uint32_t)src[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)src[i + 1] << 8;
+        o[0] = B64_ENC[(v >> 18) & 63];
+        o[1] = B64_ENC[(v >> 12) & 63];
+        o[2] = (i + 1 < n) ? B64_ENC[(v >> 6) & 63] : '=';
+        o[3] = '=';
+        o += 4;
     }
-    Page *page = g_new0(Page, 1);
-    page->id = ++serial;
-    page->fd = fd;
-    page->pidfd = -1;
-    page->input = g_string_new(NULL);
-    page->output = g_string_new(NULL);
-    page->reader = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, receive_line, page);
-    g_hash_table_insert(pages, KEY(page->id), page);
-    return page->id;
-}
-// A fixture can opt into an exact subset of loopback origins. Check the
-// parsed transport URI on every hop. ws and wss share their HTTP origins.
-static GHashTable *fixture_origins;
-static char *fixture_origin(GUri *uri, const char *plain, const char *secure) {
-    const char *host = g_uri_get_host(uri);
-    const char *scheme = g_uri_get_scheme(uri);
-    if (!host || !scheme || g_uri_get_userinfo(uri)) return NULL;
-    if (strcmp(host, "127.0.0.1") && strcmp(host, "::1") && strcmp(host, "localhost")) return NULL;
-    gboolean tls = !strcmp(scheme, secure);
-    if (!tls && strcmp(scheme, plain)) return NULL;
-    int port = g_uri_get_port(uri);
-    if (port < 0) port = tls ? 443 : 80;
-    return g_strdup_printf("%s://%s:%d", tls ? "https" : "http", !strcmp(host, "::1") ? "[::1]" : host, port);
+    b->len = (size_t)(o - b->data);
+    b->data[b->len] = '\0';
 }
 
-static gboolean load_origins(void) {
-    const char *setting = g_getenv("KS_FIXTURE_ORIGINS");
-    if (!setting) return TRUE;
-    fixture_origins = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    g_auto(GStrv) entries = g_strsplit(setting, ",", -1);
-    for (char **s = entries; *s; s++) {
-        g_autoptr(GUri) uri = g_uri_parse(g_strstrip(*s), G_URI_FLAGS_NONE, NULL);
-        if (!uri || g_uri_get_query(uri) || g_uri_get_fragment(uri)) return FALSE;
-        const char *path = g_uri_get_path(uri);
-        if (*path && strcmp(path, "/")) return FALSE;
-        char *key = fixture_origin(uri, "http", "https");
-        if (!key) return FALSE;
-        g_hash_table_add(fixture_origins, key);
-    }
-    return TRUE;
-}
-
-// Enforce a configured browser budget even if the host VM is busy. The
-// factory owns the RSS samples and exits if no page eviction can suffice.
-static gpointer watch_factory(gpointer data) {
-    g_subprocess_wait(G_SUBPROCESS(data), NULL, NULL);
-    _exit(70);
-}
-
-static int start(void) {
-    if (!load_origins()) {
-        g_printerr("KS_FIXTURE_ORIGINS requires comma-separated loopback HTTP(S) origins\n");
-        return -1;
-    }
-    g_autoptr(GError) err = NULL;
-    const char *count = g_getenv("KS_MAX_ENGINES"), *bytes = g_getenv("KS_MAX_PAGE_BYTES");
-    if ((count && !g_ascii_string_to_unsigned(count, 10, 1, G_MAXINT, &max_engines, &err)) ||
-        (bytes && !g_ascii_string_to_unsigned(bytes, 10, 1024, G_MAXINT, &max_page_bytes, &err))) {
-        g_printerr("Invalid native engine limit: %s\n", err->message);
-        return -1;
-    }
-    g_autofree char *dir = g_dir_make_tmp("ks-engine-XXXXXX", &err);
-    if (!dir) goto failed;
-    socket_path = g_build_filename(dir, "engine", NULL);
-    GSubprocessLauncher *launch = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
-    char *empty[] = { NULL };
-    g_subprocess_launcher_set_environ(launch, empty);
-    const char *limits[] = { "KS_PAGE_RSS_MIB", "KS_FACTORY_RSS_MIB", "KS_BROWSER_RSS_MIB", "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS" };
-    for (size_t i = 0; i < G_N_ELEMENTS(limits); i++) {
-        const char *value = g_getenv(limits[i]);
-        if (value) g_subprocess_launcher_setenv(launch, limits[i], value, TRUE);
-    }
-    factory = g_subprocess_launcher_spawn(launch, &err, program, "--from", socket_path, assets, NULL);
-    g_object_unref(launch);
-    if (!factory) goto failed;
-    clients = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
-    pages = g_hash_table_new_full(NULL, NULL, NULL, drop_page);
-    server = soup_server_new(NULL, NULL);
-    // CDP stays on loopback. Avoid recompressing PNG and other encoded
-    // payloads. Outbound page WebSockets still negotiate independently.
-    soup_server_remove_websocket_extension(server, SOUP_TYPE_WEBSOCKET_EXTENSION_DEFLATE);
-    soup_server_add_early_handler(server, NULL, route, NULL, NULL);
-    soup_server_add_websocket_handler(server, "/devtools/browser", NULL, NULL, connected, NULL, NULL);
-    if (!soup_server_listen_local(server, port, SOUP_SERVER_LISTEN_IPV4_ONLY, &err)) goto failed;
-    GSList *uris = soup_server_get_uris(server);
-    port = g_uri_get_port(uris->data);
-    g_slist_free_full(uris, (GDestroyNotify)g_uri_unref);
-    current.data = g_bytes_new(assets, strlen(assets));
-    return 0;
-failed:
-    g_printerr("ks-serve: %s\n", err ? err->message : "engine did not start");
+static int b64_val(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
     return -1;
 }
 
-GInputStream *http_decode(GInputStream *stream, const char *encoding);
-
-// The shared network module checks each redirect. The adapter handles one
-// loopback HTTP exchange, with no proxy, cookie jar or automatic redirects.
-typedef struct {
-    int id;
-    SoupMessage *msg;
-    GCancellable *cancel;
-    GInputStream *stream;
-    Http1 *plain;
-    gsize received;
-    gboolean busy, switching;
-    const char *error_code;
-} Request;
-static GHashTable *requests;
-char *latin1_to_utf8(const char *s) {
-    GString *out = g_string_sized_new(strlen(s));
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p < 0x80) g_string_append_c(out, (char)*p);
-        else {
-            g_string_append_c(out, (char)(0xC0 | (*p >> 6)));
-            g_string_append_c(out, (char)(0x80 | (*p & 0x3F)));
+uint8_t *b64_decode_alloc(const char *s, size_t len, size_t *out_len) {
+    uint8_t *out = malloc((len / 4) * 3 + 4);
+    if (!out) _exit(70);
+    size_t n = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '=') break;
+        int v = b64_val(c);
+        if (v < 0) continue;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out[n++] = (uint8_t)((acc >> bits) & 0xFF);
         }
     }
-    return g_string_free(out, FALSE);
+    *out_len = n;
+    return out;
 }
-static char *utf8_to_latin1(const char *s) {
-    GString *out = g_string_sized_new(strlen(s));
-    for (const unsigned char *p = (const unsigned char *)s; *p; ) {
-        if (*p < 0x80) { g_string_append_c(out, (char)*p++); }
-        else if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
-            unsigned int cp = ((*p & 0x1F) << 6) | (p[1] & 0x3F);
-            g_string_append_c(out, (char)(cp <= 0xFF ? cp : '?'));
-            p += 2;
-        } else { g_string_append_c(out, (char)*p++); }
+
+static int utf8_valid(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { i++; continue; }
+        if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= n) return 0;
+            unsigned char c1 = (unsigned char)s[i + 1];
+            if ((c1 & 0xC0) != 0x80) return 0;
+            uint32_t cp = ((uint32_t)(c & 0x1F) << 6) | (c1 & 0x3F);
+            if (cp < 0x80) return 0;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= n) return 0;
+            unsigned char c1 = (unsigned char)s[i + 1], c2 = (unsigned char)s[i + 2];
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return 0;
+            uint32_t cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(c1 & 0x3F) << 6) | (c2 & 0x3F);
+            if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) return 0;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= n) return 0;
+            unsigned char c1 = (unsigned char)s[i + 1], c2 = (unsigned char)s[i + 2], c3 = (unsigned char)s[i + 3];
+            if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return 0;
+            uint32_t cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(c1 & 0x3F) << 12) |
+                          ((uint32_t)(c2 & 0x3F) << 6) | (c3 & 0x3F);
+            if (cp < 0x10000 || cp > 0x10FFFF) return 0;
+            i += 4;
+        } else return 0;
     }
-    return g_string_free(out, FALSE);
+    return 1;
 }
-static void header(const char *k, const char *v, gpointer list) {
-    json_object *pair = json_object_new_array();
-    g_autofree char *key = g_utf8_make_valid(k, -1);
-    g_autofree char *value = latin1_to_utf8(v);
-    json_object_array_add(pair, json_object_new_string(key));
-    json_object_array_add(pair, json_object_new_string(value));
-    json_object_array_add(list, pair);
-}
-static void emit_response_head(Request *r, gboolean no_body) {
-    json_object *response = json_object_new_object();
-    json_object *headers = json_object_new_array();
-    soup_message_headers_foreach(soup_message_get_response_headers(r->msg), header, headers);
-    json_object_object_add(response, "headers", headers);
-    json_object *req_headers = json_object_new_array();
-    SoupMessageHeaders *rh = soup_message_get_request_headers(r->msg);
-    if (!soup_message_headers_get_one(rh, "Host")) {
-        GUri *u = soup_message_get_uri(r->msg);
-        const char *host = g_uri_get_host(u);
-        int p = g_uri_get_port(u);
-        const char *scheme = g_uri_get_scheme(u);
-        int def = g_strcmp0(scheme, "https") == 0 ? 443 : 80;
-        g_autofree char *hval = (p > 0 && p != def) ? g_strdup_printf("%s:%d", host, p) : g_strdup(host);
-        header("Host", hval, req_headers);
+
+static char *utf8_to_latin1_alloc(const char *s, size_t n) {
+    char *out = malloc(n + 1);
+    if (!out) _exit(70);
+    size_t w = 0;
+    for (size_t i = 0; i < n; ) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { out[w++] = (char)c; i++; }
+        else if ((c & 0xE0) == 0xC0 && i + 1 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80) {
+            unsigned cp = ((unsigned)(c & 0x1F) << 6) | ((unsigned char)s[i + 1] & 0x3F);
+            out[w++] = (char)(cp <= 0xFF ? cp : '?');
+            i += 2;
+        } else { out[w++] = (char)c; i++; }
     }
-    soup_message_headers_foreach(rh, header, req_headers);
-    json_object_object_add(response, "requestHeaders", req_headers);
-    SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
-    json_object_object_add(response, "headerBytes", json_object_new_int64(
-        soup_message_metrics_get_response_header_bytes_received(metrics)));
-    json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
-    // libsoup synthesizes a reason phrase from the status code on HTTP/2.
-    gboolean h2 = soup_message_get_http_version(r->msg) == SOUP_HTTP_2_0;
-    if (h2) json_object_object_add(response, "protocol", json_object_new_string("h2"));
-    const char *reason = h2 ? "" : soup_message_get_reason_phrase(r->msg);
-    json_object_object_add(response, "statusText", json_object_new_string(reason ? reason : ""));
-    if (no_body) json_object_object_add(response, "noBody", json_object_new_boolean(TRUE));
-    const char *text = json_object_to_json_string_ext(response, JSON_C_TO_STRING_PLAIN);
-    post(6, r->id, g_bytes_new(text, strlen(text)));
-    json_object_put(response);
+    out[w] = '\0';
+    return out;
 }
-static const char *map_error(GError *error, gboolean before_headers) {
-    if (!error) return before_headers ? "EMPTY_RESPONSE" : "ECONNRESET";
-    if (error->domain == G_TLS_ERROR) return "CERT_INVALID";
-    if (error->domain == G_RESOLVER_ERROR) return "ENOTFOUND";
-    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED)) return "ECONNREFUSED";
-    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT)) return "ETIMEDOUT";
-    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PARTIAL_INPUT) ||
-        g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_CLOSED))
-        return before_headers ? "EMPTY_RESPONSE" : "ECONNRESET";
-    return before_headers ? "ECONNREFUSED" : "ECONNRESET";
+
+/* -------------------------------------------------- FIPS 180-4 SHA-1/256/384/512 */
+static inline uint32_t rol32(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+static inline uint32_t ror32(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+static inline uint64_t ror64(uint64_t x, int n) { return (x >> n) | (x << (64 - n)); }
+
+static void sha1_digest(const uint8_t *msg, size_t len, uint8_t out[20]) {
+    uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    size_t total = ((len + 9 + 63) / 64) * 64;
+    uint8_t blk[64];
+    for (size_t off = 0; off < total; off += 64) {
+        memset(blk, 0, 64);
+        if (off < len) {
+            size_t cp = len - off < 64 ? len - off : 64;
+            memcpy(blk, msg + off, cp);
+        }
+        if (len >= off && len < off + 64) blk[len - off] = 0x80;
+        if (off + 64 == total) {
+            uint64_t bits = (uint64_t)len * 8;
+            for (int i = 0; i < 8; i++) blk[63 - i] = (uint8_t)(bits >> (i * 8));
+        }
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++)
+            w[i] = ((uint32_t)blk[i * 4] << 24) | ((uint32_t)blk[i * 4 + 1] << 16) |
+                   ((uint32_t)blk[i * 4 + 2] << 8) | blk[i * 4 + 3];
+        for (int i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            uint32_t t = rol32(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = rol32(b, 30); b = a; a = t;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    uint32_t hs[5] = { h0, h1, h2, h3, h4 };
+    for (int i = 0; i < 5; i++) {
+        out[i * 4] = (uint8_t)(hs[i] >> 24); out[i * 4 + 1] = (uint8_t)(hs[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(hs[i] >> 8); out[i * 4 + 3] = (uint8_t)hs[i];
+    }
 }
-// A request is either awaiting one GIO callback or waiting for the host
-// to pull the next chunk. The host never queues a second read.
-static void finish_request(Request *r, gboolean ok) {
-    if (r->switching) {
-        // 101 response already posted in got_informational.
-    } else if (ok) {
-        // GInputStream yields decoded chunks. The completed message also
-        // knows the encoded body length, including HTTP chunk framing.
-        guint64 wire = r->plain ? http1_received(r->plain) :
-            soup_message_metrics_get_response_body_bytes_received(soup_message_get_metrics(r->msg));
-        char *length = g_strdup_printf("%" G_GUINT64_FORMAT, wire);
-        post(15, r->id, g_bytes_new_take(length, strlen(length)));
+
+static void sha256_digest(const uint8_t *msg, size_t len, uint8_t out[32]) {
+    static const uint32_t K[64] = {
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    };
+    uint32_t h[8] = {
+        0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
+    };
+    size_t total = ((len + 9 + 63) / 64) * 64;
+    uint8_t blk[64];
+    for (size_t off = 0; off < total; off += 64) {
+        memset(blk, 0, 64);
+        if (off < len) {
+            size_t cp = len - off < 64 ? len - off : 64;
+            memcpy(blk, msg + off, cp);
+        }
+        if (len >= off && len < off + 64) blk[len - off] = 0x80;
+        if (off + 64 == total) {
+            uint64_t bits = (uint64_t)len * 8;
+            for (int i = 0; i < 8; i++) blk[63 - i] = (uint8_t)(bits >> (i * 8));
+        }
+        uint32_t w[64];
+        for (int i = 0; i < 16; i++)
+            w[i] = ((uint32_t)blk[i * 4] << 24) | ((uint32_t)blk[i * 4 + 1] << 16) |
+                   ((uint32_t)blk[i * 4 + 2] << 8) | blk[i * 4 + 3];
+        for (int i = 16; i < 64; i++) {
+            uint32_t s0 = ror32(w[i - 15], 7) ^ ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            uint32_t s1 = ror32(w[i - 2], 17) ^ ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; i++) {
+            uint32_t S1 = ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t t1 = hh + S1 + ch + K[i] + w[i];
+            uint32_t S0 = ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    for (int i = 0; i < 8; i++) {
+        out[i * 4] = (uint8_t)(h[i] >> 24); out[i * 4 + 1] = (uint8_t)(h[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(h[i] >> 8); out[i * 4 + 3] = (uint8_t)h[i];
+    }
+}
+
+static void sha512_digest(const uint8_t *msg, size_t len, int is384, uint8_t *out) {
+    static const uint64_t K[80] = {
+        0x428a2f98d728ae22ULL,0x7137449123ef65cdULL,0xb5c0fbcfec4d3b2fULL,0xe9b5dba58189dbbcULL,
+        0x3956c25bf348b538ULL,0x59f111f1b605d019ULL,0x923f82a4af194f9bULL,0xab1c5ed5da6d8118ULL,
+        0xd807aa98a3030242ULL,0x12835b0145706fbeULL,0x243185be4ee4b28cULL,0x550c7dc3d5ffb4e2ULL,
+        0x72be5d74f27b896fULL,0x80deb1fe3b1696b1ULL,0x9bdc06a725c71235ULL,0xc19bf174cf692694ULL,
+        0xe49b69c19ef14ad2ULL,0xefbe4786384f25e3ULL,0x0fc19dc68b8cd5b5ULL,0x240ca1cc77ac9c65ULL,
+        0x2de92c6f592b0275ULL,0x4a7484aa6ea6e483ULL,0x5cb0a9dcbd41fbd4ULL,0x76f988da831153b5ULL,
+        0x983e5152ee66dfabULL,0xa831c66d2db43210ULL,0xb00327c898fb213fULL,0xbf597fc7beef0ee4ULL,
+        0xc6e00bf33da88fc2ULL,0xd5a79147930aa725ULL,0x06ca6351e003826fULL,0x142929670a0e6e70ULL,
+        0x27b70a8546d22ffcULL,0x2e1b21385c26c926ULL,0x4d2c6dfc5ac42aedULL,0x53380d139d95b3dfULL,
+        0x650a73548baf63deULL,0x766a0abb3c77b2a8ULL,0x81c2c92e47edaee6ULL,0x92722c851482353bULL,
+        0xa2bfe8a14cf10364ULL,0xa81a664bbc423001ULL,0xc24b8b70d0f89791ULL,0xc76c51a30654be30ULL,
+        0xd192e819d6ef5218ULL,0xd69906245565a910ULL,0xf40e35855771202aULL,0x106aa07032bbd1b8ULL,
+        0x19a4c116b8d2d0c8ULL,0x1e376c085141ab53ULL,0x2748774cdf8eeb99ULL,0x34b0bcb5e19b48a8ULL,
+        0x391c0cb3c5c95a63ULL,0x4ed8aa4ae3418acbULL,0x5b9cca4f7763e373ULL,0x682e6ff3d6b2b8a3ULL,
+        0x748f82ee5defb2fcULL,0x78a5636f43172f60ULL,0x84c87814a1f0ab72ULL,0x8cc702081a6439ecULL,
+        0x90befffa23631e28ULL,0xa4506cebde82bde9ULL,0xbef9a3f7b2c67915ULL,0xc67178f2e372532bULL,
+        0xca273eceea26619cULL,0xd186b8c721c0c207ULL,0xeada7dd6cde0eb1eULL,0xf57d4f7fee6ed178ULL,
+        0x06f067aa72176fbaULL,0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
+        0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,0x431d67c49c100d4cULL,
+        0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL
+    };
+    uint64_t h[8];
+    if (is384) {
+        h[0]=0xcbbb9d5dc1059ed8ULL; h[1]=0x629a292a367cd507ULL; h[2]=0x9159015a3070dd17ULL; h[3]=0x152fecd8f70e5939ULL;
+        h[4]=0x67332667ffc00b31ULL; h[5]=0x8eb44a8768581511ULL; h[6]=0xdb0c2e0d64f98fa7ULL; h[7]=0x47b5481dbefa4fa4ULL;
     } else {
-        const char *code = r->error_code;
-        post(7, r->id, code ? g_bytes_new_static(code, strlen(code)) : NULL);
+        h[0]=0x6a09e667f3bcc908ULL; h[1]=0xbb67ae8584caa73bULL; h[2]=0x3c6ef372fe94f82bULL; h[3]=0xa54ff53a5f1d36f1ULL;
+        h[4]=0x510e527fade682d1ULL; h[5]=0x9b05688c2b3e6c1fULL; h[6]=0x1f83d9abfb41bd6bULL; h[7]=0x5be0cd19137e2179ULL;
     }
-    g_hash_table_remove(requests, KEY(r->id));
-    http1_free(r->plain, ok);
-    g_clear_object(&r->msg);
-    g_clear_object(&r->stream);
-    g_object_unref(r->cancel);
-    g_free(r);
-}
-static void got_informational(SoupMessage *msg, gpointer data) {
-    Request *r = data;
-    if (r->switching || g_cancellable_is_cancelled(r->cancel)) return;
-    if (soup_message_get_status(msg) == SOUP_STATUS_SWITCHING_PROTOCOLS) {
-        r->switching = TRUE;
-        r->busy = FALSE;
-        emit_response_head(r, TRUE);
-        g_cancellable_cancel(r->cancel);
-    }
-}
-static void read_body(GObject *stream, GAsyncResult *result, gpointer data) {
-    Request *r = data;
-    g_autoptr(GError) error = NULL;
-    g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(r->stream, result, &error);
-    if (!bytes || g_cancellable_is_cancelled(r->cancel)) {
-        if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_MESSAGE_TOO_LARGE))
-            r->error_code = "ZSTD_WINDOW_SIZE_TOO_BIG";
-        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA))
-            r->error_code = "CONTENT_DECODING_FAILED";
-        else r->error_code = map_error(error, FALSE);
-        finish_request(r, FALSE);
-        return;
-    }
-    gsize n;
-    const guint8 *chunk = g_bytes_get_data(bytes, &n);
-    if (!n) { finish_request(r, TRUE); return; }
-    r->received += n;
-    if (r->received > 64 * 1024 * 1024) { finish_request(r, FALSE); return; }
-    r->busy = FALSE;
-    char *encoded = g_base64_encode(chunk, n);
-    post(14, r->id, g_bytes_new_take(encoded, strlen(encoded)));
-}
-static void plain_response(void *owner, json_object *head, GInputStream *stream, GError *error) {
-    Request *r = owner;
-    r->stream = stream;
-    if (!stream || g_cancellable_is_cancelled(r->cancel)) {
-        r->error_code = map_error(error, TRUE);
-        finish_request(r, FALSE);
-        return;
-    }
-    r->busy = FALSE;
-    const char *text = json_object_to_json_string_ext(head, JSON_C_TO_STRING_PLAIN);
-    post(6, r->id, g_bytes_new(text, strlen(text)));
-}
-static void response(GObject *session, GAsyncResult *result, gpointer data) {
-    Request *r = data;
-    g_autoptr(GError) error = NULL;
-    r->stream = soup_session_send_finish(http, result, &error);
-    if (r->switching) { finish_request(r, TRUE); return; }
-    if (!r->stream || g_cancellable_is_cancelled(r->cancel)) {
-        r->error_code = map_error(error, TRUE);
-        finish_request(r, FALSE);
-        return;
-    }
-    SoupMessageHeaders *h = soup_message_get_response_headers(r->msg);
-    r->stream = http_decode(r->stream, soup_message_headers_get_list(h, "Content-Encoding"));
-    r->busy = FALSE;
-    emit_response_head(r, FALSE);
-}
-static gboolean local_target(GUri *uri, const char *plain, const char *secure) {
-    g_autofree char *key = fixture_origin(uri, plain, secure);
-    return key && (!fixture_origins || g_hash_table_contains(fixture_origins, key));
-}
-/* A browser URL can contain a literal percent, e.g. ?width=50%.
-   Keep the encoded request target intact. Only retry errors in the
-   target, never errors parsing the scheme or authority. Both callers
-   check the final message URI against the allowed origins. */
-static SoupMessage *browser_message(const char *method, const char *url) {
-    if (!method || !url) return NULL;
-    g_autoptr(GError) error = NULL;
-    g_autoptr(GUri) uri = g_uri_parse(url, SOUP_HTTP_URI_FLAGS, &error);
-    if (!uri && (g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_PATH) ||
-                 g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_QUERY) ||
-                 g_error_matches(error, G_URI_ERROR, G_URI_ERROR_BAD_FRAGMENT)) &&
-        strchr(url, '%') && !strpbrk(url, " \t\n\r"))
-        uri = g_uri_parse(url, SOUP_HTTP_URI_FLAGS | G_URI_FLAGS_PARSE_RELAXED, NULL);
-    return uri ? soup_message_new_from_uri(method, uri) : NULL;
-}
-// libsoup's got-body handler normally requeues a 421 on a new connection.
-// A streaming request has no replayable source. Keep its original response,
-// including the buffered error body, and stop only this status's retry.
-static void no_stream_retry(SoupMessage *msg, gpointer data) {
-    g_signal_stop_emission_by_name(msg, "got-body");
-}
-static int request(Slice data) {
-    g_autofree char *input = g_strndup(data.data, data.len);
-    json_object *j = json_tokener_parse(input);
-    if (!j) return -1;
-    const char *url = json_object_get_string(json_object_object_get(j, "url"));
-    const char *method = json_object_get_string(json_object_object_get(j, "method"));
-    SoupMessage *msg = browser_message(method, url);
-    if (!msg) { json_object_put(j); return -1; }
-    if (!local_target(soup_message_get_uri(msg), "http", "https")) {
-        g_object_unref(msg);
-        json_object_put(j);
-        return -1;
-    }
-    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT | SOUP_MESSAGE_COLLECT_METRICS);
-    gboolean plain = !strcmp(g_uri_get_scheme(soup_message_get_uri(msg)), "http");
-    if (!plain && json_object_get_boolean(json_object_object_get(j, "bodySourceNull")))
-        soup_message_add_status_code_handler(msg, "got-body", SOUP_STATUS_MISDIRECTED_REQUEST,
-                                             G_CALLBACK(no_stream_retry), NULL);
-    g_autoptr(GBytes) payload = NULL;
-    const char *body = json_object_get_string(json_object_object_get(j, "body"));
-    if (body) {
-        gsize n;
-        guchar *s = g_base64_decode(body, &n);
-        payload = g_bytes_new_take(s, n);
-        if (!plain) soup_message_set_request_body_from_bytes(msg, NULL, payload);
-    }
-    json_object *pairs = json_object_object_get(j, "headers");
-    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
-    for (size_t i = 0; pairs && i < json_object_array_length(pairs); i++) {
-        json_object *pair = json_object_array_get_idx(pairs, i);
-        const char *k = json_object_get_string(json_object_array_get_idx(pair, 0));
-        const char *v = json_object_get_string(json_object_array_get_idx(pair, 1));
-        if (k && v && !strpbrk(k, "\r\n:") && !strpbrk(v, "\r\n")) {
-            g_autofree char *lv = utf8_to_latin1(v);
-            soup_message_headers_append(h, k, lv);
+    size_t total = ((len + 17 + 127) / 128) * 128;
+    uint8_t blk[128];
+    for (size_t off = 0; off < total; off += 128) {
+        memset(blk, 0, 128);
+        if (off < len) {
+            size_t cp = len - off < 128 ? len - off : 128;
+            memcpy(blk, msg + off, cp);
         }
+        if (len >= off && len < off + 128) blk[len - off] = 0x80;
+        if (off + 128 == total) {
+            uint64_t bits_lo = (uint64_t)len << 3;
+            uint64_t bits_hi = (uint64_t)len >> 61;
+            for (int i = 0; i < 8; i++) blk[127 - i] = (uint8_t)(bits_lo >> (i * 8));
+            for (int i = 0; i < 8; i++) blk[119 - i] = (uint8_t)(bits_hi >> (i * 8));
+        }
+        uint64_t w[80];
+        for (int i = 0; i < 16; i++) {
+            uint64_t v = 0;
+            for (int b = 0; b < 8; b++) v = (v << 8) | blk[i * 8 + b];
+            w[i] = v;
+        }
+        for (int i = 16; i < 80; i++) {
+            uint64_t s0 = ror64(w[i - 15], 1) ^ ror64(w[i - 15], 8) ^ (w[i - 15] >> 7);
+            uint64_t s1 = ror64(w[i - 2], 19) ^ ror64(w[i - 2], 61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint64_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 80; i++) {
+            uint64_t S1 = ror64(e, 14) ^ ror64(e, 18) ^ ror64(e, 41);
+            uint64_t ch = (e & f) ^ ((~e) & g);
+            uint64_t t1 = hh + S1 + ch + K[i] + w[i];
+            uint64_t S0 = ror64(a, 28) ^ ror64(a, 34) ^ ror64(a, 39);
+            uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint64_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
     }
-    /* Decode only on body reads. libsoup can return malformed gzip as plain text. */
-    soup_message_disable_feature(msg, SOUP_TYPE_CONTENT_DECODER);
-    if (!soup_message_headers_get_one(h, "Accept-Encoding"))
-        soup_message_headers_append(h, "Accept-Encoding", "gzip, deflate, br, zstd");
-    Request *r = g_new0(Request, 1);
-    r->id = ++serial;
-    r->msg = msg;
-    r->cancel = g_cancellable_new();
-    r->busy = TRUE;
-    g_signal_connect(msg, "got-informational", G_CALLBACK(got_informational), r);
-    if (!requests) requests = g_hash_table_new(NULL, NULL);
-    g_hash_table_insert(requests, KEY(r->id), r);
-    if (plain) {
-        const char *context = json_object_get_string(json_object_object_get(j, "contextId"));
-        r->plain = http1_send(msg, payload, r->cancel, context, plain_response, r);
-    } else soup_session_send_async(ensure_http(), msg, 0, r->cancel, response, r);
-    json_object_put(j);
-    return r->id;
+    int words = is384 ? 6 : 8;
+    for (int i = 0; i < words; i++)
+        for (int b = 0; b < 8; b++)
+            out[i * 8 + b] = (uint8_t)(h[i] >> (56 - b * 8));
 }
 
-// WebSockets opened by the page have their own channels, separate from CDP.
-typedef struct {
-    int id;
-    SoupMessage *msg;
-    SoupWebsocketConnection *ws;
-    GCancellable *cancel;
-} Channel;
-static GHashTable *channels;
-static void drop_channel(gpointer data) {
-    Channel *c = data;
-    if (c->ws) g_signal_handlers_disconnect_by_data(c->ws, c);
-    g_clear_object(&c->ws);
-    g_object_unref(c->msg);
-    g_object_unref(c->cancel);
-    g_free(c);
+/* ----------------------------------------------------------- minimal JSON */
+typedef struct { const char *p, *end; } JCursor;
+static void j_ws(JCursor *c) {
+    while (c->p < c->end && (*c->p == ' ' || *c->p == '\t' || *c->p == '\r' || *c->p == '\n')) c->p++;
 }
-static void post_json(int kind, int id, json_object *j) {
-    const char *s = json_object_to_json_string_ext(j, JSON_C_TO_STRING_PLAIN);
-    post(kind, id, g_bytes_new(s, strlen(s)));
-    json_object_put(j);
+static int hex_val(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
 }
-static void socket_data(SoupWebsocketConnection *ws, int type, GBytes *data, gpointer p) {
-    Channel *c = p;
-    if (type == SOUP_WEBSOCKET_DATA_TEXT) post(10, c->id, g_bytes_ref(data));
-    else {
-        gsize n;
-        const guchar *buf = g_bytes_get_data(data, &n);
-        char *encoded = g_base64_encode(buf, n);
-        post(11, c->id, g_bytes_new_take(encoded, strlen(encoded)));
+static int parse_hex4(JCursor *c, uint32_t *out) {
+    if (c->end - c->p < 4) return 0;
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++) {
+        int d = hex_val(c->p[i]);
+        if (d < 0) return 0;
+        v = (v << 4) | (uint32_t)d;
+    }
+    c->p += 4;
+    *out = v;
+    return 1;
+}
+static void buf_append_utf8(Buf *b, uint32_t cp) {
+    if (cp < 0x80) buf_putc(b, (char)cp);
+    else if (cp < 0x800) {
+        buf_putc(b, (char)(0xC0 | (cp >> 6)));
+        buf_putc(b, (char)(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        buf_putc(b, (char)(0xE0 | (cp >> 12)));
+        buf_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        buf_putc(b, (char)(0x80 | (cp & 0x3F)));
+    } else {
+        buf_putc(b, (char)(0xF0 | (cp >> 18)));
+        buf_putc(b, (char)(0x80 | ((cp >> 12) & 0x3F)));
+        buf_putc(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        buf_putc(b, (char)(0x80 | (cp & 0x3F)));
     }
 }
-static void socket_closed(SoupWebsocketConnection *ws, gpointer p) {
-    Channel *c = p;
-    json_object *info = json_object_new_object();
-    int code = soup_websocket_connection_get_close_code(ws);
-    const char *reason = soup_websocket_connection_get_close_data(ws);
-    json_object_object_add(info, "code", json_object_new_int(code ? code : 1006));
-    json_object_object_add(info, "reason", json_object_new_string(reason ? reason : ""));
-    json_object_object_add(info, "wasClean", json_object_new_boolean(code && code != 1006));
-    post_json(12, c->id, info);
-    g_hash_table_remove(channels, KEY(c->id));
+static int j_string(JCursor *c, Buf *out) {
+    j_ws(c);
+    if (c->p >= c->end || *c->p != '"') return 0;
+    c->p++;
+    buf_init(out);
+    buf_reserve(out, 16);
+    while (c->p < c->end) {
+        char ch = *c->p++;
+        if (ch == '"') { if (!out->data) buf_putc(out, '\0'), out->len = 0; return 1; }
+        if (ch == '\\') {
+            if (c->p >= c->end) goto fail;
+            char e = *c->p++;
+            switch (e) {
+                case '"': buf_putc(out, '"'); break;
+                case '\\': buf_putc(out, '\\'); break;
+                case '/': buf_putc(out, '/'); break;
+                case 'b': buf_putc(out, '\b'); break;
+                case 'f': buf_putc(out, '\f'); break;
+                case 'n': buf_putc(out, '\n'); break;
+                case 'r': buf_putc(out, '\r'); break;
+                case 't': buf_putc(out, '\t'); break;
+                case 'u': {
+                    uint32_t u1 = 0;
+                    if (!parse_hex4(c, &u1)) goto fail;
+                    if (u1 >= 0xD800 && u1 <= 0xDBFF && c->end - c->p >= 6 && c->p[0] == '\\' && c->p[1] == 'u') {
+                        JCursor save = *c;
+                        c->p += 2;
+                        uint32_t u2 = 0;
+                        if (parse_hex4(c, &u2) && u2 >= 0xDC00 && u2 <= 0xDFFF)
+                            u1 = 0x10000 + (((u1 - 0xD800) << 10) | (u2 - 0xDC00));
+                        else *c = save;
+                    }
+                    buf_append_utf8(out, u1);
+                    break;
+                }
+                default: goto fail;
+            }
+        } else {
+            buf_putc(out, ch);
+        }
+    }
+fail:
+    buf_free(out);
+    return 0;
 }
-static void socket_connected(GObject *s, GAsyncResult *result, gpointer p) {
-    Channel *c = p;
-    c->ws = soup_session_websocket_connect_finish(http, result, NULL);
-    if (!c->ws) {
-        post(13, c->id, NULL);
-        g_hash_table_remove(channels, KEY(c->id));
+static int j_skip(JCursor *c) {
+    j_ws(c);
+    if (c->p >= c->end) return 0;
+    char ch = *c->p;
+    if (ch == '"') {
+        c->p++;
+        while (c->p < c->end) {
+            if (*c->p == '\\') { c->p += 2; continue; }
+            if (*c->p++ == '"') return 1;
+        }
+        return 0;
+    }
+    if (ch == '{' || ch == '[') {
+        char close = (ch == '{') ? '}' : ']';
+        c->p++;
+        j_ws(c);
+        if (c->p < c->end && *c->p == close) { c->p++; return 1; }
+        for (;;) {
+            if (ch == '{') {
+                if (!j_skip(c)) return 0;
+                j_ws(c);
+                if (c->p >= c->end || *c->p != ':') return 0;
+                c->p++;
+            }
+            if (!j_skip(c)) return 0;
+            j_ws(c);
+            if (c->p >= c->end) return 0;
+            if (*c->p == ',') { c->p++; continue; }
+            if (*c->p == close) { c->p++; return 1; }
+            return 0;
+        }
+    }
+    while (c->p < c->end && !strchr(",}] \t\r\n", *c->p)) c->p++;
+    return 1;
+}
+
+/* ----------------------------------------------------------- runtime & events */
+typedef struct { void *data; int64_t len; } Slice;
+typedef struct Event {
+    struct Event *next;
+    int kind, id;
+    char *data;
+    size_t len;
+} Event;
+
+static Event *ev_head, *ev_tail;
+static struct { int id; char *data; size_t len; } current;
+static uint64_t max_engines = 128, max_page_bytes = 128ULL * 1024 * 1024;
+static int serial, listen_port = 8787;
+static int server_fd = -1;
+static const char *program = "out/ks-engine", *assets = "out/assets";
+static char *socket_path;
+static pid_t factory_pid = -1;
+static int factory_stdin = -1, factory_stdout = -1;
+
+static void post_event(int kind, int id, const void *data, size_t len) {
+    Event *e = malloc(sizeof *e);
+    if (!e) _exit(70);
+    e->next = NULL;
+    e->kind = kind;
+    e->id = id;
+    e->len = len;
+    if (data && len > 0) {
+        e->data = malloc(len + 1);
+        if (!e->data) _exit(70);
+        memcpy(e->data, data, len);
+        e->data[len] = '\0';
+    } else {
+        e->data = NULL;
+    }
+    if (ev_tail) ev_tail->next = e;
+    else ev_head = e;
+    ev_tail = e;
+}
+
+static void set_current_take(char *data, size_t len) {
+    free(current.data);
+    current.data = data;
+    current.len = len;
+}
+static void set_current_copy(const void *data, size_t len) {
+    char *copy = NULL;
+    if (data && len > 0) {
+        copy = malloc(len + 1);
+        if (!copy) _exit(70);
+        memcpy(copy, data, len);
+        copy[len] = '\0';
+    }
+    set_current_take(copy, len);
+}
+
+int64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+int64_t event_id(void) { return current.id; }
+int64_t payload_size(void) { return (int64_t)current.len; }
+void copy_payload(Slice out) {
+    if (out.len > 0 && (size_t)out.len == current.len && current.data)
+        memcpy(out.data, current.data, (size_t)out.len);
+}
+
+/* ----------------------------------------------------------- module loading */
+static int exe_module_path(const char *file, char *out, size_t cap) {
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0 || n >= (ssize_t)sizeof exe - 1) return 0;
+    exe[n] = '\0';
+    char *slash = strrchr(exe, '/');
+    if (!slash) return 0;
+    *slash = '\0';
+    int w = snprintf(out, cap, "%s/ks-modules/%s", exe, file);
+    return w > 0 && (size_t)w < cap;
+}
+
+typedef struct {
+    int tried;
+    void *entry;
+    const void *(*bytes_data)(void *gb, size_t *sz);
+    void (*bytes_unref)(void *gb);
+} GBytesService;
+
+static void *load_gbytes_service(GBytesService *s, const char *file, const char *sym) {
+    if (s->tried) return s->entry;
+    s->tried = 1;
+    char path[PATH_MAX];
+    if (!exe_module_path(file, path, sizeof path)) return NULL;
+    void *mod = dlopen(path, RTLD_LOCAL | RTLD_NOW);
+    if (mod) {
+        s->entry = dlsym(mod, sym);
+        s->bytes_data = dlsym(mod, "g_bytes_get_data");
+        s->bytes_unref = dlsym(mod, "g_bytes_unref");
+    }
+    if (!s->entry || !s->bytes_data || !s->bytes_unref) {
+        fprintf(stderr, "ks-serve: %s unavailable (%s)\n", file, dlerror());
+        s->entry = NULL;
+        if (mod) dlclose(mod);
+    }
+    return s->entry;
+}
+
+static void take_gbytes(GBytesService *s, void *gb) {
+    if (!gb) return;
+    size_t sz = 0;
+    const void *ptr = s->bytes_data(gb, &sz);
+    set_current_copy(ptr, sz);
+    s->bytes_unref(gb);
+}
+
+/* Lazy net.so for HTTPS/HTTP2, outbound WebSockets, and Content-Encoding. */
+static struct {
+    int tried, ok;
+    KsNetInitFn init;
+    KsNetRequestFn request;
+    KsNetIdFn read;
+    KsNetIdFn cancel;
+    KsNetWsOpenFn ws_open;
+    KsNetWsSendFn ws_send;
+    KsNetWsCloseFn ws_close;
+    KsNetPollPrepFn poll_prep;
+    KsNetPollDispFn poll_disp;
+    KsNetDecNewFn dec_new;
+    KsNetDecPushFn dec_push;
+    KsNetDecReadFn dec_read;
+    KsNetDecFreeFn dec_free;
+} net_mod;
+
+static int origin_allowed_key(const char *key);
+
+static int ensure_net(void) {
+    if (net_mod.tried) return net_mod.ok;
+    net_mod.tried = 1;
+    char path[PATH_MAX];
+    if (!exe_module_path("net.so", path, sizeof path)) return 0;
+    void *mod = dlopen(path, RTLD_LOCAL | RTLD_NOW);
+    if (!mod) {
+        fprintf(stderr, "ks-serve: net.so unavailable (%s)\n", dlerror());
+        return 0;
+    }
+    net_mod.init = dlsym(mod, "ks_net_init");
+    net_mod.request = dlsym(mod, "ks_net_request");
+    net_mod.read = dlsym(mod, "ks_net_read");
+    net_mod.cancel = dlsym(mod, "ks_net_cancel");
+    net_mod.ws_open = dlsym(mod, "ks_net_ws_open");
+    net_mod.ws_send = dlsym(mod, "ks_net_ws_send");
+    net_mod.ws_close = dlsym(mod, "ks_net_ws_close");
+    net_mod.poll_prep = dlsym(mod, "ks_net_poll_prepare");
+    net_mod.poll_disp = dlsym(mod, "ks_net_poll_dispatch");
+    net_mod.dec_new = dlsym(mod, "ks_net_dec_new");
+    net_mod.dec_push = dlsym(mod, "ks_net_dec_push");
+    net_mod.dec_read = dlsym(mod, "ks_net_dec_read");
+    net_mod.dec_free = dlsym(mod, "ks_net_dec_free");
+    if (!net_mod.init || !net_mod.request || !net_mod.read || !net_mod.cancel ||
+        !net_mod.ws_open || !net_mod.ws_send || !net_mod.ws_close ||
+        !net_mod.poll_prep || !net_mod.poll_disp ||
+        !net_mod.dec_new || !net_mod.dec_push || !net_mod.dec_read || !net_mod.dec_free) {
+        fprintf(stderr, "ks-serve: net.so missing symbols\n");
+        dlclose(mod);
+        return 0;
+    }
+    NetHost nh = { .post = post_event, .origin_allowed = origin_allowed_key };
+    net_mod.init(&nh);
+    net_mod.ok = 1;
+    return 1;
+}
+
+static void *lazy_dec_new(const char *encoding) {
+    if (!ensure_net()) return NULL;
+    return net_mod.dec_new(encoding);
+}
+static void lazy_dec_push(void *dec, const uint8_t *data, size_t len, int eof) {
+    net_mod.dec_push(dec, data, len, eof);
+}
+static int lazy_dec_read(void *dec, uint8_t *out, size_t cap, size_t *out_len) {
+    return net_mod.dec_read(dec, out, cap, out_len);
+}
+static void lazy_dec_free(void *dec) {
+    net_mod.dec_free(dec);
+}
+
+/* ----------------------------------------------------------- loopback URIs */
+typedef struct {
+    char scheme[16];
+    char host[32];
+    int port;
+    char *path;
+    char *query;
+    int has_fragment;
+} ParsedUri;
+
+static void parsed_uri_free(ParsedUri *u) {
+    free(u->path); free(u->query);
+    u->path = u->query = NULL;
+}
+
+static int parse_loopback_uri(const char *url, const char *plain, const char *secure,
+                              ParsedUri *out, char *origin_key, size_t key_cap) {
+    memset(out, 0, sizeof *out);
+    if (!url || strpbrk(url, " \t\r\n")) return 0;
+    const char *sep = strstr(url, "://");
+    if (!sep) return 0;
+    size_t slen = (size_t)(sep - url);
+    if (slen == 0 || slen >= sizeof out->scheme) return 0;
+    for (size_t i = 0; i < slen; i++) out->scheme[i] = (char)tolower((unsigned char)url[i]);
+    out->scheme[slen] = '\0';
+    int tls = !strcmp(out->scheme, secure);
+    if (!tls && strcmp(out->scheme, plain)) return 0;
+
+    const char *auth = sep + 3;
+    const char *auth_end = auth;
+    while (*auth_end && *auth_end != '/' && *auth_end != '?' && *auth_end != '#') auth_end++;
+    if (memchr(auth, '@', (size_t)(auth_end - auth))) return 0;
+
+    const char *host_start = auth, *host_end = auth_end, *port_str = NULL;
+    if (auth < auth_end && *auth == '[') {
+        const char *rb = memchr(auth, ']', (size_t)(auth_end - auth));
+        if (!rb) return 0;
+        host_start = auth + 1;
+        host_end = rb;
+        if (rb + 1 < auth_end) {
+            if (rb[1] != ':') return 0;
+            port_str = rb + 2;
+        }
+    } else {
+        const char *col = memchr(auth, ':', (size_t)(auth_end - auth));
+        if (col) {
+            host_end = col;
+            port_str = col + 1;
+        }
+    }
+    size_t hlen = (size_t)(host_end - host_start);
+    if (hlen == 0 || hlen >= sizeof out->host) return 0;
+    for (size_t i = 0; i < hlen; i++) out->host[i] = (char)tolower((unsigned char)host_start[i]);
+    out->host[hlen] = '\0';
+    if (strcmp(out->host, "127.0.0.1") && strcmp(out->host, "::1") && strcmp(out->host, "localhost"))
+        return 0;
+
+    int port = tls ? 443 : 80;
+    if (port_str) {
+        if (port_str == auth_end) return 0;
+        long pv = 0;
+        for (const char *p = port_str; p < auth_end; p++) {
+            if (!isdigit((unsigned char)*p)) return 0;
+            pv = pv * 10 + (*p - '0');
+            if (pv > 65535) return 0;
+        }
+        if (pv <= 0) return 0;
+        port = (int)pv;
+    }
+    out->port = port;
+
+    const char *rest = auth_end;
+    const char *frag = strchr(rest, '#');
+    if (frag) out->has_fragment = 1;
+    const char *end = frag ? frag : rest + strlen(rest);
+    const char *q = memchr(rest, '?', (size_t)(end - rest));
+    size_t plen = (size_t)((q ? q : end) - rest);
+    out->path = malloc(plen + 1);
+    memcpy(out->path, rest, plen);
+    out->path[plen] = '\0';
+    if (q) {
+        size_t qlen = (size_t)(end - (q + 1));
+        out->query = malloc(qlen + 1);
+        memcpy(out->query, q + 1, qlen);
+        out->query[qlen] = '\0';
+    }
+    snprintf(origin_key, key_cap, "%s://%s:%d",
+             tls ? "https" : "http",
+             !strcmp(out->host, "::1") ? "[::1]" : out->host, port);
+    return 1;
+}
+
+static char **allowed_origins;
+static size_t allowed_origins_len;
+static int has_origin_filter;
+
+static int origin_allowed_key(const char *key) {
+    if (!has_origin_filter) return 1;
+    for (size_t i = 0; i < allowed_origins_len; i++)
+        if (!strcmp(allowed_origins[i], key)) return 1;
+    return 0;
+}
+
+static int load_origins(void) {
+    const char *setting = getenv("KS_FIXTURE_ORIGINS");
+    if (!setting) return 1;
+    has_origin_filter = 1;
+    char *copy = strdup(setting);
+    char *p = copy;
+    for (;;) {
+        char *comma = strchr(p, ',');
+        if (comma) *comma = '\0';
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        size_t n = strlen(p);
+        while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t' || p[n - 1] == '\r' || p[n - 1] == '\n'))
+            p[--n] = '\0';
+        ParsedUri u;
+        char key[128];
+        if (!parse_loopback_uri(p, "http", "https", &u, key, sizeof key) ||
+            u.query || u.has_fragment || (u.path[0] && strcmp(u.path, "/"))) {
+            parsed_uri_free(&u);
+            free(copy);
+            return 0;
+        }
+        parsed_uri_free(&u);
+        allowed_origins = realloc(allowed_origins, (allowed_origins_len + 1) * sizeof *allowed_origins);
+        allowed_origins[allowed_origins_len++] = strdup(key);
+        if (!comma) break;
+        p = comma + 1;
+    }
+    free(copy);
+    return 1;
+}
+
+/* ----------------------------------------------------------- CDP WS server */
+#define MAX_WS_PAYLOAD (64ULL << 20)
+
+typedef struct Client {
+    struct Client *prev, *next;
+    int id;
+    int fd;
+    int ws_open;
+    int closing;
+    Buf in;
+    size_t in_off;
+    Buf out;
+    size_t out_off;
+    Buf frag;
+    int frag_op;
+} Client;
+
+static Client *clients_head, *clients_tail;
+
+static Client *find_client(int id) {
+    for (Client *c = clients_head; c; c = c->next)
+        if (c->id == id) return c;
+    return NULL;
+}
+
+static void drop_client(Client *c, int notify) {
+    if (c->prev) c->prev->next = c->next;
+    else clients_head = c->next;
+    if (c->next) c->next->prev = c->prev;
+    else clients_tail = c->prev;
+    if (notify && c->ws_open && c->id > 0) post_event(3, c->id, NULL, 0);
+    if (c->fd >= 0) close(c->fd);
+    buf_free(&c->in);
+    buf_free(&c->out);
+    buf_free(&c->frag);
+    free(c);
+}
+
+static void client_queue_bytes(Client *c, const void *data, size_t len) {
+    if (!len) return;
+    if (c->out_off == c->out.len) {
+        ssize_t n = send(c->fd, data, len, MSG_NOSIGNAL);
+        if (n > 0) {
+            if ((size_t)n == len) return;
+            data = (const char *)data + n;
+            len -= (size_t)n;
+        } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            c->closing = 1;
+            return;
+        }
+    }
+    buf_append(&c->out, data, len);
+}
+
+static void client_flush(Client *c) {
+    while (c->out_off < c->out.len) {
+        ssize_t n = send(c->fd, c->out.data + c->out_off, c->out.len - c->out_off, MSG_NOSIGNAL);
+        if (n > 0) { c->out_off += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+        c->closing = 1;
+        break;
+    }
+    if (c->out_off == c->out.len) {
+        if (c->out.cap > 262144) buf_free(&c->out);
+        else c->out.len = 0;
+        c->out_off = 0;
+    }
+}
+
+static size_t ws_make_hdr(uint8_t hdr[10], uint8_t first_byte, size_t payload_len) {
+    hdr[0] = first_byte;
+    if (payload_len < 126) {
+        hdr[1] = (uint8_t)payload_len;
+        return 2;
+    }
+    if (payload_len <= 65535) {
+        hdr[1] = 126;
+        hdr[2] = (uint8_t)(payload_len >> 8);
+        hdr[3] = (uint8_t)payload_len;
+        return 4;
+    }
+    hdr[1] = 127;
+    uint64_t l = (uint64_t)payload_len;
+    for (int i = 0; i < 8; i++) hdr[9 - i] = (uint8_t)(l >> (i * 8));
+    return 10;
+}
+
+static void ws_send_iov(Client *c, uint8_t opcode, const struct iovec *parts, int nparts) {
+    if (!c || !c->ws_open || c->closing) return;
+    size_t total = 0;
+    for (int i = 0; i < nparts; i++) total += parts[i].iov_len;
+    uint8_t hdr[10];
+    size_t hlen = ws_make_hdr(hdr, (uint8_t)(0x80 | opcode), total);
+
+    struct iovec iov[8];
+    iov[0].iov_base = hdr;
+    iov[0].iov_len = hlen;
+    int niov = 1;
+    for (int i = 0; i < nparts; i++) {
+        if (parts[i].iov_len > 0) iov[niov++] = parts[i];
+    }
+
+    size_t written = 0;
+    if (c->out_off == c->out.len) {
+        ssize_t n = writev(c->fd, iov, niov);
+        if (n > 0) written = (size_t)n;
+        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            c->closing = 1;
+            return;
+        }
+    }
+    if (written == hlen + total) return;
+    /* Queue unwritten tail. */
+    size_t skip = written;
+    for (int i = 0; i < niov; i++) {
+        if (skip >= iov[i].iov_len) { skip -= iov[i].iov_len; continue; }
+        buf_append(&c->out, (const char *)iov[i].iov_base + skip, iov[i].iov_len - skip);
+        skip = 0;
+    }
+}
+
+static void ws_send_frame(Client *c, uint8_t opcode, const void *data, size_t len) {
+    struct iovec p = { .iov_base = (void *)data, .iov_len = len };
+    ws_send_iov(c, opcode, &p, len ? 1 : 0);
+}
+
+static int is_browser_ws_path(const char *path) {
+    if (strncmp(path, "/devtools/browser", 17) != 0) return 0;
+    const char *p = path + 17;
+    if (*p == '\0') return 1;
+    if (*p != '/') return 0;
+    for (p++; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-') return 0;
+    return 1;
+}
+
+static int is_json_list_path(const char *path) {
+    return !strcmp(path, "/json") || !strcmp(path, "/json/") ||
+           !strcmp(path, "/json/list") || !strcmp(path, "/json/list/");
+}
+
+static void send_http_reply(Client *c, int code, const char *reason, const char *body) {
+    size_t blen = body ? strlen(body) : 0;
+    char hdr[256];
+    int n = snprintf(hdr, sizeof hdr,
+        "HTTP/1.1 %d %s\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",
+        code, reason, body ? "Content-Type: application/json\r\n" : "", blen);
+    client_queue_bytes(c, hdr, (size_t)n);
+    if (blen) client_queue_bytes(c, body, blen);
+    c->closing = 1;
+}
+
+static void handle_client_http(Client *c) {
+    const char *end = NULL;
+    for (size_t i = 3; i < c->in.len; i++) {
+        if (c->in.data[i] == '\n' && c->in.data[i - 1] == '\r' &&
+            c->in.data[i - 2] == '\n' && c->in.data[i - 3] == '\r') {
+            end = c->in.data + i + 1;
+            break;
+        }
+    }
+    if (!end) {
+        if (c->in.len > 65536) c->closing = 1;
         return;
     }
-    g_signal_connect(c->ws, "message", G_CALLBACK(socket_data), c);
-    g_signal_connect(c->ws, "closed", G_CALLBACK(socket_closed), c);
-    json_object *info = json_object_new_object(), *headers = json_object_new_array();
-    const char *protocol = soup_websocket_connection_get_protocol(c->ws);
-    soup_message_headers_foreach(soup_message_get_response_headers(c->msg), header, headers);
-    json_object_object_add(info, "protocol", json_object_new_string(protocol ? protocol : ""));
-    json_object_object_add(info, "headers", headers);
-    post_json(9, c->id, info);
-    if (g_cancellable_is_cancelled(c->cancel)) soup_websocket_connection_close(c->ws, 1000, NULL);
+    size_t hlen = (size_t)(end - c->in.data);
+    char *req = malloc(hlen + 1);
+    memcpy(req, c->in.data, hlen);
+    req[hlen] = '\0';
+
+    char *line_end = strstr(req, "\r\n");
+    if (!line_end) { free(req); send_http_reply(c, 400, "Bad Request", NULL); return; }
+    *line_end = '\0';
+    char *sp1 = strchr(req, ' ');
+    char *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+    if (!sp1 || !sp2) { free(req); send_http_reply(c, 400, "Bad Request", NULL); return; }
+    *sp2 = '\0';
+    char *path = sp1 + 1;
+    char *qmark = strchr(path, '?');
+    if (qmark) *qmark = '\0';
+
+    int has_upgrade = 0, has_origin = 0;
+    char ws_key[128] = {0};
+    char *p = line_end + 2;
+    while (*p && !(p[0] == '\r' && p[1] == '\n')) {
+        char *next = strstr(p, "\r\n");
+        if (!next) break;
+        *next = '\0';
+        char *col = strchr(p, ':');
+        if (col) {
+            *col = '\0';
+            char *v = col + 1;
+            while (*v == ' ' || *v == '\t') v++;
+            size_t vl = strlen(v);
+            while (vl > 0 && (v[vl - 1] == ' ' || v[vl - 1] == '\t')) v[--vl] = '\0';
+            if (!strcasecmp(p, "Upgrade")) has_upgrade = 1;
+            else if (!strcasecmp(p, "Origin")) has_origin = 1;
+            else if (!strcasecmp(p, "Sec-WebSocket-Key") && vl < sizeof ws_key)
+                memcpy(ws_key, v, vl + 1);
+        }
+        p = next + 2;
+    }
+
+    if (has_upgrade) {
+        if (has_origin) {
+            send_http_reply(c, 403, "Forbidden", NULL);
+        } else if (!is_browser_ws_path(path)) {
+            send_http_reply(c, 404, "Not Found", NULL);
+        } else if (!ws_key[0]) {
+            send_http_reply(c, 400, "Bad Request", NULL);
+        } else {
+            char concat[192];
+            snprintf(concat, sizeof concat, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", ws_key);
+            uint8_t digest[20];
+            sha1_digest((const uint8_t *)concat, strlen(concat), digest);
+            Buf acc; buf_init(&acc);
+            buf_append_b64(&acc, digest, 20);
+            char resp[256];
+            int rn = snprintf(resp, sizeof resp,
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: %s\r\n\r\n", acc.data);
+            buf_free(&acc);
+            client_queue_bytes(c, resp, (size_t)rn);
+            c->in_off = hlen;
+            if (c->in_off < c->in.len) {
+                memmove(c->in.data, c->in.data + c->in_off, c->in.len - c->in_off);
+                c->in.len -= c->in_off;
+            } else {
+                c->in.len = 0;
+            }
+            c->in_off = 0;
+            c->ws_open = 1;
+            c->id = ++serial;
+            post_event(1, c->id, NULL, 0);
+        }
+        free(req);
+        return;
+    }
+
+    char version[256];
+    const char *body = NULL;
+    if (!strcmp(path, "/json/version") || !strcmp(path, "/json/version/")) {
+        snprintf(version, sizeof version,
+            "{\"Browser\":\"Chrome/151.0.0.0\",\"Protocol-Version\":\"1.3\","
+            "\"User-Agent\":\"Kitesurf-Goose\","
+            "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser\"}",
+            listen_port);
+        body = version;
+    } else if (!strcmp(path, "/health") || !strcmp(path, "/")) {
+        body = "{\"ok\":true}";
+    } else if (is_json_list_path(path)) {
+        body = "[]";
+    }
+    send_http_reply(c, body ? 200 : 404, body ? "OK" : "Not Found", body);
+    free(req);
 }
-static int open_socket(Slice data) {
-    g_autofree char *input = g_strndup(data.data, data.len);
-    json_object *j = json_tokener_parse(input);
-    if (!j) return -1;
-    const char *url = json_object_get_string(json_object_object_get(j, "url"));
-    SoupMessage *msg = browser_message("GET", url);
-    if (!msg || !local_target(soup_message_get_uri(msg), "ws", "wss")) {
-        g_clear_object(&msg);
-        json_object_put(j);
+
+static void handle_client_ws(Client *c) {
+    for (;;) {
+        size_t avail = c->in.len - c->in_off;
+        if (avail < 2) break;
+        const uint8_t *p = (const uint8_t *)(c->in.data + c->in_off);
+        int fin = (p[0] & 0x80) != 0;
+        int op = p[0] & 0x0F;
+        int masked = (p[1] & 0x80) != 0;
+        uint64_t plen = p[1] & 0x7F;
+        size_t pos = 2;
+        if (plen == 126) {
+            if (avail < 4) break;
+            plen = ((uint64_t)p[2] << 8) | p[3];
+            pos = 4;
+        } else if (plen == 127) {
+            if (avail < 10) break;
+            plen = 0;
+            for (int i = 0; i < 8; i++) plen = (plen << 8) | p[2 + i];
+            pos = 10;
+        }
+        if (plen > MAX_WS_PAYLOAD) { c->closing = 1; break; }
+        size_t mlen = masked ? 4 : 0;
+        if (avail < pos + mlen + (size_t)plen) break;
+
+        uint8_t mask[4] = {0, 0, 0, 0};
+        if (masked) { memcpy(mask, p + pos, 4); pos += 4; }
+        uint8_t *payload = (uint8_t *)(c->in.data + c->in_off + pos);
+        if (masked) {
+            for (size_t i = 0; i < (size_t)plen; i++) payload[i] ^= mask[i & 3];
+        }
+        c->in_off += pos + (size_t)plen;
+
+        if (op == 0x8) {
+            /* Close */
+            uint8_t code[2] = { 0x03, 0xE8 };
+            ws_send_frame(c, 0x8, code, 2);
+            c->closing = 1;
+            break;
+        } else if (op == 0x9) {
+            /* Ping -> Pong */
+            ws_send_frame(c, 0xA, payload, (size_t)plen);
+        } else if (op == 0xA) {
+            /* Pong */
+        } else if (op == 0x1 || op == 0x2 || op == 0x0) {
+            if (op != 0x0) {
+                c->frag.len = 0;
+                c->frag_op = op;
+            }
+            if (c->frag.len + (size_t)plen > MAX_WS_PAYLOAD) { c->closing = 1; break; }
+            if (fin && c->frag.len == 0) {
+                if (c->frag_op == 0x1) post_event(2, c->id, payload, (size_t)plen);
+            } else {
+                buf_append(&c->frag, payload, (size_t)plen);
+                if (fin) {
+                    if (c->frag_op == 0x1) post_event(2, c->id, c->frag.data, c->frag.len);
+                    if (c->frag.cap > 262144) buf_free(&c->frag);
+                    else c->frag.len = 0;
+                }
+            }
+        }
+    }
+    if (c->in_off == c->in.len) {
+        if (c->in.cap > 262144) buf_free(&c->in);
+        else c->in.len = 0;
+        c->in_off = 0;
+    } else if (c->in_off > 65536) {
+        memmove(c->in.data, c->in.data + c->in_off, c->in.len - c->in_off);
+        c->in.len -= c->in_off;
+        c->in_off = 0;
+    }
+}
+
+static void client_read(Client *c) {
+    char tmp[32768];
+    for (;;) {
+        ssize_t n = recv(c->fd, tmp, sizeof tmp, 0);
+        if (n > 0) {
+            buf_append(&c->in, tmp, (size_t)n);
+            if (!c->ws_open) handle_client_http(c);
+            if (c->ws_open && !c->closing) handle_client_ws(c);
+            if (c->closing) break;
+            if ((size_t)n < sizeof tmp) break;
+        } else if (n == 0) {
+            c->closing = 1;
+            break;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            break;
+        } else {
+            c->closing = 1;
+            break;
+        }
+    }
+}
+
+static void accept_clients(void) {
+    for (;;) {
+        int fd = accept4(server_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (fd < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        int one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        Client *c = calloc(1, sizeof *c);
+        if (!c) { close(fd); break; }
+        c->fd = fd;
+        c->prev = clients_tail;
+        if (clients_tail) clients_tail->next = c;
+        else clients_head = c;
+        clients_tail = c;
+    }
+}
+
+/* ----------------------------------------------------------- engine pages */
+typedef struct Page {
+    struct Page *prev, *next;
+    int id, fd, pidfd;
+    Buf input, output;
+    size_t out_off;
+    char *reply;
+    size_t reply_len;
+    int string_reply;
+    int started;
+} Page;
+
+static Page *pages_head, *pages_tail;
+static size_t pages_count;
+
+static Page *find_page(int id) {
+    for (Page *p = pages_head; p; p = p->next)
+        if (p->id == id) return p;
+    return NULL;
+}
+
+static void drop_page(Page *p) {
+    if (p->prev) p->prev->next = p->next;
+    else pages_head = p->next;
+    if (p->next) p->next->prev = p->prev;
+    else pages_tail = p->prev;
+    pages_count--;
+    if (p->pidfd >= 0) {
+        syscall(SYS_pidfd_send_signal, p->pidfd, SIGKILL, NULL, 0);
+        close(p->pidfd);
+    }
+    free(p->reply);
+    if (p->fd >= 0) close(p->fd);
+    buf_free(&p->input);
+    buf_free(&p->output);
+    free(p);
+}
+
+static int plain_text(const char *data, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)data[i] < 32 || data[i] == '"' || data[i] == '\\') return 0;
+    return utf8_valid(data, n);
+}
+
+static const char image_prefix[] = ",\"result\":{\"data\":\"";
+static const char string_prefix[] = ",\"result\":{\"result\":{\"type\":\"string\",\"value\":\"";
+
+static void page_message(Page *page, const char *line, size_t len) {
+    if (len >= 4096 && !page->reply && !strncmp(line, "{\"id\":", 6)) {
+        const char *id = line + 6, *sep = id;
+        while (sep < line + len && isdigit((unsigned char)*sep)) sep++;
+        if (sep > id && sep - id < 16) {
+            size_t rem = (size_t)(line + len - sep);
+            int text = rem >= sizeof(string_prefix) - 1 && !memcmp(sep, string_prefix, sizeof(string_prefix) - 1);
+            int img = !text && rem >= sizeof(image_prefix) - 1 && !memcmp(sep, image_prefix, sizeof(image_prefix) - 1);
+            if (text || img) {
+                const char *suffix = text ? "\"}}}" : "\"}}";
+                size_t slen = text ? 4 : 3;
+                const char *data = sep + (text ? sizeof(string_prefix) : sizeof(image_prefix)) - 1;
+                if (data + slen <= line + len && !memcmp(line + len - slen, suffix, slen)) {
+                    size_t n = (size_t)(line + len - slen - data);
+                    int ok = 0;
+                    if (text) ok = plain_text(data, n);
+                    else {
+                        ok = 1;
+                        for (size_t i = 0; i < n; i++) {
+                            unsigned char ch = (unsigned char)data[i];
+                            if (!(isalnum(ch) || ch == '+' || ch == '/' || ch == '=')) { ok = 0; break; }
+                        }
+                    }
+                    if (ok) {
+                        page->reply = malloc(n + 1);
+                        if (!page->reply) _exit(70);
+                        memcpy(page->reply, data, n);
+                        page->reply[n] = '\0';
+                        page->reply_len = n;
+                        page->string_reply = text;
+                        post_event(text ? 16 : 8, page->id, id, (size_t)(sep - id));
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    post_event(4, page->id, line, len);
+}
+
+static void page_ended(Page *p) {
+    int id = p->id;
+    drop_page(p);
+    post_event(5, id, NULL, 0);
+}
+
+static void page_read(Page *page) {
+    char tmp[32768];
+    for (;;) {
+        ssize_t n = read(page->fd, tmp, sizeof tmp);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n <= 0) { page_ended(page); return; }
+
+        size_t start = page->input.len;
+        buf_append(&page->input, tmp, (size_t)n);
+        char *end;
+        while ((end = memchr(page->input.data + start, '\n', page->input.len - start))) {
+            size_t len = (size_t)(end - page->input.data);
+            if (len > max_page_bytes) { page_ended(page); return; }
+            if (!page->started) {
+                int pid = 0;
+                if (sscanf(page->input.data, "{\"pid\":%d}", &pid) == 1 && pid > 1)
+                    page->pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+                page->started = 1;
+            } else if (len > 0) {
+                page_message(page, page->input.data, len);
+            }
+            size_t tail = page->input.len - len - 1;
+            if (len >= (1 << 20)) {
+                Buf nb; buf_init(&nb);
+                if (tail) buf_append(&nb, end + 1, tail);
+                buf_free(&page->input);
+                page->input = nb;
+            } else {
+                if (tail) memmove(page->input.data, end + 1, tail);
+                page->input.len = tail;
+                if (page->input.data) page->input.data[tail] = '\0';
+            }
+            start = 0;
+        }
+        if (page->input.len > max_page_bytes) { page_ended(page); return; }
+        if ((size_t)n < sizeof tmp) return;
+    }
+}
+
+static void page_flush(Page *p) {
+    while (p->out_off < p->output.len) {
+        ssize_t n = send(p->fd, p->output.data + p->out_off, p->output.len - p->out_off, MSG_NOSIGNAL);
+        if (n > 0) { p->out_off += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        shutdown(p->fd, SHUT_RDWR);
+        return;
+    }
+    if (p->output.cap > 262144) buf_free(&p->output);
+    else p->output.len = 0;
+    p->out_off = 0;
+}
+
+static int open_page(void) {
+    if (pages_count >= max_engines) return -1;
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    if (strlen(socket_path) >= sizeof addr.sun_path) return -1;
+    strcpy(addr.sun_path, socket_path);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof addr) < 0) {
+        if (fd >= 0) close(fd);
         return -1;
     }
-    soup_message_add_flags(msg, SOUP_MESSAGE_NO_REDIRECT);
-    json_object *headers = json_object_object_get(j, "headers");
-    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
-    json_object_object_foreach(headers, name, value) {
-        const char *v = json_object_get_string(value);
-        if (v && g_ascii_strcasecmp(name, "origin") && !strpbrk(name, "\r\n:") && !strpbrk(v, "\r\n"))
-            soup_message_headers_append(h, name, v);
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(fd);
+        return -1;
     }
-    const char *origin = json_object_get_string(json_object_object_get(headers, "Origin"));
-    json_object *list = json_object_object_get(j, "protocols");
-    gsize n = list ? json_object_array_length(list) : 0;
-    g_auto(GStrv) protocols = g_new0(char *, n+1);
-    for (gsize i = 0; i < n; i++)
-        protocols[i] = g_strdup(json_object_get_string(json_object_array_get_idx(list, i)));
-    Channel *c = g_new0(Channel, 1);
-    c->id = ++serial;
-    c->msg = msg;
-    c->cancel = g_cancellable_new();
-    if (!channels) channels = g_hash_table_new_full(NULL, NULL, NULL, drop_channel);
-    g_hash_table_insert(channels, KEY(c->id), c);
-    soup_session_websocket_connect_async(ensure_http(), msg, origin, n ? protocols : NULL, 0, c->cancel, socket_connected, c);
-    json_object_put(j);
-    return c->id;
+    Page *p = calloc(1, sizeof *p);
+    if (!p) { close(fd); return -1; }
+    p->id = ++serial;
+    p->fd = fd;
+    p->pidfd = -1;
+    p->prev = pages_tail;
+    if (pages_tail) pages_tail->next = p;
+    else pages_head = p;
+    pages_tail = p;
+    pages_count++;
+    return p->id;
 }
+
+/* ----------------------------------------------------------- event loop */
+static int poll_event(int64_t due) {
+    static struct pollfd *pfds;
+    static int pfds_cap;
+
+    while (!ev_head) {
+#ifdef KS_PGO_TRAIN
+        if (pgo_stop) return -1;
+#endif
+        int64_t now = monotonic_ms();
+        int timeout_ms = -1;
+        if (due >= 0) {
+            int64_t rem = due - now;
+            if (rem <= 0) return 0;
+            timeout_ms = rem > INT32_MAX ? INT32_MAX : (int)rem;
+        }
+
+        int needed = 2 + (int)pages_count + 128;
+        for (Client *c = clients_head; c; c = c->next) needed++;
+        if (needed > pfds_cap) {
+            pfds_cap = needed + 64;
+            pfds = realloc(pfds, (size_t)pfds_cap * sizeof *pfds);
+            if (!pfds) _exit(70);
+        }
+
+        int idx = 0;
+        int srv_idx = -1;
+        if (server_fd >= 0) {
+            srv_idx = idx;
+            pfds[idx++] = (struct pollfd){ .fd = server_fd, .events = POLLIN, .revents = 0 };
+        }
+        int cli_start = idx;
+        for (Client *c = clients_head; c; c = c->next) {
+            short ev = POLLIN;
+            if (c->out_off < c->out.len) ev |= POLLOUT;
+            pfds[idx++] = (struct pollfd){ .fd = c->fd, .events = ev, .revents = 0 };
+        }
+        int cli_end = idx;
+
+        int page_start = idx;
+        for (Page *p = pages_head; p; p = p->next) {
+            short ev = POLLIN;
+            if (p->out_off < p->output.len) ev |= POLLOUT;
+            pfds[idx++] = (struct pollfd){ .fd = p->fd, .events = ev, .revents = 0 };
+        }
+        int page_end = idx;
+
+        int h1_start = idx;
+        int h1_n = http1_poll_fill(pfds + idx, pfds_cap - idx, &timeout_ms);
+        idx += h1_n;
+
+        int net_start = idx;
+        int net_n = 0;
+        if (net_mod.ok) {
+            net_n = net_mod.poll_prep(pfds + idx, pfds_cap - idx, &timeout_ms);
+            idx += net_n;
+        }
+
+        int rc = poll(pfds, (nfds_t)idx, timeout_ms);
+        if (rc < 0 && errno != EINTR) _exit(70);
+#ifdef KS_PGO_TRAIN
+        if (pgo_stop) return -1;
+#endif
+
+        if (srv_idx >= 0 && (pfds[srv_idx].revents & POLLIN)) accept_clients();
+
+        for (int i = cli_start; i < cli_end; i++) {
+            short rev = pfds[i].revents;
+            if (!rev) continue;
+            Client *c = NULL;
+            for (Client *x = clients_head; x; x = x->next)
+                if (x->fd == pfds[i].fd) { c = x; break; }
+            if (!c) continue;
+            if (rev & POLLOUT) client_flush(c);
+            if (!c->closing && (rev & (POLLIN | POLLHUP | POLLERR))) client_read(c);
+            if (c->closing) {
+                client_flush(c);
+                if (c->out_off == c->out.len || (rev & (POLLERR | POLLHUP)))
+                    drop_client(c, 1);
+            }
+        }
+        /* Reap any clients already marked closing whose write queue emptied. */
+        for (Client *c = clients_head, *next; c; c = next) {
+            next = c->next;
+            if (c->closing && c->out_off == c->out.len) drop_client(c, 1);
+        }
+
+        for (int i = page_start; i < page_end; i++) {
+            short rev = pfds[i].revents;
+            if (!rev) continue;
+            Page *p = NULL;
+            for (Page *x = pages_head; x; x = x->next)
+                if (x->fd == pfds[i].fd) { p = x; break; }
+            if (!p) continue;
+            if (rev & POLLOUT) page_flush(p);
+            if (rev & (POLLIN | POLLHUP | POLLERR)) page_read(p);
+        }
+
+        if (h1_n > 0) http1_poll_handle(pfds + h1_start, h1_n);
+        else http1_tick();
+
+        if (net_mod.ok) net_mod.poll_disp(pfds + net_start, net_n);
+
+        if (due >= 0 && !ev_head && monotonic_ms() >= due) return 0;
+    }
+
+    Event *e = ev_head;
+    ev_head = e->next;
+    if (!ev_head) ev_tail = NULL;
+    current.id = e->id;
+    set_current_take(e->data, e->len);
+    int kind = e->kind;
+    free(e);
+    return kind;
+}
+
+/* ----------------------------------------------------------- HTTP & WS ops */
+static int handle_http_request(Slice data) {
+    JCursor cur = { (const char *)data.data, (const char *)data.data + data.len };
+    j_ws(&cur);
+    if (cur.p >= cur.end || *cur.p != '{') return -1;
+    cur.p++;
+
+    Buf url_b = {0}, method_b = {0}, ctx_b = {0}, body_b = {0};
+    int has_url = 0, has_method = 0, has_ctx = 0, has_body = 0;
+    Http1Header *hdrs = NULL;
+    size_t nhdrs = 0, hcap = 0;
+
+    j_ws(&cur);
+    while (cur.p < cur.end && *cur.p != '}') {
+        Buf key;
+        if (!j_string(&cur, &key)) goto parse_fail;
+        j_ws(&cur);
+        if (cur.p >= cur.end || *cur.p != ':') { buf_free(&key); goto parse_fail; }
+        cur.p++;
+        j_ws(&cur);
+
+        if (!strcmp(key.data, "url") && *cur.p == '"') {
+            has_url = j_string(&cur, &url_b);
+        } else if (!strcmp(key.data, "method") && *cur.p == '"') {
+            has_method = j_string(&cur, &method_b);
+        } else if (!strcmp(key.data, "contextId") && *cur.p == '"') {
+            has_ctx = j_string(&cur, &ctx_b);
+        } else if (!strcmp(key.data, "body") && *cur.p == '"') {
+            has_body = j_string(&cur, &body_b);
+        } else if (!strcmp(key.data, "headers") && *cur.p == '[') {
+            cur.p++;
+            j_ws(&cur);
+            while (cur.p < cur.end && *cur.p != ']') {
+                if (*cur.p != '[') { buf_free(&key); goto parse_fail; }
+                cur.p++;
+                Buf hk = {0}, hv = {0};
+                if (!j_string(&cur, &hk)) { buf_free(&key); goto parse_fail; }
+                j_ws(&cur);
+                if (cur.p >= cur.end || *cur.p != ',') { buf_free(&hk); buf_free(&key); goto parse_fail; }
+                cur.p++;
+                if (!j_string(&cur, &hv)) { buf_free(&hk); buf_free(&key); goto parse_fail; }
+                j_ws(&cur);
+                if (cur.p >= cur.end || *cur.p != ']') { buf_free(&hk); buf_free(&hv); buf_free(&key); goto parse_fail; }
+                cur.p++;
+                if (hk.data && hv.data && !strpbrk(hk.data, "\r\n:") && !strpbrk(hv.data, "\r\n")) {
+                    if (nhdrs == hcap) {
+                        hcap = hcap ? hcap * 2 : 16;
+                        hdrs = realloc(hdrs, hcap * sizeof *hdrs);
+                    }
+                    hdrs[nhdrs].key = hk.data;
+                    hdrs[nhdrs].val = utf8_to_latin1_alloc(hv.data, hv.len);
+                    buf_free(&hv);
+                    nhdrs++;
+                } else {
+                    buf_free(&hk); buf_free(&hv);
+                }
+                j_ws(&cur);
+                if (cur.p < cur.end && *cur.p == ',') { cur.p++; j_ws(&cur); }
+            }
+            if (cur.p < cur.end && *cur.p == ']') cur.p++;
+        } else {
+            if (!j_skip(&cur)) { buf_free(&key); goto parse_fail; }
+        }
+        buf_free(&key);
+        j_ws(&cur);
+        if (cur.p < cur.end && *cur.p == ',') { cur.p++; j_ws(&cur); }
+    }
+
+    if (!has_url || !has_method) goto parse_fail;
+    ParsedUri u;
+    char okey[128];
+    if (!parse_loopback_uri(url_b.data, "http", "https", &u, okey, sizeof okey) ||
+        !origin_allowed_key(okey)) {
+        parsed_uri_free(&u);
+        goto parse_fail;
+    }
+
+    int id = ++serial;
+    int rc;
+    if (!strcmp(u.scheme, "http")) {
+        uint8_t *raw_body = NULL;
+        size_t raw_len = 0;
+        if (has_body) raw_body = b64_decode_alloc(body_b.data, body_b.len, &raw_len);
+        Http1Req req = {
+            .method = method_b.data,
+            .host = u.host,
+            .port = u.port,
+            .path = u.path,
+            .query = u.query,
+            .context = has_ctx ? ctx_b.data : NULL,
+            .headers = hdrs,
+            .nheaders = nhdrs,
+            .body = raw_body,
+            .body_len = raw_len,
+            .has_body = has_body,
+        };
+        rc = http1_send(id, &req);
+        free(raw_body);
+    } else {
+        rc = ensure_net() ? net_mod.request(id, (const char *)data.data, (size_t)data.len) : -1;
+    }
+    parsed_uri_free(&u);
+    for (size_t i = 0; i < nhdrs; i++) { free((void *)hdrs[i].key); free((void *)hdrs[i].val); }
+    free(hdrs);
+    buf_free(&url_b); buf_free(&method_b); buf_free(&ctx_b); buf_free(&body_b);
+    return rc == 0 ? id : -1;
+
+parse_fail:
+    for (size_t i = 0; i < nhdrs; i++) { free((void *)hdrs[i].key); free((void *)hdrs[i].val); }
+    free(hdrs);
+    buf_free(&url_b); buf_free(&method_b); buf_free(&ctx_b); buf_free(&body_b);
+    return -1;
+}
+
+static int handle_ws_open(Slice data) {
+    /* Extract URL and check loopback + KS_FIXTURE_ORIGINS before loading net.so. */
+    JCursor cur = { (const char *)data.data, (const char *)data.data + data.len };
+    j_ws(&cur);
+    if (cur.p >= cur.end || *cur.p != '{') return -1;
+    cur.p++;
+    Buf url_b = {0};
+    int has_url = 0;
+    j_ws(&cur);
+    while (cur.p < cur.end && *cur.p != '}') {
+        Buf key;
+        if (!j_string(&cur, &key)) break;
+        j_ws(&cur);
+        if (cur.p >= cur.end || *cur.p != ':') { buf_free(&key); break; }
+        cur.p++;
+        j_ws(&cur);
+        if (!strcmp(key.data, "url") && *cur.p == '"') has_url = j_string(&cur, &url_b);
+        else if (!j_skip(&cur)) { buf_free(&key); break; }
+        buf_free(&key);
+        j_ws(&cur);
+        if (cur.p < cur.end && *cur.p == ',') { cur.p++; j_ws(&cur); }
+    }
+    if (!has_url) { buf_free(&url_b); return -1; }
+    ParsedUri u;
+    char okey[128];
+    int ok = parse_loopback_uri(url_b.data, "ws", "wss", &u, okey, sizeof okey) && origin_allowed_key(okey);
+    parsed_uri_free(&u);
+    buf_free(&url_b);
+    if (!ok) return -1;
+    if (!ensure_net()) return -1;
+    int id = ++serial;
+    return net_mod.ws_open(id, (const char *)data.data, (size_t)data.len) == 0 ? id : -1;
+}
+
+/* ----------------------------------------------------------- factory & startup */
+static int parse_env_u64(const char *name, uint64_t lo, uint64_t hi, uint64_t *out) {
+    const char *s = getenv(name);
+    if (!s) return 1;
+    if (!*s || !isdigit((unsigned char)*s)) return 0;
+    char *end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno || !end || *end != '\0' || v < lo || v > hi) return 0;
+    *out = (uint64_t)v;
+    return 1;
+}
+
+static void *watch_factory(void *arg) {
+    (void)arg;
+    int st;
+    while (waitpid(factory_pid, &st, 0) < 0 && errno == EINTR) {}
+    _exit(70);
+}
+
+static int start_host(void) {
+    if (!load_origins()) {
+        fprintf(stderr, "KS_FIXTURE_ORIGINS requires comma-separated loopback HTTP(S) origins\n");
+        return -1;
+    }
+    if (!parse_env_u64("KS_MAX_ENGINES", 1, INT32_MAX, &max_engines) ||
+        !parse_env_u64("KS_MAX_PAGE_BYTES", 1024, INT32_MAX, &max_page_bytes)) {
+        fprintf(stderr, "Invalid native engine limit\n");
+        return -1;
+    }
+
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    char dir[PATH_MAX];
+    if (snprintf(dir, sizeof dir, "%s/ks-engine-XXXXXX", tmp) >= (int)sizeof dir) return -1;
+    if (!mkdtemp(dir)) { perror("ks-serve: mkdtemp"); return -1; }
+    size_t sp_len = strlen(dir) + sizeof("/engine");
+    socket_path = malloc(sp_len);
+    snprintf(socket_path, sp_len, "%s/engine", dir);
+
+    int in_pipe[2], out_pipe[2];
+    if (pipe2(in_pipe, O_CLOEXEC) < 0 || pipe2(out_pipe, O_CLOEXEC) < 0) {
+        perror("ks-serve: pipe");
+        return -1;
+    }
+
+    const char *limit_names[] = {
+        "KS_PAGE_RSS_MIB", "KS_FACTORY_RSS_MIB", "KS_BROWSER_RSS_MIB",
+        "KS_PAGE_CPU_SECONDS", "KS_PAGE_WALL_SECONDS"
+    };
+    char *child_env[8];
+    int env_n = 0;
+    for (size_t i = 0; i < sizeof limit_names / sizeof *limit_names; i++) {
+        const char *val = getenv(limit_names[i]);
+        if (val) {
+            size_t l = strlen(limit_names[i]) + 1 + strlen(val) + 1;
+            char *entry = malloc(l);
+            snprintf(entry, l, "%s=%s", limit_names[i], val);
+            child_env[env_n++] = entry;
+        }
+    }
+    child_env[env_n] = NULL;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        perror("ks-serve: fork");
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(in_pipe[0], 0);
+        dup2(out_pipe[1], 1);
+        char *argv[] = { (char *)program, "--from", socket_path, (char *)assets, NULL };
+        execve(program, argv, child_env);
+        perror("ks-serve: execve");
+        _exit(127);
+    }
+    for (int i = 0; i < env_n; i++) free(child_env[i]);
+    close(in_pipe[0]);
+    close(out_pipe[1]);
+    factory_pid = pid;
+    factory_stdin = in_pipe[1];
+    (void)factory_stdin;
+    factory_stdout = out_pipe[0];
+
+    server_fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (server_fd < 0) { perror("ks-serve: socket"); return -1; }
+    int one = 1;
+    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)listen_port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(server_fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
+        listen(server_fd, 64) < 0) {
+        perror("ks-serve: listen");
+        return -1;
+    }
+    socklen_t alen = sizeof addr;
+    if (getsockname(server_fd, (struct sockaddr *)&addr, &alen) == 0)
+        listen_port = ntohs(addr.sin_port);
+
+    Http1Callbacks cb = {
+        .post = post_event,
+        .dec_new = lazy_dec_new,
+        .dec_push = lazy_dec_push,
+        .dec_read = lazy_dec_read,
+        .dec_free = lazy_dec_free,
+    };
+    http1_init(&cb);
+    set_current_copy(assets, strlen(assets));
+    return 0;
+}
+
+/* ----------------------------------------------------------- file helpers */
+static int mkdir_p(const char *path, mode_t mode) {
+    char tmp[PATH_MAX];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof tmp) return -1;
+    memcpy(tmp, path, len + 1);
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, mode) < 0 && errno != EEXIST) return -1;
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, mode) < 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+static char *read_entire_file(const char *path, size_t *out_len) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) { close(fd); return NULL; }
+    size_t cap = st.st_size > 0 ? (size_t)st.st_size : 4096;
+    char *buf = malloc(cap + 1);
+    if (!buf) { close(fd); return NULL; }
+    size_t got = 0;
+    for (;;) {
+        if (got == cap) {
+            cap *= 2;
+            char *nb = realloc(buf, cap + 1);
+            if (!nb) { free(buf); close(fd); return NULL; }
+            buf = nb;
+        }
+        ssize_t n = read(fd, buf + got, cap - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) { free(buf); close(fd); return NULL; }
+        if (n == 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    buf[got] = '\0';
+    *out_len = got;
+    return buf;
+}
+
+static int handle_download(Slice data) {
+    JCursor cur = { (const char *)data.data, (const char *)data.data + data.len };
+    j_ws(&cur);
+    if (cur.p >= cur.end || *cur.p != '{') return -1;
+    cur.p++;
+    Buf dir = {0}, file = {0}, body = {0};
+    int hdir = 0, hfile = 0, hbody = 0;
+    j_ws(&cur);
+    while (cur.p < cur.end && *cur.p != '}') {
+        Buf key;
+        if (!j_string(&cur, &key)) goto fail;
+        j_ws(&cur);
+        if (cur.p >= cur.end || *cur.p != ':') { buf_free(&key); goto fail; }
+        cur.p++;
+        j_ws(&cur);
+        if (!strcmp(key.data, "dir") && *cur.p == '"') hdir = j_string(&cur, &dir);
+        else if (!strcmp(key.data, "file") && *cur.p == '"') hfile = j_string(&cur, &file);
+        else if (!strcmp(key.data, "body") && *cur.p == '"') hbody = j_string(&cur, &body);
+        else if (!j_skip(&cur)) { buf_free(&key); goto fail; }
+        buf_free(&key);
+        j_ws(&cur);
+        if (cur.p < cur.end && *cur.p == ',') { cur.p++; j_ws(&cur); }
+    }
+    int rc = -1;
+    if (hdir && hfile && file.len > 0 && !strchr(file.data, '/') &&
+        strcmp(file.data, ".") && strcmp(file.data, "..") && hbody &&
+        mkdir_p(dir.data, 0700) == 0) {
+        char path[PATH_MAX];
+        if (snprintf(path, sizeof path, "%s/%s", dir.data, file.data) < (int)sizeof path) {
+            size_t n = 0;
+            uint8_t *raw = b64_decode_alloc(body.data, body.len, &n);
+            int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            if (fd >= 0) {
+                size_t off = 0;
+                int ok = 1;
+                while (off < n) {
+                    ssize_t w = write(fd, raw + off, n - off);
+                    if (w < 0 && errno == EINTR) continue;
+                    if (w <= 0) { ok = 0; break; }
+                    off += (size_t)w;
+                }
+                if (close(fd) == 0 && ok) rc = 0;
+            }
+            free(raw);
+        }
+    }
+    buf_free(&dir); buf_free(&file); buf_free(&body);
+    return rc;
+fail:
+    buf_free(&dir); buf_free(&file); buf_free(&body);
+    return -1;
+}
+
+/* ----------------------------------------------------------- transport entry */
+typedef void *(*JsonService)(const char *, size_t);
+typedef void *(*FontService)(int64_t, int, int, int);
+typedef void *(*DomainService)(const char *, size_t, int);
 
 int64_t transport(int64_t op, int64_t id, Slice data) {
     static char *option;
-    g_clear_pointer(&current.data, g_bytes_unref);
+    set_current_take(NULL, 0);
+
     if (op == -1) {
-        char *arg = g_strndup(data.data, data.len);
+        char *arg = malloc((size_t)data.len + 1);
+        memcpy(arg, data.data, (size_t)data.len);
+        arg[data.len] = '\0';
         if (!option) { option = arg; return 0; }
-        if (!strcmp(option, "--port")) port = atoi(arg);
+        if (!strcmp(option, "--port")) { listen_port = atoi(arg); free(arg); }
         else if (!strcmp(option, "--assets")) assets = arg;
         else if (!strcmp(option, "--engine")) program = arg;
-        else if (strcmp(option, "--host") || strcmp(arg, "127.0.0.1")) g_error("Invalid argument %s", option);
-        g_clear_pointer(&option, g_free);
+        else if (strcmp(option, "--host") || strcmp(arg, "127.0.0.1")) {
+            fprintf(stderr, "ks-serve: invalid argument %s\n", option);
+            _exit(1);
+        } else free(arg);
+        free(option);
+        option = NULL;
         return 0;
     }
-    if (op == 0) return start();
+    if (op == 0) return start_host();
     if (op == 1) {
-        g_autoptr(GError) err = NULL;
         char ready;
-        if (!factory || g_input_stream_read(g_subprocess_get_stdout_pipe(factory), &ready, 1, NULL, &err) != 1) {
-            g_printerr("ks-serve: %s\n", err ? err->message : "engine did not start");
+        ssize_t n;
+        do { n = read(factory_stdout, &ready, 1); } while (n < 0 && errno == EINTR);
+        if (n != 1) {
+            fprintf(stderr, "ks-serve: engine did not start\n");
             return -1;
         }
-        if (g_getenv("KS_BROWSER_RSS_MIB"))
-            g_thread_unref(g_thread_new("ks-factory", watch_factory, factory));
-        g_print("kitesurf-goose listening on ws://127.0.0.1:%d/devtools/browser\n", port);
+        if (getenv("KS_BROWSER_RSS_MIB")) {
+            pthread_t tid;
+            if (pthread_create(&tid, NULL, watch_factory, NULL) == 0)
+                pthread_detach(tid);
+        }
+        printf("kitesurf-goose listening on ws://127.0.0.1:%d/devtools/browser\n", listen_port);
         fflush(stdout);
+        return 0;
     }
     if (op == 2) return poll_event(id);
     if (op == 3 || op == 4) {
-        SoupWebsocketConnection *ws = g_hash_table_lookup(clients, KEY(id));
-        if (ws && soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
-            if (op == 4) soup_websocket_connection_close(ws, 1000, NULL);
-            else {
-                GBytes *b = g_bytes_new(data.data, data.len);
-                soup_websocket_connection_send_message(ws, SOUP_WEBSOCKET_DATA_TEXT, b);
-                g_bytes_unref(b);
+        Client *c = find_client((int)id);
+        if (c && c->ws_open && !c->closing) {
+            if (op == 4) {
+                uint8_t code[2] = { 0x03, 0xE8 };
+                ws_send_frame(c, 0x8, code, 2);
+                c->closing = 1;
+                if (c->out_off == c->out.len) drop_client(c, 0);
+            } else {
+                ws_send_frame(c, 0x1, data.data, (size_t)data.len);
             }
         }
+        return 0;
     }
     if (op == 5) return open_page();
     if (op == 6) {
-        Page *page = g_hash_table_lookup(pages, KEY(id));
-        if (page) {
-            /* Frame the message here so the VM can release its JSON result
-               without retaining a second string for the trailing newline. */
-            if ((guint64)data.len >= max_page_bytes - page->output->len) {
-                post(5, page->id, NULL);
-                g_hash_table_remove(pages, KEY(id));
+        Page *p = find_page((int)id);
+        if (p) {
+            size_t queued = p->output.len - p->out_off;
+            if ((uint64_t)data.len >= max_page_bytes - queued) {
+                page_ended(p);
                 return -1;
             }
-            g_string_append_len(page->output, data.data, data.len);
-            g_string_append_c(page->output, '\n');
-            if (!page->writer && flush_page(page->fd, 0, page))
-                page->writer = g_unix_fd_add(page->fd, G_IO_OUT, flush_page, page);
+            buf_append(&p->output, data.data, (size_t)data.len);
+            buf_putc(&p->output, '\n');
+            page_flush(p);
         }
+        return 0;
     }
-    if (op == 7) g_hash_table_remove(pages, KEY(id));
-    if (op == 16) return open_socket(data);
+    if (op == 7) {
+        Page *p = find_page((int)id);
+        if (p) drop_page(p);
+        return 0;
+    }
+    if (op == 8) return handle_http_request(data);
+    if (op == 9 || op == 22) {
+        if (http1_has((int)id)) return op == 9 ? http1_cancel((int)id) : http1_read((int)id);
+        if (net_mod.ok) return op == 9 ? net_mod.cancel((int)id) : net_mod.read((int)id);
+        return -1;
+    }
+    if (op == 16) return handle_ws_open(data);
     if (op >= 17 && op <= 19) {
-        Channel *c = channels ? g_hash_table_lookup(channels, KEY(id)) : NULL;
-        if (!c) return -1;
+        if (!net_mod.ok) return -1;
         if (op == 19) {
-            g_autofree char *input = g_strndup(data.data, data.len);
-            char *reason;
-            int code = strtol(input, &reason, 10);
-            if (!c->ws) g_cancellable_cancel(c->cancel);
-            else soup_websocket_connection_close(c->ws, code, *reason ? reason+1 : NULL);
-        } else if (c->ws && soup_websocket_connection_get_state(c->ws) == SOUP_WEBSOCKET_STATE_OPEN) {
-            GBytes *b;
-            if (op == 17) b = g_bytes_new(data.data, data.len);
-            else {
-                g_autofree char *input = g_strndup(data.data, data.len);
-                gsize n;
-                guchar *buf = g_base64_decode(input, &n);
-                b = g_bytes_new_take(buf, n);
-            }
-            soup_websocket_connection_send_message(c->ws, op == 17 ? SOUP_WEBSOCKET_DATA_TEXT : SOUP_WEBSOCKET_DATA_BINARY, b);
-            g_bytes_unref(b);
+            char *input = malloc((size_t)data.len + 1);
+            memcpy(input, data.data, (size_t)data.len);
+            input[data.len] = '\0';
+            char *reason = NULL;
+            int code = (int)strtol(input, &reason, 10);
+            int rc = net_mod.ws_close((int)id, code, (reason && *reason) ? reason + 1 : NULL);
+            free(input);
+            return rc;
         }
+        return net_mod.ws_send((int)id, op == 18, (const char *)data.data, (size_t)data.len);
     }
     if (op == 21) {
-        char *uuid = g_uuid_string_random();
-        int n = 0;
-        for (int i = 0; uuid[i]; i++)
-            if (uuid[i] != '-') uuid[n++] = g_ascii_toupper(uuid[i]);
-        current.data = g_bytes_new_take(uuid, n);
+        uint8_t r[16];
+        if (getrandom(r, 16, 0) != 16) {
+            for (int i = 0; i < 16; i++) r[i] = (uint8_t)rand();
+        }
+        r[6] = (uint8_t)((r[6] & 0x0F) | 0x40);
+        r[8] = (uint8_t)((r[8] & 0x3F) | 0x80);
+        static const char HEX[] = "0123456789ABCDEF";
+        char *uuid = malloc(33);
+        for (int i = 0; i < 16; i++) {
+            uuid[i * 2] = HEX[r[i] >> 4];
+            uuid[i * 2 + 1] = HEX[r[i] & 0xF];
+        }
+        uuid[32] = '\0';
+        set_current_take(uuid, 32);
         return -2;
     }
     if (op == 20) {
-        const char *touch = g_getenv("KS_TOUCH");
+        const char *touch = getenv("KS_TOUCH");
         return touch ? atoi(touch) : 0;
     }
-    if (op == 8) return request(data);
+    if (op == 24) {
+        size_t len = 0;
+        uint8_t *raw = b64_decode_alloc((const char *)data.data, (size_t)data.len, &len);
+        uint8_t digest[64];
+        size_t dlen = 0;
+        if (id == 1) { sha1_digest(raw, len, digest); dlen = 20; }
+        else if (id == 256) { sha256_digest(raw, len, digest); dlen = 32; }
+        else if (id == 384) { sha512_digest(raw, len, 1, digest); dlen = 48; }
+        else if (id == 512) { sha512_digest(raw, len, 0, digest); dlen = 64; }
+        else { free(raw); return -1; }
+        free(raw);
+        Buf out; buf_init(&out);
+        buf_append_b64(&out, digest, dlen);
+        set_current_take(out.data, out.len);
+        return -2;
+    }
     if (op == 26) {
 #ifdef KS_CRYPTO
-        static Service crypto;
-        JsonService run = load_service(&crypto, "crypto.so", "ks_crypto");
+        static GBytesService crypto;
+        JsonService run = (JsonService)load_gbytes_service(&crypto, "crypto.so", "ks_crypto");
         if (!data.len) return run != NULL;
-        if (run) current.data = run(data.data, data.len);
+        if (run) take_gbytes(&crypto, run((const char *)data.data, (size_t)data.len));
 #else
         if (!data.len) return 0;
 #endif
@@ -788,147 +2012,134 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     }
     if (op == 25) {
 #ifdef KS_ICU
-        static Service intl;
-        JsonService run = load_service(&intl, "intl.so", "ks_intl");
-        if (run) current.data = run(data.data, data.len);
+        static GBytesService intl;
+        JsonService run = (JsonService)load_gbytes_service(&intl, "intl.so", "ks_intl");
+        if (run) take_gbytes(&intl, run((const char *)data.data, (size_t)data.len));
 #endif
         return -2;
     }
     if (op == 23) {
 #ifdef KS_FONTCONFIG
-        static Service font;
-        FontService run = load_service(&font, "font.so", "ks_font");
-        if (run) current.data = run(id >> 3, id & 1, id & 2, id & 4);
+        static GBytesService font;
+        FontService run = (FontService)load_gbytes_service(&font, "font.so", "ks_font");
+        if (run) take_gbytes(&font, run(id >> 3, (int)(id & 1), (int)(id & 2), (int)(id & 4)));
 #endif
         return -2;
     }
-    if (op == 24) {
-        GChecksumType type;
-        switch (id) {
-            case 1: type = G_CHECKSUM_SHA1; break;
-            case 256: type = G_CHECKSUM_SHA256; break;
-            case 384: type = G_CHECKSUM_SHA384; break;
-            case 512: type = G_CHECKSUM_SHA512; break;
-            default: return -1;
-        }
-        g_autofree char *input = g_strndup(data.data, data.len);
-        gsize len;
-        g_autofree guchar *bytes = g_base64_decode(input, &len);
-        g_autoptr(GChecksum) sum = g_checksum_new(type);
-        if (len) g_checksum_update(sum, bytes, len);
-        guchar digest[64];
-        len = sizeof digest;
-        g_checksum_get_digest(sum, digest, &len);
-        char *encoded = g_base64_encode(digest, len);
-        current.data = g_bytes_new_take(encoded, strlen(encoded));
-        return -2;
-    }
-    if (op == 9 || op == 22) {
-        Request *r = requests ? g_hash_table_lookup(requests, KEY(id)) : NULL;
-        if (!r) return -1;
-        if (op == 9) {
-            g_cancellable_cancel(r->cancel);
-            if (!r->busy || http1_queued(r->plain)) finish_request(r, FALSE);
-        } else {
-            if (r->busy || !r->stream) return -1;
-            r->busy = TRUE;
-            g_input_stream_read_bytes_async(r->stream, 65536, 0, r->cancel, read_body, r);
-        }
-        return 0;
-    }
     if (op == 30) {
-        // One directory at a time for a CDP directory selection. Ignore
-        // symlinks, devices and other non-file entries during traversal.
-        g_autofree char *path = g_strndup(data.data, data.len);
-        g_autoptr(GDir) dir = g_dir_open(path, 0, NULL);
-        if (!dir) return -1;
-        json_object *list = json_object_new_array();
-        const char *name;
-        while ((name = g_dir_read_name(dir))) {
-            if (!g_utf8_validate(name, -1, NULL)) continue;
-            g_autofree char *child = g_build_filename(path, name, NULL);
+        char *path = malloc((size_t)data.len + 1);
+        memcpy(path, data.data, (size_t)data.len);
+        path[data.len] = '\0';
+        DIR *dir = opendir(path);
+        if (!dir) { free(path); return -1; }
+        Buf out; buf_init(&out);
+        buf_putc(&out, '[');
+        int first = 1;
+        struct dirent *ent;
+        while ((ent = readdir(dir))) {
+            const char *name = ent->d_name;
+            if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+            size_t nlen = strlen(name);
+            if (!utf8_valid(name, nlen)) continue;
+            char child[PATH_MAX];
+            if (snprintf(child, sizeof child, "%s/%s", path, name) >= (int)sizeof child) continue;
             struct stat st;
-            if (lstat(child, &st) || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) continue;
-            json_object *entry = json_object_new_array();
-            json_object_array_add(entry, json_object_new_string(name));
-            json_object_array_add(entry, json_object_new_boolean(S_ISDIR(st.st_mode)));
-            json_object_array_add(list, entry);
+            if (lstat(child, &st) != 0 || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) continue;
+            if (!first) buf_putc(&out, ',');
+            first = 0;
+            buf_putc(&out, '[');
+            buf_append_json_str(&out, name, nlen);
+            buf_puts(&out, S_ISDIR(st.st_mode) ? ",true]" : ",false]");
         }
-        const char *json = json_object_to_json_string_ext(list, JSON_C_TO_STRING_PLAIN);
-        current.data = g_bytes_new(json, strlen(json));
-        json_object_put(list);
+        closedir(dir);
+        free(path);
+        buf_putc(&out, ']');
+        set_current_take(out.data, out.len);
         return -2;
     }
     if (op == 10 || op == 11 || op == 27) {
-        g_autofree char *path = op == 11 ? g_strndup(data.data, data.len) :
-            g_build_filename(assets, op == 10 ? "editing.js" : "scene_host.wasm", NULL);
-        char *bytes;
-        gsize n;
-        if (!g_file_get_contents(path, &bytes, &n, NULL)) return -1;
-        if (op != 10) {
-            char *encoded = g_base64_encode((guchar *)bytes, n);
-            g_free(bytes);
-            bytes = encoded;
-            n = strlen(bytes);
+        char path[PATH_MAX];
+        if (op == 11) {
+            if ((size_t)data.len >= sizeof path) return -1;
+            memcpy(path, data.data, (size_t)data.len);
+            path[data.len] = '\0';
+        } else {
+            if (snprintf(path, sizeof path, "%s/%s", assets,
+                         op == 10 ? "editing.js" : "scene_host.wasm") >= (int)sizeof path)
+                return -1;
         }
-        current.data = g_bytes_new_take(bytes, n);
+        size_t n = 0;
+        char *bytes = read_entire_file(path, &n);
+        if (!bytes) return -1;
+        if (op != 10) {
+            Buf out; buf_init(&out);
+            buf_append_b64(&out, (const uint8_t *)bytes, n);
+            free(bytes);
+            set_current_take(out.data, out.len);
+        } else {
+            set_current_take(bytes, n);
+        }
         return -2;
     }
     if (op == 14 || op == 15) {
-        Page *page = g_hash_table_lookup(pages, KEY(id));
+        Page *page = find_page((int)id);
         if (!page || !page->reply) return -1;
-        current.data = g_steal_pointer(&page->reply);
-        if (op == 15) return -2;
-        // A decimal connection number followed by a serialized CDP header.
-        g_autofree char *header = g_strndup(data.data, data.len);
-        char *end;
-        int client = strtol(header, &end, 10);
-        SoupWebsocketConnection *ws = g_hash_table_lookup(clients, KEY(client));
-        if (ws && *end == '{' && soup_websocket_connection_get_state(ws) == SOUP_WEBSOCKET_STATE_OPEN) {
-            GString *out = g_string_sized_new(payload_size() + data.len + sizeof(string_prefix) + 4);
-            g_string_append_len(out, end, strlen(end) - 1);
-            g_string_append(out, page->string_reply ? string_prefix : image_prefix);
-            g_string_append_len(out, g_bytes_get_data(current.data, NULL), payload_size());
-            g_string_append(out, page->string_reply ? "\"}}}" : "\"}}");
-            GBytes *frame = g_string_free_to_bytes(out);
-            soup_websocket_connection_send_message(ws, SOUP_WEBSOCKET_DATA_TEXT, frame);
-            g_bytes_unref(frame);
+        char *reply = page->reply;
+        size_t rlen = page->reply_len;
+        int is_str = page->string_reply;
+        page->reply = NULL;
+        page->reply_len = 0;
+        if (op == 15) {
+            set_current_take(reply, rlen);
+            return -2;
         }
-        g_clear_pointer(&current.data, g_bytes_unref);
-    }
-    if (op == 13) {
-        // Only the CDP client's configured download directory is used.
-        g_autofree char *input = g_strndup(data.data, data.len);
-        json_object *j = json_tokener_parse(input);
-        if (!j) return -1;
-        const char *dir = json_object_get_string(json_object_object_get(j, "dir"));
-        const char *file = json_object_get_string(json_object_object_get(j, "file"));
-        const char *body = json_object_get_string(json_object_object_get(j, "body"));
-        int result = -1;
-        if (dir && file && *file && !strchr(file, '/') && strcmp(file, ".") && strcmp(file, "..") &&
-            body && !g_mkdir_with_parents(dir, 0700)) {
-            g_autofree char *path = g_build_filename(dir, file, NULL);
-            gsize n;
-            g_autofree guchar *buf = g_base64_decode(body, &n);
-            if (g_file_set_contents(path, (char *)buf, n, NULL)) result = 0;
+        /* Zero-copy writev: [ws_hdr, cdp_hdr[:-1], prefix, reply, suffix]. */
+        char *header = malloc((size_t)data.len + 1);
+        memcpy(header, data.data, (size_t)data.len);
+        header[data.len] = '\0';
+        char *end = NULL;
+        int cid = (int)strtol(header, &end, 10);
+        Client *c = find_client(cid);
+        if (c && c->ws_open && !c->closing && end && *end == '{') {
+            size_t hlen = strlen(end);
+            if (hlen > 0) {
+                const char *pfx = is_str ? string_prefix : image_prefix;
+                const char *sfx = is_str ? "\"}}}" : "\"}}";
+                struct iovec parts[4] = {
+                    { .iov_base = end, .iov_len = hlen - 1 },
+                    { .iov_base = (void *)pfx, .iov_len = strlen(pfx) },
+                    { .iov_base = reply, .iov_len = rlen },
+                    { .iov_base = (void *)sfx, .iov_len = strlen(sfx) },
+                };
+                ws_send_iov(c, 0x1, parts, 4);
+            }
         }
-        json_object_put(j);
-        return result;
+        free(header);
+        free(reply);
+        return 0;
     }
+    if (op == 13) return handle_download(data);
     if (op == 12) {
 #ifdef KS_ICU
-        typedef GBytes *(*DomainService)(const char *, gsize, gboolean);
-        static Service domain;
-        DomainService run = load_service(&domain, "intl.so", "ks_domain");
+        static GBytesService domain;
+        DomainService run = (DomainService)load_gbytes_service(&domain, "intl.so", "ks_domain");
         if (run) {
-            current.data = run(data.data, data.len, id != 0);
+            take_gbytes(&domain, run((const char *)data.data, (size_t)data.len, id != 0));
             return -2;
         }
 #endif
         if (id) return -2;
-        g_autofree char *input = g_strndup(data.data, data.len);
-        char *name = g_hostname_to_ascii(input);
-        if (name) current.data = g_bytes_new_take(name, strlen(name));
+        /* Pure ASCII hostname fallback when intl.so is absent. */
+        int ascii = 1;
+        for (int64_t i = 0; i < data.len; i++)
+            if ((unsigned char)((const char *)data.data)[i] >= 0x80) { ascii = 0; break; }
+        if (ascii) {
+            char *out = malloc((size_t)data.len + 1);
+            for (int64_t i = 0; i < data.len; i++)
+                out[i] = (char)tolower((unsigned char)((const char *)data.data)[i]);
+            out[data.len] = '\0';
+            set_current_take(out, (size_t)data.len);
+        }
         return -2;
     }
     return 0;

@@ -3997,9 +3997,9 @@ const removeCovered = () => {
 // Start what the styles have come to say since last time.
 let checked = -1, sampledVersion = -1;
 K.motionCheck = () => {
-  if (moving || $.version() === checked) return;
+  if (moving || $.renderVersion(true) === checked) return;
   K.motion(true);
-  checked = $.version();
+  checked = $.renderVersion(true);
 };
 // Take up what the style sheets now say, then bring everything up to now.
 let lastTreeVer = -1, lastMotionDoc = null;
@@ -4012,7 +4012,7 @@ K.motion = fresh => {
     // Script effects also use the CSS override layer. Its presence alone
     // does not imply a CSS animation or transition needs reconciliation.
     let found = $.motion(fresh);
-    if (found && found[4] && $.version() !== resolvedAt) {
+    if (found && found[4] && $.renderVersion(true) !== resolvedAt) {
       for (const n of found[4]) {
         const set = contextEffects.get(n);
         if (!set) continue;
@@ -4124,14 +4124,14 @@ K.motion = fresh => {
     // Wake, rAF, synchronous layout and settlement can all observe the same
     // instant. A seek invalidates checked even without a DOM mutation.
     if (pendingEffects.size || painted.size || fireSoon.length) {
-      if (found || fireSoon.length || sampledVersion !== $.version()) {
+      if (found || fireSoon.length || sampledVersion !== $.renderVersion(true)) {
         K.motionNow();
-        sampledVersion = $.version();
+        sampledVersion = $.renderVersion(true);
         if (fresh || found) checked = sampledVersion;
       }
     }
     if (!fresh) removeCovered();
-    if (contextEffects.size) resolvedAt = $.version();
+    if (contextEffects.size) resolvedAt = $.renderVersion(true);
   } finally { scopeMatches = null; moving = false; }
 };
 // Held effects keep the last sample until the DOM or an effect changes.

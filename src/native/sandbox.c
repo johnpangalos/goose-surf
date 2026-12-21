@@ -82,19 +82,45 @@ int64_t ks_br_step(CodecArgs state, Bytes input, Bytes output) {
 #endif
 
 static int64_t (*audio_codec)(CodecArgs, Bytes, Bytes, Bytes);
-int64_t ks_audio(CodecArgs args, Bytes input, Bytes desc, Bytes output) {
-  return audio_codec ? audio_codec(args, input, desc, output) : (args.len ? -1 : 0);
-}
-
 static int64_t (*video_codec)(CodecArgs, Bytes, Bytes);
-int64_t ks_codec(CodecArgs args, Bytes input, Bytes output) {
-  return video_codec ? video_codec(args, input, output) : 0;
+static int64_t (*decode_avc)(int64_t, Bytes, Bytes, int64_t, int64_t);
+
+#ifdef __linux__
+static int64_t media_rpc(uint32_t kind, CodecArgs args, Bytes input, Bytes desc, Bytes output, int64_t id, int64_t w, int64_t h);
+static int media_fd = -1;
+static int media_has_audio = 0, media_has_video = 0;
+#endif
+
+int64_t ks_audio(CodecArgs args, Bytes input, Bytes desc, Bytes output) {
+  if (audio_codec) return audio_codec(args, input, desc, output);
+#ifdef __linux__
+  if (media_fd >= 0 && media_has_audio) return media_rpc(1, args, input, desc, output, 0, 0, 0);
+#endif
+  return args.len ? -1 : 0;
 }
 
-static int64_t (*decode_avc)(int64_t, Bytes, Bytes, int64_t, int64_t);
+int64_t ks_codec(CodecArgs args, Bytes input, Bytes output) {
+  if (video_codec) return video_codec(args, input, output);
+#ifdef __linux__
+  if (media_fd >= 0 && media_has_video) return media_rpc(2, args, input, (Bytes){0, 0}, output, 0, 0, 0);
+#endif
+  return 0;
+}
+
 int64_t ks_video(int64_t id, Bytes input, Bytes output, int64_t w, int64_t h) {
-  if (id < 0) return decode_avc != NULL;
-  return decode_avc ? decode_avc(id, input, output, w, h) : 0;
+  if (id < 0) {
+    if (decode_avc != NULL) return 1;
+#ifdef __linux__
+    return (media_fd >= 0 && media_has_video) ? 1 : 0;
+#else
+    return 0;
+#endif
+  }
+  if (decode_avc) return decode_avc(id, input, output, w, h);
+#ifdef __linux__
+  if (media_fd >= 0 && media_has_video) return media_rpc(3, (CodecArgs){0, 0}, input, (Bytes){0, 0}, output, id, w, h);
+#endif
+  return 0;
 }
 
 /* Elapsed time in 100 microsecond ticks. Keep this independent of the
@@ -126,6 +152,7 @@ int64_t ks_clock_ticks(void) {
 #include <linux/seccomp.h>
 #include <dlfcn.h>
 #include <limits.h>
+#include <link.h>
 #include "graphics.h"
 
 #if defined(__x86_64__)
@@ -224,6 +251,47 @@ static const char *assets_dir;
 static int listener = -1;
 static int graphics = -1;
 static char renderer[PATH_MAX];
+static char audio_mod[PATH_MAX];
+static char video_mod[PATH_MAX];
+
+#define MEDIA_DATA_LIMIT (32u << 20)
+struct media_msg {
+  uint32_t kind;
+  uint32_t argc;
+  int64_t args[12];
+  int64_t id, w, h;
+  uint64_t in_len, desc_len, out_cap;
+};
+struct media_reply {
+  int64_t ret;
+  int64_t args[12];
+  uint64_t out_len;
+};
+
+static int64_t media_rpc(uint32_t kind, CodecArgs args, Bytes input, Bytes desc, Bytes output, int64_t id, int64_t w, int64_t h) {
+  if (media_fd < 0 || args.len < 0 || args.len > 12 ||
+      input.len < 0 || (uint64_t)input.len > MEDIA_DATA_LIMIT ||
+      desc.len < 0 || (uint64_t)desc.len > MEDIA_DATA_LIMIT ||
+      output.len < 0 || (uint64_t)output.len > MEDIA_DATA_LIMIT)
+    return kind == 1 && args.len ? -1 : 0;
+  struct media_msg msg = {
+    .kind = kind, .argc = (uint32_t)args.len, .id = id, .w = w, .h = h,
+    .in_len = (uint64_t)input.len, .desc_len = (uint64_t)desc.len, .out_cap = (uint64_t)output.len,
+  };
+  if (args.len) memcpy(msg.args, args.data, (size_t)args.len * sizeof(int64_t));
+  if (!transfer(media_fd, &msg, sizeof msg, 1) ||
+      (input.len && !transfer(media_fd, input.data, (size_t)input.len, 1)) ||
+      (desc.len && !transfer(media_fd, desc.data, (size_t)desc.len, 1))) goto lost;
+  struct media_reply rep;
+  if (!transfer(media_fd, &rep, sizeof rep, 0) || rep.out_len > (uint64_t)output.len ||
+      (rep.out_len && !transfer(media_fd, output.data, (size_t)rep.out_len, 0))) goto lost;
+  if (args.len) memcpy(args.data, rep.args, (size_t)args.len * sizeof(int64_t));
+  return rep.ret;
+lost:
+  close(media_fd);
+  media_fd = -1;
+  return kind == 1 && args.len ? -1 : 0;
+}
 
 /* Coalesce consecutive state changes. A query or a displayed frame always
    flushes the queue. Client reads are bounded by the supplied destination. */
@@ -263,7 +331,7 @@ lost:
 /* Engine children reserve large sparse arenas. Monitor resident pages
    from the factory, which runs independently of the page's event loop.
    Do not reap a PID until it has been removed from the watch list. */
-struct page_usage { pid_t pid; unsigned long resident; int graphics; };
+struct page_usage { pid_t pid; unsigned long resident; int graphics; int media; };
 static unsigned long ram_pages, group_pages, browser_pages, cpu_seconds, wall_seconds;
 static unsigned long limit_value(const char *key, unsigned long fallback) {
   const char *s = getenv(key);
@@ -307,6 +375,7 @@ static size_t check_pages(struct page_usage *children, size_t used, unsigned lon
     do { done = waitpid(page->pid, NULL, WNOHANG); } while (done < 0 && errno == EINTR);
     if (done == page->pid || (done < 0 && errno == ECHILD)) {
       if (page->graphics >= 0) close(page->graphics);
+      if (page->media >= 0) close(page->media);
       children[i] = children[--used];
       continue;
     }
@@ -386,18 +455,95 @@ static _Noreturn void serve_graphics(int fd) {
   _exit(0);
 }
 
+static _Noreturn void serve_media(int fd) {
+  int nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
+  if (nullfd < 0 || dup2(nullfd, 0) < 0 || dup2(nullfd, 1) < 0 ||
+      dup2(nullfd, 2) < 0) _exit(70);
+  if (nullfd > 2) close(nullfd);
+  if (audio_mod[0]) {
+    void *a = dlopen(audio_mod, RTLD_NOW | RTLD_LOCAL);
+    if (a) audio_codec = dlsym(a, "ks_audio_codec");
+  }
+  if (video_mod[0]) {
+    void *v = dlopen(video_mod, RTLD_NOW | RTLD_LOCAL);
+    if (v) {
+      decode_avc = dlsym(v, "ks_decode_avc");
+      video_codec = dlsym(v, "ks_video_codec");
+    }
+  }
+  if (dup2(fd, 0) < 0 || close_range(1, UINT_MAX, 0) < 0) _exit(70);
+  confine(assets_dir);
+  uint8_t *in_buf = NULL, *desc_buf = NULL, *out_buf = NULL;
+  size_t in_cap = 0, desc_cap = 0, out_cap = 0;
+  for (;;) {
+    struct media_msg msg;
+    if (!transfer(0, &msg, sizeof msg, 0)) _exit(0);
+    if (msg.argc > 12 || msg.in_len > MEDIA_DATA_LIMIT ||
+        msg.desc_len > MEDIA_DATA_LIMIT || msg.out_cap > MEDIA_DATA_LIMIT) _exit(0);
+    if (msg.in_len > in_cap) {
+      uint8_t *p = realloc(in_buf, (size_t)msg.in_len);
+      if (!p) _exit(70);
+      in_buf = p; in_cap = (size_t)msg.in_len;
+    }
+    if (msg.desc_len > desc_cap) {
+      uint8_t *p = realloc(desc_buf, (size_t)msg.desc_len);
+      if (!p) _exit(70);
+      desc_buf = p; desc_cap = (size_t)msg.desc_len;
+    }
+    if (msg.out_cap > out_cap) {
+      uint8_t *p = realloc(out_buf, (size_t)msg.out_cap);
+      if (!p) _exit(70);
+      out_buf = p; out_cap = (size_t)msg.out_cap;
+    }
+    if ((msg.in_len && !transfer(0, in_buf, (size_t)msg.in_len, 0)) ||
+        (msg.desc_len && !transfer(0, desc_buf, (size_t)msg.desc_len, 0))) _exit(0);
+    struct media_reply rep = {0};
+    memcpy(rep.args, msg.args, sizeof rep.args);
+    CodecArgs ca = { rep.args, (int64_t)msg.argc };
+    Bytes bi = { in_buf, (int64_t)msg.in_len };
+    Bytes bd = { desc_buf, (int64_t)msg.desc_len };
+    Bytes bo = { out_buf, (int64_t)msg.out_cap };
+    if (msg.kind == 1) {
+      rep.ret = audio_codec ? audio_codec(ca, bi, bd, bo) : (msg.argc ? -1 : 0);
+      if (msg.argc && rep.ret > 0 && (uint64_t)rep.ret <= msg.out_cap) rep.out_len = (uint64_t)rep.ret;
+    } else if (msg.kind == 2) {
+      rep.ret = video_codec ? video_codec(ca, bi, bo) : 0;
+      if (msg.argc && rep.ret > 0 && (uint64_t)rep.ret <= msg.out_cap) rep.out_len = (uint64_t)rep.ret;
+    } else if (msg.kind == 3) {
+      rep.ret = decode_avc ? decode_avc(msg.id, bi, bo, msg.w, msg.h) : 0;
+      if (rep.ret > 0 && msg.out_cap > 0) rep.out_len = msg.out_cap;
+    }
+    if (!transfer(0, &rep, sizeof rep, 1) ||
+        (rep.out_len && !transfer(0, out_buf, (size_t)rep.out_len, 1))) _exit(0);
+  }
+}
+
+static void probe_module(const char *exe_dir, size_t dir_len, const char *suffix, char *dst, size_t dst_cap) {
+  size_t slen = strlen(suffix);
+  if (dir_len + slen + 1 <= dst_cap) {
+    memcpy(dst, exe_dir, dir_len);
+    memcpy(dst + dir_len, suffix, slen + 1);
+    if (access(dst, R_OK)) dst[0] = 0;
+  } else dst[0] = 0;
+}
+
 static void serve(void) {
   pid_t self = getpid();
   signal(SIGCHLD, SIG_DFL);
-  ssize_t n = readlink("/proc/self/exe", renderer, sizeof renderer - 1);
-  if (n > 0 && n < (ssize_t)sizeof renderer - 1) {
-    renderer[n] = 0;
-    char *end = strrchr(renderer, '/');
-    if (end && (size_t)(end - renderer) + sizeof "/ks-modules/graphics.so" <= sizeof renderer) {
-      strcpy(end, "/ks-modules/graphics.so");
-      if (access(renderer, R_OK)) renderer[0] = 0;
-    } else renderer[0] = 0;
-  } else renderer[0] = 0;
+  char exe_path[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", exe_path, sizeof exe_path - 1);
+  if (n > 0 && n < (ssize_t)sizeof exe_path - 1) {
+    exe_path[n] = 0;
+    char *end = strrchr(exe_path, '/');
+    if (end) {
+      size_t dlen = (size_t)(end - exe_path);
+      probe_module(exe_path, dlen, "/ks-modules/graphics.so", renderer, sizeof renderer);
+      probe_module(exe_path, dlen, "/ks-modules/audio.so", audio_mod, sizeof audio_mod);
+      probe_module(exe_path, dlen, "/ks-modules/video.so", video_mod, sizeof video_mod);
+    }
+  }
+  media_has_audio = audio_mod[0] != 0;
+  media_has_video = video_mod[0] != 0;
   struct page_usage *children = NULL;
   size_t used = 0, capacity = 0;
   struct pollfd *ends = NULL;
@@ -425,28 +571,38 @@ static void serve(void) {
       used = check_pages(children, used, budget);
       next_check = now + 100;
     }
-    if (used + 2 > poll_count) {
-      poll_count = used + 18;
+    if (used * 2 + 2 > poll_count) {
+      poll_count = used * 2 + 34;
       struct pollfd *more = reallocarray(ends, poll_count, sizeof *ends);
       if (!more) stop_factory(70);
       ends = more;
     }
     ends[0] = (struct pollfd){ 0, POLLIN, 0 };
     ends[1] = (struct pollfd){ listener, POLLIN, 0 };
-    for (size_t i = 0; i < used; i++)
-      ends[i+2] = (struct pollfd){ children[i].graphics, POLLIN, 0 };
-    if (poll(ends, used + 2, (used || browser_pages) ? (int)(next_check - now) : -1) <= 0) continue;
-    if (ends[0].revents) stop_factory(0);
-    int draw = -1, to = -1;
     for (size_t i = 0; i < used; i++) {
-      if (!ends[i+2].revents) continue;
-      int fd = children[i].graphics;
-      children[i].graphics = -1;
-      if (ends[i+2].revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); continue; }
-      draw = fd;
-      break;
+      ends[2 + i * 2] = (struct pollfd){ children[i].graphics, POLLIN, 0 };
+      ends[2 + i * 2 + 1] = (struct pollfd){ children[i].media, POLLIN, 0 };
     }
-    if (draw < 0) {
+    if (poll(ends, used * 2 + 2, (used || browser_pages) ? (int)(next_check - now) : -1) <= 0) continue;
+    if (ends[0].revents) stop_factory(0);
+    int draw = -1, media_draw = -1, to = -1;
+    for (size_t i = 0; i < used; i++) {
+      if (ends[2 + i * 2].revents) {
+        int fd = children[i].graphics;
+        children[i].graphics = -1;
+        if (ends[2 + i * 2].revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); continue; }
+        draw = fd;
+        break;
+      }
+      if (ends[2 + i * 2 + 1].revents) {
+        int fd = children[i].media;
+        children[i].media = -1;
+        if (ends[2 + i * 2 + 1].revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); continue; }
+        media_draw = fd;
+        break;
+      }
+    }
+    if (draw < 0 && media_draw < 0) {
       if (!(ends[1].revents & POLLIN)) continue;
       to = accept(listener, 0, 0);
       if (to < 0) continue;
@@ -454,25 +610,36 @@ static void serve(void) {
     if (used == capacity) {
       size_t count = capacity ? capacity * 2 : 16;
       struct page_usage *more = reallocarray(children, count, sizeof *children);
-      if (!more) { close(draw >= 0 ? draw : to); continue; }
+      if (!more) { close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to)); continue; }
       children = more;
       capacity = count;
     }
     int pair[2] = {-1,-1};
+    int mpair[2] = {-1,-1};
     if (to >= 0 && renderer[0] && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
       pair[0] = pair[1] = -1;
+    if (to >= 0 && (media_has_audio || media_has_video) && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, mpair) < 0)
+      mpair[0] = mpair[1] = -1;
     pid_t child = fork();
     if (!child) {
       prctl(PR_SET_PDEATHSIG, SIGKILL);
       if (getppid() != self) _exit(0);
       page_limits();
-      for (size_t i = 0; i < used; i++)
+      for (size_t i = 0; i < used; i++) {
         if (children[i].graphics >= 0) close(children[i].graphics);
+        if (children[i].media >= 0) close(children[i].media);
+      }
       close(listener);
       if (draw >= 0) serve_graphics(draw);
+      if (media_draw >= 0) serve_media(media_draw);
       if (pair[0] >= 0) {
         close(pair[0]);
         graphics = pair[1];
+        signal(SIGPIPE, SIG_IGN);
+      }
+      if (mpair[0] >= 0) {
+        close(mpair[0]);
+        media_fd = mpair[1];
         signal(SIGPIPE, SIG_IGN);
       }
       if (dup2(to, 0) < 0 || dup2(to, 1) < 0) _exit(70);
@@ -483,10 +650,12 @@ static void serve(void) {
     }
     if (child < 0) {
       if (pair[0] >= 0) close(pair[0]);
+      if (mpair[0] >= 0) close(mpair[0]);
       perror("ks-engine: fork");
-    } else children[used++] = (struct page_usage){ .pid = child, .graphics = pair[0] };
+    } else children[used++] = (struct page_usage){ .pid = child, .graphics = pair[0], .media = mpair[0] };
     if (pair[1] >= 0) close(pair[1]);
-    close(draw >= 0 ? draw : to);
+    if (mpair[1] >= 0) close(mpair[1]);
+    close(draw >= 0 ? draw : (media_draw >= 0 ? media_draw : to));
   }
 }
 static ssize_t read_input(void *waiting, char *to, size_t n) {
@@ -532,11 +701,35 @@ static void codec_modules(void) {
   }
 }
 
+static int advise_phdr(struct dl_phdr_info *info, size_t size, void *data) {
+  (void)size; (void)data;
+  if (info->dlpi_name && info->dlpi_name[0]) return 0;
+  long ps = sysconf(_SC_PAGESIZE);
+  if (ps <= 0) return 0;
+  for (int i = 0; i < info->dlpi_phnum; i++) {
+    const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+    if (ph->p_type != PT_LOAD || (ph->p_flags & PF_W)) continue;
+    uintptr_t lo = (info->dlpi_addr + ph->p_vaddr) & ~(uintptr_t)(ps - 1);
+    uintptr_t hi = (info->dlpi_addr + ph->p_vaddr + ph->p_memsz + (uintptr_t)(ps - 1)) & ~(uintptr_t)(ps - 1);
+    if (hi > lo) madvise((void *)lo, (size_t)(hi - lo), MADV_RANDOM);
+  }
+  return 1;
+}
+
+__attribute__((weak)) extern void ks_prelude_open_self(void);
+
 __attribute__((constructor)) static void begin(int argc, char **argv) {
-  codec_modules();
+#ifdef PR_SET_THP_DISABLE
+  prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+#endif
+  dl_iterate_phdr(advise_phdr, NULL);
+  if (ks_prelude_open_self) ks_prelude_open_self();
   assets_dir = argc > 1 ? argv[argc - 1] : ".";
   if (argc == 4 && !strcmp(argv[1], "--from")) listen_at(argv[2]);
-  else confine(assets_dir);
+  else {
+    codec_modules();
+    confine(assets_dir);
+  }
 }
 #else
 int64_t ks_graphics(int64_t id, Bytes op, Numbers args, Bytes input, Bytes out, int64_t sync) {

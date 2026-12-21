@@ -1868,8 +1868,16 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let at = node_of(es, a0);
         let root = node_of(es, arg(es, ab, argc, 1));
         let show = arg(es, ab, argc, 2).n as! i64;
+        if show == -4 { return v_bool(es.any_on_attr || es.realms.len > 1), true; }
+        if show == -3 { return v_bool(at >= 0 && node_has_on_attr(es, at)), true; }
         if at < 0 || root < 0 { return v_null(), true; }
         var c = node_next(es, at, root);
+        if show == -2 {
+            while c >= 0 && es.nodes[c].wrap < 0 && nd_shadow(es, c) < 0 && !node_has_on_attr(es, c) {
+                c = node_next(es, c, root);
+            }
+            return v_node(es, c), true;
+        }
         while c >= 0 && (show & (1 << (es.nodes[c].kind - 1))) == 0 { c = node_next(es, c, root); }
         return v_node(es, c), true;
     }

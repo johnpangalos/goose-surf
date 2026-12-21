@@ -5640,7 +5640,13 @@ fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
 fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     style_now(es);
     if n < 0 { return -1; }
-    let st = es.nodes[n].style;
+    var st = es.nodes[n].style;
+    if st < 0 && es.nodes[n].kind == NK_ELEMENT && node_connected(es, n) {
+        es.sd_full = true;
+        es.style_ver = -1;
+        style_now(es);
+        st = es.nodes[n].style;
+    }
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
         if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") {

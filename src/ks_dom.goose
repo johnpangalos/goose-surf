@@ -109,6 +109,9 @@ fn backend_node(es: const Es&, id: i64) -> i64 {
     return -1;
 }
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
+    if kind == NK_ELEMENT && name >= 0 {
+        es.doc_tags_bloom = es.doc_tags_bloom | ((1 as u64) << ((name & 63) as u64));
+    }
     var trace: i32 = -1;
     var epoch: i32 = 0;
     if es.fp > 0 && es.realm >= 0 && es.realm < es.realms.len && es.realms[es.realm].trace_nodes > 0 {
@@ -185,20 +188,33 @@ recursive fn styles_doc(es: Es&, n: i64) -> bool {
     while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
     return false;
 }
+fn advance_dom_ver_inert(es: Es&) {
+    let prev_ver = es.dom_ver;
+    es.dom_ver += 1;
+    if es.style_ver == prev_ver { es.style_ver = es.dom_ver; }
+    if es.layout_ver == prev_ver { es.layout_ver = es.dom_ver; }
+    if es.raster_ver == prev_ver { es.raster_ver = es.dom_ver; }
+    if es.flow_ver == prev_ver { es.flow_ver = es.dom_ver; }
+    if es.hi_measured == prev_ver { es.hi_measured = es.dom_ver; }
+}
 // All mutations affect live DOM collections. Only a connected tree needs
 // rendering, and only the document currently shown can use partial styles.
 fn touch_node(es: Es&, n: i64) -> bool {
-    es.dom_ver += 1;
-    if es.sd_full && es.realms.len == 1 { es.render_all = es.dom_ver; return false; }
     let root = node_root(es, n);
     var doc = root;
     while nd_host(es, doc) >= 0 { doc = node_root(es, nd_host(es, doc)); }
     let realm = es.doc_realm.get(doc);
+    if doc != es.doc && !realm {
+        advance_dom_ver_inert(es);
+        return false;
+    }
+    es.dom_ver += 1;
     if realm {
         es.realms[realm].render_ver = es.dom_ver;
         es.render_tree = es.dom_ver;
     }
     if doc != es.doc { return false; }
+    if es.sd_full && es.realms.len == 1 { es.render_all = es.dom_ver; return false; }
     if root != doc { es.sd_full = true; }
     return !es.sd_full;
 }
@@ -305,9 +321,57 @@ fn touch_direction(es: Es&, parent: i64) {
         n = es.nodes[n].parent;
     }
 }
+fn css_text_is_noop(es: const Es&, lo: i64, hi: i64) -> bool {
+    var i = lo;
+    var in_block = false;
+    while i < hi {
+        let c = es.units[i] as i64;
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 12 { i += 1; continue; }
+        if c == '/' && i + 1 < hi && (es.units[i + 1] as i64) == '*' {
+            i += 2;
+            while i + 1 < hi && !((es.units[i] as i64) == '*' && (es.units[i + 1] as i64) == '/') { i += 1; }
+            if i + 1 >= hi { return false; }
+            i += 2;
+            continue;
+        }
+        if in_block {
+            if c == ';' { i += 1; continue; }
+            if c == '}' { in_block = false; i += 1; continue; }
+            return false;
+        }
+        if c == '@' || c == '}' || c == '"' || c == '\'' || c == '\\' { return false; }
+        if c == '{' { in_block = true; }
+        i += 1;
+    }
+    return !in_block;
+}
+fn noop_style_in_head(es: const Es&, parent: i64, n: i64) -> bool {
+    let nd = es.nodes[n];
+    if nd.kind != NK_ELEMENT || nd.name != A_STYLE || nd.ns != 0 || nd.attr >= 0 || nd.next >= 0 { return false; }
+    let pd = es.nodes[parent];
+    if pd.kind != NK_ELEMENT || pd.name != A_HEAD || pd.ns != 0 || pd.box >= 0 { return false; }
+    if es.layout_ver < 0 || es.sx_has > 0 || es.sx_reverse || es.sx_empty || es.sx_auto_dir { return false; }
+    if nd_shadow(es, n) >= 0 || nd_shadow(es, parent) >= 0 || nd_value(es, n) >= 0 || es.sheet_base.contains(n) { return false; }
+    if node_root(es, parent) != es.doc { return false; }
+    var c = nd.first;
+    while c >= 0 {
+        let cd = es.nodes[c];
+        if !is_text(cd.kind) { return false; }
+        if cd.data >= 0 {
+            let s = es.strs[cd.data];
+            if !css_text_is_noop(es, s.start, s.start + s.len) { return false; }
+        }
+        c = cd.next;
+    }
+    return true;
+}
 // Node n comes into or (gone) goes out of parent's children.
 fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
     if es.nodes[n].kind == NK_ELEMENT { es.element_ver += 1; }
+    if noop_style_in_head(es, parent, n) {
+        advance_dom_ver_inert(es);
+        return;
+    }
     let clean = es.layout_ver >= es.render_tree && es.layout_ver >= es.render_all;
     if !touch_node(es, parent) { return; }
     if es.sx_auto_dir { touch_direction(es, parent); }
@@ -536,7 +600,30 @@ fn says_motion(es: const Es&, val: i64) -> bool {
     }
     return false;
 }
+fn is_on_attr_name(es: const Es&, s: i64) -> bool {
+    if s < 0 { return false; }
+    let st = es.strs[s];
+    if st.len < 2 { return false; }
+    return ascii_lower(es.units[st.start] as i64) == 'o' && ascii_lower(es.units[st.start + 1] as i64) == 'n';
+}
+fn node_has_on_attr(es: const Es&, n: i64) -> bool {
+    if !es.any_on_attr || n < 0 || es.nodes[n].kind != NK_ELEMENT { return false; }
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if is_on_attr_name(es, es.attrs[a].name) { return true; }
+        a = es.attrs[a].next;
+    }
+    return false;
+}
 fn attr_new(es: Es&, attr: DAttr) -> i64 {
+    if attr.name >= 0 {
+        es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((attr.name & 63) as u64));
+        if !es.any_on_attr && is_on_attr_name(es, attr.name) { es.any_on_attr = true; }
+    }
+    if attr.local >= 0 {
+        es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((attr.local & 63) as u64));
+        if !es.any_on_attr && is_on_attr_name(es, attr.local) { es.any_on_attr = true; }
+    }
     if es.free_attr >= 0 {
         let id = es.free_attr;
         es.free_attr = es.attrs[id].next;

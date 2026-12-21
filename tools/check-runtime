@@ -39,7 +39,7 @@ for executable in out/ks-serve out/ks-engine; do
 done
 echo 'The host and engine can resolve their linked libraries.'
 failed=0
-for service in font intl crypto graphics video audio; do
+for service in net font intl crypto graphics video audio; do
     if [[ ( $service == video || $service == audio ) && ! -f out/ks-modules/$service.so ]]; then continue; fi
     if check_links "out/ks-modules/$service.so"; then
         echo "  $service available"
