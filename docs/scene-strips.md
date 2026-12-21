@@ -74,7 +74,43 @@ credit or a restart. Stale sequences and other sessions cannot release
 credit. Changes accumulated while waiting are measured relative to the
 last acknowledged image.
 
-## Eligibility and limits
+## Small text changes
+
+A client supporting ABI 4 retained image patches at arbitrary x and y
+offsets can request `allowPartial: true, inkPatches: 1` in
+`Kitesurf.startSceneStream`. Require `retainedFrames: true` in the
+manifest and an exact `inkPatches: 1` reply before expecting cropped
+patches. The [client helper](../examples/scene-client.mjs) checks both.
+An older recorder can ignore this request. Legacy clients continue to
+receive the original full-width bands. Unsupported vector, glyph and
+terminal preferences still select ordinary images.
+
+The packet uses the existing type 5 layout and image resources. Read
+the destination x and y at bytes 11 and 15, patch width and height at
+19 and 23 and the base sequence at 27, all little-endian 32-bit words.
+Pass the resource batch to operation 1. For operation 16 prepend
+`[seq, baseSeq, x, y, rawFlag]` to the scene at offset 31. Both axes
+are relative to the retained viewport. Keep the same painted acknowledgment,
+resource recovery, reset and session rules as for strips.
+
+For an acknowledged, stationary capture at unit scale the recorder
+uses the bounds of **both removed and added** paint spans. This covers
+deletion as well as insertion. It repaints the background and all
+intersecting spans in order from the existing opaque span list and
+crops the affected rows. The largest crop is 384 × 24 pixels. The
+recorder compares actual compressed lengths and sends only the smaller
+image, keeping the original band on a tie. No new full-frame buffer,
+font resource or player operation is needed.
+
+The optimization is opportunistic. Image spans, larger changes and
+other unsupported paint paths use the usual bands or full frame. A
+separately painted caret requires a full capture. A screenshot consumes
+the base ticket. Navigation, detach or an unpainted acknowledgment
+invalidates the previous base. A separate glyph-run format would still
+need explicit font identity, shaping, resource budgets and recovery
+rules before it could claim pixel agreement.
+
+## Scroll strip eligibility and limits
 
 The recorder requires the same document generation, horizontal position,
 integer scroll positions, unit scale, unit device pixel ratio and an
@@ -137,6 +173,47 @@ They recover the resource by key and replay against the same screenshot
 pixels, including with the pinned reference player when supplied.
 The existing recovery sequence separately checks patches, lost bases,
 stale and missing acknowledgments, navigation and detach.
+
+### Local text editing measurement
+
+[Run 50731787590](https://github.com/mewhhaha/goose-surf/actions/runs/50731787590)
+built [the candidate](https://github.com/mewhhaha/goose-surf/commit/3c3aa7ccc03c43fd12872e50cce93d66014b6002)
+and alternated six pairs of default-band and negotiated-ink episodes
+per host. The [fixture](https://github.com/mewhhaha/goose-surf/blob/e2c742ad4a24cd685fc48d1d00fc5c7a13dfa542/test/scene-ink-proof.mjs)
+replaced the text of a local editable label through the DOM. Each
+1280 × 720 episode had one initial frame and 42 edits at a requested
+30 fps. Every one of the 1,032 frames matched a fresh document's first
+screenshot on both the Goose player and the pinned reference player.
+All 504 negotiated edits used a crop. These figures apply to stationary
+edits without a painted caret. The focused typing control in
+`test/scene-strips.mjs` separately exercises fallback.
+
+Every pair used the same byte counts. The complete scene WebSocket
+exchange fell from 257,775 to 152,889 bytes (40.7%), including the
+initial image, resources, framing, acknowledgments, start and stop.
+Including the input commands it fell from 271,019 to 166,133 bytes
+(38.7%). Edit resource batches alone fell from 100,728 to 22,053
+bytes (78.1%). The installed Goose player stayed at 67,349 bytes,
+SHA-256 `11e99d793105662a6cf24388e8f6b4b0f23f154c6e797f187c35f491ed3d824c`.
+Its Wasm memory remained 128 MiB. The reference player was 2,374,497 bytes.
+
+[Raw per-episode reports](https://github.com/mewhhaha/goose-surf/actions/runs/50731787590/artifacts/17408908119)
+give these medians. Browser CPU sums Linux thread runtime deltas for
+the host and its children, excluding startup. Replay CPU includes
+resource insertion and copying the output. Reference validation ran
+after timing. PSS is the maximum process-tree sample at frame boundaries.
+
+| Host and mode | Browser CPU (ms) | Replay CPU (ms) | Sampled peak PSS (KiB) |
+| --- | ---: | ---: | ---: |
+| Node bands | 133.0 | 103.3 | 75,376 |
+| Node ink | 135.1 | 97.5 | 75,869 |
+| Native bands | 133.1 | 104.8 | 28,874 |
+| Native ink | 125.5 | 95.0 | 29,238 |
+
+The recorder still prepares the normal bands. Cropping adds encoding
+work and the Node CPU median increased slightly. Peak PSS ranges
+overlapped on each host. These results support an optional bandwidth
+saving. They do not establish a general CPU or memory improvement.
 
 ## Future representations
 

@@ -605,7 +605,9 @@ fn blend_mode(es: const Es&, s: i64) -> i64 {
 // ------------------------------------------------------------------ values
 // How many values a list of them has.
 fn list_len(es: const Es&, st: i64, p: i64) -> i64 {
-    let v = sv(es, st, p);
+    return list_value_len(es, sv(es, st, p));
+}
+fn list_value_len(es: const Es&, v: CVal) -> i64 {
     if v.k != CV_STR { return 1; }
     let s = es.strs[v.s];
     var n: i64 = 1;
@@ -624,11 +626,13 @@ fn list_len(es: const Es&, st: i64, p: i64) -> i64 {
 }
 // Value k of a list (over and over), as a range of es.units.
 fn list_at(es: const Es&, st: i64, p: i64, k: i64) -> i64, i64 {
-    let v = sv(es, st, p);
+    return list_value_at(es, sv(es, st, p), k);
+}
+fn list_value_at(es: const Es&, v: CVal, k: i64) -> i64, i64 {
     if v.k != CV_STR && v.k != CV_KW { return 0, 0; }
     let s = es.strs[v.s];
     if v.k == CV_KW { return s.start, s.start + s.len; }
-    let want = k % list_len(es, st, p);
+    let want = k % list_value_len(es, v);
     var n: i64 = 0;
     var depth: i64 = 0;
     var from = s.start;
@@ -1350,6 +1354,54 @@ fn list_mode(es: Es&, st: i64, k: i64) -> i64 {
     let id = atom_units(es, es.units[a..hi]);
     return blend_mode(es, id);
 }
+// A separate axis has its own period. Select by the image index, never
+// by the length of the other axis or a reserialized pair.
+fn background_axis(es: Es&, st0: i64, x: bool, k: i64, free: f64, paired: f64) -> f64 {
+    let axis = if x { atom(es,"background-position-x") } else { atom(es,"background-position-y") };
+    let names = [axis, es.css_names[X_BACKGROUND_POSITION], atom(es,"background"), atom(es,"all")];
+    var st = st0;
+    while st >= 0 {
+        let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, names, false, false);
+        if v >= 0 && es.cvars[v].val >= 0 && str_is_nocase(es, es.cvars[v].val, "inherit") {
+            st = es.styles[st].parent;
+            continue;
+        }
+        let separate = v >= 0 && es.cvars[v].name == axis;
+        if !separate && st == st0 { return paired; }
+        if separate && es.cvars[v].val < 0 { return 0.0; }
+        let value = if separate { CVal { k: CV_STR, s: es.cvars[v].val } } else { sv(es,st,X_BACKGROUND_POSITION) };
+        let lo, hi = list_value_at(es,value,k);
+        let m = es.vt.len;
+        css_tokens(es,lo,hi);
+        let fs = fs_for(es,st);
+        if !separate {
+            let px, py = place_at(es,m,es.vt.len,fs,free,free);
+            es.vt.resize(m);
+            return if x { px } else { py };
+        }
+        if es.vt.len == m { return 0.0; }
+        let a = es.vt[m];
+        let last = es.vt[es.vt.len - 1];
+        es.vt.resize(m);
+        return axis_offset(es,st,x,a,last,fs,free);
+    }
+    return 0.0;
+}
+// A bare offset always starts at the left or top, even after an
+// entry measured from the opposite edge.
+fn axis_offset(es: Es&, st: i64, x: bool, a: VTok, last: VTok, fs: f64, free: f64) -> f64 {
+    if a.t != VT_IDENT { return side_part(es,a,fs,free); }
+    if a.s == W_CENTER { return free / 2.0; }
+    let offset = if last.t == VT_IDENT { 0.0 } else { side_part(es,last,fs,free) };
+    var reverse = a.s == W_RIGHT || a.s == W_BOTTOM;
+    if str_eq_ascii(es,a.s,"x-start") || str_eq_ascii(es,a.s,"x-end") ||
+        str_eq_ascii(es,a.s,"y-start") || str_eq_ascii(es,a.s,"y-end") {
+        let across = s_kw(es,st,X_WRITING_MODE) == W_HORIZONTAL_TB;
+        let start = flow_prop(es,st,if across == x { X_LEFT } else { X_TOP });
+        reverse = (start == X_RIGHT || start == X_BOTTOM) != has_ascii_end(es,a.s,"-end");
+    }
+    return if reverse { free - offset } else { offset };
+}
 // One image of a background (or a mask), in shape s.
 recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const Shape&, r: Rect, mode: i64) {
     var base = X_BACKGROUND_IMAGE; var at_ = X_BACKGROUND_POSITION; var size_ = X_BACKGROUND_SIZE; var rep_ = X_BACKGROUND_REPEAT; var org_ = X_BACKGROUND_ORIGIN;
@@ -1418,9 +1470,12 @@ recursive fn draw_layer(es: Es&, st: i64, b: i64, mask: bool, k: i64, s: const S
     if ry == 3 && h > 0.0 { let c = max(1.0, r0(h / th)); let nh = h / c; if auto_w && rx != 3 && sized { tw = tw * nh / th; } th = nh; }
     let c0, c1 = list_at(es, st, at_, k);
     css_tokens(es, c0, c1);
-    let px, py = place_at(es, mark, es.vt.len, fs, (w - tw) / z, (h - th) / z);
+    let fw = (w - tw) / z; let fh = (h - th) / z;
+    let px, py = place_at(es, mark, es.vt.len, fs, fw, fh);
     es.vt.resize(mark);
-    var ox = ax + px * z; var oy = ay + py * z;
+    let axes = !mask && es.styles[st].vars >= 0;
+    var ox = ax + (if axes { background_axis(es,st,true,k,fw,px) } else { px }) * z;
+    var oy = ay + (if axes { background_axis(es,st,false,k,fh,py) } else { py }) * z;
     var stepx = tw; var stepy = th;
     if rx == 2 { let c = floor(w / tw + 0.0001); if c >= 2.0 { ox = ax; stepx = tw + (w - c * tw) / (c - 1.0); } else { rx = 0; } }
     if ry == 2 { let c = floor(h / th + 0.0001); if c >= 2.0 { oy = ay; stepy = th + (h - c * th) / (c - 1.0); } else { ry = 0; } }

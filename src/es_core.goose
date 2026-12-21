@@ -1702,6 +1702,7 @@ root struct Es {
     w_susps: WSusp[>..] = [],
     w_susp_st: u64[>..] = [],
     w_susp_fr: WFrame[>..] = [],
+    scene_ink: InkRect = InkRect { x: -1 }, // optional bounds of changed spans for a scene patch
 }
 // WebAssembly, see es_wasm. Types of values are numbers: 1 i32, 2 i64, 3 f32,
 // 4 f64, 5 v128, 6 and 7 the packed i8 and i16, and 16 + 2 * heap type + (1

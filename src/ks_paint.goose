@@ -6038,6 +6038,14 @@ fn same_span(a: PaintSpan, b: PaintSpan) -> bool {
 // the same text line therefore only need one vertical damage interval.
 fn span_dirty(es: Es&, ink: InkRect) {
     if ink.y >= ink.bottom { return; }
+    // Keep the normal full-row damage and cache rules. A negotiated
+    // stationary capture additionally needs the union of old and new ink.
+    if es.scene_ink.x >= 0 {
+        es.scene_ink.x = min(es.scene_ink.x, ink.x);
+        es.scene_ink.y = min(es.scene_ink.y, ink.y);
+        es.scene_ink.end = max(es.scene_ink.end, ink.end);
+        es.scene_ink.bottom = max(es.scene_ink.bottom, ink.bottom);
+    }
     frame_invalidate(es, InkRect { x: 0, end: es.pw, y: ink.y, bottom: ink.bottom });
 }
 fn span_record(es: Es&, op: PaintSpan, changed: bool) {
@@ -8064,6 +8072,40 @@ fn scene_band_range(es: Es&, first_hint: i64, last_hint: i64) -> i64, i64 {
     es.idat_crc = crc_combine(idat_crc, crc_of(es.zout[tail_at..]), es.zout.len - tail_at);
     return first * rows, bottom - first * rows;
 }
+// Repaint the changed ink, including backgrounds and overlapping spans,
+// from the same opaque span list that produced this frame's saved bands.
+// Neither the retained bands nor the viewport dimensions change.
+fn scene_ink_patch(es: Es&, top: i64, height: i64) -> bool {
+    let r = es.scene_ink;
+    let w = r.end - r.x;
+    let h = r.bottom - r.y;
+    if !es.span_ready || !es.frame_partial || es.span_images.len != 0 || height >= es.ph ||
+        r.x < 0 || r.end > es.pw || r.y < top || r.bottom > top + height ||
+        w < 1 || w > 384 || w >= es.pw || h < 1 || h > 24 { return false; }
+    let stride = es.pw * 3 + 1;
+    let cropped = w * 3 + 1;
+    es.zin.clear();
+    span_rows(es, r.y, r.bottom, stride);
+    var pixels: u8[>..] = [];
+    for i in h {
+        let start = i * stride + 1 + r.x * 3;
+        pixels.push(0);
+        pixels.append(es.zin[start..start + cropped - 1]);
+    }
+    let budget = es.zout.len;
+    es.zout.resize(2); // same zlib header as the band packet
+    band_dictionary(es, pixels.len + 1);
+    encode_band_fast(es, pixels[..], es.zhash_base, cropped, true);
+    es.zhash_base += pixels.len + 1;
+    put32(es, adler32(pixels[..]));
+    if es.zout.len >= budget {
+        // Restore exactly the original band stream, including its CRC.
+        let _top, _h = scene_band_range(es, -1, 0);
+        return false;
+    }
+    es.idat_crc = -1;
+    return true;
+}
 fn png_bytes(es: Es&, out_: u8[>..]&) {
     png_deflate(es);
     png_write(es, out_, es.ph);
@@ -8150,7 +8192,7 @@ fn out_base64(es: Es&, b: const u8[:]) {
 }
 // Stream PNG header + IDAT body (es.zout) + CRC/IEND directly to base64
 // without allocating or copying an intermediate PNG buffer.
-fn out_png_base64(es: Es&, height: i64) {
+fn out_png_base64(es: Es&, width: i64, height: i64) {
     var head: u8[41] = [
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0, 0, 0, 13, 73, 72, 68, 82,
@@ -8160,7 +8202,7 @@ fn out_png_base64(es: Es&, height: i64) {
     ];
     let zlen = es.zout.len;
     for i in 4 {
-        head[16 + i] = ((es.pw >> (24 - i * 8)) & 255) as! u8;
+        head[16 + i] = ((width >> (24 - i * 8)) & 255) as! u8;
         head[20 + i] = ((height >> (24 - i * 8)) & 255) as! u8;
         head[33 + i] = ((zlen >> (24 - i * 8)) & 255) as! u8;
     }
@@ -8372,6 +8414,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let has_overlay = overlay.k == VK_OBJ || overlay_q.k == VK_OBJ;
     es.frame_direct = !has_overlay && !transparent && !jpeg && !webp && caret.k != VK_OBJ;
     es.frame_allow = es.frame_direct && es.hi_spans.len == 0 && !param_true(es, p, "skipPartial");
+    let ink = region && es.frame_allow && s == 1.0 && param_true(es, p, "sceneInk");
+    es.scene_ink = if ink { InkRect { x: pw as! i64, y: ph as! i64 } } else { InkRect { x: -1 } };
     es.under = 255;
     if transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
@@ -8412,6 +8456,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     es.profile_canvas_paint = false;
     let painted = if profile { page_ticks(es) } else { 0 };
     let paint_partial = es.frame_partial;
+    var width = es.pw;
     var top: i64 = 0;
     var height = es.ph;
     var shifted = false;
@@ -8445,6 +8490,11 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
                 let t, h1 = scene_band_range(es, first, last);
                 top = t;
                 height = h1;
+                if ink && !rebuild && height > 0 && scene_ink_patch(es, top, height) {
+                    width = es.scene_ink.end - es.scene_ink.x;
+                    top = es.scene_ink.y;
+                    height = es.scene_ink.bottom - top;
+                }
             }
             if retain && (!region || (dy == 0 && !rebuild)) && height > 0 {
                 let _same, _lo, _hi = scene_scroll_rows(es, 0, false);
@@ -8500,6 +8550,10 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
         if ticket >= 0 {
             out(es, ",\"sceneTop\":"); out_int(es, top);
             out(es, ",\"sceneHeight\":"); out_int(es, height);
+            if width != es.pw {
+                out(es, ",\"sceneLeft\":"); out_int(es, es.scene_ink.x);
+                out(es, ",\"sceneWidth\":"); out_int(es, width);
+            }
             if shifted { out(es, ",\"sceneShifted\":true"); }
         }
         out(es, ",\"size\":\""); out_int(es, es.pw); out(es, "x"); out_int(es, es.ph);
@@ -8508,7 +8562,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     reply_open(es, id);
     out(es, "{\"data\":\"");
     if jpeg || webp { out_base64(es, es.zout[..]); }
-    else if height > 0 { out_png_base64(es, height); }
+    else if height > 0 { out_png_base64(es, width, height); }
     out(es, "\"}");
     reply_close(es);
     es.fa.clear();

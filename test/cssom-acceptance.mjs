@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { colors } from '../tools/reference-png.mjs';
 
 export async function cssomValues({page,reference}) {
   await page.setContent(`<!doctype html><style>body { color: rgb(12, 34, 56) } #rule {}</style>
@@ -64,6 +65,7 @@ export async function cssomValues({page,reference}) {
   console.log('cssom',JSON.stringify(result));
   await identifierMaps(page,reference);
   await backgroundPositions(page,reference);
+  await backgroundLayers(page,reference);
   const errors = n => Array(n).fill('TypeError');
   assert.deepEqual(result.props,[...errors(5),'auto',7]);
   assert.deepEqual(result.valid,['none',8,'px']);
@@ -193,5 +195,80 @@ async function backgroundPositions(page,reference) {
     assert.deepEqual(row,{id,axes:[x,y],source,typed:source,accepted:source===position,
       computed:[cx,cy,computed,computed],copy:source===position ? position : '',
       full:position,roundTrip:computed},id+' '+position);
+  }
+}
+
+// Two and three positions have six distinct pairings. Cycling a list of
+// three serialized pairs would put layers four through six in the wrong places.
+async function backgroundLayers(page,reference) {
+  const ink = ['ff0000','00ff00','0000ff','00ffff','ff00ff','ffff00'];
+  const six = [[8,5],[36,21],[8,37],[36,5],[8,21],[36,37]];
+  const expected = {
+    inline:six, rule:six, horizontal:[[8,0],[36,0]], vertical:[[0,5],[0,21]],
+    edge:[[80,5],[80,21]], override:[[8,37],[36,37]], reset:[[48,37]], skip:[[8,5],null,[8,37]],
+    single:[[8,5]], math:[[8,5],[36,5]], priority:[[8,21],[36,21]], inherited:[[8,67],[36,67]],
+    // The second entry has no origin keyword. Chromium 159 keeps "right".
+    mixed:[[80,67],[reference ? 52 : 36,67]],
+  };
+  const ids = Object.keys(expected), width = 96, height = ids.length*80;
+  await page.setViewportSize({width,height});
+  await page.setContent(`<!doctype html><style>
+    #rule {}
+    body { margin:0; background:white; background-position:8px 5px, 36px 21px }
+    div { width:96px; height:80px; background-size:8px 8px; background-repeat:no-repeat }
+    #horizontal { background-position-x:8px, 36px }
+    #vertical { background-position-y:5px, 21px }
+    #edge { background-position-x:right 8px; background-position-y:5px, 21px }
+    #override { background-position:8px 5px, 36px 21px; background-position-y:37px }
+    #reset { background-position-x:8px, 36px; background-position-y:5px; background-position:48px 37px }
+    #skip, #single { background-position-x:8px, 36px; background-position-y:5px, 21px, 37px }
+    #math { background-position-x:min(8px, 25%), calc(25% + 14px); background-position-y:5px;
+            background-position-x:12px, top; background-position-y:calc(1rad) }
+    #priority { background-position-x:8px, 36px !important; background-position:5px 21px }
+    #inherited { background-position-x:inherit; background-position-y:bottom 5px }
+    #mixed { background-position-x:right 8px, 36px; background-position-y:bottom 5px }
+  </style>${ids.map(id=>`<div id="${id}"></div>`).join('')}`);
+  const images = Object.fromEntries(ids.map(id => [id,expected[id].map((pt,i) =>
+    pt ? `linear-gradient(#${ink[i]},#${ink[i]})` : 'none').join(', ')]));
+  const axes = ['8px, 36px','5px, 21px, 37px'];
+  const rows = await page.evaluate(({images,axes}) => {
+    const p = 'background-position', rows = [];
+    for (const [id,image] of Object.entries(images)) {
+      const el = document.getElementById(id);
+      if (id === 'inline' || id === 'rule') {
+        const rule = id === 'rule' && document.styleSheets[0].cssRules[0];
+        const style = rule ? rule.style : el.style, map = rule ? rule.styleMap : el.attributeStyleMap;
+        map.set(p+'-x',axes[0]);
+        map.set(p+'-y',axes[1]);
+        const read = s => [s.backgroundPositionX,s.backgroundPositionY,s.backgroundPosition];
+        const typed = m => ['-x','-y',''].map(s => m.getAll(p+s).map(String).join(', '));
+        const copy = document.createElement('div');
+        copy.style.cssText = style.cssText;
+        const computed = () => [read(getComputedStyle(el)),typed(el.computedStyleMap())];
+        el.style.backgroundImage = 'linear-gradient(red,red)';
+        const one = computed();
+        el.style.backgroundImage = image;
+        rows.push({id,source:read(style),typed:typed(map),copy:read(copy.style),one,six:computed()});
+      } else el.style.backgroundImage = image;
+    }
+    return rows;
+  },{images,axes});
+  assert.equal(rows.length,2);
+  for (const [i,row] of rows.entries()) {
+    // Chromium 159 loses an axis on declaration round trip and synthesizes
+    // a three-pair computed shorthand. Neither is a source of used values.
+    const source = [...axes,reference ? '8px 5px, 36px 21px, 37px' : ''];
+    const copy = reference ? ['8px, 36px, 37px','5px, 21px, center','8px 5px, 36px 21px, 37px center'] : source;
+    const computed = [...axes,reference ? '8px 5px, 36px 21px, 8px 37px' : ''];
+    assert.deepEqual(row,{id:i ? 'rule' : 'inline',source,typed:source,copy,one:[computed,computed],six:[computed,computed]});
+  }
+  const pixels = colors(await page.screenshot(),width,height);
+  for (const [i,id] of ids.entries()) {
+    const tile = expected[id];
+    for (let y=0;y<80;y++) for (let x=0;x<width;x++) {
+      const at = tile.findIndex(pt => pt && x>=pt[0] && x<pt[0]+8 && y>=pt[1] && y<pt[1]+8);
+      const rgb = pixels.readUIntBE(3*((i*80+y)*width+x),3);
+      assert.equal(rgb,at<0 ? 0xffffff : parseInt(ink[at],16),id+' at '+x+','+y);
+    }
   }
 }

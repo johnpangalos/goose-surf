@@ -12,7 +12,7 @@ export function sceneCapabilities(manifest) {
 
 // send is bound to the target session. Install the frame listener first.
 export async function startImageStream(send, manifest, {
-  width, height, fps, allowPartial, verticalScrollStrips, prefer = 'image',
+  width, height, fps, allowPartial, verticalScrollStrips, inkPatches, prefer = 'image',
 }) {
   const player = sceneCapabilities(manifest);
   const fallback = prefer !== 'image';
@@ -22,9 +22,11 @@ export async function startImageStream(send, manifest, {
   if (!fallback && params.allowPartial && player.scrollDeltas && verticalScrollStrips === 1)
     params.verticalScrollStrips = 1;
 
+  if (!fallback && params.allowPartial && inkPatches === 1) params.inkPatches = 1;
   const reply = await send('Kitesurf.startSceneStream', params);
   return {
     representation: 'image', fallback, heartbeatMs: reply.heartbeatMs,
+    ...(inkPatches !== undefined ? {inkPatches:params.inkPatches === 1 && reply.inkPatches === 1} : {}),
     verticalScrollStrips: params.verticalScrollStrips === 1 && reply.verticalScrollStrips === 1,
   };
 }

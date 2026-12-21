@@ -323,6 +323,81 @@ async function check(ws) {
   frame = await receive(3);
   replay(play,frame,null,await screenshot(1920,1080));
   await scene('stopSceneStream');
+  // Reuse ABI 4's ordinary retained patch with a nonzero x coordinate.
+  // The reference player receives exactly the same resource and frame.
+  await viewport(width);
+  await reset();
+  const inkRef = ref && await scenePlayer(ref);
+  const checkInk = (f,base,expected) => {
+    replay(play,f,base,expected);
+    if (inkRef) replay(inkRef,f,base,expected);
+  };
+  const inkOptions = {width,height,fps:60,allowPartial:true,inkPatches:1};
+  for (const echo of [undefined,2,1]) {
+    const result = await startImageStream(async (_,params)=>{
+      assert.deepEqual(params,inkOptions);
+      return {heartbeatMs:1000,inkPatches:echo};
+    },manifest,inkOptions);
+    assert.equal(result.inkPatches,echo===1);
+  }
+  const inkStart = await startImageStream(call,manifest,inkOptions);
+  assert.equal(inkStart.inkPatches,true);
+  const complete = await receive(3);
+  checkInk(complete,null,gold[0]);
+  await edit(labels[0]);
+  await ack(complete.seq);
+  const patch = await receive(5);
+  const x = patch.packet.readUInt32LE(11), y = patch.packet.readUInt32LE(15);
+  const w = patch.packet.readUInt32LE(19), h = patch.packet.readUInt32LE(23);
+  assert(x>0 && x+w<=width && w>0 && w<=384 && y+h<=height && h>0 && h<=24);
+  assert.equal(patch.packet.readUInt16LE(7),w);
+  assert.equal(patch.packet.readUInt16LE(9),h);
+  const inkKey = missingImage(patch.batch.subarray(5,13));
+  assert.equal((await scene('getSceneResources',{missingB64:inkKey})).batchB64,patch.batch.toString('base64'));
+  play(1,patch.batch);
+  assert.equal(play(16,fields(patch.seq,complete.seq+9,x,y,1),patch.packet.subarray(31)).length,0);
+  checkInk(patch,complete.seq,gold[scrolls.length]);
+  await ack(patch.seq,false);
+  const resync = await receive(3);
+  checkInk(resync,null,gold[scrolls.length]);
+  // A screenshot consumes the ticket. A new base is required before
+  // deletion can produce a patch covering the old ink.
+  assert((await screenshot()).equals(gold[scrolls.length]));
+  await edit(labels[1]);
+  await ack(resync.seq);
+  const newBase = await receive(3);
+  checkInk(newBase,null,gold[scrolls.length+1]);
+  await edit(labels[2]);
+  await ack(newBase.seq);
+  const erased = await receive(5);
+  checkInk(erased,newBase.seq,gold[scrolls.length+2]);
+  const checkpoint = resets;
+  const retry = await receive(3); // withhold the patch acknowledgment
+  assert.equal(resets,checkpoint+1);
+  checkInk(retry,null,gold[scrolls.length+2]);
+  await reset();
+  const navigated = await receive(3);
+  checkInk(navigated,null,gold[0]);
+  assert.equal(resets,checkpoint+2);
+  assert.equal((await scene('getSceneResources',{missingB64:inkKey})).batchB64,'AAAAAA==');
+  // A focused editor with an independently painted caret cannot rely
+  // on the glyph spans. Exercise the full-image fallback with real input.
+  await evalPage(`{
+    const b=document.querySelectorAll('b')[4];
+    b.contentEditable='true';
+    b.style.caretAnimation='manual';
+    b.focus();
+    getSelection().collapse(b.firstChild,b.firstChild.length);
+  }`);
+  await call('Input.insertText',{text:'!'});
+  assert.equal(await evalPage('document.querySelectorAll("b")[4].textContent'),'Details!');
+  await ack(navigated.seq);
+  const typed = await receive(3);
+  checkInk(typed,null,await screenshot());
+  report.inkPatch = {x,y,w,h,resourceBytes:patch.batch.length};
+  await send('Target.detachFromTarget',{sessionId:session});
+  await attach();
+  await assert.rejects(scene('getSceneResources',{missingB64:inkKey}),/not running/);
   await send('Target.closeTarget',{targetId});
   report.recovery = 'passed';
   // Compare entire resource and frame payloads. Fresh targets give each
@@ -348,6 +423,7 @@ async function check(ws) {
   let legacy;
   report.fallback = [];
   for (const [name,direct,caps=manifest,prefer] of [
+    ['unknown ink version',{...options,inkPatches:2}],['text with ink',{...inkOptions,text:true}],
     ['legacy',options],['legacy terminal',{...request,terminal:true}],
     ['legacy text',{...request,text:true}],['unknown strip version',{...request,verticalScrollStrips:2}],
     ['absent capabilities',null,basic],['unknown capabilities',null,unknown],
