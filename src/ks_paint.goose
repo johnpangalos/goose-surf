@@ -857,7 +857,7 @@ fn emphasis_sesame(es: Es&, x: f64, y: f64, size: f64, color: i64, alpha: f64, o
     let side = size * es.p_s;
     fill_path(es, start, ink, cx - side * 0.5, cy - side * 0.5, side);
 }
-fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, vertical: bool) {
+fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, vertical: bool, source_end: i64 = -1) {
     let value = emphasis_value(es, st, "text-emphasis-style", "-webkit-text-emphasis-style");
     if value < 0 || str_eq_ascii(es, value, "none") { return; }
     let mark = es.ltext.len;
@@ -890,7 +890,7 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
         // A grapheme takes one mark even when it needs multiple glyphs.
         let at_start = i;
         let stop = i + char_span(es.ltext[..end], i);
-        let first, _n = char_at(es.ltext[..end], i);
+        let first, units = char_at(es.ltext[..end], i);
         var start = pen;
         while i < stop {
             let shown, orig, used, c = next_glyph(es, face, i, end, false);
@@ -903,7 +903,21 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
             let cell = if upright { upright_advance(es, shown, g, fs) } else { adv_px(es, shown, g, if g == orig { c } else { -1 }, fs) };
             if !upright || !is_unseen(c) { pen += cell + spacing; }
         }
-        if pen - spacing <= start || !emphasis_eligible(first) { continue; }
+        if pen - spacing <= start { continue; }
+        if first == 32 || space_ba(first) || space_gl(first) {
+            var combined = emphasis_combining(es.ltext[at_start + units..stop]);
+            // Layout can split after a breakable space. Consult only the
+            // continuation of this text box, never adjacent scratch text.
+            if !combined && stop == end && source_end > 0 && es.boxes[box].txt >= 0 {
+                let src = es.strs[es.boxes[box].txt];
+                let limit = bx_t1(es, box);
+                let last = if limit >= 0 { min(src.len, limit) } else { src.len };
+                if source_end > bx_t0(es, box) && source_end < last {
+                    combined = emphasis_combining(es.units[src.start + source_end..src.start + last]);
+                }
+            }
+            if !combined { continue; }
+        } else if !emphasis_eligible(first) { continue; }
         let center = (start + pen - spacing) * 0.5;
         if vertical && orient < 0 {
             let at = if left { x - floor(fs - above * 0.5 + 0.45) - offset } else { x + ceil(above) + face_desc(es, face, size) + offset };
@@ -3202,7 +3216,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
             draw_lines(es, d.f, pen, false, turn);
             draw_oriented_run(es, text_st, f, q.ax + f.base, y, text_col);
             draw_lines(es, d.f, pen, true, turn);
-            if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, q.ax + f.base, y, text_col, alpha, true); }
+            if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, q.ax + f.base, y, text_col, alpha, true, f.d0 + f.dn); }
             return;
         }
         // justified spaces and letters carry their own widths
@@ -3210,7 +3224,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         draw_text_shadows(es, f, x, q.ay + f.base, d.f);
         draw_lines(es, d.f, x, false);
         draw_text(es, text_st, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, 0.0);
-        if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false); }
+        if es.has_emphasis { draw_emphasis(es, text_st, f.box, f.s, f.n, text_ink_x(es, f, text_st, x), q.ay + f.base, text_col, alpha, false, f.d0 + f.dn); }
         draw_lines(es, d.f, x, true);
         return;
     }
