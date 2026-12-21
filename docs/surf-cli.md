@@ -43,11 +43,34 @@ END
 
 Read one response per line, starting with the startup record. JSON
 version 1 carries `command`, `ok` and either result fields or an
-`error` object with `code` and `message`. The first error ends the
-session. Exit codes are 0 for success, 1 for operational errors,
+`error` object with `code` and `message`. By default the first error
+ends the session. Exit codes are 0 for success, 1 for operational errors,
 2 for usage and 3 for timeouts. The client timeout defaults to
 5000 ms per operation and accepts 1–30000 via `--timeout`.
 Host diagnostics stay on stderr. EOF and `quit` release the owned host.
+
+## Optional interactive recovery
+
+Use `node tools/surf.mjs --json --interactive http://127.0.0.1:8123`
+with a client that waits for each reply before sending another command.
+If a stored `@N` element explicitly reports that it is detached before
+an action starts, the CLI keeps the same page open. A typical reply is
+
+```json
+{"version":1,"command":"click","ok":false,"page":"p1","target":"@2","recoverable":true,"dispatched":false,"error":{"code":"stale","message":"Node detached before action. Take a new snapshot or quit."}}
+```
+
+Only continue on this combination of `stale`, `recoverable:true` and
+`dispatched:false`. Send `snapshot`, inspect its elements and explicitly
+choose the current target, or send `quit`. Any other next command ends
+the session. The CLI never retries an action. A recoverable reply alone
+does not set a failing exit code. Check each reply even on a clean exit.
+
+Unknown or navigation-cleared references, ID lookup errors, failed
+checks, origin changes, timeouts, host or cleanup failures and any
+error after dispatch remain terminal. The live test replaces the button
+after a fill, checks the old reference causes no submission, then uses
+the new reference once and compares the PNG with the batch result.
 
 ## Commands and scope
 

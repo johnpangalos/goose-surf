@@ -6,7 +6,7 @@ import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {inspect, parseArgs} from 'node:util';
 
-const usage = 'node tools/surf.mjs [--json] [--viewport 720x360] [--timeout 5000] http://127.0.0.1:PORT';
+const usage = 'node tools/surf.mjs [--json] [--interactive] [--viewport 720x360] [--timeout 5000] http://127.0.0.1:PORT';
 const commands = {
   open: '/path', goto: '/path', reload: '', pages: '', use: 'pN', close: '',
   wait: '#id [exact text]', snapshot: '', fill: 'target text', click: 'target',
@@ -22,7 +22,8 @@ export function options(args) {
   let parsed;
   try {
     parsed = parseArgs({args, allowPositionals:true, options:{
-      json:{type:'boolean'}, viewport:{type:'string', default:'720x360'}, timeout:{type:'string', default:'5000'},
+      json:{type:'boolean'}, interactive:{type:'boolean', default:false},
+      viewport:{type:'string', default:'720x360'}, timeout:{type:'string', default:'5000'},
     }});
   } catch { throw new Failure('usage', usage); }
   const {values, positionals:[origin]} = parsed;
@@ -31,7 +32,7 @@ export function options(args) {
   const [width, height] = values.viewport.split('x').map(Number);
   check(/^[1-9]\d{0,3}x[1-9]\d{0,3}$/.test(values.viewport) && width <= 1920 && height <= 1080, 'usage', usage);
   check(/^[1-9]\d{0,4}$/.test(values.timeout) && +values.timeout <= 30000, 'usage', usage);
-  return {origin, viewport:{width,height}, timeout:+values.timeout};
+  return {origin, viewport:{width,height}, timeout:+values.timeout, interactive:values.interactive};
 }
 
 export function parse(line) {
@@ -56,7 +57,7 @@ function describe(node) {
   return {tag:node.localName, id:node.id, type:node.type, connected:node.isConnected};
 }
 
-export function session(context, {origin}) {
+export function session(context, {origin, interactive}) {
   function fixtureURL(page) {
     const url = page.url();
     const current = URL.parse(url);
@@ -66,8 +67,10 @@ export function session(context, {origin}) {
 
   const tabs = new Map();
   let active, nextPage = 0, nextRef = 0;
+  let needsSnapshot = false;
   return async line => {
     const [command, arg, text] = parse(line);
+    check(!needsSnapshot || command === 'snapshot', 'stale', 'Expected snapshot or quit');
     if (command === 'pages') return {page:active, pages:[...tabs].map(([id,t]) => ({id, url:fixtureURL(t.page)}))};
     if (command === 'use') {
       check(tabs.has(arg), 'no_page', 'Unknown page ID');
@@ -126,6 +129,7 @@ export function session(context, {origin}) {
       }
       for (const handle of refs.values()) await handle.dispose();
       tab.refs = current;
+      needsSnapshot = false;
     } else if (command === 'screenshot') {
       const png = await page.screenshot({type:'png'});
       fixtureURL(page);
@@ -146,6 +150,14 @@ export function session(context, {origin}) {
       try {
         const {tag, type, connected} = await handle.evaluate(describe);
         fixtureURL(page);
+        // The retained node must report detachment before we call an action.
+        // Missing refs and thrown errors never enter this path.
+        if (interactive && !byId && connected === false && tabs.get(active) === tab &&
+            refs.get(arg) === handle && !page.isClosed()) {
+          needsSnapshot = true;
+          return {page:active, target:arg, recoverable:true, dispatched:false,
+            error:{code:'stale', message:'Node detached before action. Take a new snapshot or quit.'}};
+        }
         check(connected, 'stale', 'Take a new snapshot');
         const editable = tag === 'textarea' || (tag === 'input' && type === 'text');
         check(editable || tag === 'button' || (tag === 'input' && ['submit','button'].includes(type)), 'unsupported', 'Expected a text field or button');
@@ -233,13 +245,21 @@ async function main(args) {
     output({ok:true, pid:host.pid, browserVersion:browser.version(), viewport});
     lines = createInterface({input:process.stdin, terminal:false, crlfDelay:Infinity});
     let exited = false;
-    host.once('exit', () => { exited = true; lines.close(); });
+    function disconnected() { exited = true; lines.close(); }
+    function checkHost() {
+      check(!exited && browser.isConnected(), 'host', 'Host closed during the session');
+    }
+    host.once('exit', disconnected);
+    if (config.interactive) browser.once('disconnected', disconnected);
     for await (const line of lines) {
       if (!line.trim()) continue;
       const name = line.trim().split(' ', 1)[0];
       command = Object.hasOwn(commands, name) ? name : 'input';
       if (line.trim() === 'quit') break;
-      output({ok:true, ...await execute(line)});
+      if (config.interactive) checkHost();
+      const result = await execute(line);
+      if (config.interactive) checkHost();
+      output({ok:!result.error, ...result});
     }
     check(!exited, 'host', 'Host closed during the session');
   } catch (e) {
