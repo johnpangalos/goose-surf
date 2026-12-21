@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { inlineImageLifetime } from './inline-image-lifetime.mjs';
 import { frameMoves, frameReplacement } from './frame-lifecycle.mjs';
+import { frameFragment, fragmentPages } from './frame-fragment.mjs';
 import { debuggerScriptIdentity } from './debugger-scripts.mjs';
 import { inspectorViewport } from './inspector-viewport.mjs';
 import * as shadowMutations from './shadow-mutations.mjs';
@@ -56,6 +57,7 @@ const temp = await mkdtemp(join(tmpdir(), 'ks-'));
 
 // ------------------------------------------------------------- test site
 const PAGES = {
+  ...fragmentPages,
   '/canvas-metrics': canvasMetricsPage,
   '/navigation-entry': navigationPage,
   '/malformed-table-form': `<!doctype html><script>
@@ -11254,6 +11256,7 @@ T.detachedMessages = async ({page}) => {
   assert.deepEqual(log, ['active']);
 };
 T.frameMoves = options => frameMoves(options,base);
+T.frameFragment = options => frameFragment(options,base);
 T.frameReplacement = options => frameReplacement(options,base);
 T.frameNodeAdoption = async ({page,context}) => {
   await page.goto(base + '/');
