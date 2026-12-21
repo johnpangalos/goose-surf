@@ -28,11 +28,37 @@ bash build.sh --browser
 ./out/ks-serve --port 8787
 ```
 
+### Opt-in AOT engine
+
+The default page engine uses the native C path. To qualify the x86-64
+Wasm64 build, install GNU binutils and liblz4 and run on a supported
+Linux build machine that can generate the startup data.
+
+```sh
+KS_ENGINE_BACKEND=aot KS_BUILD_TIMINGS=1 bash build.sh --browser
+python3 -B tools/engine_layout.py out aot
+```
+
+This builds `src/ks_engine.goose` with Goosew v2026.6-1, wtime-aot
+v0.18.21 and the fixed typed adapter from that release. The build checks
+the archive, compiler and adapter hashes, the 40 callbacks, memory limits,
+entry points and native link before recording startup data. It fails if
+the requested backend or either embedded startup program is unavailable.
+The native controller, sandbox, prelude and optional modules use the
+usual build. Profile-guided compilation applies only to the native path.
+
+To switch back, run `KS_ENGINE_BACKEND=clang bash build.sh --browser`.
+A successful native build removes the previous AOT library. Repack into
+a new directory after switching backends.
+
 ## Running and packaging
 
 The native runtime consists of `out/ks-serve`, `out/ks-engine`,
 `out/assets/` and `out/ks-modules/` plus the system shared libraries.
-It listens on 127.0.0.1.
+AOT additionally requires `out/engine.so` beside `out/ks-engine`.
+The runtime packer uses GNU readelf to check that the linked engine
+and its sibling files match. Keep the packed directory together.
+The host listens on 127.0.0.1.
 Use `--port 0` for an automatically chosen port, or override the default
 engine and asset paths with `--engine` and `--assets`. The assets include
 a small `scene_host.wasm` for

@@ -1,0 +1,118 @@
+"""Check the fixed Surf adapter ABI and the ELF link before generating startup data."""
+import hashlib
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def require(ok, detail):
+    if not ok:
+        raise SystemExit(f"Incompatible Surf AOT build: {detail}")
+
+
+def number(stream):
+    value = 0
+    for shift in range(0, 70, 7):
+        byte = stream.read(1)[0]
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value
+    raise ValueError("Invalid Wasm length")
+
+
+def field(stream):
+    size = number(stream)
+    data = stream.read(size)
+    require(len(data) == size, "truncated Wasm field")
+    return data
+
+
+def signature(types):
+    codes = {0x7f: b'i', 0x7e: b'I', 0x7d: b'f', 0x7c: b'F'}
+    params, results = types
+    return b''.join(codes[t] for t in params) + b'>' + b''.join(codes[t] for t in results)
+
+
+def wasm(fixed):
+    # Only inspect the interface of the pinned Goose output. The compiler
+    # validates the module. Never synthesize the host policy from this input.
+    sections = {}
+    with open('out/engine.wasm', 'rb') as stream:
+        require(stream.read(8) == b'\0asm\x01\0\0\0', 'Wasm header')
+        while tag := stream.read(1):
+            payload = field(stream)
+            if tag != b'\0':
+                require(tag[0] not in sections, 'duplicate section')
+                sections[tag[0]] = io.BytesIO(payload)
+    require(8 not in sections, 'unexpected start section')
+    types, functions = [], []
+    t, imports, definitions, memory, exports = (sections[i] for i in (1, 2, 3, 5, 7))
+    for _ in range(number(t)):
+        require(t.read(1) == b'\x60', 'function type')
+        types.append((field(t), field(t)))
+    manifest = bytearray()
+    require(number(imports) == 40, 'import count')
+    for _ in range(40):
+        for part in (field(imports), field(imports)):
+            manifest.extend(str(len(part)).encode() + b':' + part)
+        require(imports.read(1) == b'\0', 'non-function import')
+        functions.append(number(imports))
+        manifest.extend(signature(types[functions[-1]]) + b';')
+    require(manifest == fixed, 'callback name, order or type')
+    functions.extend(number(definitions) for _ in range(number(definitions)))
+    require([number(memory) for _ in range(4)] == [1, 5, 16, 262144], 'memory64 limits')
+    remaining = {b'memory': (2, 0), b'_start': (0, b'>'), b'goose.reserve': (0, b'II>I')}
+    for _ in range(number(exports)):
+        name, kind, index = field(exports), exports.read(1)[0], number(exports)
+        value = signature(types[functions[index]]) if kind == 0 else index
+        require(remaining.pop(name, None) == (kind, value), f'export {name!r}')
+    require(not remaining and not any(s.read(1) for s in (t, imports, definitions, memory, exports)),
+            'incomplete interface')
+    print('Verified memory64, 40 typed imports and three exports')
+
+
+def elf(path, option):
+    return subprocess.check_output(['readelf', '-W', option, path], text=True,
+                                   env={**os.environ, 'LC_ALL': 'C'})
+
+
+def library(fixed):
+    lib = Path('out/engine.so')
+    require(lib.read_bytes().count(fixed) == 1, 'embedded callback manifest')
+    require(not re.search(r'\((NEEDED|INIT|INIT_ARRAY|PREINIT_ARRAY|TEXTREL)\)', elf(lib, '-d')),
+            'unexpected library dependencies or initializers')
+    symbols = elf(lib, '--dyn-syms')
+    for name in ('wtime_aot_import_manifest_v1', 'wtime_aot_new_typed_v1', 'wtime_aot_active_mem_data',
+                 'wtime_aot_active_reserve_v1', 'wtime_aot_call_export', 'wtime_aot_drop'):
+        require(re.search(r'\s' + name + r'\s*$', symbols, re.M), name)
+    require(not re.search(r'\swtime_aot_new\s*$', symbols, re.M), 'untyped constructor')
+    print('Verified typed library', hashlib.sha256(lib.read_bytes()).hexdigest())
+
+
+def linked():
+    exe = 'out/ks-engine.new'
+    link = Path('out/engine.map').read_text()
+    require(re.search(r'\.init_array\s+0x[\da-f]+\s+0x8\s+out/ks-sandbox\.o\b', link)
+            and ' begin' in elf('out/ks-sandbox.o', '-s'), 'sandbox constructor')
+    dyn, program = elf(exe, '-d'), elf(exe, '-l')
+    for token in ('(INIT_ARRAY)', '(NEEDED)', '[engine.so]', '[$ORIGIN]', 'BIND_NOW'):
+        require(token in dyn, token)
+    require('DYN' in elf(exe, '-h') and 'GNU_RELRO' in program, 'PIE and RELRO')
+    require('GNU_STACK' in program and not re.search(r'GNU_STACK.*RWE', program), 'stack permissions')
+    require('__stack_chk_fail' in elf(exe, '--dyn-syms'), 'stack protector')
+    print('Verified sandbox constructor, engine.so linkage, PIE, RELRO, NOW and stack flags')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['linked']:
+        linked()
+    else:
+        phase, adapter = sys.argv[1:]
+        # The build verifies the exact adapter digest before reading its constant.
+        source = Path(adapter).read_text()
+        strings = re.search(r'static const char imports\[\] =\s*((?:"[^"]*"\s*)+);', source)[1]
+        fixed = ''.join(re.findall(r'"([^"]*)"', strings)).encode()
+        {'wasm': wasm, 'library': library}[phase](fixed)

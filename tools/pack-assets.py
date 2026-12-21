@@ -72,9 +72,11 @@ fonts = sorted((src / "fonts").glob("*.ttf"))
 if len(fonts) != 12:
     parser.error("Expected the twelve built-in fonts")
 if args.runtime:
+    from engine_layout import engine_files
+    binaries = (args.src / "ks-serve", *engine_files(args.src))
     args.dest.mkdir()
-    for binary in ("ks-serve", "ks-engine"):
-        shutil.copy(args.src / binary, args.dest / binary)
+    for binary in binaries:
+        shutil.copy(binary, args.dest / binary.name)
     if (args.src / "ks-modules").is_dir():
         modules = args.dest / "ks-modules"
         modules.mkdir()
