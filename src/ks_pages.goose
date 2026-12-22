@@ -227,6 +227,18 @@ recursive fn page_fixed(es: Es&, b: i64) {
     }
 }
 
+// A float's border, contents and nested floats share a fragment origin.
+// Positioned descendants have their own placement.
+recursive fn page_float_owner(es: Es&, b: i64, owner: i64) {
+    while es.page_boxes.len <= b { es.page_boxes.push(PageBox {}); }
+    es.page_boxes[b].float_owner = owner;
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        if es.boxes[c].out < 3 { page_float_owner(es, c, owner); }
+        c = es.boxes[c].next;
+    }
+}
+
 // The source layout of a fragmented box stays continuous. Each subsequent
 // page consumes less of the source because its repeated edges take space.
 recursive fn mark_page_band(es: Es&, b: i64, band: i64, group: i64) {
@@ -487,6 +499,21 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         return growth + page_repeat(es, b, top, height);
     }
     let repeated = page_repeat(es, b, top, height);
+    // A float-only inline context has no lines to rewrap. Keep its
+    // continuous layout, but release a previous float's inset when a
+    // continuation begins on a sheet clear of the earlier exclusions.
+    if box.ifc && box.fn_ == 0 && box.kind == BX_BLOCK && !positioned && repeated == 0.0 {
+        var child = box.first;
+        while child >= 0 {
+            let f = es.boxes[child];
+            if f.out == 1 && f.kind == BX_BLOCK && !f.vertical_stack && !f.cut &&
+                child < es.page_boxes.len && es.page_boxes[child].left_exclusion_end > 0.0 &&
+                es.page_boxes[child].left_exclusion_end < f.h && s_kw(es, f.st, X_POSITION) == W_STATIC {
+                page_float_owner(es, child, child);
+            }
+            child = f.next;
+        }
+    }
     if repeated > 0.0 || box.ifc { return repeated; }
     if !parallel && box.kind != BX_BLOCK { return 0.0; }
     var shift = 0.0;
