@@ -1070,6 +1070,14 @@ fn pdf_contents(es: Es&, c: u8[>..]&, images: PdfImages&, page: const PrintSheet
                 clip.top = band.first_top;
                 clip.bottom = band.first_top + h;
             }
+        } else if b >= 0 && b < es.page_boxes.len && es.page_boxes[b].float_owner >= 0 {
+            let owner = es.page_boxes[b].float_owner;
+            let f = es.boxes[owner];
+            if top >= f.ay + es.page_boxes[owner].left_exclusion_end && top < f.ay + f.h {
+                // Remove only the exclusion, retaining the containing
+                // block's content origin and the float's own margin.
+                clip.x -= (f.x - inline_origin(es, f.parent) - lb_ml(es, f)) * k;
+            }
         }
         if es.tforms.len == 0 && es.root_box >= 0 && es.boxes[es.root_box].vertical_stack {
             clip.clip_sides = true;

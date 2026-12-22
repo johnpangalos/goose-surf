@@ -368,10 +368,11 @@ async function nestedKeeps(browser, engine) {
   const paper = ['5in','3in'];
   const refs = new Map();
   const render = (file,html) => print(browser,engine,join(dir,file),engine+'-'+basename(file,'.html'),html,paper);
-  for (const id of ['block-6','block-10','block-11','block-12','block-13','float-3']) {
+  for (const id of ['block-6','block-10','block-11','block-12','block-13','float-2','float-3','float-4']) {
     const [kind,n] = id.split('-');
     const file = kind+'-page-break-inside-avoid-'+n+'-print.html';
-    const ref = 'block-page-break-inside-avoid-'+(id==='block-13'?'8-':'')+'print-ref.html';
+    const ref = id==='float-2' ? 'float-page-break-inside-avoid-2-print-ref.html'
+      : 'block-page-break-inside-avoid-'+(id==='block-13'?'8-':'')+'print-ref.html';
     const html = await readFile(join(dir,file),'utf8');
     assert(html.includes('<link rel="match" href="'+ref+'">'),file);
     if (!refs.has(ref)) refs.set(ref,await render(ref));
@@ -379,6 +380,24 @@ async function nestedKeeps(browser, engine) {
     assert.equal(sheets.length,id==='block-13'?3:2,file);
     assertSamePages(refs.get(ref),sheets,engine+' '+file);
   }
+
+  // Both floats continue onto sheet two. The earlier one ends there,
+  // so only sheet three loses its inset. Keep padding and margin intact.
+  const continued = `<!doctype html><style>
+    @page {size:5in 3in; margin:0.5in;}
+    body {margin:0; padding-left:16px; print-color-adjust:exact}
+    div {float:left; background:green; width:48px; height:240px}
+    div+div {width:64px; height:432px; margin-left:8px; background:blue}
+  </style><div></div><div></div>`;
+  const pages = await render('continued-floats.html',continued);
+  const stripe = (color,end) => [[0,'ffffff'],[48,color],[end,'ffffff']];
+  const green = stripe('008000',240), blue = stripe('0000ff',240);
+  const tail = stripe('0000ff',96), blank = [[0,'ffffff']];
+  assert.deepEqual(pages.map(page=>[71,72,135,136,150].map(x=>bands(page,x)[2])),[
+    [green,green,blue,blue,blue],
+    [stripe('008000',96),stripe('008000',96),blue,blue,blue],
+    [blank,tail,tail,blank,blank],
+  ],engine+' continued floats');
 
   // Both sections exceed a fresh sheet. The inner one must split too,
   // keeping the smaller pair intact and pushing the trailing marker forward.

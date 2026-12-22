@@ -3739,6 +3739,14 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
             if x.out == 2 { fx = r - w; }
             es.boxes[c].x = inline_origin(es, b) + fx + lb_ml(es, x);
             es.boxes[c].y = bx_bt(es, b) + bx_pt(es, b) + y + lb_mt(es, x);
+            // Preserve the end of the preceding left exclusions before
+            // adding this float. A later sheet may start below all of them.
+            if es.paginating && x.out == 1 && x.parent == b && es.axis_box < 0 {
+                while es.page_boxes.len <= c { es.page_boxes.push(PageBox {}); }
+                es.page_boxes[c].left_exclusion_end = if fx > 0.0 {
+                    floats_bottom(es, W_LEFT) - y - lb_mt(es, x)
+                } else { 0.0 };
+            }
             es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
             return;
         }
