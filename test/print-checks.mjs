@@ -1,5 +1,6 @@
 // Print the CSS fragmentation, printing and text trimming references in the rendering selection.
 // Compare each browser to its own rendering of the supplied reference.
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -393,6 +394,34 @@ async function pagedColumns(browser, engine) {
   const paper = ['5in','3in'];
   const test = await print(browser,engine,join(dir,name+'.html'),engine+'-columns',source,paper);
   const ref = await print(browser,engine,join(dir,name+'-ref.html'),engine+'-columns-ref',undefined,paper);
+  // Report the complete pair before the first strict failure. Keep all bytes local.
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const pdfHash = async suffix => digest(await readFile(join(out,engine+'-columns'+suffix+'.pdf')));
+  console.log(engine,name,'test/ref PDF SHA256',await pdfHash(''),await pdfHash('-ref'));
+  for (let i=0;i<Math.max(test.length,ref.length);i++) {
+    const a = test[i], b = ref[i];
+    const describe = img => img && [...bands(img,0).slice(0,2),digest(img)];
+    const row = {sheet:i+1,test:describe(a),ref:describe(b)};
+    if (a && b && row.test[0]===row.ref[0] && row.test[1]===row.ref[1]) {
+      const [w,h] = row.test;
+      const rgb = a.subarray(-w*h*3), want = b.subarray(-w*h*3);
+      const sample = p => [p%w,Math.floor(p/w),rgb.toString('hex',p*3,p*3+3),want.toString('hex',p*3,p*3+3)];
+      let left=w,top=h,right=0,bottom=0,last;
+      row.pixels = 0;
+      for (let p=0;p<w*h;p++) {
+        if (rgb.readUIntBE(p*3,3)===want.readUIntBE(p*3,3)) continue;
+        const x=p%w, y=Math.floor(p/w);
+        row.first ??= sample(p);
+        last=p;
+        left=Math.min(left,x); top=Math.min(top,y);
+        right=Math.max(right,x+1); bottom=Math.max(bottom,y+1);
+        row.pixels++;
+      }
+      if (row.pixels) row.boundsExclusive=[left,top,right,bottom];
+      if (row.pixels>1) row.last=sample(last);
+    }
+    console.log(engine,name,JSON.stringify(row));
+  }
   assert.equal(test.length,3);
   assertSamePages(ref,test,engine+' '+name);
   for (const sheet of test.slice(1)) {
