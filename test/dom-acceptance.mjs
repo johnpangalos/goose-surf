@@ -116,12 +116,50 @@ export function domAcceptance(base) {
         const first = HTMLCollection.prototype.item.call(children, {
           valueOf() { document.adoptNode(list[0]); return 0; }
         });
-        return {typeErrors, converted, before, after:[list.length, live.length, group.length,
+        const borrowed = [Node.prototype.getRootNode.call(child.body) === child,
+                          Node.prototype.contains.call(child, child.body)];
+        return {typeErrors, converted, borrowed, before, after:[list.length, live.length, group.length,
           item.call(list, 0).ownerDocument === document, item.call(live, 0) === list[1], first === list[1]]};
       });
       console.log('collection receivers', JSON.stringify(result));
-      assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[],
+      assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[], borrowed:[true,true],
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
+
+      // Web IDL converts the options before DOM looks up the node's root.
+      await page.setViewportSize({width:96, height:48});
+      await page.setContent('<!doctype html><style>body{margin:0;background:white}#card{width:64px;height:32px;background:red}</style><body></body>');
+      const roots = await page.evaluate(() => {
+        const proto = Node.prototype, children = Object.getOwnPropertyDescriptor(proto, 'childNodes').get;
+        const fragment = document.createDocumentFragment(), card = document.createElement('div');
+        card.id = 'card';
+        const typeError = fn => {
+          try { fn(); return false; } catch (e) { return e instanceof TypeError; }
+        };
+        const invalid = ['isEqualNode','isSameNode','contains','lookupPrefix'].map(
+          name => typeError(() => proto[name].call(null, null)));
+        invalid.push(typeError(() => proto.removeChild.call(null, card)),
+                     typeError(() => children.call(proto)));
+        fragment.appendChild(card);
+        const live = children.call(fragment);
+        let reads = 0;
+        const options = {get composed() { reads++; document.body.appendChild(card); return false; }};
+        invalid.push(typeError(() => proto.getRootNode.call({}, options)));
+        for (const value of [false, 1, '']) invalid.push(typeError(() => card.getRootNode(value)));
+        const before = [reads, live.length, live[0] === card, card.getRootNode(null) === fragment];
+        const root = card.getRootNode(options);
+        const found = root.querySelector('#card');
+        if (found) found.style.backgroundColor = '#006644';
+        const after = [reads, live === fragment.childNodes, live.length, root === document, found === card,
+                       document.body.contains(card), card.isSameNode(card), card.isEqualNode(null), card.lookupPrefix(null)];
+        return {arity:proto.getRootNode.length, invalid, before, after};
+      });
+      console.log('node roots', JSON.stringify(roots));
+      const rgb = colors(await page.screenshot(),96,48);
+      const pixel = (x,y) => rgb.toString('hex',3*(96*y+x),3*(96*y+x+1));
+      assert.deepEqual(roots, {arity:0, invalid:Array(10).fill(true), before:[0,1,true,true],
+                               after:[1,true,0,true,true,true,true,false,null]});
+      assert.deepEqual([pixel(0,0),pixel(63,31),pixel(64,31),pixel(63,32)],
+                       ['006644','006644','ffffff','ffffff']);
     },
 
     // Keep literal, empty and wildcard namespaces distinct through adoption.
