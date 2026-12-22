@@ -62,6 +62,62 @@ symlinkSync(join(upstream, 'node_modules'), join(out, 'node_modules'));
 execFileSync('git', ['apply', '--no-index', here('wpt-exec.patch'), here('wpt-testdriver.patch')], { cwd: out });
 if (flag('--fresh-context'))
   execFileSync('git', ['apply', '--no-index', here('wpt-fresh-context.patch')], { cwd: out });
+
+// Keep first-attempt evidence when the local font IDL page registers no tests.
+// This function is copied into the temporary executor, never into the page.
+function observeFontScripts(page, url) {
+  const scripts = new Map(['testharness', 'testharnessreport', 'WebIDLParser', 'idlharness']
+    .map(name => [new URL('/resources/' + name + '.js', url).href, name]));
+  // Later events refer to the request's array index, including duplicate loads.
+  const events = [], requests = new WeakMap();
+  function record(...fields) {
+    if (events.length < 24) events.push(fields);
+    else if (events.length === 24) events.push(['truncated']);
+  }
+  const listeners = {
+    request(req) {
+      const name = scripts.get(req.url());
+      if (!name || events.length > 24) return;
+      requests.set(req, events.length);
+      record('request', name);
+    },
+    response(res) {
+      const req = res.request();
+      if (requests.has(req)) record('response', requests.get(req), res.status());
+    },
+    requestfinished(req) { if (requests.has(req)) record('finished', requests.get(req)); },
+    requestfailed(req) { if (requests.has(req)) record('failed', requests.get(req)); },
+    pageerror(error) {
+      try { if (page.url() !== url) return; } catch { return; }
+      const kind = ['ReferenceError', 'SyntaxError', 'TypeError'].includes(error?.name) ? error.name : 'Error';
+      const missing = /^(?:ReferenceError: )?idl_test is not defined$/.test(error?.message);
+      record('pageerror', kind, missing ? 'idl_test is not defined' : 'other');
+    },
+  };
+  for (const [event, fn] of Object.entries(listeners)) page.on(event, fn);
+  function stop() {
+    for (const [event, fn] of Object.entries(listeners)) page.off(event, fn);
+  }
+  return { events, stop };
+}
+
+const fontIdl = '/css/css-font-loading/idlharness.https.html';
+if (manifestCheck.ok && process.env.ONCE === '1' && !reference && !nativeHost &&
+    !flag('--fresh-context') && wptHost === 'web-platform.test' && tests.includes(fontIdl)) {
+  const source = readFileSync(runner, 'utf8');
+  const start = 'inFlight.set(laneTag, { testPath, idx, startedAt: t0, engine });';
+  const stop = 'inFlight.delete(laneTag);';
+  const row = '\n        subtests: r.subtests,';
+  if ([start, stop, row].some(anchor => source.split(anchor).length !== 2))
+    console.warn('Skipping font script diagnostics for an unexpected WPT runner');
+  else writeFileSync(runner, source
+    .replace(start, () => start + `\n      const trace = testPath === ${JSON.stringify(fontIdl)}
+        ? (${observeFontScripts})(page, WPT_BASE + testPath) : null;`)
+    .replace(stop, '$&\n        trace?.stop();')
+    .replace(row, `$&
+        ...(trace && !r.subtests.length && !Object.values(r.counts ?? {}).some(Boolean)
+          ? { fontScripts: trace.events } : {}),`));
+}
 if (reference) {
   // Keep the upstream liveness probe, using Chromium's discovery endpoint.
   const source = readFileSync(runner, 'utf8');
@@ -202,6 +258,7 @@ for (const r of rows) {
   if (r.retried || r.attempts > 1) retryCount++;
   actualCounts[r.actual] = (actualCounts[r.actual] ?? 0) + 1;
   results[id] = { actual: r.actual, theirs: theirs(id), reason, pass: (r.subtests ?? []).length - failed.length, failed: failed.map(s => [s.name, s.status, s.message]) };
+  if (id === fontIdl && r.fontScripts) results[id].fontScripts = r.fontScripts;
   const g = (groups[id.split('/').slice(1, id.startsWith('/css/') || id.startsWith('/html/') || id.startsWith('/dom/') ? 3 : 2).join('/')] ??= [0, 0]);
   if (required(id)) {
     g[1]++;

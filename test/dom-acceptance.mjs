@@ -2,6 +2,58 @@
 import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
+async function checkTokenLists(page) {
+  const result = await page.evaluate(() => {
+    const el = frames[0].document.createElement('span'), list = el.classList;
+    const {toggle, toString} = DOMTokenList.prototype;
+    const {get, set} = Object.getOwnPropertyDescriptor(DOMTokenList.prototype, 'value');
+    let conversions = 0;
+    const token = {toString() { conversions++; return 'active'; }};
+    const error = fn => { try { fn(); } catch (e) { return e.name; } };
+    const errors = [
+      error(() => toString.call({})), error(() => toString.call(null)),
+      error(() => get.call(Object.create(list))), error(() => set.call({}, token)),
+      error(() => toggle.call({}, token)), error(() => toggle.call(list)),
+      error(() => toggle.call(list, '')), error(() => toggle.call(list, 'two words')),
+    ];
+    const empty = [toString.call(list), el.hasAttribute('class'), conversions];
+    list.value = ' foo bar foo ';
+    const assigned = [el.className, list.value, list.length];
+    set.call(list, '  active active  ');
+    const literal = [get.call(list), toString.call(list), list.length];
+    const forced = [toggle.call(list, token, true), toggle.call(list, 'other', false), el.className];
+    const changes = [toggle.call(list, 'active'), toggle.call(list, 'active', false),
+                     toggle.call(list, 'active', true), toggle.call(list, 'active', undefined)];
+    return {arity:toggle.length, errors, empty, assigned, literal, forced, changes, conversions,
+            final:[list === el.classList, get.call(list), list.length, el.hasAttribute('class')]};
+  });
+  console.log('token lists', JSON.stringify(result));
+  const raw = '  active active  ';
+  assert.deepEqual(result, {
+    arity:1, errors:[...Array(6).fill('TypeError'), 'SyntaxError', 'InvalidCharacterError'],
+    empty:['',false,0], assigned:[' foo bar foo ',' foo bar foo ',2],
+    literal:[raw,raw,1], forced:[true,false,raw],
+    changes:[false,false,true,false], conversions:1, final:[true,'',0,true],
+  });
+
+  await page.setViewportSize({width:64, height:40});
+  await page.setContent(`<!doctype html><style>
+    body{margin:0;background:white} #card{width:48px;height:24px;background:red} #card.active{background:green}
+  </style><div id="card"></div><span class="  active active  "></span>`);
+  const copied = await page.evaluate(() => {
+    const source = document.querySelector('span'), card = document.getElementById('card');
+    let reads = 0;
+    Object.defineProperty(source.classList, 'value', {get() { reads++; return 'paused'; }});
+    card.className = String(source.classList);
+    return [card.className, reads];
+  });
+  const rgb = colors(await page.screenshot(),64,40);
+  const pixel = (x,y) => rgb.toString('hex',3*(64*y+x),3*(64*y+x+1));
+  assert.deepEqual(copied, [raw,0]);
+  assert.deepEqual([pixel(0,0),pixel(47,23),pixel(48,23),pixel(47,24)],
+                   ['008000','008000','ffffff','ffffff']);
+}
+
 export function domAcceptance(base) {
   return {
     async collapsedRanges({page}) {
@@ -124,6 +176,8 @@ export function domAcceptance(base) {
       console.log('collection receivers', JSON.stringify(result));
       assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[], borrowed:[true,true],
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
+
+      await checkTokenLists(page);
 
       // Web IDL converts the options before DOM looks up the node's root.
       await page.setViewportSize({width:96, height:48});

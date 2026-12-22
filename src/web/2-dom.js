@@ -922,16 +922,27 @@ const attributeMap = el => {
 const TL = $.symbol('tokens'), WS = /[ \t\n\f\r]+/;
 LIST_HIDDEN.add(TL);
 const tokensOf = v => (v === null ? [] : [...new Set(v.split(WS))].filter(Boolean));
+const checkTokenList = list => {
+  if (treeState.liveBrands.get(list) !== 'DOMTokenList') throw new TypeError('Illegal invocation');
+};
+// The stringifier reads the reflected attribute, including whitespace and
+// duplicates, even if script shadows the public value property.
+const tokenListValue = list => {
+  checkTokenList(list);
+  const { el, attr } = list[TL];
+  return $.attr(el, attr) || '';
+};
 class DOMTokenList {
   constructor() { illegal(); }
   get length() { return itemsOf(this).length; }
-  get value() { const { el, attr } = this[TL]; return $.attr(el, attr) || ''; }
+  get value() { return tokenListValue(this); }
   set value(v) { const { el, attr } = this[TL]; el.setAttribute(attr, v); }
   item(i) { need(1, arguments, "'item' on 'DOMTokenList'"); const l = itemsOf(this); i = toULong(i); return i < l.length ? l[i] : null; }
   contains(t) { need(1, arguments, "'contains' on 'DOMTokenList'"); return itemsOf(this).includes(str(t)); }
   add(...ts) { const l = itemsOf(this).slice(); for (const t of okTokens(ts)) if (!l.includes(t)) l.push(t); saveTokens(this, l); }
   remove(...ts) { ts = okTokens(ts); saveTokens(this, itemsOf(this).filter(x => !ts.includes(x))); }
-  toggle(t, force) {
+  toggle(t, force = undefined) {
+    checkTokenList(this);
     need(1, arguments, "'toggle' on 'DOMTokenList'");
     [t] = okTokens([t]);
     const l = itemsOf(this).slice(), i = l.indexOf(t);
@@ -952,7 +963,7 @@ class DOMTokenList {
     return true;
   }
   supports(t) { need(1, arguments, "'supports' on 'DOMTokenList'"); const { known } = this[TL]; if (!known) throw new TypeError("Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens."); return known.includes(lc(t)); }
-  toString() { return this.value; }
+  toString() { return tokenListValue(this); }
 }
 const okTokens = ts => {
   ts = ts.map(str);
@@ -963,7 +974,12 @@ const saveTokens = (t, l) => { const { el, attr } = t[TL]; if ($.attr(el, attr) 
 for (const m of ['entries', 'keys', 'values', 'forEach']) Object.defineProperty(DOMTokenList.prototype, m, { value: Array.prototype[m], writable: true, configurable: true, enumerable: true });
 hide(DOMTokenList.prototype, Symbol.iterator, Array.prototype[Symbol.iterator]);
 tag(DOMTokenList, 'DOMTokenList');
-const tokenList = (el, attr, known) => { const l = liveList(DOMTokenList.prototype, () => tokensOf($.attr(el, attr))); Reflect.defineProperty(l, TL, { value: { el, attr, known }, configurable: true }); return l; };
+const tokenList = (el, attr, known) => {
+  const list = liveList(DOMTokenList.prototype, () => tokensOf($.attr(el, attr)));
+  Reflect.defineProperty(list, TL, { value: { el, attr, known }, configurable: true });
+  treeState.liveBrands.set(list, 'DOMTokenList');
+  return list;
+};
 // A property that is an attribute's token list.
 const tokens = (C, prop, attr, known) => Object.defineProperty(C.prototype, prop, { get() { if (!$.isNode(this) || $.kind(this) !== 1) throw new TypeError('Illegal invocation'); return cached(this, prop, () => tokenList(this, attr, known)); }, set(v) { Reflect.set(this[prop], 'value', v); }, configurable: true, enumerable: true });
 
