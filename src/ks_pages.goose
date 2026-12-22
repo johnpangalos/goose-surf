@@ -564,6 +564,7 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
         }
         let y = top + x.y + shift;
         let keep = page_keep(es, c);
+        var split_keep = false;
         var moved = 0.0;
         let wrapper = !parallel && x.kind == BX_BLOCK && !x.ifc && x.h <= height;
         if keep || wrapper || x.ifc && bx_b0(es, c) > 0.0 {
@@ -573,6 +574,15 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
             // Do not split off just the padding before the first line.
             if x.h > room && x.h <= page.h && (keep || x.ifc && bx_b0(es, c) > room ||
                 wrapper && page_first_kept(es, c, room)) { moved = room; }
+            // An oversized block cannot honor its own avoid, but its
+            // descendants can still keep together. Break before it once
+            // if preceding flow used this sheet, then split it in place.
+            if keep && x.h > page.h && !parallel && !positioned && x.kind == BX_BLOCK &&
+                x.first >= 0 && !x.ifc && !x.cut && !x.vertical_stack &&
+                !in_columns(es, c) && (sizeless(es, c) & 2) == 0 {
+                split_keep = true;
+                if has_previous && previous > max(top, page.top) && y > page.top && room > 0.0 { moved = room; }
+            }
         }
         // The viewport for vw/vh stays on the first page. A normal-flow
         // block that starts on a different sheet has the new inline space
@@ -584,7 +594,9 @@ recursive fn page_flow(es: Es&, b: i64, top: f64, height: f64, parent_width: f64
             page_inline_space(es, c, width - parent_width);
         }
         var growth = 0.0;
-        if !keep && moved == 0.0 { growth = page_flow(es, c, y, height, width, positioned); }
+        if split_keep || (!keep && moved == 0.0) {
+            growth = page_flow(es, c, y + moved, height, width, positioned);
+        }
         es.boxes[c].y = x.y + shift + moved;
         if parallel {
             if moved + growth > 0.0 {
