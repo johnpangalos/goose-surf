@@ -584,8 +584,17 @@ const mixin = (C, o) => { const d = Object.getOwnPropertyDescriptors(o); for (co
 const unscopable = (C, ...names) => { const o = Object.create(null); for (const n of names) o[n] = true; Object.defineProperty(C.prototype, Symbol.unscopables, { value: o, configurable: true }); };
 const nextElement = n => { while (n && $.kind(n) !== 1) n = $.next(n); return n; };
 const prevElement = n => { while (n && $.kind(n) !== 1) n = $.prev(n); return n; };
+const mixParentNode = (C, kind) => {
+  // Each interface's getter must validate the receiver before caching a live collection.
+  mixin(C, {
+    get children() {
+      if (!$.isNode(this) || $.kind(this) !== kind) throw new TypeError('Illegal invocation');
+      return cached(this, 'children', () => collection(() => $.kids(this, true), null, this));
+    },
+  });
+  mixin(C, ParentNode);
+};
 const ParentNode = {
-  get children() { return cached(this, 'children', () => collection(() => $.kids(this, true), null, this)); },
   get firstElementChild() { return nextElement($.first(this)); },
   get lastElementChild() { return prevElement($.last(this)); },
   get childElementCount() { return $.kids(this, true).length; },
@@ -642,7 +651,7 @@ class DocumentFragment extends Node {
   constructor() { return Object.setPrototypeOf($.create(11), new.target.prototype); }
   getElementById(id) { id = str(id); return id === '' ? null : $.query(this, '#' + CSS.escape(id), false); }
 }
-mixin(DocumentFragment, ParentNode);
+mixParentNode(DocumentFragment, 11);
 unscopable(DocumentFragment, ...PARENT);
 tag(DocumentFragment, 'DocumentFragment');
 const ADOPTED = $.symbol('adopted sheets');
@@ -1241,7 +1250,7 @@ mixin(Element,{pseudo(type) {
   need(1,arguments,"'pseudo' on 'Element'");
   return getPseudo(this,str(type));
 }});
-mixin(Element, ParentNode);
+mixParentNode(Element, 1);
 mixin(Element, ChildNode);
 mixin(Element, Siblings);
 tag(Element, 'Element');

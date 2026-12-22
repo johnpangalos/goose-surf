@@ -538,7 +538,7 @@ const DESIGN = $.symbol('design mode');
 const bodyAttr = (d, n, v) => { const b = d.body; if (!b || $.name(b) !== 'body') return ''; if (v === undefined) return $.attr(b, n) || ''; b.setAttribute(n, nullStr(v)); };
 const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? K.editing(ask, c, or) : or; };
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
-mixin(Document, ParentNode);
+mixParentNode(Document, 9);
 mixin(Document, DocumentOrShadow);
 Object.defineProperty(Document.prototype, 'ariaNotify', {
   configurable: true, enumerable: true, writable: true,

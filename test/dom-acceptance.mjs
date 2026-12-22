@@ -26,6 +26,27 @@ async function checkElementCreation(page) {
   });
 }
 
+async function checkChildren(page) {
+  const results = await page.evaluate(() => {
+    const parents = [new Document(), document.createDocumentFragment(), document.createElement('section')];
+    const lists = parents.map(parent => parent.children);
+    return [Document, DocumentFragment, Element].map((C, i) => {
+      const parent = parents[i], doc = parent.ownerDocument || parent;
+      const get = Object.getOwnPropertyDescriptor(C.prototype, 'children').get;
+      const list = lists[i];
+      parent.appendChild(doc.createComment('ignored'));
+      const child = parent.appendChild(doc.createElement('item'));
+      const added = list.length === 1 && list[0] === child && list === get.call(parent);
+      parent.removeChild(child);
+      const errors = [C.prototype, {}, ...parents.filter(p => p !== parent)].map(receiver => {
+        try { get.call(receiver); return false; } catch (e) { return e instanceof TypeError; }
+      });
+      return {errors, added, removed:list.length === 0 && list === parent.children};
+    });
+  });
+  assert.deepEqual(results, Array(3).fill({errors:[true,true,true,true], added:true, removed:true}));
+}
+
 async function checkMoveBefore(page) {
   const results = await page.evaluate(() => {
     const xml = document.implementation.createDocument(null, '', null);
@@ -224,6 +245,7 @@ export function domAcceptance(base) {
       assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[], borrowed:[true,true],
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
 
+      await checkChildren(page);
       await checkMoveBefore(page);
       await checkTokenLists(page);
 
