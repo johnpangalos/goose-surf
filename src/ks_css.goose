@@ -4454,6 +4454,7 @@ fn style_update(es: Es&) {
     for i in es.nodes.len { es.nodes[i].style = -1; }
     es.css_moving.clear();
     es.css_easing.clear();
+    es.css_discrete = false;
     es.root_fs = 16.0;
     es.root_st = -1;
     if es.rule_stale { css_index(es); }
@@ -6423,7 +6424,8 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     let hidden = s_kw(es, st, X_DISPLAY) == W_NONE;
     let behavior = sv(es, st, X_TRANSITION_BEHAVIOR);
     let rendered = d.k == CV_STR && style_displayed(es, es.styles[st].parent);
-    if rendered && (!hidden || behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal")) {
+    let discrete = behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal");
+    if rendered && (!hidden || discrete) {
         let s = es.strs[d.s];
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
     }
@@ -6434,7 +6436,10 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // Otherwise an interrupted sample becomes the next before-change style.
     if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && style_displayed(es, es.styles[st].parent) {
         if key != n { es.pseudo_motion = true; }
-        if on { es.css_easing.push(key); }
+        if on {
+            es.css_easing.push(key);
+            if discrete { es.css_discrete = true; }
+        }
         if slot < 0 {
             slot = es.css_held.len;
             es.css_held.push(false);

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
 export async function cssomValues({page,reference,base}) {
+  await liveStyleReads(page);
+
   // get and has read the live declarations, even when script shadows getAll.
   await page.setContent(`<!doctype html><style>#sheet { width: 10px }</style>
     <div id="sheet"></div><div id="direct" style="width:10px"></div><div id="copy"></div>`);
@@ -200,6 +202,28 @@ export async function cssomValues({page,reference,base}) {
   }
   await page.goto(base + '/local-worker/');
   await numericConversions(page,reference);
+}
+
+async function liveStyleReads(page) {
+  await page.setContent(`<!doctype html><style>
+    section { width: 120px }
+    div { width: 50%; opacity: .5 }
+    @container (width > 160px) { div { display: flex; opacity: .75 } }
+  </style><section><div></div></section>`);
+  assert.deepEqual(await page.evaluate(() => {
+    const parent = document.querySelector('section'), child = parent.firstElementChild;
+    const style = getComputedStyle(child);
+    const read = () => [style.display, style.opacity, style.width];
+    const initial = read();
+    parent.style.width = '200px';
+    child.style.opacity = '.25';
+    const changed = read();
+    child.style.opacity = '';
+    parent.style.containerType = 'inline-size';
+    const wide = read();
+    parent.style.width = '100px';
+    return [initial, changed, wide, read()];
+  }), [['block','0.5','60px'], ['block','0.25','100px'], ['flex','0.75','100px'], ['block','0.5','50px']]);
 }
 
 // Constrain a smaller or larger box so the winning size limit affects layout.
