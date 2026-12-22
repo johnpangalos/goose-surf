@@ -31,6 +31,8 @@ class Event:
 
 class Fake:
     """One scripted navigation. Times are offsets from its start, in milliseconds."""
+    fixture = FIXTURE
+
     def __init__(self, events=(Event(),), commit_ms=1):
         self.events = events
         self.commit_ms = commit_ms
@@ -131,7 +133,7 @@ class Smoke:
             self.timeouts.update(body)
             return reply(None)
         if tail == ["url"] and method == "POST":
-            if body != {"url": FIXTURE}:
+            if body != {"url": self.fake.fixture}:
                 return error(400, "invalid argument", "Expected the fixed document")
             if self.attempted:
                 return error(500, "unsupported operation", "Single navigation only")
@@ -150,7 +152,7 @@ class Smoke:
     def _navigate(self):
         limit = self.timeouts["pageLoad"]
         with self.fake.listen():
-            commit = self.fake.navigate(FIXTURE, limit)
+            commit = self.fake.navigate(self.fake.fixture, limit)
             if commit is None:
                 return error(500, "timeout", "No commit by the deadline")
             loader = commit.get("loaderId")
