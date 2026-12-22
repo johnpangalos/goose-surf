@@ -180,7 +180,7 @@ export class Worker {
   }
   async #fetch(data) {
     const tell = r => { if (!this.#closed) this.#engine.fetched(data.id, r); };
-    tell(await this.#frame.page.network.loadForPage(this.#frame, { ...data, sourceSite: this.url }, { control: c => this.#streams.set(data.id, { control: c, keepalive: !!data.keepalive }), part: tell }));
+    tell(await this.#frame.page.network.loadForPage(this.#frame, { ...data, sourceSite: this.url }, { allowCachedBody: true, control: c => this.#streams.set(data.id, { control: c, keepalive: !!data.keepalive }), part: tell }));
     this.#streams.delete(data.id);
   }
   close() {
@@ -584,10 +584,15 @@ export class Worker {
       return this.#engine.callWhilePaused(method, rest);
     }
     if (this.#debuggers.size && (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn')) {
-      const text = method === 'Runtime.evaluate' ? rest.expression : rest.functionDeclaration;
+      let r2 = rest;
+      if (method === 'Runtime.evaluate' && typeof r2._ksExpr === 'number' && typeof Process !== 'undefined' && Process.readCachedExpr) {
+        const { _ksExpr, ...r3 } = r2;
+        r2 = { ...r3, expression: Process.readCachedExpr(_ksExpr) };
+      }
+      const text = method === 'Runtime.evaluate' ? r2.expression : r2.functionDeclaration;
       const debugScript = this.#nextScript++;
       if (typeof text === 'string' && text.length <= 1048576) this.#compiling.set(debugScript, { text });
-      try { return await this.#engine.call(method, { ...rest, debugScript }); }
+      try { return await this.#engine.call(method, { ...r2, debugScript }); }
       finally { this.#compiling.delete(debugScript); }
     }
     return this.#engine.call(method, rest);

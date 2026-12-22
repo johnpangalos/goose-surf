@@ -163,7 +163,7 @@ fn template_content(es: Es&, n: i64) -> i64 {
 }
 
 // Dirty the tree: anything cached about style or layout is stale.
-fn dom_touch(es: Es&) { es.dom_ver += 1; es.render_all = es.dom_ver; es.sd_full = true; }
+fn dom_touch(es: Es&) { es.dom_ver += 1; es.render_all = es.dom_ver; es.sd_full = true; es.layout_struct_dirty = true; }
 // Dirty only the currently shown document's tree without invalidating unrelated realms.
 fn touch_shown(es: Es&) {
     es.dom_ver += 1;
@@ -173,16 +173,68 @@ fn touch_shown(es: Es&) {
 }
 // -- what styles a change to the document can change
 fn style_mark(es: Es&, n: i64) {
+    if es.motion_base.count > 0 { es.motion_base.remove(n); }
     if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }
     if es.nodes[n].sdirty == 0 { es.sd_nodes.push(n); }
     es.nodes[n].sdirty = 1;
     if es.sd_nodes.len > 400 { es.sd_full = true; }
 }
+fn style_mark_anim(es: Es&, n: i64) {
+    if es.motion_base.count > 0 { es.motion_base.remove(n); }
+    if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }
+    let sd = es.nodes[n].sdirty;
+    if sd == 0 {
+        es.sd_nodes.push(n);
+        es.nodes[n].sdirty = 4;
+        if es.sd_nodes.len > 400 { es.sd_full = true; }
+    } else if sd == 5 {
+        es.nodes[n].sdirty = 4;
+    }
+}
+fn style_mark_motion(es: Es&, n: i64) {
+    if es.sd_full || es.nodes[n].kind != NK_ELEMENT { return; }
+    if es.nodes[n].sdirty == 0 {
+        es.sd_nodes.push(n);
+        es.nodes[n].sdirty = 5;
+        if es.sd_nodes.len > 400 { es.sd_full = true; }
+    }
+}
+fn link_is_stylesheet(es: const Es&, n: i64) -> bool {
+    if es.nodes[n].ns != 0 || es.sheet_base.contains(n) || nd_value(es, n) >= 0 { return true; }
+    var a = es.nodes[n].attr;
+    while a >= 0 {
+        if es.attrs[a].ns == 0 && str_eq_ascii(es, es.attrs[a].name, "rel") {
+            let v = es.attrs[a].val;
+            if v < 0 { return false; }
+            let s = es.strs[v];
+            var i: i64 = 0;
+            while i < s.len {
+                while i < s.len && (es.units[s.start + i] == 32 || es.units[s.start + i] == 9 || es.units[s.start + i] == 10 || es.units[s.start + i] == 13 || es.units[s.start + i] == 12) { i += 1; }
+                let t0 = i;
+                while i < s.len && !(es.units[s.start + i] == 32 || es.units[s.start + i] == 9 || es.units[s.start + i] == 10 || es.units[s.start + i] == 13 || es.units[s.start + i] == 12) { i += 1; }
+                if i - t0 == 10 {
+                    let word = "stylesheet";
+                    var eq = true;
+                    for j in 10 {
+                        let c = es.units[s.start + t0 + j] as i64;
+                        let lc = if c >= 65 && c <= 90 { c + 32 } else { c };
+                        if lc != (word[j] as i64) { eq = false; break; }
+                    }
+                    if eq { return true; }
+                }
+            }
+            return false;
+        }
+        a = es.attrs[a].next;
+    }
+    return false;
+}
 // Does the element (or what's under it) say how the document is styled?
 recursive fn styles_doc(es: Es&, n: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT { return false; }
     let k = es.nodes[n].name;
-    if k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || nd_shadow(es, n) >= 0 { return true; }
+    if k == A_LINK { return link_is_stylesheet(es, n); }
+    if k == A_STYLE || k == A_SLOT || k == A_HTML || k == A_BODY || k == A_HEAD || nd_shadow(es, n) >= 0 { return true; }
     if es.nodes[n].ns == 0 && (k == A_META || k == A_BASE) { return true; }
     var c = es.nodes[n].first;
     while c >= 0 { if styles_doc(es, c) { return true; } c = es.nodes[c].next; }
@@ -271,13 +323,171 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
         }
     }
 }
+fn has_gate_active(es: const Es&) -> bool {
+    let m = es.has_gate_mask;
+    if m == 0 { return false; }
+    if es.forced_pseudo.count > 0 { return true; }
+    if (m & 1) != 0 && es.focus >= 0 { return true; }
+    if (m & 2) != 0 && es.hover >= 0 { return true; }
+    if (m & 8) != 0 && es.tops.len > 0 { return true; }
+    if (m & 16) != 0 && es.targets.count > 0 { return true; }
+    return false;
+}
+fn has_subj_sees(es: Es&, n: i64) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT { return false; }
+    if es.has_subj_feat.contains(es.nodes[n].name) { return true; }
+    let id = attr_get(es, n, A_ID);
+    if id >= 0 { let x = intern(es, id); if es.has_subj_feat.contains(x) { return true; } }
+    let c0, cn = node_classes(es, n);
+    for k in cn { if es.has_subj_feat.contains(es.cls_pool[c0 + k]) { return true; } }
+    if es.has_subj_attr.count > 0 {
+        var a = es.nodes[n].attr;
+        while a >= 0 { if es.has_subj_attr.contains(es.attrs[a].name) { return true; } a = es.attrs[a].next; }
+    }
+    return false;
+}
+fn has_invalidate(es: Es&, start: i64) {
+    if es.has_rel_sib || es.has_subj_any || has_gate_active(es) {
+        es.sd_full = true;
+        es.layout_struct_dirty = true;
+        return;
+    }
+    var anc = start;
+    while anc >= 0 {
+        if es.nodes[anc].kind == NK_ELEMENT && has_subj_sees(es, anc) {
+            if !sx_has_in_anc && !es.rule_stale { style_mark_anim(es, anc); }
+            else { style_mark(es, anc); }
+            style_siblings(es, anc);
+        }
+        anc = es.nodes[anc].parent;
+    }
+}
+fn words_hit_bloom256(es: const Es&, v: i64, bloom: const u64[:]) -> bool {
+    if v < 0 || (bloom[0] | bloom[1] | bloom[2] | bloom[3]) == 0 { return false; }
+    let s = es.strs[v];
+    var i: i64 = 0;
+    while i < s.len {
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let at = i;
+        while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        if i == at { break; }
+        let word = es.units[s.start + at..s.start + i];
+        let a = existing_atom(es, word, str_hash_units(word));
+        if a >= 0 && bloom256_has(bloom, a) { return true; }
+    }
+    return false;
+}
+fn extract_class_atoms(es: const Es&, v: i64, out: i32[:]) -> i64 {
+    if v < 0 { return 0; }
+    let s = es.strs[v];
+    var i: i64 = 0;
+    var n: i64 = 0;
+    while i < s.len {
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let at = i;
+        while i < s.len && !is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        if i == at { break; }
+        let word = es.units[s.start + at..s.start + i];
+        let a = existing_atom(es, word, str_hash_units(word));
+        if a >= 0 {
+            if n >= out.len { return -1; }
+            out[n] = a as i32;
+            n += 1;
+        }
+    }
+    return n;
+}
+fn class_diff_hits(es: const Es&, was: i64, now: i64, want_anc: bool, want_sib: bool) -> bool, bool {
+    if !want_anc && !want_sib { return false, false; }
+    let anc_any = want_anc && (anc_cls_bloom[0] | anc_cls_bloom[1] | anc_cls_bloom[2] | anc_cls_bloom[3]) != 0;
+    let sib_any = want_sib && (sib_cls_bloom[0] | sib_cls_bloom[1] | sib_cls_bloom[2] | sib_cls_bloom[3]) != 0;
+    if !anc_any && !sib_any { return false, false; }
+    if was == now { return false, false; }
+    var wa: i32[64] = [0; 64];
+    var na: i32[64] = [0; 64];
+    let wn = extract_class_atoms(es, was, wa[..]);
+    let nn = if wn >= 0 { extract_class_atoms(es, now, na[..]) } else { -1 };
+    if wn < 0 || nn < 0 {
+        let ha = anc_any && (words_hit_bloom256(es, was, anc_cls_bloom[..]) || words_hit_bloom256(es, now, anc_cls_bloom[..]));
+        let hs = sib_any && (words_hit_bloom256(es, was, sib_cls_bloom[..]) || words_hit_bloom256(es, now, sib_cls_bloom[..]));
+        return ha, hs;
+    }
+    var ha = false;
+    var hs = false;
+    for i in wn {
+        let a = wa[i];
+        var same = false;
+        for j in nn { if na[j] == a { same = true; break; } }
+        if !same {
+            let ai = a as i64;
+            if anc_any && !ha && bloom256_has(anc_cls_bloom[..], ai) { ha = true; }
+            if sib_any && !hs && bloom256_has(sib_cls_bloom[..], ai) { hs = true; }
+            if (!anc_any || ha) && (!sib_any || hs) { return ha, hs; }
+        }
+    }
+    for j in nn {
+        let a = na[j];
+        var same = false;
+        for i in wn { if wa[i] == a { same = true; break; } }
+        if !same {
+            let ai = a as i64;
+            if anc_any && !ha && bloom256_has(anc_cls_bloom[..], ai) { ha = true; }
+            if sib_any && !hs && bloom256_has(sib_cls_bloom[..], ai) { hs = true; }
+            if (!anc_any || ha) && (!sib_any || hs) { return ha, hs; }
+        }
+    }
+    return ha, hs;
+}
+fn str_atom_hits_bloom256(es: const Es&, v: i64, bloom: const u64[:]) -> bool {
+    if v < 0 || (bloom[0] | bloom[1] | bloom[2] | bloom[3]) == 0 { return false; }
+    let s = es.strs[v];
+    if s.atom >= 0 { return bloom256_has(bloom, s.atom); }
+    let word = es.units[s.start..s.start + s.len];
+    let a = existing_atom(es, word, str_hash_units(word));
+    return a >= 0 && bloom256_has(bloom, a);
+}
 fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
     if !touch_node(es, n) { return; }
     let k = es.nodes[n].name;
     let p = es.nodes[n].parent;
-    if es.sx_has > 0 && (es.has_attr.contains(name) || (name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) { es.sd_full = true; return; }
-    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || nd_shadow(es, n) >= 0 || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; return; }
-    style_mark(es, n);
+    if es.sx_has > 0 {
+        if has_gate_active(es) { es.sd_full = true; es.layout_struct_dirty = true; return; }
+        if es.has_any || es.has_attr.contains(name) || ((name == A_CLASS || name == A_ID) && (has_words(es, was) || has_words(es, now) || has_sees(es, n))) {
+            has_invalidate(es, p);
+            if es.sd_full { return; }
+        }
+    }
+    if name == A_SLOT || k == A_STYLE || k == A_LINK || k == A_SLOT || k == A_HTML || k == A_BODY || nd_shadow(es, n) >= 0 || (p >= 0 && nd_shadow(es, p) >= 0) || (es.nodes[n].ns == 0 && (k == A_META || k == A_BASE)) { es.sd_full = true; es.layout_struct_dirty = true; return; }
+    let css_only = name == A_CLASS || name == A_ID || name == A_STYLE ||
+        (name >= 0 && (str_starts_ascii(es, name, "data-") || str_starts_ascii(es, name, "aria-") ||
+        str_eq_ascii(es, name, "role") || str_eq_ascii(es, name, "title") || str_eq_ascii(es, name, "tabindex")));
+    if !css_only {
+        es.layout_struct_dirty = true;
+    }
+    var affects_desc = true;
+    var affects_sib = true;
+    if css_only && !es.doc_quirks && !es.rule_stale {
+        if name == A_CLASS {
+            affects_desc = bloom256_has(anc_attr_bloom[..], name);
+            affects_sib = bloom256_has(sib_attr_bloom[..], name);
+            if !affects_desc || !affects_sib {
+                let da, ds = class_diff_hits(es, was, now, !affects_desc, !affects_sib);
+                affects_desc = affects_desc || da;
+                affects_sib = affects_sib || ds;
+            }
+        } else if name == A_ID {
+            affects_desc = bloom256_has(anc_attr_bloom[..], name) ||
+                str_atom_hits_bloom256(es, was, anc_id_bloom[..]) ||
+                str_atom_hits_bloom256(es, now, anc_id_bloom[..]);
+            affects_sib = bloom256_has(sib_attr_bloom[..], name) ||
+                str_atom_hits_bloom256(es, was, sib_id_bloom[..]) ||
+                str_atom_hits_bloom256(es, now, sib_id_bloom[..]);
+        } else {
+            affects_desc = bloom256_has(anc_attr_bloom[..], name);
+            affects_sib = bloom256_has(sib_attr_bloom[..], name);
+        }
+    }
+    if affects_desc { style_mark(es, n); } else { style_mark_anim(es, n); }
     if es.sx_auto_dir && name == atom(es, "dir") { touch_direction(es, p); }
     if (name == A_CLASS || name == A_STYLE) && es.layout_ver == es.dom_ver - 1 {
         es.flow_ver = es.dom_ver;
@@ -286,13 +496,35 @@ fn mark_attr_change(es: Es&, n: i64, name: i64, was: i64, now: i64) {
         es.flow_edit = 0;
         es.flow_base = es.layout_ver;
     }
-    style_siblings(es, n);
+    if affects_sib { style_siblings(es, n); }
+}
+fn node_hits_sib_anc(es: Es&, s: i64) -> bool {
+    if !sx_sib_in_anc { return false; }
+    if sib_anc_any || es.rule_stale || es.doc_quirks { return true; }
+    if es.nodes[s].kind != NK_ELEMENT { return false; }
+    if sib_anc_has_tag && bloom256_has(sib_anc_tag[..], es.nodes[s].name) { return true; }
+    if sib_anc_has_cls {
+        let c0, cn = node_classes(es, s);
+        for k in cn { if bloom256_has(sib_anc_cls[..], es.cls_pool[c0 + k]) { return true; } }
+    }
+    if sib_anc_has_attr {
+        var a = es.nodes[s].attr;
+        while a >= 0 {
+            if bloom256_has(sib_anc_attr[..], es.attrs[a].name) { return true; }
+            a = es.attrs[a].next;
+        }
+    }
+    return false;
+}
+fn style_mark_sib(es: Es&, s: i64) {
+    if !node_hits_sib_anc(es, s) && !es.rule_stale { style_mark_anim(es, s); }
+    else { style_mark(es, s); }
 }
 fn style_siblings(es: Es&, n: i64) {
     if es.sx_sib || es.sx_nth_of {
         var s = es.nodes[n].next;
-        while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
-        if es.sx_nth_of { s = es.nodes[n].prev; while s >= 0 { style_mark(es, s); s = es.nodes[s].prev; } }
+        while s >= 0 { style_mark_sib(es, s); s = es.nodes[s].next; }
+        if es.sx_nth_of { s = es.nodes[n].prev; while s >= 0 { style_mark_sib(es, s); s = es.nodes[s].prev; } }
     }
 }
 // A parent gaining or losing text can change :empty, including in
@@ -300,7 +532,8 @@ fn style_siblings(es: Es&, n: i64) {
 fn touch_empty(es: Es&, parent: i64) {
     if !es.sx_empty { return; }
     if es.has_struct { es.sd_full = true; return; }
-    style_mark(es, parent);
+    if !sx_empty_in_anc && !es.rule_stale { style_mark_anim(es, parent); }
+    else { style_mark(es, parent); }
     style_siblings(es, parent);
 }
 // A change to the first strong character can affect inherited direction
@@ -345,13 +578,18 @@ fn css_text_is_noop(es: const Es&, lo: i64, hi: i64) -> bool {
     }
     return !in_block;
 }
-fn noop_style_in_head(es: const Es&, parent: i64, n: i64) -> bool {
+fn noop_style_in_head(es: Es&, parent: i64, n: i64) -> bool {
     let nd = es.nodes[n];
-    if nd.kind != NK_ELEMENT || nd.name != A_STYLE || nd.ns != 0 || nd.attr >= 0 || nd.next >= 0 { return false; }
+    if nd.kind != NK_ELEMENT || nd.ns != 0 || nd.next >= 0 { return false; }
+    let is_style = nd.name == A_STYLE && nd.attr < 0;
+    let is_inert_link = nd.name == A_LINK && !link_is_stylesheet(es, n);
+    let is_script = nd.name == A_SCRIPT;
+    if !is_style && !is_inert_link && !is_script { return false; }
     let pd = es.nodes[parent];
     if pd.kind != NK_ELEMENT || pd.name != A_HEAD || pd.ns != 0 || pd.box >= 0 { return false; }
     if es.layout_ver < 0 || es.layout_ver < es.render_all || es.layout_ver < es.render_tree ||
-       es.sx_has > 0 || es.sx_reverse || es.sx_empty || es.sx_auto_dir { return false; }
+       es.sx_reverse || es.sx_empty || es.sx_auto_dir { return false; }
+    if es.sx_has > 0 && (has_gate_active(es) || es.has_any || has_sees_under(es, n)) { return false; }
     // Require established display:none on <head>; display:contents produces no
     // box on <head> while still allowing visible <style> children.
     if pd.style < 0 { return false; }
@@ -359,6 +597,7 @@ fn noop_style_in_head(es: const Es&, parent: i64, n: i64) -> bool {
     if pv < 0 || es.cvals[pv].k != CV_KW || es.cvals[pv].s != A_NONE { return false; }
     if nd_shadow(es, n) >= 0 || nd_shadow(es, parent) >= 0 || nd_value(es, n) >= 0 || es.sheet_base.contains(n) { return false; }
     if node_root(es, parent) != es.doc { return false; }
+    if is_inert_link || is_script { return true; }
     var c = nd.first;
     while c >= 0 {
         let cd = es.nodes[c];
@@ -378,13 +617,15 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
         advance_dom_ver_inert(es);
         return;
     }
+    es.layout_struct_dirty = true;
     let clean = es.layout_ver >= es.render_tree && es.layout_ver >= es.render_all;
     if !touch_node(es, parent) { return; }
     if es.sx_auto_dir { touch_direction(es, parent); }
     if es.sx_has > 0 && es.nodes[n].kind == NK_ELEMENT {
+        if has_gate_active(es) { es.sd_full = true; return; }
         var seen = es.has_any || has_sees_under(es, n);
         if !seen && es.has_struct { var s = es.nodes[parent].first; while s >= 0 && !seen { seen = has_sees(es, s); s = es.nodes[s].next; } }
-        if seen { es.sd_full = true; return; }
+        if seen { has_invalidate(es, parent); if es.sd_full { return; } }
     }
     if es.nodes[parent].kind != NK_ELEMENT || nd_shadow(es, parent) >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
     if !gone { style_mark(es, n); }
@@ -407,16 +648,45 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
         return;
     }
     // Adding or removing the last child cannot change earlier siblings'
-    // forward indices. The UA sheet itself uses :first-of-type, so treating
-    // all structural selectors alike would revisit every row on append.
-    let prev = es.nodes[n].prev;
-    let empty = es.sx_empty && (prev < 0 || es.nodes[prev].kind != NK_ELEMENT);
-    if empty || es.sx_reverse || (es.sx_struct > 0 && es.nodes[n].next >= 0) {
-        style_mark(es, parent);
-        if empty { style_siblings(es, parent); }
-    } else if es.sx_sib {
-        var s = es.nodes[n].next;
-        while s >= 0 { style_mark(es, s); s = es.nodes[s].next; }
+    // forward indices, and plain :last-child/:last-of-type only affect the
+    // immediately preceding element (or same-tag element) when appending/removing at the end.
+    var prev_el: i64 = es.nodes[n].prev;
+    while prev_el >= 0 && es.nodes[prev_el].kind != NK_ELEMENT { prev_el = es.nodes[prev_el].prev; }
+    var next_el: i64 = es.nodes[n].next;
+    while next_el >= 0 && es.nodes[next_el].kind != NK_ELEMENT { next_el = es.nodes[next_el].next; }
+    let empty = es.sx_empty && prev_el < 0 && next_el < 0;
+    if empty {
+        if !sx_empty_in_anc && !es.rule_stale { style_mark_anim(es, parent); }
+        else { style_mark(es, parent); }
+        style_siblings(es, parent);
+    } else if next_el < 0 && !es.sx_nth_rev {
+        if es.sx_reverse && prev_el >= 0 {
+            style_mark_sib(es, prev_el);
+            if es.sx_last_type {
+                let want_name = es.nodes[n].name;
+                let want_ns = es.nodes[n].ns;
+                var s = prev_el;
+                while s >= 0 {
+                    if es.nodes[s].kind == NK_ELEMENT && es.nodes[s].name == want_name && es.nodes[s].ns == want_ns {
+                        if s != prev_el { style_mark_sib(es, s); }
+                        break;
+                    }
+                    s = es.nodes[s].prev;
+                }
+            }
+        }
+    } else if es.sx_reverse {
+        var s = es.nodes[parent].first;
+        while s >= 0 {
+            if es.nodes[s].kind == NK_ELEMENT && s != n { style_mark_sib(es, s); }
+            s = es.nodes[s].next;
+        }
+    } else if (es.sx_struct > 0 || es.sx_sib) && next_el >= 0 {
+        var s = next_el;
+        while s >= 0 {
+            if es.nodes[s].kind == NK_ELEMENT { style_mark_sib(es, s); }
+            s = es.nodes[s].next;
+        }
     }
 }
 // The data of text node n changed.
@@ -429,9 +699,11 @@ fn change_text(es: Es&, n: i64, data: i64) {
     }
     let p = es.nodes[n].parent;
     if !touch_node(es, n) || p < 0 { return; }
+    es.layout_struct_dirty = true;
     if es.sx_auto_dir { touch_direction(es, p); }
-    if es.sx_has > 0 && (es.has_struct || es.has_any) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; return; }
-    if is_text(es.nodes[n].kind) && (es.strs[old].len == 0) != (es.strs[data].len == 0) { touch_empty(es, p); }
+    let empty_flip = (es.strs[old].len == 0) != (es.strs[data].len == 0);
+    if (empty_flip && es.sx_has > 0 && (es.has_struct || es.has_any || has_gate_active(es))) || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].name == A_STYLE || es.nodes[p].name == A_TEXTAREA { es.sd_full = true; return; }
+    if empty_flip { touch_empty(es, p); }
     if es.layout_ver == es.dom_ver - 1 && es.nodes[n].kind == NK_TEXT && es.nodes[n].prev < 0 && es.nodes[n].next < 0 {
         es.flow_ver = es.dom_ver;
         es.flow_node = p;

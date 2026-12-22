@@ -155,25 +155,190 @@ fn sp_string(es: Es&, sp: SelP&) -> i64 {
 fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
     if kind == SK_NTH {
         es.sx_struct += 1;
-        if c == 1 || c == 3 { es.sx_reverse = true; }
+        if c == 1 || c == 3 {
+            es.sx_reverse = true;
+            if a != 0 || b != 1 || d >= 0 { es.sx_nth_rev = true; }
+            if c == 3 { es.sx_last_type = true; }
+        }
         if d >= 0 { es.sx_nth_of = true; }
     }
     else if kind == SK_HAS { es.sx_has += 1; }
     else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; es.sx_empty = true; }
     else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }
-    if es.sx_in_has > 0 {
-        // the compound's one an element must have, the rarest kind
-        var rank: i64 = 0;
-        var key: i64 = -1;
-        if kind == SK_ID { rank = 4; key = intern(es, a); }
-        else if kind == SK_CLASS { rank = 3; key = a; }
-        else if kind == SK_ATTR { es.has_attr.insert(a, true); if d >= 256 { es.has_attr.insert(d / 256, true); } }
-        else if kind == SK_TAG && a == b { rank = 1; key = a; }
-        if rank > es.sx_key_rank { es.sx_key_rank = rank; es.sx_key = key; }
-        else if kind == SK_NTH || (kind == SK_PSEUDO && a == PS_EMPTY) { es.has_struct = true; }
-        else if kind == SK_NOT || kind == SK_HAS { es.has_any = true; }
-    }
     es.ktmp.push(kind); es.ktmp.push(a); es.ktmp.push(b); es.ktmp.push(c); es.ktmp.push(d);
+}
+fn has_pseudo_gate(ps: i64) -> i64 {
+    if ps == PS_FOCUS || ps == PS_FOCUS_VISIBLE || ps == PS_FOCUS_WITHIN { return 1; }
+    if ps == PS_HOVER { return 2; }
+    if ps == PS_ACTIVE { return 4; }
+    if ps == PS_MODAL { return 8; }
+    if ps == PS_TARGET { return 16; }
+    return 0;
+}
+recursive fn has_compound_gate(es: const Es&, soff: i64, ns: i64) -> i64 {
+    var gate: i64 = 0;
+    for i in ns {
+        let base = soff + i * 5;
+        let kind = es.sel[base] as i64;
+        let a = es.sel[base + 1] as i64;
+        if kind == SK_PSEUDO {
+            gate = gate | has_pseudo_gate(a);
+        } else if kind == SK_IS {
+            let n = es.sel[a] as i64;
+            if n > 0 {
+                var all_gated = true;
+                var is_gate: i64 = 0;
+                for j in n {
+                    let c = es.sel[a + 1 + j] as i64;
+                    let nc = es.sel[c + 2] as i64;
+                    var cg: i64 = 0;
+                    for k in nc {
+                        let cs = es.sel[c + 3 + k * 3 + 1] as i64;
+                        let cns = es.sel[c + 3 + k * 3 + 2] as i64;
+                        cg = cg | has_compound_gate(es, cs, cns);
+                    }
+                    if cg == 0 { all_gated = false; break; }
+                    is_gate = is_gate | cg;
+                }
+                if all_gated { gate = gate | is_gate; }
+            }
+        }
+    }
+    return gate;
+}
+recursive fn has_collect_compound(es: Es&, soff: i64, ns: i64) -> bool {
+    var rank: i64 = 0;
+    var key: i64 = -1;
+    var has_attr_hit = false;
+    var has_is_idx: i64 = -1;
+    for i in ns {
+        let base = soff + i * 5;
+        let kind = es.sel[base] as i64;
+        let a = es.sel[base + 1] as i64;
+        let b = es.sel[base + 2] as i64;
+        let d = es.sel[base + 4] as i64;
+        if kind == SK_ID {
+            let k = intern(es, a);
+            if 4 > rank { rank = 4; key = k; }
+        } else if kind == SK_CLASS {
+            if 3 > rank { rank = 3; key = a; }
+        } else if kind == SK_ATTR {
+            es.has_attr.insert(a, true);
+            if d >= 256 { es.has_attr.insert(d / 256, true); }
+            has_attr_hit = true;
+        } else if kind == SK_TAG && a == b {
+            if 1 > rank { rank = 1; key = a; }
+        } else if kind == SK_NTH || (kind == SK_PSEUDO && a == PS_EMPTY) {
+            es.has_struct = true;
+        } else if kind == SK_IS && has_is_idx < 0 {
+            has_is_idx = a;
+        }
+    }
+    if rank > 0 { es.has_feat.insert(key, true); return true; }
+    if has_attr_hit { return true; }
+    if has_is_idx >= 0 {
+        let n = es.sel[has_is_idx] as i64;
+        if n == 0 { return true; }
+        var all_ok = true;
+        for j in n {
+            let c = es.sel[has_is_idx + 1 + j] as i64;
+            let nc = es.sel[c + 2] as i64;
+            var cg: i64 = 0;
+            for k in nc {
+                let cs = es.sel[c + 3 + k * 3 + 1] as i64;
+                let cns = es.sel[c + 3 + k * 3 + 2] as i64;
+                cg = cg | has_compound_gate(es, cs, cns);
+            }
+            if cg != 0 { es.has_gate_mask = es.has_gate_mask | cg; continue; }
+            for k in nc {
+                let cs = es.sel[c + 3 + k * 3 + 1] as i64;
+                let cns = es.sel[c + 3 + k * 3 + 2] as i64;
+                if !has_collect_compound(es, cs, cns) { all_ok = false; }
+            }
+        }
+        return all_ok;
+    }
+    es.has_any = true;
+    return false;
+}
+fn has_analyze_list(es: Es&, list_off: i64) -> bool {
+    let n = es.sel[list_off] as i64;
+    var any_ungated = false;
+    for j in n {
+        let c = es.sel[list_off + 1 + j] as i64;
+        let nc = es.sel[c + 2] as i64;
+        if nc <= 0 { continue; }
+        // Compound nc-1 is leftmost (holds relative leading combinator).
+        let lead = es.sel[c + 3 + (nc - 1) * 3] as i64;
+        if lead == '+' || lead == '~' { es.has_rel_sib = true; }
+        var cg: i64 = 0;
+        for k in nc {
+            let cs = es.sel[c + 3 + k * 3 + 1] as i64;
+            let cns = es.sel[c + 3 + k * 3 + 2] as i64;
+            cg = cg | has_compound_gate(es, cs, cns);
+        }
+        if cg != 0 {
+            es.has_gate_mask = es.has_gate_mask | cg;
+            continue;
+        }
+        any_ungated = true;
+        for k in nc {
+            let cs = es.sel[c + 3 + k * 3 + 1] as i64;
+            let cns = es.sel[c + 3 + k * 3 + 2] as i64;
+            let _ok = has_collect_compound(es, cs, cns);
+        }
+    }
+    return any_ungated;
+}
+recursive fn has_try_record_subject(es: Es&, soff: i64, ns: i64) -> bool {
+    var rank: i64 = 0;
+    var key: i64 = -1;
+    var attr_a: i64 = -1;
+    var attr_d: i64 = 0;
+    var is_off: i64 = -1;
+    for i in ns {
+        let base = soff + i * 5;
+        let kind = es.sel[base] as i64;
+        let a = es.sel[base + 1] as i64;
+        let b = es.sel[base + 2] as i64;
+        let d = es.sel[base + 4] as i64;
+        if kind == SK_ID {
+            let k = intern(es, a);
+            if 4 > rank { rank = 4; key = k; }
+        } else if kind == SK_CLASS {
+            if 3 > rank { rank = 3; key = a; }
+        } else if kind == SK_ATTR {
+            if attr_a < 0 { attr_a = a; attr_d = d; }
+        } else if kind == SK_TAG && a == b {
+            if 1 > rank { rank = 1; key = a; }
+        } else if kind == SK_IS && is_off < 0 {
+            is_off = a;
+        }
+    }
+    if rank >= 3 { es.has_subj_feat.insert(key, true); return true; }
+    if attr_a >= 0 {
+        es.has_subj_attr.insert(attr_a, true);
+        if attr_d >= 256 { es.has_subj_attr.insert(attr_d / 256, true); }
+        return true;
+    }
+    if rank > 0 { es.has_subj_feat.insert(key, true); return true; }
+    if is_off >= 0 {
+        let n = es.sel[is_off] as i64;
+        if n > 0 {
+            for j in n {
+                let c = es.sel[is_off + 1 + j] as i64;
+                if (es.sel[c + 2] as i64) != 1 { return false; }
+            }
+            for j in n {
+                let c = es.sel[is_off + 1 + j] as i64;
+                let cs = es.sel[c + 3 + 1] as i64;
+                let cns = es.sel[c + 3 + 2] as i64;
+                if !has_try_record_subject(es, cs, cns) { return false; }
+            }
+            return true;
+        }
+    }
+    return false;
 }
 recursive fn sp_nth(es: Es&, sp: SelP&, kind: i64) -> i64 {
     // an+b | odd | even, and of which elements; returns their list or -1
@@ -528,11 +693,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         // one compound
         var smark = es.ktmp.len;
         let struct0 = es.sx_struct;
-        let feats0 = es.sx_feats;
-        let key0 = es.sx_key;
-        let rank0 = es.sx_key_rank;
-        es.sx_key = -1;
-        es.sx_key_rank = 0;
+        let hu0 = es.sx_has_ungated;
         loop {
             let u = sp_unit(es, sp, 0);
             if u < 0 { break; }
@@ -717,6 +878,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         es.sx_in_has -= 1;
                         if sp.err { return -1; }
                         sp_simple(es, SK_HAS, l, 0, 0, 0);
+                        if has_analyze_list(es, l) { es.sx_has_ungated += 1; }
                         spec += sel_max_spec(es, l);
                     } else if str_eq_ascii(es, nm, "host") {
                         sp.mode = mode | 6;
@@ -808,13 +970,6 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         }
         let ns = (es.ktmp.len - smark) / 5;
         if ns == 0 && pe < 0 { sp.err = true; return -1; }
-        if es.sx_in_has > 0 {
-            if es.sx_key_rank > 0 { es.has_feat.insert(es.sx_key, true); }
-            else if es.sx_feats == feats0 { es.has_any = true; }
-            es.sx_feats += 1;
-        }
-        es.sx_key = key0;
-        es.sx_key_rank = rank0;
         let soff = es.sel.len;
         for i in ns * 5 { es.sel.push(es.ktmp[smark + i] as i32); }
         es.ktmp.resize(smark);
@@ -822,7 +977,16 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
         // combinator
         let ws = sp_ws(es, sp);
         let u = sp_unit(es, sp, 0);
-        if u < 0 || u == ',' || (nested && u == ')') { break; }
+        let more_compounds = !(u < 0 || u == ',' || (nested && u == ')'));
+        if es.sx_in_has == 0 && es.sx_has_ungated > hu0 {
+            if has_try_record_subject(es, soff, ns) {
+                es.sx_has_ungated = hu0;
+            } else if !nested || more_compounds {
+                es.has_subj_any = true;
+                es.sx_has_ungated = hu0;
+            }
+        }
+        if !more_compounds { break; }
         if u == '>' || u == '+' || u == '~' { comb = u; sp.pos += 1; sp_ws(es, sp); }
         else if ws { comb = ' '; }
         else { sp.err = true; return -1; }
@@ -1510,9 +1674,13 @@ fn parse_lang_tag(es: Es&, id: i64, allow_comma: bool) -> i64 {
     for k in i..j { b.push(es.units[s.start + k]); }
     return atom_units(es, b[..]);
 }
+var lang_cache_ver: i64 = -1;
+var lang_cache_node: i64 = -1;
+var lang_cache_val: i64 = -1;
 // The inherited content language used for :lang() and hyphenation.
 fn element_lang(es: Es&, n: i64) -> i64 {
     let a_lang = atom(es, "lang");
+    if es.dom_ver == lang_cache_ver && n == lang_cache_node { return lang_cache_val; }
     var v: i64 = -1;
     var c = n;
     var doc: i64 = -1;
@@ -1561,6 +1729,9 @@ fn element_lang(es: Es&, n: i64) -> i64 {
         }
         if v < 0 && doc == es.doc && es.doc_lang >= 0 { v = es.doc_lang; }
     }
+    lang_cache_ver = es.dom_ver;
+    lang_cache_node = n;
+    lang_cache_val = v;
     return v;
 }
 fn sel_lang(es: Es&, n: i64, l: i64) -> bool {
@@ -1708,15 +1879,29 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         },
         SK_NS => { return es.nodes[n].ns == a; },
         SK_LANG => { return sel_lang(es, n, a); },
-        SK_DIR => { let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },
+        SK_DIR => { if es.sh_track_impure { es.sh_impure_hit = true; } let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },
         SK_ATTR => { return sel_attr(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4]); },
         SK_UNIV => { return true; },
-        SK_PSEUDO => { return sel_pseudo(es, n, a, scope); },
+        SK_PSEUDO => {
+            if es.sh_track_impure && (a == PS_EMPTY || a == PS_CHECKED || a == PS_PLACEHOLDER ||
+                a == PS_SCOPE || a == PS_TARGET || a == PS_DEFAULT ||
+                a == PS_READ_WRITE || a == PS_READ_ONLY ||
+                a == PS_VALID || a == PS_INVALID || a == PS_USER_VALID || a == PS_USER_INVALID ||
+                (es.focus >= 0 && (a == PS_FOCUS || a == PS_FOCUS_VISIBLE ||
+                    (a == PS_FOCUS_WITHIN && node_contains(es, n, es.focus))))) {
+                es.sh_impure_hit = true;
+            }
+            return sel_pseudo(es, n, a, scope);
+        },
         SK_NOT => { return !sel_list_match(es, n, a, scope); },
         SK_IS => { return sel_list_match(es, n, a, scope); },
-        SK_NTH => { return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
-        SK_HAS => { let was = es.sel_anchor; es.sel_anchor = n; let hit = sel_has(es, n, a, scope); es.sel_anchor = was; return hit; },
-        SK_HOST => { return nd_shadow(es, n) >= 0 && (a < 0 || sel_list_match(es, n, a, scope)); },
+        SK_NTH => { if es.sh_track_impure { es.sh_impure_hit = true; } return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
+        SK_HAS => { if es.sh_track_impure { es.sh_impure_hit = true; } let was = es.sel_anchor; es.sel_anchor = n; let hit = sel_has(es, n, a, scope); es.sel_anchor = was; return hit; },
+        SK_HOST => {
+            if nd_shadow(es, n) < 0 { return false; }
+            if es.sh_track_impure { es.sh_impure_hit = true; }
+            return a < 0 || sel_list_match(es, n, a, scope);
+        },
         _ => { return false; },
     }
 }
@@ -1851,7 +2036,9 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     let simples = es.sel[at + 1];
     let nsim = es.sel[at + 2];
     var part_host: i64 = -1;
+    var deferred_impure = false;
     if comb == 'p' {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
         let part_atom = atom(es, "part");
         for k in nsim {
             let sat = simples + k * 5;
@@ -1860,6 +2047,26 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
                 if h < 0 { return false; }
                 part_host = h;
             } else if !sel_simple(es, n, sat, scope) { return false; }
+        }
+    } else if es.sh_track_impure && i + 1 < es.sel[c + 2] && (comb == '>' || comb == ' ') {
+        for k in nsim {
+            let sat = simples + k * 5;
+            let sk = es.sel[sat];
+            if sk == SK_TAG {
+                let a = es.sel[sat + 1];
+                if es.nodes[n].ns == 0 { if es.nodes[n].name != a { return false; } }
+                else if es.nodes[n].name != es.sel[sat + 2] { return false; }
+            } else if sk == SK_CLASS && !es.doc_quirks {
+                let a = es.sel[sat + 1];
+                let c0, cn = node_classes(es, n);
+                var ok = false;
+                for j in cn { if es.cls_pool[c0 + j] == a { ok = true; break; } }
+                if !ok { return false; }
+            } else if sk == SK_ID || sk == SK_ATTR || sk == SK_NS || sk == SK_UNIV || sk == SK_CLASS {
+                if !sel_simple(es, n, sat, scope) { return false; }
+            } else {
+                deferred_impure = true;
+            }
         }
     } else {
         for k in nsim {
@@ -1880,11 +2087,8 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
     }
     if i + 1 >= es.sel[c + 2] {
         if comb == 0 { return true; }
+        if es.sh_track_impure && (comb == '+' || comb == '~') { es.sh_impure_hit = true; }
         return sel_relates(es, n, es.sel_anchor, comb);
-    }
-    if scope >= 0 && es.nodes[scope].kind == NK_FRAGMENT && i + 2 == es.sel[c + 2] && (comb == '>' || comb == ' ') && es.sel[at + 5] == 1 && es.sel[es.sel[at + 4]] == SK_PSEUDO && es.sel[es.sel[at + 4] + 1] == PS_SCOPE {
-        // below the fragment a query is made in
-        return sel_relates(es, n, scope, comb);
     }
     if comb == 'p' {
         let host = if part_host >= 0 { part_host } else { nd_host(es, node_root(es, n)) };
@@ -1892,6 +2096,7 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         return host >= 0 && sel_complex(es, host, c, i + 1, scope);
     }
     if comb == 's' {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
         var p = slot_of(es, n);
         while p >= 0 {
             if sel_complex(es, p, c, i + 1, scope) { return true; }
@@ -1899,29 +2104,13 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         }
         return false;
     }
-    if ever_parsed_host && (comb == ' ' || comb == '>') {
-        // from the top of a shadow tree to its host
-        let hosted = sel_hosts(es, c, i + 1);
-        if hosted {
-            var top = n;
-            while es.nodes[top].parent >= 0 && es.nodes[es.nodes[top].parent].kind == NK_ELEMENT && comb == ' ' { top = es.nodes[top].parent; }
-            let r = es.nodes[top].parent;
-            return r >= 0 && es.nodes[r].kind == NK_FRAGMENT && nd_host(es, r) >= 0 && sel_complex(es, nd_host(es, r), c, i + 1, scope);
-        }
-    }
-    if comb == '>' {
-        let p = es.nodes[n].parent;
-        if p >= 0 && es.nodes[p].kind == NK_ELEMENT { return sel_complex(es, p, c, i + 1, scope); }
-        if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
-            return sel_complex(es, scope, c, i + 1, scope);
-        }
-        return false;
-    }
     if comb == '+' {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
         let p = prev_el(es, es.nodes[n].prev);
         return p >= 0 && sel_complex(es, p, c, i + 1, scope);
     }
     if comb == '~' {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
         var p = prev_el(es, es.nodes[n].prev);
         while p >= 0 {
             if sel_complex(es, p, c, i + 1, scope) { return true; }
@@ -1929,15 +2118,43 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
         }
         return false;
     }
-    var p = es.nodes[n].parent;
-    while p >= 0 && es.nodes[p].kind == NK_ELEMENT {
-        if sel_complex(es, p, c, i + 1, scope) { return true; }
-        p = es.nodes[p].parent;
+    var anc_ok = false;
+    if scope >= 0 && es.nodes[scope].kind == NK_FRAGMENT && i + 2 == es.sel[c + 2] && (comb == '>' || comb == ' ') && es.sel[at + 5] == 1 && es.sel[es.sel[at + 4]] == SK_PSEUDO && es.sel[es.sel[at + 4] + 1] == PS_SCOPE {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
+        anc_ok = sel_relates(es, n, scope, comb);
+    } else if ever_parsed_host && (comb == ' ' || comb == '>') && sel_hosts(es, c, i + 1) {
+        if es.sh_track_impure { es.sh_impure_hit = true; }
+        var top = n;
+        while es.nodes[top].parent >= 0 && es.nodes[es.nodes[top].parent].kind == NK_ELEMENT && comb == ' ' { top = es.nodes[top].parent; }
+        let r = es.nodes[top].parent;
+        anc_ok = r >= 0 && es.nodes[r].kind == NK_FRAGMENT && nd_host(es, r) >= 0 && sel_complex(es, nd_host(es, r), c, i + 1, scope);
+    } else if comb == '>' {
+        let p = es.nodes[n].parent;
+        if p >= 0 && es.nodes[p].kind == NK_ELEMENT { anc_ok = sel_complex(es, p, c, i + 1, scope); }
+        else if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+            anc_ok = sel_complex(es, scope, c, i + 1, scope);
+        }
+    } else {
+        var p = es.nodes[n].parent;
+        while p >= 0 && es.nodes[p].kind == NK_ELEMENT {
+            if sel_complex(es, p, c, i + 1, scope) { anc_ok = true; break; }
+            p = es.nodes[p].parent;
+        }
+        if !anc_ok && p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
+            anc_ok = sel_complex(es, scope, c, i + 1, scope);
+        }
     }
-    if p >= 0 && es.nodes[p].kind == NK_FRAGMENT && scope >= 0 && nd_host(es, p) == scope {
-        return sel_complex(es, scope, c, i + 1, scope);
+    if !anc_ok { return false; }
+    if deferred_impure {
+        for k in nsim {
+            let sat = simples + k * 5;
+            let sk = es.sel[sat];
+            if sk != SK_TAG && sk != SK_CLASS && sk != SK_ID && sk != SK_ATTR && sk != SK_NS && sk != SK_UNIV {
+                if !sel_simple(es, n, sat, scope) { return false; }
+            }
+        }
     }
-    return false;
+    return true;
 }
 recursive fn sel_list_match(es: Es&, n: i64, l: i64, scope: i64) -> bool {
     for i in es.sel[l] {

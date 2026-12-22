@@ -62,13 +62,21 @@ export class Frame {
   allows(what) { return !this.sandbox || this.sandbox.includes('allow-' + what); }
   // Is its document of an origin of its own?
   get opaque() { return !this.allows('same-origin'); }
+  #originSite = '';
+  #originVal = 'null';
   get origin() {
     if (this.opaque) return 'null';
     if (/^about:/.test(this.url)) {
       if (this.parent && this.parent.origin === 'null') return 'null';
       if (this.main && this.page.popup?.origin === 'null') return 'null';
     }
-    try { return new URL(this.site).origin; } catch { return 'null'; }
+    const s = this.site;
+    if (s === this.#originSite) return this.#originVal;
+    let o = 'null';
+    try { o = new URL(s).origin; } catch {}
+    this.#originSite = s;
+    this.#originVal = o;
+    return o;
   }
   get docId() { return this.#doc; }
   get originKey() {
@@ -535,7 +543,7 @@ export class Frame {
     const response = data.kind === 'image' && data.url === this.url && this.#imageResponse;
     if (response) this.#imageResponse = null;
     tell(await this.page.network.loadForPage(this, data, {
-      response,
+      response, allowCachedBody: true,
       control: c => { controller = c; this.#streams.set(data.id, c); },
       part: tell,
     }));
@@ -777,14 +785,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
+    let crossed = false, imageResponse, html = '', rawHtml = null, mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
+      this.commit({ url: final, html, _rawHtml: rawHtml, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -823,7 +831,7 @@ export class Frame {
       // Keep the one-message path for responses that arrive together.
       // While waiting for the next chunk, let the parser run any ready
       // scripts. A replacement navigation owns a different loader.
-      let timer, decoder, chunks = [], disabled = false, cr = '';
+      let timer, decoder, rawUtf8 = false, chunks = [], disabled = false, cr = '';
       const decode = (bytes, end) => {
         let text = cr + decoder.decode(bytes, {stream:!end});
         // html_feed normalizes each input. Keep CRLF together even if
@@ -831,23 +839,54 @@ export class Frame {
         cr = !end && text.endsWith('\r') ? '\r' : '';
         return cr ? text.slice(0, -1) : text;
       };
+      const cleanRawBoundary = (bytes, end) => {
+        if (typeof bytes.bytes !== 'string') return false;
+        if (end) return true;
+        const n = bytes.bytes.length;
+        if (n === 0) return true;
+        const last = bytes.bytes.charCodeAt(n - 1);
+        return last < 128 && last !== 13;
+      };
       const flush = (r, end) => {
         timer = null;
         if (n !== this.#navigation || this.#closed || disabled) return;
         const bytes = Buffer.concat(chunks);
-        if (!decoder) {
+        if (!decoder && !rawUtf8) {
           if (bytes.length < 3) return;
           const name = encoding(bytes, r, true);
           if (!name) return;
-          if (!prepare(r) || !(decoder = streamDecoder(name))) {
+          if (!prepare(r)) {
             disabled = true;
             chunks = [];
             return;
           }
-          charset = name;
-          html = decode(bytes, false);
-          begin(true);
-          html = '';
+          if (name === 'UTF-8' && typeof Process !== 'undefined' && cleanRawBoundary(bytes, false)) {
+            charset = name;
+            rawUtf8 = true;
+            rawHtml = bytes;
+            begin(true);
+            rawHtml = null;
+          } else {
+            if (!(decoder = streamDecoder(name))) {
+              disabled = true;
+              chunks = [];
+              return;
+            }
+            charset = name;
+            html = decode(bytes, false);
+            begin(true);
+            html = '';
+          }
+        } else if (rawUtf8) {
+          if (cleanRawBoundary(bytes, end)) {
+            if (bytes.length || end) this.engine?.fetched(-1, {documentStream:loaderId, _rawBytes:bytes, end});
+          } else {
+            rawUtf8 = false;
+            decoder = streamDecoder('UTF-8');
+            if (decoder) decoder.started = true;
+            const text = decode(bytes, end);
+            if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end});
+          }
         } else {
           const text = decode(bytes, end);
           if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end});
@@ -866,7 +905,7 @@ export class Frame {
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
       this.#pendingNavigation = null;
-      if (decoder) {
+      if (decoder || rawUtf8) {
         flush(r, true);
         return { loaderId };
       }
@@ -882,7 +921,11 @@ export class Frame {
       if (!prepare(r, true)) return stop('net::ERR_BLOCKED_BY_RESPONSE');
       if (!mime.startsWith('image/') || isXML(mime)) {
         charset = encoding(r.bytes, r, false);
-        html = decodeAs(r.bytes, charset);
+        if (charset === 'UTF-8' && /html/.test(mime) && !isXML(mime) && typeof r.bytes.bytes === 'string' && typeof Process !== 'undefined') {
+          rawHtml = r.bytes;
+        } else {
+          html = decodeAs(r.bytes, charset);
+        }
       } else imageResponse = r;
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
@@ -935,7 +978,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
+  commit({ url, html, _rawHtml = null, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -1002,7 +1045,7 @@ export class Frame {
       this.sight = { ...this.sight, sameOrigin, topSameOrigin };
     }
     this.engine.commit({
-      url, html, ctx: this.base, ...(keep ? { keep } : {}),
+      url, html, ...(_rawHtml ? { _rawHtml } : {}), ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
         ...(lang ? { lang } : {}),

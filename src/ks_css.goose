@@ -190,6 +190,7 @@ fn css_init(es: Es&) {
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
+    es.keep_bits.insert(atom(es, "scroll-snap-type"), 8);
     for w in [atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
@@ -3193,7 +3194,7 @@ recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, la
     var sel = sel0;
     if parent >= 0 { sel = css_nest(es, sel0, parent); }
     let d0 = es.decls.len;
-    css_decl_list(es, lo, hi);
+    let has_nested = css_decl_list_ex(es, lo, hi);
     let dn = es.decls.len - d0;
     let l = sel_compile(es, sel);
     if l >= 0 && dn > 0 {
@@ -3202,6 +3203,7 @@ recursive fn css_style_rule(es: Es&, sel0: i64, lo: i64, hi: i64, media: i64, la
             es.rules.push(CssRule { sel: c, spec: es.sel[c], pe: es.sel[c + 1], d0: d0 as i32, dn: dn as i32, media: media as i32, layer: layer as i32, cont: es.css_cont as i32, scope: es.css_scope as i32 });
         }
     }
+    if !has_nested { return; }
     // nested rules
     var p = lo;
     loop {
@@ -3233,15 +3235,19 @@ fn css_nest(es: Es&, sel: i64, parent: i64) -> i64 {
     return str_from_tail(es, u0);
 }
 // `name: value;` pairs in es.units[lo..hi]; nested blocks are skipped.
-fn css_decl_list(es: Es&, lo: i64, hi: i64) {
+fn css_decl_list(es: Es&, lo: i64, hi: i64) { let _ = css_decl_list_ex(es, lo, hi); }
+fn css_decl_list_ex(es: Es&, lo: i64, hi: i64) -> bool {
     var p = lo;
+    var has_nested = false;
     loop {
         p = css_skip(es, p, hi);
         if p >= hi { break; }
         let c = es.units[p] as i64;
         if c == ';' || c == '}' { p += 1; continue; }
+        if c == '@' { has_nested = true; }
         let e = css_scan(es, p, hi, ';', '{', -1);
         if e < hi && es.units[e] as i64 == '{' {
+            has_nested = true;
             // a custom property may hold a block; anything else is a nested rule
             var q = SelP { pos: p, end: e };
             let cn = css_prop_name(es, q);
@@ -3284,6 +3290,7 @@ fn css_decl_list(es: Es&, lo: i64, hi: i64) {
         }
         p = e + 1;
     }
+    return has_nested;
 }
 // Trailing comments end a value early; leading ones are skipped by the tokenizer.
 fn css_no_comment(es: const Es&, lo: i64, hi: i64) -> i64 {
@@ -3833,10 +3840,12 @@ fn css_media_tokens(es: Es&, m: i64, n: i64) -> i64 {
 // ------------------------------------------------------------ lengths
 // A style's line height, for the lh unit, and the width of its 0 for ch.
 fn unit_lh(es: Es&, st: i64, fs: f64) -> f64 {
+    es.font_unit_used = true;
     if st < 0 { face_load(es, 4); return face_asc(es, 4, fs) + face_desc(es, 4, fs) + face_gap(es, 4, fs); }
     return line_height(es, st);
 }
 fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
+    es.font_unit_used = true;
     if st < 0 { if caps { return fs * 0.7; } return fs * 0.519; }
     let f = style_face(es, st);
     // An empty box can still need a web font for ex or cap. The face
@@ -3846,6 +3855,7 @@ fn unit_tall(es: Es&, st: i64, fs: f64, caps: bool) -> f64 {
     return es.faces[f].xh * fs / es.faces[f].upem;
 }
 fn unit_ch_of(es: Es&, st: i64, fs: f64) -> f64 {
+    es.font_unit_used = true;
     if st < 0 { return fs * 0.5561523; }
     let face = style_face(es, st);
     // ch follows the advance of the zero in the inline direction.
@@ -3896,11 +3906,11 @@ fn css_abs_px(es: Es&, v0: f64, u: i64, fs: f64) -> f64 {
             return v * unit_lh(es, if init { -1 } else { es.root_st }, if init { 16.0 } else { es.root_fs });
         },
         U_CAP => { return v * unit_tall(es, es.cx_st, fs, true); },
-        U_IC => { return v * fs; },
+        U_IC => { es.font_unit_used = true; return v * fs; },
         U_RCH => { return v * unit_ch_of(es, es.root_st, es.root_fs); },
         U_REX => { return v * unit_tall(es, es.root_st, es.root_fs, false); },
         U_RCAP => { return v * unit_tall(es, es.root_st, es.root_fs, true); },
-        U_RIC => { return v * es.root_fs; },
+        U_RIC => { es.font_unit_used = true; return v * es.root_fs; },
         U_CQW => { return v * cq_unit(es, false); },
         U_CQH => { return v * cq_unit(es, true); },
         U_CQMIN => { let w = cq_unit(es, false); let h = cq_unit(es, true); return v * min(w, h); },
@@ -4308,6 +4318,7 @@ fn discard_author_sheets(es: Es&) {
 // Bring computed styles up to date with the DOM.
 fn style_update(es: Es&) {
     if es.style_ver == es.dom_ver { return; }
+    let prev_style_ver = es.style_ver;
     es.style_ver = es.dom_ver;
     // Image IDs stay stable for outstanding callbacks. Periodically
     // rediscover URLs in a full cascade, including pseudo elements and
@@ -4348,15 +4359,19 @@ fn style_update(es: Es&) {
         // A partial restyle appends an entire NX-value row per target.
         // On animated pages bound the extra computed-value space for small
         // documents well below 2 MiB before reusing buffers on a full pass.
-        let extra = if es.css_motion { 512 } else { 4000 };
-        let extra_rows = if es.css_motion { 192 } else { 4000 };
+        let small_motion = es.css_motion && es.nodes.len <= 256;
+        let extra = if small_motion { 512 } else { 4000 };
+        let extra_rows = if small_motion { 192 } else { 4000 };
+        let cval_mult = if small_motion { 2 } else { 4 };
         if !es.sd_full && es.ua_sheet >= 0 && es.root_st >= 0 &&
             es.styles.len < es.sd_styles * 3 + extra &&
-            es.cvals.len < es.sd_cvals * 2 + extra_rows * NX {
-            style_partial(es);
+            es.cvals.len < es.sd_cvals * cval_mult + extra_rows * NX {
+            style_partial(es, prev_style_ver == es.layout_ver);
             return;
         }
     }
+    es.has_scroll_snap = false;
+    es.layout_struct_dirty = true;
     es.act.clear();
     es.rule_stale = true;
     es.css_seq = 0;
@@ -4441,6 +4456,7 @@ fn style_update(es: Es&) {
     es.styles.clear();
     es.style_ext.clear();
     es.motion_values.clear();
+    es.motion_base.clear();
     style_row_gen += 1;
     font_cache_gen += 1;
     es.feats_used = false;
@@ -4462,15 +4478,22 @@ fn style_update(es: Es&) {
     es.css_discrete = false;
     es.root_fs = 16.0;
     es.root_st = -1;
+    es.font_unit_used = false;
+    es.inh_used0 = 0; es.inh_used1 = 0; es.inh_used2 = 0; es.inh_used3 = 0;
     if es.rule_stale { css_index(es); }
     cls_cache_gen += 1;
     cur_style_root = es.doc;
-    el_sh_active = !sweep_images && !idx_anc_impure && !idx_global_impure && !tag_rf_over && !cls_rf_over &&
-        !es.doc_quirks && es.focus < 0 && es.hover < 0 && es.tops.len == 0 && es.css_over.count == 0 &&
-        !es.css_motion && !es.cq_used && !es.any_marker && es.regs.len == 0 && es.funcs.count == 0 && es.ua_sheet >= 0 && es.act.len > 0;
+    let sh_base = !sweep_images && !tag_rf_over && !cls_rf_over &&
+        !es.doc_quirks && es.hover < 0 && es.forced_pseudo.count == 0 &&
+        es.tops.len == 0 && !es.pseudo_motion && !es.cq_used && es.funcs.count == 0 &&
+        es.ua_sheet >= 0 && es.act.len > 0;
+    el_sh_active = sh_base;
+    el_sh_mode = if sh_base { 2 } else { 0 };
     psig_next = 2;
     style_tree_sig(es, es.doc, 0);
     el_sh_active = false;
+    el_sh_mode = 0;
+    es.sh_track_impure = false;
     cur_style_root = -1;
     if sweep_images {
         for i in es.cssi.len {
@@ -5040,9 +5063,466 @@ recursive fn css_collect(es: Es&, root: i64) {
     let extra = es.shadow_sheets.get(root);
     if extra { let sh = css_sheet(es, extra, root); css_activate(es, sh, 1, root); }
 }
+// Return true when two computed styles are guaranteed layout-identical (only paint/color/cursor/transition props differ).
+inline fn is_paint_only_prop(p: i64) -> bool {
+    return p == X_COLOR || p == X_BACKGROUND_COLOR ||
+        (p >= X_BORDER_TOP_COLOR && p <= X_BORDER_LEFT_COLOR) ||
+        p == X_CURSOR || p == X_BACKGROUND_IMAGE || p == X_BOX_SHADOW ||
+        p == X_OUTLINE_COLOR || p == X_USER_SELECT || p == X_POINTER_EVENTS ||
+        p == X_TEXT_DECORATION_LINE || p == X_TEXT_DECORATION_COLOR || p == X_TEXT_DECORATION_STYLE ||
+        p == X_TEXT_SHADOW || (p >= X_TRANSITION_BEHAVIOR && p <= X_TRANSITION_PROPERTY) ||
+        (p >= X_BACKGROUND_POSITION && p <= X_BACKGROUND_REPEAT) ||
+        p == X_FILL || p == X_STROKE || p == X_ACCENT_COLOR || p == X_BACKGROUND_CLIP ||
+        (p >= X_ANIMATION_DELAY && p <= X_TRANSITION_TIMING_FUNCTION) ||
+        (p >= X_BACKGROUND_ORIGIN && p <= X_BACKGROUND_BLEND_MODE) ||
+        (p >= X_FILL_OPACITY && p <= X_STOP_OPACITY);
+}
+var po_track: bool = false;
+var po_ok: bool = false;
+var po_need_place: bool = false;
+var po_cur_flags: u8 = 0;
+var po_len: i64 = 0;
+var po_old: i32[512] = [0; 512];
+var po_new: i32[512] = [0; 512];
+var po_node: i32[512] = [0; 512];
+var po_flags: u8[512] = [0; 512];
+
+// True when `node` has a single non-inline box and no descendant whose containing
+// block can change when toggling transform/parts between none and a value.
+fn box_no_oob_desc(es: const Es&, node: i64) -> bool {
+    if node < 0 || node >= es.nodes.len || es.nodes[node].kind != NK_ELEMENT { return false; }
+    if nd_shadow(es, node) >= 0 { return false; }
+    let b = es.nodes[node].box;
+    if b < 0 || b >= es.boxes.len { return false; }
+    let bx = es.boxes[b];
+    if bx.node != node || bx.kind == BX_INLINE || bx.anon { return false; }
+    if bx.out == 1 || bx.out == 2 { return false; }
+    if bx.ext >= 0 && (es.b_ext[bx.ext].part >= 0 || es.b_ext[bx.ext].sl_n > 1) { return false; }
+    let my_st = es.nodes[node].style;
+    let already_abs_cb = my_st >= 0 && my_st < es.styles.len && s_kw(es, my_st, X_POSITION) != W_STATIC;
+    var d: i64 = es.nodes[node].first;
+    var seen: i64 = 0;
+    while d >= 0 && d != node {
+        seen += 1;
+        if seen > 512 { return false; }
+        if nd_shadow(es, d) >= 0 { return false; }
+        if es.nodes[d].kind == NK_ELEMENT {
+            let db = es.nodes[d].box;
+            if db >= 0 && db < es.boxes.len {
+                let dout = es.boxes[db].out;
+                if dout == 4 || (!already_abs_cb && dout == 3) { return false; }
+            }
+            let dst = es.nodes[d].style;
+            if dst >= 0 && dst < es.styles.len {
+                let pos = s_kw(es, dst, X_POSITION);
+                if pos == W_FIXED || (!already_abs_cb && pos == W_ABSOLUTE) { return false; }
+            }
+        }
+        d = node_next(es, d, node);
+    }
+    return true;
+}
+
+recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i64, depth: i64) -> bool {
+    if old == nst { return true; }
+    if old < 0 || nst < 0 { return false; }
+    let a = es.styles[old];
+    let b = es.styles[nst];
+    if a.fabs != b.fabs || a.cols != b.cols || a.broken != b.broken || a.deep != b.deep { return false; }
+    var xform_checked = false;
+    var xform_ok = false;
+    if a.parts != b.parts {
+        if depth > 0 || node < 0 || es.anchors.len > 0 { return false; }
+        xform_checked = true;
+        xform_ok = box_no_oob_desc(es, node);
+        if !xform_ok { return false; }
+        po_need_place = true;
+        po_cur_flags = po_cur_flags | 2;
+    }
+    if a.extra >= 0 || b.extra >= 0 {
+        let ea = if a.extra >= 0 { es.style_ext[a.extra] } else { StyleExtra {} };
+        let eb = if b.extra >= 0 { es.style_ext[b.extra] } else { StyleExtra {} };
+        if ea.alignment != eb.alignment || ea.full != eb.full || ea.try_priority != eb.try_priority ||
+           ea.zoom != eb.zoom || ea.first_line != eb.first_line || ea.marker != eb.marker ||
+           ea.backdrop != eb.backdrop { return false; }
+        if (ea.before < 0) != (eb.before < 0) || (ea.after < 0) != (eb.after < 0) { return false; }
+        if ea.before >= 0 && ea.before != eb.before {
+            if depth > 0 || !styles_paint_only_check(es, -1, ea.before, eb.before, 1) { return false; }
+        }
+        if ea.after >= 0 && ea.after != eb.after {
+            if depth > 0 || !styles_paint_only_check(es, -1, ea.after, eb.after, 1) { return false; }
+        }
+    }
+    var left = a.vars;
+    var right = b.vars;
+    let can_toggle = depth == 0 && node >= 0 && es.anchors.len == 0;
+    while left != right {
+        while left >= 0 && es.cvars[left].name >= 0 {
+            let nm = es.cvars[left].name;
+            if str_eq_ascii(es, nm, "caret-color") || str_eq_ascii(es, nm, "animation") { left = es.cvars[left].next; continue; }
+            if can_toggle && (str_eq_ascii(es, nm, "translate") || str_eq_ascii(es, nm, "rotate") || str_eq_ascii(es, nm, "scale")) {
+                if !xform_checked { xform_checked = true; xform_ok = box_no_oob_desc(es, node); }
+                if xform_ok { po_need_place = true; po_cur_flags = po_cur_flags | 2; left = es.cvars[left].next; continue; }
+            }
+            break;
+        }
+        while right >= 0 && es.cvars[right].name >= 0 {
+            let nm = es.cvars[right].name;
+            if str_eq_ascii(es, nm, "caret-color") || str_eq_ascii(es, nm, "animation") { right = es.cvars[right].next; continue; }
+            if can_toggle && (str_eq_ascii(es, nm, "translate") || str_eq_ascii(es, nm, "rotate") || str_eq_ascii(es, nm, "scale")) {
+                if !xform_checked { xform_checked = true; xform_ok = box_no_oob_desc(es, node); }
+                if xform_ok { po_need_place = true; po_cur_flags = po_cur_flags | 2; right = es.cvars[right].next; continue; }
+            }
+            break;
+        }
+        if left == right { break; }
+        if left < 0 || right < 0 { return false; }
+        let x = es.cvars[left];
+        let y = es.cvars[right];
+        if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint || x.unit_deps != y.unit_deps || x.image_taint != y.image_taint { return false; }
+        if x.val != y.val && (x.val < 0 || y.val < 0 || !str_eq(es, x.val, y.val)) {
+            if (str_eq_ascii(es, x.name, "translate") || str_eq_ascii(es, x.name, "rotate") || str_eq_ascii(es, x.name, "scale")) && es.anchors.len == 0 &&
+               x.val >= 0 && y.val >= 0 && !str_eq_ascii(es, x.val, "none") && !str_eq_ascii(es, y.val, "none") {
+                po_need_place = true;
+                po_cur_flags = po_cur_flags | 2;
+            } else {
+                return false;
+            }
+        }
+        left = x.next;
+        right = y.next;
+    }
+    if a.values == b.values { return true; }
+    for p in NX {
+        if is_paint_only_prop(p) { continue; }
+        let x = es.cvals[a.values + p];
+        let y = es.cvals[b.values + p];
+        if p == X_OPACITY {
+            if x.k != y.k { return false; }
+            if (x.a == 1.0) != (y.a == 1.0) { po_need_place = true; po_cur_flags = po_cur_flags | 1; }
+            continue;
+        }
+        if p == X_TRANSFORM && es.anchors.len == 0 {
+            if x.k == y.k && x.a == y.a && x.b == y.b && x.s == y.s { continue; }
+            if x.k == CV_STR && y.k == CV_STR && x.s >= 0 && y.s >= 0 &&
+               !str_eq_ascii(es, x.s, "none") && !str_eq_ascii(es, y.s, "none") {
+                po_need_place = true;
+                po_cur_flags = po_cur_flags | 2;
+                continue;
+            }
+            if can_toggle && (x.k == CV_STR || (x.k == CV_KW && x.a == (W_NONE as f64))) &&
+               (y.k == CV_STR || (y.k == CV_KW && y.a == (W_NONE as f64))) {
+                if !xform_checked { xform_checked = true; xform_ok = box_no_oob_desc(es, node); }
+                if xform_ok { po_need_place = true; po_cur_flags = po_cur_flags | 2; continue; }
+            }
+            return false;
+        }
+        if x.k != y.k || x.a != y.a || x.b != y.b || x.s != y.s { return false; }
+    }
+    return true;
+}
+fn styles_paint_only_equal(es: const Es&, node: i64, old: i64, nst: i64) -> bool {
+    po_cur_flags = 0;
+    return styles_paint_only_check(es, node, old, nst, 0);
+}
+recursive fn po_update_alpha_sub(es: Es&, b: i64, parent_al: f64) {
+    var al = parent_al;
+    if !es.boxes[b].anon && es.boxes[b].kind != BX_TEXT {
+        let st = es.boxes[b].st;
+        if (style_flags(es, st) & SF_EFFECTS) != 0 {
+            al = parent_al * s_num(es, st, X_OPACITY, 1.0);
+        }
+    }
+    bx_set_alpha(es, b, al);
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        po_update_alpha_sub(es, c, al);
+        c = es.boxes[c].next;
+    }
+}
+recursive fn po_check_shift_sub(es: Es&, b: i64, is_root: bool, has_cb: bool, in_tf: i64, cnt: i64&, min_x: f64&, min_y: f64&, max_x: f64&, max_y: f64&) -> bool {
+    cnt += 1;
+    if cnt > 4096 { return false; }
+    let bx = es.boxes[b];
+    if !is_root {
+        if bx.out >= 4 { return false; }
+        if bx.out == 3 && !has_cb { return false; }
+        if (bx.out == 1 || bx.out == 2) && bx.parent >= 0 && bx.clip != es.boxes[bx.parent].iclip { return false; }
+    }
+    var child_tf = in_tf;
+    let m3 = bx_m3(es, b);
+    if m3 >= 0 {
+        if is_root || in_tf >= 0 { return false; }
+        let f3 = es.form3[m3];
+        let tf = f3.tf;
+        if tf < 0 || f3.up >= 0 || bx_tf(es, b) != tf || es.tforms[tf].parent >= 0 { return false; }
+        let t = es.tforms[tf];
+        if t.g != 0.0 || t.h != 0.0 || t.w != 1.0 { return false; }
+        if !bx.anon && bx.kind != BX_TEXT && es.styles[bx.st].deep { return false; }
+        let up = box_up(es, b);
+        if up >= 0 && view_of(es, up) >= 0.0 { return false; }
+        child_tf = tf;
+    } else if bx_tf(es, b) != in_tf {
+        return false;
+    }
+    if bx.ext >= 0 && es.b_ext[bx.ext].before_clip >= 0 { return false; }
+    if !bx.anon && bx.kind != BX_TEXT {
+        if s_kw(es, bx.st, X_POSITION) == W_STICKY { return false; }
+        if bx_sl_n(es, b) > 1 { return false; }
+    }
+    if bx.iclip != bx.clip {
+        let ic = bx.iclip as i64;
+        if ic <= 0 || ic >= es.clips.len || es.clips[ic].in_ != (bx.clip as i64) { return false; }
+    }
+    if bx.w > 0.0 && bx.h > 0.0 {
+        if child_tf >= 0 {
+            let o = tf_bounds(es, child_tf, bx.ax, bx.ay, bx.w, bx.h);
+            if o.x < min_x { min_x = o.x; }
+            if o.y < min_y { min_y = o.y; }
+            if o.x + o.w > max_x { max_x = o.x + o.w; }
+            if o.y + o.h > max_y { max_y = o.y + o.h; }
+        } else {
+            if bx.ax < min_x { min_x = bx.ax; }
+            if bx.ay < min_y { min_y = bx.ay; }
+            if bx.ax + bx.w > max_x { max_x = bx.ax + bx.w; }
+            if bx.ay + bx.h > max_y { max_y = bx.ay + bx.h; }
+        }
+    }
+    let child_cb = has_cb || (!bx.anon && bx.kind != BX_TEXT && (positioned(es, b) || holds_fixed(es, b)));
+    var c = bx.first;
+    while c >= 0 {
+        if !po_check_shift_sub(es, c, false, child_cb, child_tf, cnt, min_x, min_y, max_x, max_y) { return false; }
+        c = es.boxes[c].next;
+    }
+    return true;
+}
+recursive fn po_apply_shift_sub(es: Es&, b: i64, dx: f64, dy: f64) {
+    es.boxes[b].ax += dx;
+    es.boxes[b].ay += dy;
+    let m3 = bx_m3(es, b);
+    if m3 >= 0 {
+        let tf = es.form3[m3].tf;
+        if tf >= 0 {
+            let t = es.tforms[tf];
+            let ne = t.e + dx - t.a * dx - t.c * dy;
+            let nf = t.f + dy - t.b * dx - t.d * dy;
+            es.tforms[tf].e = ne;
+            es.tforms[tf].f = nf;
+            es.form3[m3].m[12] = ne;
+            es.form3[m3].m[13] = nf;
+        }
+    }
+    let ic = es.boxes[b].iclip as i64;
+    if ic != (es.boxes[b].clip as i64) && ic > 0 && ic < es.clips.len {
+        let pin = es.clips[ic].in_;
+        if pin >= 0 && pin < es.clips.len {
+            if es.clips[ic].own.x > -1.0e8 && es.clips[ic].own.w < 1.0e8 { es.clips[ic].own.x += dx; }
+            if es.clips[ic].own.y > -1.0e8 && es.clips[ic].own.h < 1.0e8 { es.clips[ic].own.y += dy; }
+            let p = es.clips[pin];
+            let ox0 = es.clips[ic].own.x;
+            let oy0 = es.clips[ic].own.y;
+            let ox1 = ox0 + es.clips[ic].own.w;
+            let oy1 = oy0 + es.clips[ic].own.h;
+            es.clips[ic].x0 = max(p.x0, ox0);
+            es.clips[ic].y0 = max(p.y0, oy0);
+            es.clips[ic].x1 = min(p.x1, ox1);
+            es.clips[ic].y1 = min(p.y1, oy1);
+        }
+    }
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        po_apply_shift_sub(es, c, dx, dy);
+        c = es.boxes[c].next;
+    }
+}
+recursive fn po_sub_extent(es: const Es&, b: i64, cnt: i64&, max_x: f64&, max_y: f64&) -> bool {
+    cnt += 1;
+    if cnt > 4096 { return false; }
+    let bx = es.boxes[b];
+    if bx.out >= 3 { return false; }
+    if bx.ax + bx.w > max_x { max_x = bx.ax + bx.w; }
+    if bx.ay + bx.h > max_y { max_y = bx.ay + bx.h; }
+    var c = bx.first;
+    while c >= 0 {
+        if !po_sub_extent(es, c, cnt, max_x, max_y) { return false; }
+        c = es.boxes[c].next;
+    }
+    return true;
+}
+// Incremental placement for paint-only opacity/transform updates (avoids full-tree layout_place!).
+fn po_place_incremental(es: Es&, np: i64) -> bool {
+    if es.clips.len == 0 || es.placement_pending || es.paginating || es.anchors.len > 0 ||
+       es.root_box < 0 || es.svg_has_foreign || np <= 0 || np > 32 { return false; }
+    var changed: i64 = 0;
+    for k in np { if po_flags[k] != 0 { changed += 1; } }
+    if changed == 0 { return true; }
+    if changed > 16 { return false; }
+    // Ensure disjoint boxes when multiple nodes changed in one pass.
+    var boxes: i32[16] = [-1; 16];
+    var idxs: i32[16] = [-1; 16];
+    var nc: i64 = 0;
+    for k in np {
+        if po_flags[k] == 0 { continue; }
+        let nd = po_node[k] as i64;
+        if nd < 0 || nd >= es.nodes.len { return false; }
+        let b = es.nodes[nd].box as i64;
+        if b < 0 || b >= es.boxes.len || es.boxes[b].node != nd || es.boxes[b].anon ||
+           es.boxes[b].kind == BX_INLINE || es.boxes[b].out != 0 || es.boxes[b].parent < 0 { return false; }
+        if es.boxes[b].st != po_new[k] { return false; }
+        boxes[nc] = b as i32;
+        idxs[nc] = k as i32;
+        nc += 1;
+    }
+    if nc > 1 {
+        for i in nc {
+            var p = es.boxes[boxes[i]].parent as i64;
+            while p >= 0 {
+                for j in nc { if i != j && p == (boxes[j] as i64) { return false; } }
+                p = es.boxes[p].parent as i64;
+            }
+        }
+    }
+    let view = es.icb;
+    let doc_r = view.x + es.doc_w;
+    let doc_b = view.y + es.doc_h;
+    for i in nc {
+        let b = boxes[i] as i64;
+        let k = idxs[i] as i64;
+        let fl = po_flags[k];
+        let old_st = po_old[k] as i64;
+        let new_st = po_new[k] as i64;
+        if (fl & 2) == 0 {
+            // Opacity-only change: update alpha on b's subtree without touching clips/transforms/coords.
+            let pal = lb_alpha(es, es.boxes[es.boxes[b].parent]);
+            po_update_alpha_sub(es, b, pal);
+            continue;
+        }
+        // Transform/parts change on box b.
+        if es.styles[old_st].deep || es.styles[new_st].deep { return false; }
+        if s_kw(es, old_st, X_POSITION) == W_STICKY || s_kw(es, new_st, X_POSITION) == W_STICKY { return false; }
+        if lb_ostx(es, es.boxes[b]) >= 0 || lb_osty(es, es.boxes[b]) >= 0 { return false; }
+        let m3 = bx_m3(es, b);
+        if m3 >= 0 {
+            // Subcase A: turned -> turned (box already owns a TForm; subtree stays in untransformed coords!)
+            let tf = es.form3[m3].tf;
+            if tf < 0 || es.form3[m3].up >= 0 || es.tforms[tf].parent >= 0 || bx_tf(es, b) != tf { return false; }
+            if !transformed(es, b) { return false; }
+            transform_matrix(es, b);
+            if only_moves(es, b) { return false; }
+            var sub_r = es.boxes[b].ax + es.boxes[b].w;
+            var sub_d = es.boxes[b].ay + es.boxes[b].h;
+            if !clips_content(es, b) {
+                var cnt: i64 = 0;
+                if !po_sub_extent(es, b, cnt, sub_r, sub_d) { return false; }
+            }
+            settle_form(es, b);
+            let o = tf_bounds(es, tf, es.boxes[b].ax, es.boxes[b].ay, sub_r - es.boxes[b].ax, sub_d - es.boxes[b].ay);
+            if o.x < view.x || o.y < view.y || o.x + o.w > doc_r || o.y + o.h > doc_b { return false; }
+            if (fl & 1) != 0 {
+                let pal = lb_alpha(es, es.boxes[es.boxes[b].parent]);
+                po_update_alpha_sub(es, b, pal);
+            }
+            continue;
+        }
+        // Subcase B: only_moves/none <-> only_moves/none (no TForm created or destroyed)
+        if bx_tf(es, b) >= 0 { return false; }
+        var cnt: i64 = 0;
+        var min_x = 1.0e30; var min_y = 1.0e30; var max_x = -1.0e30; var max_y = -1.0e30;
+        if !po_check_shift_sub(es, b, true, false, -1, cnt, min_x, min_y, max_x, max_y) { return false; }
+        var new_tx = 0.0; var new_ty = 0.0;
+        if transformed(es, b) {
+            transform_matrix(es, b);
+            if !only_moves(es, b) { return false; }
+            new_tx = es.tm[4]; new_ty = es.tm[5];
+        }
+        es.boxes[b].st = old_st as i32;
+        var old_tx = 0.0; var old_ty = 0.0;
+        var old_ok = true;
+        if transformed(es, b) {
+            transform_matrix(es, b);
+            if !only_moves(es, b) { old_ok = false; }
+            else { old_tx = es.tm[4]; old_ty = es.tm[5]; }
+        }
+        es.boxes[b].st = new_st as i32;
+        if !old_ok { return false; }
+        let dx = new_tx - old_tx;
+        let dy = new_ty - old_ty;
+        if max_x >= min_x {
+            if min_x + dx < view.x || min_y + dy < view.y || max_x + dx > doc_r || max_y + dy > doc_b { return false; }
+        }
+        if dx != 0.0 || dy != 0.0 {
+            po_apply_shift_sub(es, b, dx, dy);
+        }
+        if (fl & 1) != 0 {
+            let pal = lb_alpha(es, es.boxes[es.boxes[b].parent]);
+            po_update_alpha_sub(es, b, pal);
+        }
+    }
+    return true;
+}
+fn prop_explicitly_inherited(es: const Es&, p: i64) -> bool {
+    if p < 64 { return (es.inh_used0 & ((1 as u64) << (p as u64))) != 0; }
+    if p < 128 { return (es.inh_used1 & ((1 as u64) << ((p - 64) as u64))) != 0; }
+    if p < 192 { return (es.inh_used2 & ((1 as u64) << ((p - 128) as u64))) != 0; }
+    if p < 256 { return (es.inh_used3 & ((1 as u64) << ((p - 192) as u64))) != 0; }
+    return true;
+}
+fn cvar_skippable_for_children(es: const Es&, nm: i64) -> bool {
+    if nm < 0 { return false; }
+    if es.regs.len > 0 {
+        let reg = dict_or(es.reg_at, nm, -1);
+        if reg >= 0 && !es.regs[reg].inherits { return true; }
+    }
+    return str_eq_ascii(es, nm, "translate") || str_eq_ascii(es, nm, "rotate") ||
+           str_eq_ascii(es, nm, "scale") || str_eq_ascii(es, nm, "caret-color") ||
+           str_eq_ascii(es, nm, "animation");
+}
+fn styles_anim_self_only(es: const Es&, old: i64, nst: i64) -> bool {
+    if old == nst { return true; }
+    if old < 0 || nst < 0 { return false; }
+    if es.anchors.len > 0 || es.funcs.count > 0 { return false; }
+    let a = es.styles[old];
+    let b = es.styles[nst];
+    if a.fabs != b.fabs || a.cols != b.cols || a.broken != b.broken || a.deep != b.deep || a.own_color != b.own_color { return false; }
+    if a.extra >= 0 || b.extra >= 0 {
+        let ea = if a.extra >= 0 { es.style_ext[a.extra] } else { StyleExtra {} };
+        let eb = if b.extra >= 0 { es.style_ext[b.extra] } else { StyleExtra {} };
+        if ea.zoom != eb.zoom || ea.first_line != eb.first_line || ea.destination != eb.destination ||
+           ea.alignment != eb.alignment || ea.full != eb.full || ea.try_priority != eb.try_priority { return false; }
+    }
+    var left = a.vars;
+    var right = b.vars;
+    while left != right {
+        while left >= 0 && cvar_skippable_for_children(es, es.cvars[left].name) { left = es.cvars[left].next; }
+        while right >= 0 && cvar_skippable_for_children(es, es.cvars[right].name) { right = es.cvars[right].next; }
+        if left == right { break; }
+        if left < 0 || right < 0 { return false; }
+        let x = es.cvars[left];
+        let y = es.cvars[right];
+        if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint || x.unit_deps != y.unit_deps || x.image_taint != y.image_taint { return false; }
+        if x.val != y.val && (x.val < 0 || y.val < 0 || !str_eq(es, x.val, y.val)) { return false; }
+        left = x.next;
+        right = y.next;
+    }
+    if a.values == b.values { return true; }
+    let any_inh = (es.inh_used0 | es.inh_used1 | es.inh_used2 | es.inh_used3) != 0;
+    for p in NX {
+        if !es.css_inh[p] && p != X_DISPLAY && p != X_ZOOM && p != X_POSITION && p != X_FLOAT &&
+           p != X_OVERFLOW_X && p != X_OVERFLOW_Y && p != X_CONTENT_VISIBILITY && p != X_CONTAIN &&
+           p != X_CONTAINER_TYPE && p != X_CONTAINER_NAME &&
+           p != X_TEXT_DECORATION_LINE && p != X_TEXT_DECORATION_COLOR && p != X_TEXT_DECORATION_STYLE &&
+           (!any_inh || !prop_explicitly_inherited(es, p)) { continue; }
+        let x = es.cvals[a.values + p];
+        let y = es.cvals[b.values + p];
+        if x.k != y.k || x.a != y.a || x.b != y.b || x.s != y.s { return false; }
+    }
+    return true;
+}
+var style_targeted: bool = false;
+
 // Work out again the styles of only the elements changes have marked, and
 // what's under them.
-fn style_partial(es: Es&) {
+fn style_partial(es: Es&, layout_synced: bool) {
     if es.css_motion {
         if es.css_told {
             es.css_told = false;
@@ -5062,13 +5542,18 @@ fn style_partial(es: Es&) {
                 }
             }
         }
-        remember_values(es);
     } else {
         es.css_told = true;
     }
     let m0 = es.css_moving.len;
     let e0 = es.css_easing.len;
     es.sd_inc = true;
+    po_track = layout_synced && !es.layout_struct_dirty && es.layout_ver >= 0 && es.root_box >= 0 &&
+        !es.any_letter && es.tops.len == 0 &&
+        !es.realms[es.shown].layout_off && !es.paginating && !es.print;
+    po_ok = po_track;
+    po_need_place = false;
+    po_len = 0;
     // A sole text edit can leave every computed style intact.
     let same = es.flow_ver == es.dom_ver && es.flow_edit > 0 && es.sd_nodes.len == 0;
     if !same {
@@ -5083,15 +5568,131 @@ fn style_partial(es: Es&) {
             cur_style_root = node_root(es, es.flow_node);
             style_branch(es, es.flow_node, true);
             cur_style_root = -1;
+        } else {
+            cls_cache_gen += 1;
+            let n0 = es.sd_nodes.len;
+            var targeted = n0 > 0 && n0 <= 64;
+            if targeted {
+                for i in n0 {
+                    let nd = es.sd_nodes[i];
+                    var up = es.nodes[nd].parent;
+                    var in_doc = false;
+                    while up >= 0 {
+                        if up == es.doc { in_doc = true; break; }
+                        if es.nodes[up].kind == NK_ELEMENT && es.nodes[up].style < 0 { targeted = false; break; }
+                        if es.nodes[up].sdirty == 4 || es.nodes[up].sdirty == 5 { targeted = false; break; }
+                        if nd_shadow(es, up) >= 0 { targeted = false; break; }
+                        up = es.nodes[up].parent;
+                    }
+                    if !targeted { break; }
+                    if !in_doc { continue; }
+                }
+            }
+            if targeted {
+                cur_style_root = es.doc;
+                style_targeted = true;
+                for i in n0 {
+                    let nd = es.sd_nodes[i];
+                    let sd = es.nodes[nd].sdirty;
+                    if sd != 1 && sd != 4 && sd != 5 { continue; }
+                    var up = es.nodes[nd].parent;
+                    var skip = false;
+                    var in_doc = false;
+                    while up >= 0 {
+                        if up == es.doc { in_doc = true; break; }
+                        if es.nodes[up].sdirty != 0 { skip = true; break; }
+                        up = es.nodes[up].parent;
+                    }
+                    if in_doc && !skip { style_branch(es, nd, sd == 1); }
+                }
+                style_targeted = false;
+                cur_style_root = -1;
+            } else {
+                cur_style_root = es.doc;
+                style_walk(es, es.doc, false);
+                cur_style_root = -1;
+            }
         }
-        else { cls_cache_gen += 1; cur_style_root = es.doc; style_walk(es, es.doc, false); cur_style_root = -1; }
     }
+    if po_track && po_ok && !same && es.layout_ver >= 0 {
+        if po_need_place && (es.frags.len > es.flow_frags * 2 + 256 || es.ltext.len > es.flow_text * 2 + 4096) {
+            po_ok = false;
+        }
+    }
+    if po_track && po_ok && !same && es.layout_ver >= 0 {
+        let np = po_len;
+        if np > 0 {
+            var local_ok = np <= 8;
+            if local_ok {
+                for k in np {
+                    let nd = po_node[k] as i64;
+                    if nd < 0 || nd >= es.nodes.len { local_ok = false; break; }
+                    let b = es.nodes[nd].box as i64;
+                    let ost = po_old[k] as i64;
+                    if b < 0 || b >= es.boxes.len || es.boxes[b].node != nd || es.boxes[b].anon ||
+                       es.boxes[b].kind == BX_INLINE || es.boxes[b].st != po_old[k] ||
+                       st_first_line(es, ost) >= 0 || s_kw(es, ost, X_DISPLAY) == W_CONTENTS {
+                        local_ok = false; break;
+                    }
+                }
+            }
+            if local_ok {
+                for k in np {
+                    let nd = po_node[k] as i64;
+                    po_remap_box_sub(es, es.nodes[nd].box as i64, nd, po_old[k], po_new[k]);
+                }
+            } else if np <= 8 {
+                for b in es.boxes.len {
+                    let bst = es.boxes[b].st;
+                    for k in np { if bst == po_old[k] { es.boxes[b].st = po_new[k]; break; } }
+                }
+                for f in es.frags.len {
+                    let fst = es.frags[f].st;
+                    if fst >= 0 {
+                        for k in np { if fst == po_old[k] { es.frags[f].st = po_new[k]; break; } }
+                    }
+                }
+            } else {
+                var remap: dictionary<i64, i64> = dictionary<i64, i64> {};
+                for k in np { remap.insert(po_old[k] as i64, po_new[k] as i64); }
+                for b in es.boxes.len {
+                    let hit = remap.get(es.boxes[b].st as i64);
+                    if hit { es.boxes[b].st = hit as! i32; }
+                }
+                for f in es.frags.len {
+                    let fst = es.frags[f].st;
+                    if fst >= 0 {
+                        let hit = remap.get(fst as i64);
+                        if hit { es.frags[f].st = hit as! i32; }
+                    }
+                }
+            }
+        }
+        if po_need_place {
+            if po_place_incremental(es, np) {
+                es.layout_seq += 1;
+            } else {
+                es.clips.clear();
+                es.tforms.clear();
+                es.form3.clear();
+                es.cur_tf = -1;
+                es.layout_seq += 1;
+                es.placement_pending = true;
+            }
+        }
+        es.layout_ver = es.dom_ver;
+        es.flow_ver = -1;
+    }
+    po_track = false;
+    po_ok = false;
+    po_need_place = false;
+    po_len = 0;
     // what was moving and has been styled again says so again
     var w: i64 = 0;
-    for i in es.css_moving.len { let x = es.css_moving[i]; if i >= m0 || es.nodes[motion_node(x)].sdirty != 2 { es.css_moving[w] = x; w += 1; } }
+    for i in es.css_moving.len { let x = es.css_moving[i]; let sd = es.nodes[motion_node(x)].sdirty; if i >= m0 || (sd != 2 && sd != 3) { es.css_moving[w] = x; w += 1; } }
     es.css_moving.resize(w);
     w = 0;
-    for i in es.css_easing.len { let x = es.css_easing[i]; if i >= e0 || es.nodes[motion_node(x)].sdirty != 2 { es.css_easing[w] = x; w += 1; } }
+    for i in es.css_easing.len { let x = es.css_easing[i]; let sd = es.nodes[motion_node(x)].sdirty; if i >= e0 || (sd != 2 && sd != 3) { es.css_easing[w] = x; w += 1; } }
     es.css_easing.resize(w);
     for n in es.sd_nodes { es.nodes[n].sdirty = 0; }
     es.sd_nodes.resize(0);
@@ -5107,13 +5708,201 @@ recursive fn style_walk(es: Es&, n: i64, forced: bool) {
         c = es.nodes[c].next;
     }
 }
+recursive fn po_remap_box_sub(es: Es&, b: i64, nd: i64, old_st: i32, new_st: i32) {
+    if es.boxes[b].st == old_st { es.boxes[b].st = new_st; }
+    let fn_ = es.boxes[b].fn_ as i64;
+    if fn_ > 0 {
+        let f0 = es.boxes[b].f0 as i64;
+        for f in f0..f0 + fn_ {
+            if es.frags[f].st == old_st { es.frags[f].st = new_st; }
+        }
+    }
+    var ch = es.boxes[b].first;
+    while ch >= 0 {
+        if es.boxes[ch].anon || es.boxes[ch].kind == BX_TEXT || es.boxes[ch].node == nd {
+            po_remap_box_sub(es, ch, nd, old_st, new_st);
+        }
+        ch = es.boxes[ch].next;
+    }
+}
+fn style_clone_for_motion(es: Es&, src: i64, n: i64) -> i64 {
+    let dst = es.styles.len;
+    var s = es.styles[src];
+    let old_vals = s.values as i64;
+    let new_vals = es.cvals.len;
+    es.cvals.resize(new_vals + NX, CVal {});
+    for p in NX { es.cvals[new_vals + p] = es.cvals[old_vals + p]; }
+    s.node = n as i32;
+    s.values = new_vals as i32;
+    if s.extra >= 0 {
+        let ex = es.style_ext[s.extra];
+        s.extra = es.style_ext.len as i32;
+        es.style_ext.push(ex);
+    }
+    es.styles.push(s);
+    return dst;
+}
+fn motion_decl_visual_bit(es: const Es&, st: i64, d: CssDecl) -> i64 {
+    if d.imp { return -1; }
+    if d.prop == -4 {
+        if d.name == W_TRANSLATE { return 4; }
+        if d.name == W_SCALE { return 8; }
+        if d.name == W_ROTATE { return 16; }
+        return -1;
+    }
+    if d.prop < 0 { return -1; }
+    if d.v.k == CV_KW && (d.v.s == W_REVERT || d.v.s == W_REVERT_LAYER || d.v.s == W_REVERT_RULE || d.v.s == W_UNSET || d.v.s == W_INHERIT) { return -1; }
+    let p = decl_prop(es, st, d);
+    if p == X_OPACITY { return 1; }
+    if p == X_TRANSFORM { return 2; }
+    return -1;
+}
+fn node_has_pseudo_over(es: const Es&, n: i64) -> bool {
+    if !es.pseudo_motion || es.css_over.count == 0 { return false; }
+    for part in 1..MOTION_PARTS {
+        if es.css_over.contains(motion_key(n, part)) { return true; }
+    }
+    return false;
+}
+fn style_motion_fast(es: Es&, c: i64) -> bool {
+    if !es.css_motion || es.rule_stale ||
+       es.tops.len > 0 || es.forced_pseudo.count > 0 || es.anchors.len > 0 || es.funcs.count > 0 ||
+       es.nodes[c].ns != 0 || es.motion_base.count == 0 || node_has_pseudo_over(es, c) { return false; }
+    let hit = es.motion_base.get(c);
+    if !hit { return false; }
+    let mb: MotionBase = hit;
+    if mb.style < 0 || (mb.style as i64) >= es.styles.len || (mb.rule_gen as i64) != rule_idx_gen { return false; }
+    var pn = style_parent(es, c);
+    if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[c].parent == pn { let s = slot_of(es, c); if s >= 0 { pn = s; } }
+    if pn < 0 || es.nodes[pn].style != mb.parent { return false; }
+    if es.anim_watch.count > 0 && es.anim_watch.contains(c) { return false; }
+    let slot = dict_or(es.css_slot, c, -1);
+    let is_held = slot >= 0 && es.css_held[slot];
+    if is_held && (es.motion_values.len > 0 && motion_destination(es, mb.parent as i64) >= 0) { return false; }
+    let over = dict_or(es.css_over, c, -1);
+    let m = es.decls.len;
+    var dn: i64 = 0;
+    var moving = false;
+    var local = false;
+    if over >= 0 {
+        let t = es.strs[over];
+        css_decl_list(es, t.start, t.start + t.len);
+        dn = es.decls.len - m;
+        for j in dn {
+            let bit = motion_decl_visual_bit(es, mb.style as i64, es.decls[m + j]);
+            if bit < 0 || (((mb.imp_mask as i64) & bit) != 0) {
+                es.decls.resize(m);
+                return false;
+            }
+            if bit == 1 || bit == 2 { moving = true; } else { local = true; }
+        }
+    } else if is_held && !mb.easing {
+        return false;
+    }
+    let st = style_clone_for_motion(es, mb.style as i64, c);
+    es.nodes[c].style = st as i32;
+    if mb.moving { es.css_moving.push(c); }
+    if mb.easing { es.css_easing.push(c); }
+    if over >= 0 {
+        if moving && !local {
+            if !es.raster_motion.contains(c) { es.raster_motion.insert(c, 0); }
+        } else {
+            es.raster_motion.remove(c);
+            es.raster_ver = -1;
+        }
+        es.styles[st].plain_vars = es.styles[st].vars;
+        let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
+        es.cx_node = c; es.cx_st = st; es.cx_lh = st;
+        es.cur_root = -1; es.cur_host = -1;
+        style_outside(es);
+        for j in dn {
+            let d = es.decls[m + j];
+            if d.prop == -4 {
+                style_keep(es, st, d.name, d.v.s);
+            } else {
+                let p = decl_prop(es, st, d);
+                if p >= 0 && p < NX {
+                    let x = st_ext_at(es, st);
+                    let before = MotionValue { previous: es.style_ext[x].underlying, prop: p as i32, value: sv(es, st, p) };
+                    es.style_ext[x].underlying = es.motion_values.len as i32;
+                    es.motion_values.push(before);
+                }
+                style_set(es, st, p, d.v);
+            }
+        }
+        if is_held && dn > 0 && es.styles[st].extra >= 0 {
+            let x = es.styles[st].extra;
+            if es.style_ext[x].destination < 0 { es.style_ext[x].destination = es.style_ext[x].underlying; }
+        }
+        es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
+        es.decls.resize(m);
+    } else {
+        es.raster_motion.remove(c);
+        es.raster_ver = -1;
+    }
+    return true;
+}
 recursive fn style_branch(es: Es&, c: i64, forced: bool) {
-    let f = forced || es.nodes[c].sdirty != 0 || es.nodes[c].style < 0;
+    let orig_dirty = es.nodes[c].sdirty;
+    let f = forced || orig_dirty != 0 || es.nodes[c].style < 0;
+    var recurse_forced = f;
     if f {
         let old = es.nodes[c].style;
-        style_element(es, c);
-        if es.nodes[c].sdirty == 0 { es.sd_nodes.push(c); }
-        es.nodes[c].sdirty = 2;
+        var fast_done = false;
+        if orig_dirty == 5 && !forced && old >= 0 {
+            fast_done = style_motion_fast(es, c);
+        }
+        if fast_done {
+            es.nodes[c].sdirty = 3;
+            recurse_forced = false;
+        } else {
+            if es.css_motion {
+                if old >= 0 && es.starting_rules.count > 0 && !style_displayed(es, old) {
+                    es.nodes[c].values_prev = -1;
+                } else {
+                    es.nodes[c].values_prev = if old < 0 { -1 } else { es.styles[old].values };
+                }
+                if old >= 0 && es.styles[old].extra >= 0 {
+                    for part in 1..MOTION_PARTS {
+                        let ps = motion_style(es, c, part);
+                        let mk = motion_key(c, part);
+                        if ps >= 0 { es.pseudo_prev.insert(mk, es.styles[ps].values); }
+                        else if es.pseudo_prev.contains(mk) { es.pseudo_prev.insert(mk, -1); }
+                    }
+                } else if es.pseudo_prev.count > 0 {
+                    for part in 1..MOTION_PARTS {
+                        let mk = motion_key(c, part);
+                        if es.pseudo_prev.contains(mk) { es.pseudo_prev.insert(mk, -1); }
+                    }
+                }
+            }
+            style_element(es, c);
+            if es.nodes[c].sdirty == 0 { es.sd_nodes.push(c); }
+            let nst2 = es.nodes[c].style;
+            if (orig_dirty == 4 || orig_dirty == 5) && !forced && old >= 0 && nst2 >= 0 && styles_anim_self_only(es, old, nst2) {
+                es.nodes[c].sdirty = 3;
+                recurse_forced = false;
+            } else {
+                es.nodes[c].sdirty = 2;
+            }
+        }
+        let nst = es.nodes[c].style;
+        if po_ok {
+            if old < 0 || nst < 0 || !styles_paint_only_equal(es, c, old, nst) {
+                po_ok = false;
+            } else if old != nst {
+                if po_len + 3 > 512 { po_ok = false; }
+                else {
+                    po_old[po_len] = old as i32; po_new[po_len] = nst as i32; po_node[po_len] = c as i32; po_flags[po_len] = po_cur_flags; po_len += 1;
+                    let ob = st_before(es, old);
+                    let nb = st_before(es, nst);
+                    if ob >= 0 && ob != nb { po_old[po_len] = ob as i32; po_new[po_len] = nb as i32; po_node[po_len] = -1; po_flags[po_len] = 0; po_len += 1; }
+                    let oa = st_after(es, old);
+                    let na = st_after(es, nst);
+                    if oa >= 0 && oa != na { po_old[po_len] = oa as i32; po_new[po_len] = na as i32; po_node[po_len] = -1; po_flags[po_len] = 0; po_len += 1; }
+                }
+            }
+        }
         if es.flow_ver == es.dom_ver {
             if !flow_compatible(es, c, old) { es.flow_ver = -1; }
             // One inline change, confined to non-inherited box sizes,
@@ -5122,21 +5911,24 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
                 !es.cq_used && !es.css_motion && es.css_moving.len == 0 && es.css_easing.len == 0 { return; }
         }
     }
+    if !recurse_forced && style_targeted { return; }
     let csh = nd_shadow(es, c);
     if csh >= 0 {
         let prev_root = cur_style_root;
         if prev_root >= 0 { cur_style_root = csh; }
-        style_walk(es, csh, f);
+        style_walk(es, csh, recurse_forced);
         cur_style_root = prev_root;
     }
-    if es.nodes[c].first >= 0 { style_walk(es, c, f); }
+    if es.nodes[c].first >= 0 { style_walk(es, c, recurse_forced); }
 }
 struct PsigSlot { gen: i32 = 0, psig: i32 = 0, tag: i32 = 0, cls: i32 = 0, vals: i32 = 0, vars: i32 = 0, sig: i32 = 0 }
 struct ElShareSlot { gen: i32 = 0, psig: i32 = 0, tag: i32 = 0, cls: i32 = 0, tpl_st: i32 = -1, csig: i32 = 0 }
 var el_sh_active: bool = false;
+var el_sh_mode: i64 = 0;
+var pe_ba_impure: bool = false;
 var psig_next: i64 = 2;
-var psig_tab: PsigSlot[64] = [PsigSlot {}; 64];
-var el_sh_tab: ElShareSlot[64] = [ElShareSlot {}; 64];
+var psig_tab: PsigSlot[2048] = [PsigSlot {}; 2048];
+var el_sh_tab: ElShareSlot[2048] = [ElShareSlot {}; 2048];
 
 fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i64) -> i64 {
     let g = es.sh_cache_gen as! i32;
@@ -5146,10 +5938,10 @@ fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i6
     let v32 = vals as! i32;
     let r32 = vars as! i32;
     var h = (psig * 131 + tag * 37 + cls * 17 + vals * 7 + vars) & 0x7FFFFFFF;
-    var s = ((h * 2654435761) >> 26) & 63;
+    var s = ((h * 2654435761) >> 21) & 2047;
     for _step in 8 {
         if psig_tab[s].gen != g {
-            if psig_next >= 56 { return 0; }
+            if psig_next >= 1900 { return 0; }
             let id = psig_next;
             psig_next += 1;
             psig_tab[s].gen = g;
@@ -5164,14 +5956,14 @@ fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i6
         if psig_tab[s].psig == p32 && psig_tab[s].tag == t32 && psig_tab[s].cls == c32 && psig_tab[s].vals == v32 && psig_tab[s].vars == r32 {
             return psig_tab[s].sig as i64;
         }
-        s = (s + 1) & 63;
+        s = (s + 1) & 2047;
     }
     return 0;
 }
 fn psig_for_node(es: Es&, parent_sig: i64, n: i64, cls_known: bool, cls_atom0: i64) -> i64 {
     if parent_sig <= 0 || !el_sh_active || es.nodes[n].ns != 0 || es.nodes[n].state != 0 || nd_shadow(es, n) >= 0 { return 0; }
+    if es.focus >= 0 && (n == es.focus || node_contains(es, n, es.focus)) { return 0; }
     let nm = es.nodes[n].name;
-    if (pe_el_mask & 64) != 0 && (pe_ptag_only < 0 || nm == pe_ptag_only) { return 0; }
     let st = es.nodes[n].style;
     if st < 0 { return 0; }
     let ss = es.styles[st];
@@ -5184,14 +5976,16 @@ fn psig_for_node(es: Es&, parent_sig: i64, n: i64, cls_known: bool, cls_atom0: i
             let c0, cn = node_classes_v(es, n, es.attrs[a0].val);
             if cn == 0 { cls_atom = -2; }
             else if cn == 1 { cls_atom = es.cls_pool[c0]; }
+            else if cn <= 32 && es.strs[es.attrs[a0].val].len <= 256 { cls_atom = intern(es, es.attrs[a0].val); }
             else { return 0; }
+        } else if es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 && es.attrs[a0].name == A_STYLE && es.attrs[a0].resolved < 0 && es.strs[es.attrs[a0].val].len <= 256 {
+            cls_atom = -1000000 - intern(es, es.attrs[a0].val);
         } else { return 0; }
     }
     return psig_intern(es, parent_sig, nm, cls_atom, ss.values, ss.vars);
 }
 recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
     let parent_st = if parent_sig > 0 { es.nodes[n].style } else { -1 };
-    let rgen = rule_idx_gen as! i32;
     let sgen = es.sh_cache_gen as! i32;
     var qbody: i64 = -1;
     if es.doc_quirks && n == doc_element(es) {
@@ -5210,81 +6004,94 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             var c_cls_atom: i64 = -1;
             let csh = nd_shadow(es, c);
             if c == qbody {}
-            else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
+            else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 &&
+                    c != es.focus && (es.css_over.count == 0 || !es.css_over.contains(c)) && !is_disableable(es, c) {
                 let nm = es.nodes[c].name;
-                let pe_ok = (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
-                    (pe_after_mask == 0 || (pe_after_tag >= 0 && nm != pe_after_tag));
-                if pe_ok && !is_disableable(es, c) && !rf_tag_impure(rgen, nm) {
-                    var ok_attr = false;
-                    let a0 = es.nodes[c].attr;
-                    if a0 < 0 { ok_attr = true; c_cls_known = true; c_cls_atom = -1; }
-                    else if es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 && es.attrs[a0].name == A_CLASS {
+                var ok_attr = false;
+                let a0 = es.nodes[c].attr;
+                if a0 < 0 { ok_attr = true; c_cls_known = true; c_cls_atom = -1; }
+                else if es.attrs[a0].next < 0 && es.attrs[a0].ns == 0 {
+                    let an = es.attrs[a0].name;
+                    if an == A_CLASS {
                         let c0, cn = node_classes_v(es, c, es.attrs[a0].val);
                         if cn == 0 { ok_attr = true; c_cls_known = true; c_cls_atom = -2; }
                         else if cn == 1 {
-                            let ca = es.cls_pool[c0];
                             c_cls_known = true;
-                            c_cls_atom = ca;
-                            if !rf_cls_impure(rgen, ca) { ok_attr = true; }
+                            c_cls_atom = es.cls_pool[c0];
+                            ok_attr = true;
+                        } else if cn <= 32 && es.strs[es.attrs[a0].val].len <= 256 {
+                            c_cls_known = true;
+                            c_cls_atom = intern(es, es.attrs[a0].val);
+                            ok_attr = true;
                         }
+                    } else if an == A_STYLE && es.attrs[a0].resolved < 0 && es.strs[es.attrs[a0].val].len <= 256 {
+                        c_cls_known = true;
+                        c_cls_atom = -1000000 - intern(es, es.attrs[a0].val);
+                        ok_attr = true;
                     }
-                    if ok_attr {
-                        let p32 = parent_sig as! i32;
-                        let t32 = nm as! i32;
-                        let cl32 = c_cls_atom as! i32;
-                        let h = (parent_sig * 131 + nm * 37 + c_cls_atom) & 0x7FFFFFFF;
-                        var slot = ((h * 2654435761) >> 26) & 63;
-                        var found: i64 = -1;
-                        var empty_slot: i64 = -1;
-                        for _step in 8 {
-                            if el_sh_tab[slot].gen != sgen { empty_slot = slot; break; }
-                            if el_sh_tab[slot].psig == p32 && el_sh_tab[slot].tag == t32 && el_sh_tab[slot].cls == cl32 {
-                                found = slot;
-                                break;
-                            }
-                            slot = (slot + 1) & 63;
+                }
+                if ok_attr {
+                    let p32 = parent_sig as! i32;
+                    let t32 = nm as! i32;
+                    let cl32 = c_cls_atom as! i32;
+                    let h = (parent_sig * 131 + nm * 37 + c_cls_atom) & 0x7FFFFFFF;
+                    var slot = ((h * 2654435761) >> 21) & 2047;
+                    var found: i64 = -1;
+                    var empty_slot: i64 = -1;
+                    var evict_slot: i64 = -1;
+                    for _step in 8 {
+                        if el_sh_tab[slot].gen != sgen { empty_slot = slot; break; }
+                        if el_sh_tab[slot].psig == p32 && el_sh_tab[slot].tag == t32 && el_sh_tab[slot].cls == cl32 {
+                            found = slot;
+                            break;
                         }
-                        if found >= 0 {
-                            let tpl = el_sh_tab[found].tpl_st as i64;
-                            var s = es.styles[tpl];
-                            s.node = c as i32;
-                            s.parent = parent_st as i32;
-                            let st = es.styles.len;
-                            es.styles.push(s);
-                            es.nodes[c].style = st as i32;
-                            hit_csig = el_sh_tab[found].csig as i64;
-                        } else {
-                            es.node_dependent = false;
-                            style_under(es, c, parent_st);
-                            if es.cq_used { el_sh_active = false; }
-                            else if empty_slot >= 0 {
-                                let st = es.nodes[c].style;
-                                if st >= 0 && !es.node_dependent && es.hints.len == 0 {
-                                    let ss = es.styles[st];
-                                    if ss.extra < 0 {
-                                        let cs = psig_for_node(es, parent_sig, c, true, c_cls_atom);
-                                        el_sh_tab[empty_slot].gen = sgen;
-                                        el_sh_tab[empty_slot].psig = p32;
-                                        el_sh_tab[empty_slot].tag = t32;
-                                        el_sh_tab[empty_slot].cls = cl32;
-                                        el_sh_tab[empty_slot].tpl_st = st as! i32;
-                                        el_sh_tab[empty_slot].csig = cs as! i32;
-                                        hit_csig = cs;
-                                    }
+                        if evict_slot < 0 && el_sh_tab[slot].psig != p32 { evict_slot = slot; }
+                        slot = (slot + 1) & 2047;
+                    }
+                    if empty_slot < 0 { empty_slot = evict_slot; }
+                    if found >= 0 {
+                        let tpl = el_sh_tab[found].tpl_st as i64;
+                        var s = es.styles[tpl];
+                        s.node = c as i32;
+                        s.parent = parent_st as i32;
+                        let st = es.styles.len;
+                        es.styles.push(s);
+                        es.nodes[c].style = st as i32;
+                        hit_csig = el_sh_tab[found].csig as i64;
+                    } else {
+                        es.node_dependent = false;
+                        es.sh_track_impure = true;
+                        es.sh_impure_hit = false;
+                        let m0_c = es.css_moving.len;
+                        let e0_c = es.css_easing.len;
+                        style_under(es, c, parent_st);
+                        let impure_hit = es.sh_impure_hit;
+                        es.sh_track_impure = false;
+                        if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
+                        else if empty_slot >= 0 && !impure_hit && !es.matched_starting && es.css_moving.len == m0_c && es.css_easing.len == e0_c {
+                            let st = es.nodes[c].style;
+                            if st >= 0 && !es.node_dependent && es.hints.len == 0 {
+                                let ss = es.styles[st];
+                                if ss.extra < 0 && !list_display(s_kw(es, st, X_DISPLAY)) {
+                                    let cs = psig_for_node(es, parent_sig, c, true, c_cls_atom);
+                                    el_sh_tab[empty_slot].gen = sgen;
+                                    el_sh_tab[empty_slot].psig = p32;
+                                    el_sh_tab[empty_slot].tag = t32;
+                                    el_sh_tab[empty_slot].cls = cl32;
+                                    el_sh_tab[empty_slot].tpl_st = st as! i32;
+                                    el_sh_tab[empty_slot].csig = cs as! i32;
+                                    hit_csig = cs;
                                 }
                             }
                         }
-                    } else {
-                        style_under(es, c, parent_st);
-                        if es.cq_used { el_sh_active = false; }
                     }
                 } else {
                     style_under(es, c, parent_st);
-                    if es.cq_used { el_sh_active = false; }
+                    if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
                 }
             } else {
                 style_element(es, c);
-                if es.cq_used { el_sh_active = false; }
+                if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
             }
             if csh >= 0 {
                 let prev_root = cur_style_root;
@@ -5296,10 +6103,11 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             if f >= 0 && (es.nodes[f].kind == NK_ELEMENT || es.nodes[f].next >= 0) {
                 var csig: i64 = 0;
                 if el_sh_active && csh < 0 {
-                    if hit_csig >= 0 { csig = hit_csig; }
+                    if hit_csig > 0 { csig = hit_csig; }
                     else {
                         let base_sig = if parent_sig > 0 { parent_sig } else if es.nodes[n].kind == NK_DOCUMENT { 1 } else { 0 };
                         csig = psig_for_node(es, base_sig, c, c_cls_known, c_cls_atom);
+                        if csig <= 0 { csig = 16777216 + c; }
                     }
                 }
                 style_tree_sig(es, c, csig);
@@ -5462,16 +6270,16 @@ var tag_rf_n: i64 = 0;
 var cls_rf_n: i64 = 0;
 var tag_rf_over: bool = false;
 var cls_rf_over: bool = false;
-var tag_rf_tab: RuleSlot[512] = [RuleSlot {}; 512];
-var cls_rf_tab: RuleSlot[512] = [RuleSlot {}; 512];
+var tag_rf_tab: RuleSlot[1024] = [RuleSlot {}; 1024];
+var cls_rf_tab: RuleSlot[4096] = [RuleSlot {}; 4096];
 
 fn rf_put_tag(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
     let k32 = key as! i32;
     let fl = if impure { 1 as i32 } else { 0 as i32 };
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 22) & 1023;
     loop {
         if tag_rf_tab[s].gen != rgen {
-            if tag_rf_n >= 384 { tag_rf_over = true; return -2; }
+            if tag_rf_n >= 768 { tag_rf_over = true; return -2; }
             tag_rf_tab[s].gen = rgen;
             tag_rf_tab[s].key = k32;
             tag_rf_tab[s].val = idx as! i32;
@@ -5485,17 +6293,17 @@ fn rf_put_tag(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
             tag_rf_tab[s].flags = tag_rf_tab[s].flags | fl;
             return prev;
         }
-        s = (s + 1) & 511;
+        s = (s + 1) & 1023;
     }
     return -1;
 }
 fn rf_put_cls(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
     let k32 = key as! i32;
     let fl = if impure { 1 as i32 } else { 0 as i32 };
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 20) & 4095;
     loop {
         if cls_rf_tab[s].gen != rgen {
-            if cls_rf_n >= 384 { cls_rf_over = true; return -2; }
+            if cls_rf_n >= 3072 { cls_rf_over = true; return -2; }
             cls_rf_tab[s].gen = rgen;
             cls_rf_tab[s].key = k32;
             cls_rf_tab[s].val = idx as! i32;
@@ -5509,47 +6317,47 @@ fn rf_put_cls(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
             cls_rf_tab[s].flags = cls_rf_tab[s].flags | fl;
             return prev;
         }
-        s = (s + 1) & 511;
+        s = (s + 1) & 4095;
     }
     return -1;
 }
 fn rf_get_tag(rgen: i32, key: i64) -> i64 {
     let k32 = key as! i32;
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 22) & 1023;
     loop {
         if tag_rf_tab[s].gen != rgen { return -1; }
         if tag_rf_tab[s].key == k32 { return tag_rf_tab[s].val as i64; }
-        s = (s + 1) & 511;
+        s = (s + 1) & 1023;
     }
     return -1;
 }
 fn rf_get_cls(rgen: i32, key: i64) -> i64 {
     let k32 = key as! i32;
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 20) & 4095;
     loop {
         if cls_rf_tab[s].gen != rgen { return -1; }
         if cls_rf_tab[s].key == k32 { return cls_rf_tab[s].val as i64; }
-        s = (s + 1) & 511;
+        s = (s + 1) & 4095;
     }
     return -1;
 }
 fn rf_tag_impure(rgen: i32, key: i64) -> bool {
     let k32 = key as! i32;
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 22) & 1023;
     loop {
         if tag_rf_tab[s].gen != rgen { return false; }
         if tag_rf_tab[s].key == k32 { return (tag_rf_tab[s].flags & 1) != 0; }
-        s = (s + 1) & 511;
+        s = (s + 1) & 1023;
     }
     return false;
 }
 fn rf_cls_impure(rgen: i32, key: i64) -> bool {
     let k32 = key as! i32;
-    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 23) & 511;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 20) & 4095;
     loop {
         if cls_rf_tab[s].gen != rgen { return false; }
         if cls_rf_tab[s].key == k32 { return (cls_rf_tab[s].flags & 1) != 0; }
-        s = (s + 1) & 511;
+        s = (s + 1) & 4095;
     }
     return false;
 }
@@ -5601,10 +6409,311 @@ fn sel_rule_purity(es: const Es&, c: i64) -> bool, bool {
     return subj_impure, anc_impure;
 }
 
+var anc_attr_bloom: u64[4] = [0; 4];
+var anc_cls_bloom: u64[4] = [0; 4];
+var anc_id_bloom: u64[4] = [0; 4];
+var sib_attr_bloom: u64[4] = [0; 4];
+var sib_cls_bloom: u64[4] = [0; 4];
+var sib_id_bloom: u64[4] = [0; 4];
+var sx_sib_in_anc: bool = false;
+var sib_anc_any: bool = false;
+var sib_anc_has_tag: bool = false;
+var sib_anc_has_cls: bool = false;
+var sib_anc_has_attr: bool = false;
+var sib_anc_tag: u64[4] = [0; 4];
+var sib_anc_cls: u64[4] = [0; 4];
+var sib_anc_attr: u64[4] = [0; 4];
+var sx_has_in_anc: bool = false;
+var sx_empty_in_anc: bool = false;
+
+inline fn bloom256_set(b: u64[:], atom_id: i64) {
+    let w = (atom_id >> 6) & 3;
+    b[w] = b[w] | ((1 as u64) << ((atom_id & 63) as u64));
+}
+inline fn bloom256_has(b: const u64[:], atom_id: i64) -> bool {
+    return (b[(atom_id >> 6) & 3] & ((1 as u64) << ((atom_id & 63) as u64))) != 0;
+}
+
+recursive fn sel_compound_has_sib_dep(es: const Es&, simples: i64, nsim: i64, depth: i64) -> bool {
+    if depth > 6 { return true; }
+    for k in nsim {
+        let sat = simples + k * 5;
+        let sk = es.sel[sat];
+        if sk == SK_NTH || sk == SK_HAS || (sk == SK_PSEUDO && es.sel[sat + 1] == PS_EMPTY) { return true; }
+        if sk == SK_NOT || sk == SK_IS {
+            let l = es.sel[sat + 1];
+            let cnt = es.sel[l];
+            for i in cnt {
+                let c = es.sel[l + 1 + i];
+                if es.sel[c + 2] > 1 && (es.sel[c + 3] == '+' || es.sel[c + 3] == '~') { return true; }
+                if sel_compound_has_sib_dep(es, es.sel[c + 4], es.sel[c + 5], depth + 1) { return true; }
+            }
+        }
+    }
+    return false;
+}
+fn sel_record_sib_anc(es: const Es&, simples: i64, nsim: i64) {
+    sx_sib_in_anc = true;
+    if sib_anc_any { return; }
+    if !pe_index_compound(es, simples, nsim, true,
+        sib_anc_has_tag, sib_anc_has_cls, sib_anc_has_attr,
+        sib_anc_tag[..], sib_anc_cls[..], sib_anc_attr[..], 0) {
+        sib_anc_any = true;
+    }
+}
+recursive fn sel_record_list_ex(es: Es&, l: i64, in_anc: bool, in_sib: bool, el_guarded: bool, in_has: bool) {
+    for i in es.sel[l] { sel_record_dep_ex(es, es.sel[l + 1 + i], in_anc, in_sib, el_guarded, in_has); }
+}
+recursive fn sel_record_list(es: Es&, l: i64, in_anc: bool, in_sib: bool) {
+    sel_record_list_ex(es, l, in_anc, in_sib, false, false);
+}
+recursive fn sel_record_dep(es: Es&, c: i64, in_anc: bool, in_sib: bool) {
+    sel_record_dep_ex(es, c, in_anc, in_sib, false, false);
+}
+recursive fn sel_record_dep_ex(es: Es&, c: i64, in_anc: bool, in_sib: bool, el_guarded: bool, in_has: bool) {
+    let ncomp = es.sel[c + 2];
+    var anc = in_anc;
+    var sib = in_sib;
+    for ci in ncomp {
+        let at = c + 3 + ci * 3;
+        let simples = es.sel[at + 1];
+        let nsim = es.sel[at + 2];
+        let comb = es.sel[at];
+        let has_next_sib = ci + 1 < ncomp && (comb == '+' || comb == '~');
+        let guarded_here = ci == 0 && el_guarded;
+        var comp_sib_anc = false;
+        if anc && !in_has && !guarded_here {
+            if has_next_sib || sel_compound_has_sib_dep(es, simples, nsim, 0) {
+                comp_sib_anc = true;
+            }
+        }
+        let child_guarded = guarded_here || (anc && !in_has && pe_index_compound(es, simples, nsim, false,
+            sib_anc_has_tag, sib_anc_has_cls, sib_anc_has_attr,
+            sib_anc_tag[..], sib_anc_cls[..], sib_anc_attr[..], 0));
+        if comp_sib_anc {
+            sel_record_sib_anc(es, simples, nsim);
+        }
+        for k in nsim {
+            let sat = simples + k * 5;
+            let sk = es.sel[sat];
+            if anc && sk == SK_HAS { sx_has_in_anc = true; }
+            if anc && sk == SK_PSEUDO && es.sel[sat + 1] == PS_EMPTY { sx_empty_in_anc = true; }
+            if anc || sib {
+                if sk == SK_ID {
+                    let aid = intern(es, es.sel[sat + 1]);
+                    if anc { bloom256_set(anc_id_bloom[..], aid); }
+                    if sib { bloom256_set(sib_id_bloom[..], aid); }
+                } else if sk == SK_CLASS {
+                    let aid = es.sel[sat + 1];
+                    if anc { bloom256_set(anc_cls_bloom[..], aid); }
+                    if sib { bloom256_set(sib_cls_bloom[..], aid); }
+                } else if sk == SK_ATTR {
+                    let d = es.sel[sat + 4];
+                    if (d & AS_ANY) != 0 {
+                        for wi in 4 {
+                            if anc { anc_attr_bloom[wi] = ~(0 as u64); }
+                            if sib { sib_attr_bloom[wi] = ~(0 as u64); }
+                        }
+                    } else {
+                        let a1 = es.sel[sat + 1];
+                        let raw = d / 256;
+                        if anc {
+                            bloom256_set(anc_attr_bloom[..], a1);
+                            if raw >= 0 { bloom256_set(anc_attr_bloom[..], raw); }
+                        }
+                        if sib {
+                            bloom256_set(sib_attr_bloom[..], a1);
+                            if raw >= 0 { bloom256_set(sib_attr_bloom[..], raw); }
+                        }
+                    }
+                }
+            }
+            if sk == SK_NOT || sk == SK_IS { sel_record_list_ex(es, es.sel[sat + 1], anc, sib, child_guarded, in_has); }
+            else if sk == SK_NTH && es.sel[sat + 4] >= 0 { sel_record_list_ex(es, es.sel[sat + 4], anc, true, child_guarded, in_has); }
+            else if sk == SK_HAS { sel_record_list_ex(es, es.sel[sat + 1], true, true, false, true); }
+        }
+        if ci + 1 < ncomp {
+            if comb == '+' || comb == '~' {
+                sib = true;
+            }
+            else { anc = true; }
+        }
+    }
+}
+
 fn css_indexable_pseudo(ps: i64) -> bool {
     return ps == PS_ROOT || ps == PS_FOCUS || ps == PS_FOCUS_VISIBLE || ps == PS_FOCUS_WITHIN ||
         ps == PS_HOVER || ps == PS_DISABLED || ps == PS_ENABLED || ps == PS_POPOVER || ps == PS_MODAL;
 }
+var pe_b_c_any: bool = false;
+var pe_b_c_has_tag: bool = false;
+var pe_b_c_has_cls: bool = false;
+var pe_b_c_has_attr: bool = false;
+var pe_b_c_tag: u64[4] = [0; 4];
+var pe_b_c_cls: u64[4] = [0; 4];
+var pe_b_c_attr: u64[4] = [0; 4];
+var pe_a_c_any: bool = false;
+var pe_a_c_has_tag: bool = false;
+var pe_a_c_has_cls: bool = false;
+var pe_a_c_has_attr: bool = false;
+var pe_a_c_tag: u64[4] = [0; 4];
+var pe_a_c_cls: u64[4] = [0; 4];
+var pe_a_c_attr: u64[4] = [0; 4];
+var pe_a_content_atom: i64 = -1;
+var pe_a_all_atom: i64 = -1;
+
+fn rule_has_content(es: const Es&, r: CssRule, a_content: i64, a_all: i64) -> bool {
+    let d0 = r.d0 as i64;
+    let dn = r.dn as i64;
+    for k in dn {
+        let d = es.decls[d0 + k];
+        if (d.prop as i64) == X_CONTENT { return true; }
+        if d.prop == -3 || d.prop == -4 {
+            let nm = d.name as i64;
+            if nm == a_content || nm == a_all { return true; }
+        }
+    }
+    return false;
+}
+
+// Recursively check whether a subject compound (or every branch of an :is() inside it)
+// has an indexable tag, class, attr, or id constraint, and record those bits when commit == true.
+recursive fn pe_index_compound(es: const Es&, simples: i64, nsim: i64, commit: bool,
+        has_tag: bool&, has_cls: bool&, has_attr: bool&,
+        tag_b: u64[:], cls_b: u64[:], attr_b: u64[:], depth: i64) -> bool {
+    if es.doc_quirks || depth > 4 { return false; }
+    var best_kind: i64 = 0;
+    var best_what: i64 = -1;
+    var is_list: i64 = -1;
+    for k in nsim {
+        let at = simples + k * 5;
+        let sk = es.sel[at];
+        let a = es.sel[at + 1];
+        if sk == SK_ID {
+            best_kind = 4; best_what = A_ID; break;
+        } else if sk == SK_CLASS && a >= 0 {
+            best_kind = 2; best_what = a; break;
+        } else if sk == SK_ATTR && best_kind == 0 {
+            let d = es.sel[at + 4];
+            if (d & AS_ANY) == 0 && d / 256 == a && a >= 0 { best_kind = 4; best_what = a; }
+        } else if sk == SK_TAG && best_kind == 0 && es.sel[at + 2] == a && a >= 0 {
+            best_kind = 1; best_what = a;
+        } else if sk == SK_IS && is_list < 0 {
+            is_list = a;
+        }
+    }
+    if best_kind != 0 {
+        if commit {
+            if best_kind == 1 { has_tag = true; bloom256_set(tag_b, best_what); }
+            else if best_kind == 2 { has_cls = true; bloom256_set(cls_b, best_what); }
+            else if best_kind == 4 { has_attr = true; bloom256_set(attr_b, best_what); }
+        }
+        return true;
+    }
+    if is_list >= 0 {
+        let n = es.sel[is_list];
+        if n <= 0 { return false; }
+        for i in n {
+            let c = es.sel[is_list + 1 + i];
+            if !pe_index_compound(es, es.sel[c + 4], es.sel[c + 5], false, has_tag, has_cls, has_attr, tag_b, cls_b, attr_b, depth + 1) {
+                return false;
+            }
+        }
+        if commit {
+            for i in n {
+                let c = es.sel[is_list + 1 + i];
+                let _ = pe_index_compound(es, es.sel[c + 4], es.sel[c + 5], true, has_tag, has_cls, has_attr, tag_b, cls_b, attr_b, depth + 1);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// Check whether any active content-bearing ::before/::after rule actually matches `n`.
+fn pseudo_content_rule_matches(es: Es&, n: i64, part: i64) -> bool {
+    let pe = if part == 1 { W_BEFORE } else { W_AFTER };
+    let cnt = if part == 1 { es.pe_b_c_act.len } else { es.pe_a_c_act.len };
+    if cnt == 0 { return false; }
+    let root = if cur_style_root >= 0 { cur_style_root } else { node_root(es, n) };
+    let host = nd_shadow(es, n);
+    let np = es.nodes[n].parent;
+    let slot = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && nd_shadow(es, np) >= 0 { slot_of(es, n) } else { -1 };
+    for ci in cnt {
+        let order = (if part == 1 { es.pe_b_c_act[ci] } else { es.pe_a_c_act[ci] }) as i64;
+        let ar = es.act[order];
+        let r = es.rules[ar.rule];
+        if r.pe != pe { continue; }
+        let is_part = es.sel[r.sel + 3] == 'p';
+        var slotted = false;
+        if is_part {
+            var outer = nd_host(es, root);
+            while outer >= 0 && node_root(es, outer) != ar.root {
+                outer = nd_host(es, node_root(es, outer));
+            }
+            if outer < 0 { continue; }
+        } else if ar.root >= 0 {
+            slotted = es.sel[r.sel + 3] == 's';
+            if slotted {
+                var at = slot;
+                while at >= 0 && node_root(es, at) != ar.root { at = slot_of(es, at); }
+                if at < 0 { continue; }
+            } else if ar.root != root && ar.root != host { continue; }
+        }
+        var sc_root: i64 = -1;
+        if r.scope >= 0 {
+            if es.sh_track_impure { es.sh_impure_hit = true; }
+            sc_root = css_scope_match(es, n, r.scope, ar.root);
+            if sc_root < 0 { continue; }
+        }
+        if !slotted {
+            let is_host_rule = ar.root >= 0 && ar.root == host;
+            if is_host_rule && r.scope >= 0 {
+                if sc_root != n || !sel_uses_scope(es, r.sel) { continue; }
+            } else if is_host_rule || ever_parsed_host {
+                if is_host_rule != sel_hosts(es, r.sel, 0) { continue; }
+            }
+        }
+        if is_part { es.part_target_root = ar.root; es.part_matched_host = -1; }
+        let match_scope = if r.scope >= 0 { sc_root } else if is_part { ar.root as i64 } else { root };
+        if sel_complex(es, n, r.sel, 0, match_scope) {
+            if r.cont >= 0 {
+                if es.sh_track_impure { es.sh_impure_hit = true; }
+                if !cq_holds(es, n, r.cont, true) { continue; }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+fn can_match_pseudo_content(es: Es&, n: i64, nm: i64, part: i64, any_flag: bool,
+        has_tag: bool, has_cls: bool, has_attr: bool,
+        tag_b: const u64[:], cls_b: const u64[:], attr_b: const u64[:]) -> bool {
+    if any_flag { return true; }
+    if es.pseudo_motion && es.css_over.contains(motion_key(n, part)) { return true; }
+    var hit = false;
+    if has_tag && nm >= 0 && bloom256_has(tag_b, nm) { hit = true; }
+    if !hit && has_attr {
+        var a = es.nodes[n].attr;
+        while a >= 0 {
+            if es.attrs[a].ns == 0 && bloom256_has(attr_b, es.attrs[a].name) { hit = true; break; }
+            a = es.attrs[a].next;
+        }
+    }
+    if !hit && has_cls && !es.doc_quirks && (es.nodes[n].attr >= 0 || svg_motion_class(es, n) >= 0) {
+        let c0, cn = node_classes(es, n);
+        for k in cn {
+            let aid = es.cls_pool[c0 + k];
+            if aid >= 0 && bloom256_has(cls_b, aid) { hit = true; break; }
+        }
+    }
+    if !hit { return false; }
+    let cnt = if part == 1 { es.pe_b_c_act.len } else { es.pe_a_c_act.len };
+    if cnt <= 128 { return pseudo_content_rule_matches(es, n, part); }
+    return true;
+}
+
 // Sort the rules in effect by the id, class, tag, attribute or selective
 // pseudo-class their last compound asks for, so that an element need only
 // look at those it may match.
@@ -5629,15 +6738,57 @@ fn css_index(es: Es&) {
     pe_ptag_only = -2;
     idx_anc_impure = false;
     idx_global_impure = false;
+    pe_ba_impure = false;
+    pe_b_c_any = false;
+    pe_b_c_has_tag = false;
+    pe_b_c_has_cls = false;
+    pe_b_c_has_attr = false;
+    pe_a_c_any = false;
+    pe_a_c_has_tag = false;
+    pe_a_c_has_cls = false;
+    pe_a_c_has_attr = false;
+    sx_sib_in_anc = false;
+    sib_anc_any = false;
+    sib_anc_has_tag = false;
+    sib_anc_has_cls = false;
+    sib_anc_has_attr = false;
+    sx_has_in_anc = false;
+    sx_empty_in_anc = false;
+    es.pe_b_c_act.clear();
+    es.pe_a_c_act.clear();
+    pe_a_content_atom = atom(es, "content");
+    pe_a_all_atom = atom(es, "all");
+    let a_content = pe_a_content_atom;
+    let a_all = pe_a_all_atom;
+    for wi in 4 {
+        anc_attr_bloom[wi] = 0;
+        anc_cls_bloom[wi] = 0;
+        anc_id_bloom[wi] = 0;
+        sib_attr_bloom[wi] = 0;
+        sib_cls_bloom[wi] = 0;
+        sib_id_bloom[wi] = 0;
+        sib_anc_tag[wi] = 0;
+        sib_anc_cls[wi] = 0;
+        sib_anc_attr[wi] = 0;
+        pe_b_c_tag[wi] = 0;
+        pe_b_c_cls[wi] = 0;
+        pe_b_c_attr[wi] = 0;
+        pe_a_c_tag[wi] = 0;
+        pe_a_c_cls[wi] = 0;
+        pe_a_c_attr[wi] = 0;
+    }
     for j in es.act.len {
         let i = es.act.len - 1 - j;
         let ar = es.act[i];
         let r = es.rules[ar.rule];
+        sel_record_dep(es, r.sel, false, false);
         var kind: i64 = 0;
         var what: i64 = 0;
         var pri: i64 = 0;
         let simples = es.sel[r.sel + 4];
-        for k in es.sel[r.sel + 5] {
+        var ar_fl: u8 = 0;
+        let nsim0 = es.sel[r.sel + 5];
+        for k in nsim0 {
             let at = simples + k * 5;
             let a = es.sel[at + 1];
             let sk = es.sel[at];
@@ -5649,7 +6800,18 @@ fn css_index(es: Es&) {
                 if (d & AS_ANY) == 0 && d / 256 == a { pri = 2; kind = 4; what = a; }
             }
             else if sk == SK_PSEUDO && pri < 1 && css_indexable_pseudo(a) { pri = 1; kind = 5; what = a; }
+            if sk == SK_PSEUDO {
+                if a == PS_HOVER { ar_fl = ar_fl | 2; }
+                else if a == PS_FOCUS || a == PS_FOCUS_VISIBLE || a == PS_FOCUS_WITHIN { ar_fl = ar_fl | 4; }
+                else if a == PS_ACTIVE { ar_fl = ar_fl | 8; }
+                else if a == PS_DISABLED { ar_fl = ar_fl | 16; }
+            }
         }
+        if r.pe < 0 && (ar.root < 0 || ar.root == es.doc) && r.scope < 0 && r.cont < 0 && !es.doc_quirks &&
+           (kind == 1 || kind == 2) && es.sel[r.sel + 2] == 1 && es.sel[r.sel + 3] == 0 && nsim0 == 1 {
+            ar_fl = ar_fl | 1;
+        }
+        es.act[i].flags = ar_fl;
         if kind == 0 && es.sel[r.sel + 2] >= 2 && es.sel[r.sel + 3] == '>' && !sel_hosts(es, r.sel, 1) {
             let s1 = es.sel[r.sel + 7];
             for k in es.sel[r.sel + 8] {
@@ -5669,6 +6831,13 @@ fn css_index(es: Es&) {
                 subj_impure = si;
                 if ai { idx_anc_impure = true; }
                 if (kind == 0 && si) || (kind == 4 && what == A_CLASS) { idx_global_impure = true; }
+            }
+        } else if r.pe == W_BEFORE || r.pe == W_AFTER {
+            if (ar.root >= 0 && ar.root != es.doc) || r.cont >= 0 || r.scope >= 0 { idx_anc_impure = true; }
+            else {
+                let si, ai = sel_rule_purity(es, r.sel);
+                if ai { idx_anc_impure = true; }
+                if si || (kind == 4 && what == A_CLASS) { pe_ba_impure = true; }
             }
         }
         var stored = false;
@@ -5709,6 +6878,24 @@ fn css_index(es: Es&) {
                 if pe_before_tag == -2 { pe_before_tag = what; }
                 else if pe_before_tag != what { pe_before_tag = -1; }
             } else { pe_before_tag = -1; }
+            if rule_has_content(es, r, a_content, a_all) {
+                es.pe_b_c_act.push(i as! i32);
+                if !pe_b_c_any {
+                    if es.doc_quirks {
+                        pe_b_c_any = true;
+                    } else if kind == 1 && what >= 0 {
+                        pe_b_c_has_tag = true; bloom256_set(pe_b_c_tag[..], what);
+                    } else if kind == 2 && what >= 0 {
+                        pe_b_c_has_cls = true; bloom256_set(pe_b_c_cls[..], what);
+                    } else if kind == 4 && what >= 0 {
+                        pe_b_c_has_attr = true; bloom256_set(pe_b_c_attr[..], what);
+                    } else if kind == 3 {
+                        pe_b_c_has_attr = true; bloom256_set(pe_b_c_attr[..], A_ID);
+                    } else if !pe_index_compound(es, simples, es.sel[r.sel + 5], true, pe_b_c_has_tag, pe_b_c_has_cls, pe_b_c_has_attr, pe_b_c_tag[..], pe_b_c_cls[..], pe_b_c_attr[..], 0) {
+                        pe_b_c_any = true;
+                    }
+                }
+            }
         }
         else if str_eq_ascii(es, r.pe, "first-line") { pe_line = r.pe; }
         else if r.pe == W_AFTER {
@@ -5717,6 +6904,24 @@ fn css_index(es: Es&) {
                 if pe_after_tag == -2 { pe_after_tag = what; }
                 else if pe_after_tag != what { pe_after_tag = -1; }
             } else { pe_after_tag = -1; }
+            if rule_has_content(es, r, a_content, a_all) {
+                es.pe_a_c_act.push(i as! i32);
+                if !pe_a_c_any {
+                    if es.doc_quirks {
+                        pe_a_c_any = true;
+                    } else if kind == 1 && what >= 0 {
+                        pe_a_c_has_tag = true; bloom256_set(pe_a_c_tag[..], what);
+                    } else if kind == 2 && what >= 0 {
+                        pe_a_c_has_cls = true; bloom256_set(pe_a_c_cls[..], what);
+                    } else if kind == 4 && what >= 0 {
+                        pe_a_c_has_attr = true; bloom256_set(pe_a_c_attr[..], what);
+                    } else if kind == 3 {
+                        pe_a_c_has_attr = true; bloom256_set(pe_a_c_attr[..], A_ID);
+                    } else if !pe_index_compound(es, simples, es.sel[r.sel + 5], true, pe_a_c_has_tag, pe_a_c_has_cls, pe_a_c_has_attr, pe_a_c_tag[..], pe_a_c_cls[..], pe_a_c_attr[..], 0) {
+                        pe_a_c_any = true;
+                    }
+                }
+            }
         }
     }
 }
@@ -5936,9 +7141,49 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
     let np = es.nodes[n].parent;
     let slot = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && nd_shadow(es, np) >= 0 { slot_of(es, n) } else { -1 };
     let filtered = es.rule_cand.len > 4 && bl_ready(es, n);
+    let no_fp = es.forced_pseudo.count == 0;
+    let no_hover = no_fp && es.hover < 0;
+    let no_focus = no_fp && es.focus < 0;
+    let has_starting = es.starting_rules.count > 0;
     for ci in es.rule_cand.len {
         let order = es.rule_cand[ci];
         let ar = es.act[order];
+        let afl = ar.flags;
+        if afl != 0 {
+            if (afl & 1) != 0 && pe < 0 {
+                // Single-compound, single-simple class/tag rule indexed by exact match -> guaranteed match!
+                if ar.root >= 0 && (ar.root != root || ar.root == host) { continue; }
+                let r = es.rules[ar.rule];
+                if has_starting && es.starting_rules.contains(ar.rule) {
+                    if !es.include_starting { continue; }
+                    es.matched_starting = true;
+                }
+                let layer = if r.layer < 0 { 4000 } else { css_layer_at(es, r.layer) };
+                let origin: i64 = (ar.origin as i64) * 2;
+                let key = origin * 0x400000000000000 + layer * 0x200000000000 + (r.spec as i64);
+                es.mlist.push(order);
+                es.mkeys.push(key);
+                es.mhosts.push(-1);
+                var k = es.mkeys.len - 1;
+                while k > 0 && (es.mkeys[k - 1] > key || es.mkeys[k - 1] == key && es.mlist[k - 1] > order) {
+                    let a = es.mkeys[k - 1];
+                    let b = es.mlist[k - 1];
+                    let h = es.mhosts[k - 1];
+                    es.mkeys[k] = a;
+                    es.mlist[k] = b;
+                    es.mhosts[k] = h;
+                    k -= 1;
+                }
+                es.mkeys[k] = key;
+                es.mlist[k] = order;
+                es.mhosts[k] = -1;
+                continue;
+            }
+            if (afl & 2) != 0 && no_hover { continue; }
+            if (afl & 4) != 0 && no_focus { continue; }
+            if (afl & 8) != 0 && no_fp { continue; }
+            if (afl & 16) != 0 && !is_disableable(es, n) { continue; }
+        }
         let r = es.rules[ar.rule];
         let part = es.sel[r.sel + 3] == 'p';
         var slotted = false;
@@ -5961,6 +7206,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         if r.pe != pe { continue; }
         var sc_root: i64 = -1;
         if r.scope >= 0 {
+            if es.sh_track_impure { es.sh_impure_hit = true; }
             sc_root = css_scope_match(es, n, r.scope, ar.root);
             if sc_root < 0 { continue; }
         }
@@ -5976,7 +7222,10 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         if part { es.part_target_root = ar.root; es.part_matched_host = -1; }
         let match_scope = if r.scope >= 0 { sc_root } else if part { ar.root as i64 } else { root };
         if sel_complex(es, n, r.sel, 0, match_scope) {
-            if r.cont >= 0 && !cq_holds(es, n, r.cont, pe >= 0) { continue; }
+            if r.cont >= 0 {
+                if es.sh_track_impure { es.sh_impure_hit = true; }
+                if !cq_holds(es, n, r.cont, pe >= 0) { continue; }
+            }
             if es.starting_rules.count > 0 && es.starting_rules.contains(ar.rule) {
                 if !es.include_starting { continue; }
                 es.matched_starting = true;
@@ -6160,15 +7409,43 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         style_fix(es, st, n);
         shared_save(es, key, st, inl);
     }
-    if es.css_motion { style_motion(es, st, n, inl, n, starting); }
+    var mb_base: i64 = -1;
+    var mb_imp: i64 = 0;
+    var mb_moving = false;
+    var mb_easing = false;
+    if es.css_motion {
+        let ease0 = es.css_easing.len;
+        if parent >= 0 && es.nodes[n].ns == 0 && !es.matched_starting && !node_has_pseudo_over(es, n) &&
+           es.tops.len == 0 && es.forced_pseudo.count == 0 && es.anchors.len == 0 && es.funcs.count == 0 &&
+           es.css_over.count > 0 && es.css_over.contains(n) &&
+           !(es.anim_watch.count > 0 && es.anim_watch.contains(n)) &&
+           !(es.motion_values.len > 0 && motion_destination(es, parent) >= 0) {
+            mb_base = style_clone_for_motion(es, st, n);
+            for q in es.imp_props {
+                if q == X_OPACITY { mb_imp = mb_imp | 1; }
+                else if q == X_TRANSFORM { mb_imp = mb_imp | 2; }
+            }
+            mb_moving = sv(es, st, X_ANIMATION_NAME).k == CV_STR && style_displayed(es, st);
+        }
+        style_motion(es, st, n, inl, n, starting);
+        if mb_base >= 0 && es.css_easing.len > ease0 && es.css_easing[es.css_easing.len - 1] == n {
+            mb_easing = true;
+        }
+    }
     if es.ua_sheet >= 0 && es.act.len > 0 {
         if es.rule_stale { css_index(es); }
         let nm = es.nodes[n].name;
         var b: i64 = -1;
-        if pe_before_mask != 0 && (pe_before_tag < 0 || nm == pe_before_tag) { b = style_pseudo(es, st, n, W_BEFORE, false); }
+        if pe_before_mask != 0 && (pe_before_tag < 0 || nm == pe_before_tag) &&
+           can_match_pseudo_content(es, n, nm, 1, pe_b_c_any, pe_b_c_has_tag, pe_b_c_has_cls, pe_b_c_has_attr, pe_b_c_tag[..], pe_b_c_cls[..], pe_b_c_attr[..]) {
+            b = style_pseudo(es, st, n, W_BEFORE, false);
+        }
         st_set_before(es, st, b);
         var a: i64 = -1;
-        if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) { a = style_pseudo(es, st, n, W_AFTER, false); }
+        if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) &&
+           can_match_pseudo_content(es, n, nm, 2, pe_a_c_any, pe_a_c_has_tag, pe_a_c_has_cls, pe_a_c_has_attr, pe_a_c_tag[..], pe_a_c_cls[..], pe_a_c_attr[..]) {
+            a = style_pseudo(es, st, n, W_AFTER, false);
+        }
         st_set_after(es, st, a);
         if pe_line >= 0 {
             let line = style_pseudo(es, st, n, pe_line, false);
@@ -6189,6 +7466,15 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && list_display(s_kw(es, st, X_DISPLAY)) {
             let m = style_pseudo(es, st, n, atom(es, "marker"), false);
             st_set_marker(es, st, m);
+        }
+    }
+    if mb_base >= 0 {
+        if s_kw(es, st, X_DISPLAY) == s_kw(es, mb_base, X_DISPLAY) {
+            let sb = st_before(es, st); if sb >= 0 { st_set_before(es, mb_base, sb); }
+            let sa = st_after(es, st); if sa >= 0 { st_set_after(es, mb_base, sa); }
+            let sl = st_first_line(es, st); if sl >= 0 { st_set_first_line(es, mb_base, sl); }
+            let sm = st_marker(es, st); if sm >= 0 { st_set_marker(es, mb_base, sm); }
+            es.motion_base.insert(n, MotionBase { style: mb_base as i32, parent: parent as i32, rule_gen: rule_idx_gen as! i32, imp_mask: mb_imp as! u8, moving: mb_moving, easing: mb_easing });
         }
     }
 }
@@ -6223,6 +7509,13 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
         }
     } else { css_match_rules(es, n, pe); }
     if es.mlist.len == 0 && !all && !(marker && es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) { return -1; }
+    if !all && (pe == W_BEFORE || pe == W_AFTER) && !(es.pseudo_motion && es.css_over.contains(motion_key(n, part))) {
+        var has_c = false;
+        for mi in es.mlist.len {
+            if rule_has_content(es, es.rules[es.mlist[mi]], pe_a_content_atom, pe_a_all_atom) { has_c = true; break; }
+        }
+        if !has_c { return -1; }
+    }
     let se_mark = es.style_ext.len;
     let ps = style_new(es, n, st);
     es.hints.clear();
@@ -6533,6 +7826,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             if !es.raster_motion.contains(n) { es.raster_motion.insert(n, 0); }
         }
         else { es.raster_motion.remove(n); es.raster_ver = -1; }
+        var fast_visual = dn > 0;
         for j in dn {
             let decl = es.decls[m + j];
             let p = if decl.prop == -2 { -1 - decl.name } else { decl_prop(es, st, decl) };
@@ -6541,28 +7835,53 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             // !important and the position fallback origin.
             if decl.imp && p >= X_TOP && p <= X_LEFT {
                 es.decls[m + j].imp = false;
+                fast_visual = false;
                 continue;
             }
-            for q in es.imp_props { if p == q { es.decls[m + j].imp = true; } }
+            var imp_hit = false;
+            for q in es.imp_props { if p == q { es.decls[m + j].imp = true; imp_hit = true; } }
+            if fast_visual {
+                if imp_hit || motion_decl_visual_bit(es, st, decl) < 0 { fast_visual = false; }
+            }
         }
-        // once more from the start: much hangs on fonts and custom properties
-        style_reset(es, st);
-        style_row_gen += 1;
-        font_cache_gen += 1;
-        es.styles[st].plain_vars = es.styles[st].vars;
-        es.styles[st].vars = -1;
-        var vars: i64 = -1;
-        if es.styles[st].parent >= 0 { vars = es.styles[es.styles[st].parent].vars; }
-        vars = css_vars_start(es, vars);
-        es.styles[st].vars = vars as i32;
-        es.over_d0 = m;
-        es.over_dn = dn;
-        style_building = true;
-        style_apply(es, st, inl);
-        style_building = false;
-        es.over_dn = 0;
-        es.decls.resize(m);
-        style_fix(es, st, n);
+        if fast_visual {
+            es.styles[st].plain_vars = es.styles[st].vars;
+            let prev_node = es.cx_node; let prev_st = es.cx_st; let prev_lh = es.cx_lh;
+            es.cx_node = n; es.cx_st = st; es.cx_lh = st;
+            es.cur_root = -1; es.cur_host = -1;
+            style_outside(es);
+            for j in dn {
+                let d = es.decls[m + j];
+                if d.prop == -4 { style_keep(es, st, d.name, d.v.s); }
+                else { style_set(es, st, decl_prop(es, st, d), d.v); }
+            }
+            es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
+            es.decls.resize(m);
+            let row = (es.styles[st].values as i64) / NX;
+            if row >= 0 && row < style_row_cache.len {
+                style_row_cache[row].sgen = 0;
+                style_row_cache[row].lgen = 0;
+            }
+        } else {
+            // once more from the start: much hangs on fonts and custom properties
+            style_reset(es, st);
+            style_row_gen += 1;
+            font_cache_gen += 1;
+            es.styles[st].plain_vars = es.styles[st].vars;
+            es.styles[st].vars = -1;
+            var vars: i64 = -1;
+            if es.styles[st].parent >= 0 { vars = es.styles[es.styles[st].parent].vars; }
+            vars = css_vars_start(es, vars);
+            es.styles[st].vars = vars as i32;
+            es.over_d0 = m;
+            es.over_dn = dn;
+            style_building = true;
+            style_apply(es, st, inl);
+            style_building = false;
+            es.over_dn = 0;
+            es.decls.resize(m);
+            style_fix(es, st, n);
+        }
     }
 }
 // The longhands `text` sets on element n, with their values computed there:
@@ -7515,9 +8834,14 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_emphasis = true; }
             return;
         }
+        if bits == 8 {
+            if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_scroll_snap = true; }
+            return;
+        }
         if bits == 6 {
             let align = if text >= 0 && str_eq_ascii(es, text, "text-top") { W_TEXT_TOP }
                 else if text >= 0 && str_eq_ascii(es, text, "text-bottom") { W_TEXT_BOTTOM } else { -1 };
+            if align < 0 && es.styles[st].extra < 0 { return; }
             let ext = st_ext_at(es, st);
             es.style_ext[ext].alignment = align as i32;
             return;
@@ -8902,6 +10226,12 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     if v.k == CV_KW {
         let w = v.s;
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
+            if w == W_INHERIT && !es.css_inh[p] {
+                if p < 64 { es.inh_used0 = es.inh_used0 | ((1 as u64) << (p as u64)); }
+                else if p < 128 { es.inh_used1 = es.inh_used1 | ((1 as u64) << ((p - 64) as u64)); }
+                else if p < 192 { es.inh_used2 = es.inh_used2 | ((1 as u64) << ((p - 128) as u64)); }
+                else if p < 256 { es.inh_used3 = es.inh_used3 | ((1 as u64) << ((p - 192) as u64)); }
+            }
             if p >= X_MARGIN_TOP && p <= X_MAX_HEIGHT { es.box_inherited = true; }
             var k = style_grown(es, st);
             if parent >= 0 { es.cvals[at] = es.cvals[es.styles[parent].values + p]; } else { es.cvals[at] = es.css_init[p]; k = st_zoom(es, st); }

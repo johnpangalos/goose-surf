@@ -1045,5 +1045,36 @@ with subprocess.Popen([engine, root / 'out/assets'], stdin=subprocess.PIPE,
     """) == [['13','4900'], 18, 1, False]
     exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
     assert evaluate("sparse.push(8); [sparse[4900].n, sparse[1000000]]") == [1, 8]
+    # JIT-compiled functions using `arguments` must stay in sync with gc_free
+    # across GC collections so subsequent object literals never alias `arguments`.
+    assert evaluate("""
+      (function() {
+        "use strict";
+        window.mkEl = function(e, t, n) {
+          var i = {};
+          if (t != null) for (var r in t) i[r] = t[r];
+          if (arguments.length - 2 === 1) i.children = n;
+          return i;
+        };
+        var p0 = { value: undefined };
+        for (var k = 0; k < 500; k++) mkEl("P", p0, { ok: k });
+        var tmp = [];
+        for (var j = 0; j < 20000; j++) tmp.push({ a: j });
+        window.gcPin = { tail: 1 };
+        tmp = null;
+        return true;
+      })()
+    """) is True
+    exchange(page, t='cdp', id=2, method='HeapProfiler.collectGarbage')
+    assert evaluate("""
+      (function() {
+        var p0 = { value: undefined }, ch = { ok: 1 }, bad = 0;
+        for (var k = 0; k < 200; k++) {
+          var props = mkEl("P", p0, ch);
+          if (!("children" in props) || props.children !== ch) bad++;
+        }
+        return bad;
+      })()
+    """) == 0
     page.stdin.close()
     assert page.wait(timeout=10) == 0

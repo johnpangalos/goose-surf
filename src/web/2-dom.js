@@ -1363,6 +1363,9 @@ const slotOf = n => {
   return null;
 };
 const slotFor = (n, any) => { const s = slotOf(n); return s && (any || $.hostOf($.root(s))[SMODE] !== 'closed') ? s : null; };
+if (K._prejit) K._prejit.push(slotOf, docOf, htmlNames, isSlot, isXML,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue').get);
 // A slot's nodes.
 const slotted = s => { const r = $.root(s), host = isRoot(r) ? $.hostOf(r) : null; if (!host) return []; if (r[SROOT] && r[SROOT].slotAssignment === 'manual') return (s[MANUAL] || []).filter(n => $.parent(n) === host); return $.kids(host, false).filter(n => slotOf(n) === s); };
 const flattened = s => { const r = $.root(s); if (!isRoot(r)) return []; let l = slotted(s); if (!l.length) l = $.kids(s, false).filter(n => $.kind(n) === 1 || $.kind(n) === 3); const out = []; for (const n of l) if (isSlot(n) && isRoot($.root(n))) out.push(...flattened(n)); else out.push(n); return out; };

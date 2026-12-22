@@ -4,7 +4,9 @@ const special = u => Object.hasOwn(SPECIAL, u.scheme);
 // Bytes are kept as strings with one unit per byte.
 const utf8 = s => $.utf8(s);
 const unutf8 = b => $.unutf8(b);
-const hexByte = c => (c < 16 ? '%0' : '%') + c.toString(16).toUpperCase();
+const HEX_BYTES = [];
+for (let _hc = 0; _hc < 256; _hc++) HEX_BYTES.push((_hc < 16 ? '%0' : '%') + _hc.toString(16).toUpperCase());
+const hexByte = c => HEX_BYTES[c];
 const pctBytes = b => { let o = ''; for (let i = 0; i < b.length; i++) o += hexByte(b.charCodeAt(i)); return o; };
 const pct = (s, set) => s.replace(set, c => pctBytes(utf8(c)));
 const unpct = s => (s.includes('%') ? utf8(s).replace(/%[\da-f]{2}/gi, h => String.fromCharCode(parseInt(h.slice(1), 16))) : utf8(s));
@@ -97,17 +99,279 @@ const parseHost = (s, opaque) => {
 const driveLetter = s => /^[a-z][:|]$/i.test(s);
 const startsWithDrive = (s, i) => /^[a-z][:|]$/i.test(s.slice(i, i + 2)) && (i + 2 >= s.length || /[\/\\?#]/.test(s[i + 2]));
 const single = s => s === '.' || /^%2e$/i.test(s), double = s => /^(\.|%2e){2}$/i.test(s);
-const shorten = u => { if (u.scheme === 'file' && u.path.length === 1 && /^[a-z]:$/i.test(u.path[0])) return; u.path.pop(); };
+const shorten = u => { if (u.scheme === 'file' && u.path.length === 1 && /^[a-z]:$/i.test(u.path[0])) return; u.path.pop(); u._p = undefined; };
+const URL_CHAR_MASK = [];
+for (let _uc = 0; _uc < 128; _uc++) URL_CHAR_MASK.push(0);
+// bit 1: host label [a-z0-9-]
+for (let _uc = 48; _uc <= 57; _uc++) URL_CHAR_MASK[_uc] |= 1;
+for (let _uc = 97; _uc <= 122; _uc++) URL_CHAR_MASK[_uc] |= 1;
+URL_CHAR_MASK[45] |= 1;
+// bit 2: path [!$&'()*+,\-./0-9:;=@A-Z\[\]_a-z|~]
+for (let _uc = 33; _uc <= 126; _uc++) {
+  if (_uc !== 34 && _uc !== 35 && _uc !== 37 && _uc !== 60 && _uc !== 62 && _uc !== 63 && _uc !== 92 && _uc !== 94 && _uc !== 96 && _uc !== 123 && _uc !== 125) URL_CHAR_MASK[_uc] |= 2;
+}
+// bit 4: special query [!$-&(-;=?-~]
+for (let _uc = 33; _uc <= 126; _uc++) {
+  if (_uc !== 34 && _uc !== 35 && _uc !== 39 && _uc !== 60 && _uc !== 62) URL_CHAR_MASK[_uc] |= 4;
+}
+// bit 8: fragment [!#-;=?-_a-~]
+for (let _uc = 33; _uc <= 126; _uc++) {
+  if (_uc !== 34 && _uc !== 60 && _uc !== 62 && _uc !== 96) URL_CHAR_MASK[_uc] |= 8;
+}
+// bit 16: form-safe [*-.0-9A-Z_a-z]
+URL_CHAR_MASK[42] |= 16; URL_CHAR_MASK[45] |= 16; URL_CHAR_MASK[46] |= 16; URL_CHAR_MASK[95] |= 16;
+for (let _uc = 48; _uc <= 57; _uc++) URL_CHAR_MASK[_uc] |= 16;
+for (let _uc = 65; _uc <= 90; _uc++) URL_CHAR_MASK[_uc] |= 16;
+for (let _uc = 97; _uc <= 122; _uc++) URL_CHAR_MASK[_uc] |= 16;
+const FAST_DOT_PATH = /^\.\/([!$&'()*+,\-./0-9:;=@A-Z\[\]_a-z|~]*)(?:\?([!$-&(-;=?-~]*))?(?:#([!#-;=?-_a-~]*))?$/;
+const FAST_FRAG = /^#([!#-;=?-_a-~]*)$/;
+const FAST_IPV4 = /^(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})$/;
+const fastHostOk = host => {
+  const c = host.charCodeAt(host.lastIndexOf('.') + 1);
+  if (c < 48 || c > 57) return true;
+  if (host === '127.0.0.1') return true;
+  if (!FAST_IPV4.test(host)) return false;
+  const p = host.split('.');
+  return +p[0] <= 255 && +p[1] <= 255 && +p[2] <= 255 && +p[3] <= 255;
+};
 // The URL parser. With `state`, sets one part of `url` and returns false when
 // the value does not fit it.
+const pathArr = u => (u.path !== null ? u.path : u._p.slice(1).split('/'));
 const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = null) => {
+  if (!state && !url && (encoding === 'UTF-8' || encoding === undefined)) {
+    const len = input.length;
+    const c0 = len > 0 ? input.charCodeAt(0) : -1;
+    if (c0 === 104 && len >= 8) {
+      let i = -1, scheme = '';
+      if (input.startsWith('http://')) { i = 7; scheme = 'http'; }
+      else if (input.startsWith('https://')) { i = 8; scheme = 'https'; }
+      if (i > 0) {
+        const hStart = i;
+        let lbl = 0, hostOk = true;
+        while (i < len) {
+          const ch = input.charCodeAt(i);
+          if (ch < 128 && (URL_CHAR_MASK[ch] & 1)) { lbl++; i++; }
+          else if (ch === 46) { if (lbl === 0) { hostOk = false; break; } lbl = 0; i++; }
+          else break;
+        }
+        if (hostOk && lbl > 0) {
+          const hEnd = i;
+          let port = null, pStart = -1, pEnd = -1, portOk = true;
+          if (i < len && input.charCodeAt(i) === 58) {
+            pStart = ++i;
+            let pv = 0;
+            while (i < len) {
+              const ch = input.charCodeAt(i);
+              if (ch >= 48 && ch <= 57) { pv = pv * 10 + (ch - 48); i++; }
+              else break;
+            }
+            pEnd = i;
+            const pd = pEnd - pStart;
+            if (pd < 1 || pd > 5) portOk = false;
+            else if (pv > 65535) return null;
+            else port = pv === (scheme === 'http' ? 80 : 443) ? null : pv;
+          }
+          if (portOk) {
+            let pathStart = -1, pathEnd = -1, dotSeg = false;
+            if (i < len && input.charCodeAt(i) === 47) {
+              pathStart = i;
+              let prev = 47;
+              i++;
+              while (i < len) {
+                const ch = input.charCodeAt(i);
+                if (ch < 128 && (URL_CHAR_MASK[ch] & 2)) {
+                  if (ch === 46 && prev === 47) { dotSeg = true; break; }
+                  prev = ch; i++;
+                } else break;
+              }
+              pathEnd = i;
+            }
+            if (!dotSeg) {
+              let qStart = -1, qEnd = -1, fStart = -1, fEnd = -1;
+              if (i < len && input.charCodeAt(i) === 63) {
+                qStart = ++i;
+                while (i < len) {
+                  const ch = input.charCodeAt(i);
+                  if (ch < 128 && (URL_CHAR_MASK[ch] & 4)) i++;
+                  else break;
+                }
+                qEnd = i;
+              }
+              if (i < len && input.charCodeAt(i) === 35) {
+                fStart = ++i;
+                while (i < len) {
+                  const ch = input.charCodeAt(i);
+                  if (ch < 128 && (URL_CHAR_MASK[ch] & 8)) i++;
+                  else break;
+                }
+                fEnd = i;
+              }
+              if (i === len) {
+                const host = input.slice(hStart, hEnd);
+                if (fastHostOk(host)) {
+                  const rawPath = pathStart >= 0 ? input.slice(pathStart, pathEnd) : '';
+                  const orig = port !== null ? scheme + '://' + host + ':' + port : scheme + '://' + host;
+                  const href = rawPath && (pStart < 0 || (port !== null && input.charCodeAt(pStart) !== 48)) ? input : undefined;
+                  return {
+                    scheme, username: '', password: '', host, port,
+                    path: null,
+                    _p: rawPath || '/',
+                    query: qStart >= 0 ? input.slice(qStart, qEnd) : null,
+                    fragment: fStart >= 0 ? input.slice(fStart, fEnd) : null,
+                    _orig: orig,
+                    _href: href,
+                    _ro: false,
+                  };
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (base && (base.scheme === 'http' || base.scheme === 'https')) {
+      if (c0 === 47 && (len === 1 || (input.charCodeAt(1) !== 47 && input.charCodeAt(1) !== 92))) {
+        let i = 1, prev = 47, dotSeg = false;
+        while (i < len) {
+          const ch = input.charCodeAt(i);
+          if (ch < 128 && (URL_CHAR_MASK[ch] & 2)) {
+            if (ch === 46 && prev === 47) { dotSeg = true; break; }
+            prev = ch; i++;
+          } else break;
+        }
+        if (!dotSeg) {
+          const pathEnd = i;
+          let qStart = -1, qEnd = -1, fStart = -1, fEnd = -1;
+          if (i < len && input.charCodeAt(i) === 63) {
+            qStart = ++i;
+            while (i < len) {
+              const ch = input.charCodeAt(i);
+              if (ch < 128 && (URL_CHAR_MASK[ch] & 4)) i++;
+              else break;
+            }
+            qEnd = i;
+          }
+          if (i < len && input.charCodeAt(i) === 35) {
+            fStart = ++i;
+            while (i < len) {
+              const ch = input.charCodeAt(i);
+              if (ch < 128 && (URL_CHAR_MASK[ch] & 8)) i++;
+              else break;
+            }
+            fEnd = i;
+          }
+          if (i === len) {
+            const orig = base._orig !== undefined ? base._orig : originOf(base);
+            return {
+              scheme: base.scheme, username: base.username, password: base.password, host: base.host, port: base.port,
+              path: null,
+              _p: pathEnd === len ? input : input.slice(0, pathEnd),
+              query: qStart >= 0 ? input.slice(qStart, qEnd) : null,
+              fragment: fStart >= 0 ? input.slice(fStart, fEnd) : null,
+              _orig: orig,
+              _href: (!base.username && !base.password) ? orig + input : undefined,
+              _ro: false,
+            };
+          }
+        }
+      } else if (c0 === 46 && len >= 2 && input.charCodeAt(1) === 47) {
+        let i = 2, prev = 47, dotSeg = false;
+        while (i < len) {
+          const ch = input.charCodeAt(i);
+          if (ch < 128 && (URL_CHAR_MASK[ch] & 2)) {
+            if (ch === 46 && prev === 47) { dotSeg = true; break; }
+            prev = ch; i++;
+          } else break;
+        }
+        if (!dotSeg) {
+          const pathEnd = i;
+          let qStart = -1, qEnd = -1, fStart = -1, fEnd = -1;
+          if (i < len && input.charCodeAt(i) === 63) {
+            qStart = ++i;
+            while (i < len) {
+              const ch = input.charCodeAt(i);
+              if (ch < 128 && (URL_CHAR_MASK[ch] & 4)) i++;
+              else break;
+            }
+            qEnd = i;
+          }
+          if (i < len && input.charCodeAt(i) === 35) {
+            fStart = ++i;
+            while (i < len) {
+              const ch = input.charCodeAt(i);
+              if (ch < 128 && (URL_CHAR_MASK[ch] & 8)) i++;
+              else break;
+            }
+            fEnd = i;
+          }
+          if (i === len) {
+            const rawPath = input.slice(2, pathEnd);
+            const bp = pathArr(base).slice();
+            bp.pop();
+            const segs = rawPath.split('/');
+            for (let k = 0; k < segs.length; k++) bp.push(segs[k]);
+            return {
+              scheme: base.scheme, username: base.username, password: base.password, host: base.host, port: base.port,
+              path: bp,
+              _p: undefined,
+              query: qStart >= 0 ? input.slice(qStart, qEnd) : null,
+              fragment: fStart >= 0 ? input.slice(fStart, fEnd) : null,
+              _orig: base._orig !== undefined ? base._orig : originOf(base),
+              _href: undefined,
+              _ro: false,
+            };
+          }
+        }
+      } else if (c0 === 35) {
+        const m = FAST_FRAG.exec(input);
+        if (m) {
+          return {
+            scheme: base.scheme, username: base.username, password: base.password, host: base.host, port: base.port,
+            path: base.path === null ? null : base.path.slice(), _p: base._p, query: base.query, fragment: m[1],
+            _orig: base._orig !== undefined ? base._orig : originOf(base),
+            _href: undefined,
+            _ro: false,
+          };
+        }
+      } else if (len === 0) {
+        return {
+          scheme: base.scheme, username: base.username, password: base.password, host: base.host, port: base.port,
+          path: base.path === null ? null : base.path.slice(), _p: base._p, query: base.query, fragment: null,
+          _orig: base._orig !== undefined ? base._orig : originOf(base),
+          _href: base.fragment === null ? base._href : undefined,
+          _ro: false,
+        };
+      }
+    }
+  }
   const only = state;
   let u = url;
+  if (u) { u._p = undefined; u._href = undefined; u._orig = undefined; }
   if (!u) {
-    u = { scheme: '', username: '', password: '', host: null, port: null, path: [], query: null, fragment: null };
-    input = input.replace(/^[\0-\x20]+|[\0-\x20]+$/g, '');
+    u = { scheme: '', username: '', password: '', host: null, port: null, path: [], _p: undefined, query: null, fragment: null, _orig: undefined, _href: undefined, _ro: false };
+    let lo = 0, hi = input.length;
+    while (lo < hi && input.charCodeAt(lo) <= 32) lo++;
+    while (hi > lo && input.charCodeAt(hi - 1) <= 32) hi--;
+    if (lo !== 0 || hi !== input.length) input = input.slice(lo, hi);
   }
-  input = input.replace(/[\t\n\r]+/g, '');
+  {
+    let hasTab = false;
+    for (let k = 0; k < input.length; k++) {
+      const ch = input.charCodeAt(k);
+      if (ch === 9 || ch === 10 || ch === 13) { hasTab = true; break; }
+    }
+    if (hasTab) {
+      let clean = '', s0 = 0;
+      for (let k = 0; k < input.length; k++) {
+        const ch = input.charCodeAt(k);
+        if (ch === 9 || ch === 10 || ch === 13) {
+          if (k > s0) clean += input.slice(s0, k);
+          s0 = k + 1;
+        }
+      }
+      if (s0 < input.length) clean += input.slice(s0);
+      input = clean;
+    }
+  }
   state = state || 'scheme start';
   let i = 0, buf = '', at = false, inside = false, pwSeen = false;
   for (;; i++) {
@@ -152,7 +416,7 @@ const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = nu
         u.scheme = base.scheme;
         if (c === '/' || (special(u) && c === '\\')) state = 'relative slash';
         else {
-          u.username = base.username; u.password = base.password; u.host = base.host; u.port = base.port; u.path = base.path.slice(); u.query = base.query;
+          u.username = base.username; u.password = base.password; u.host = base.host; u.port = base.port; u.path = pathArr(base).slice(); u.query = base.query;
           if (c === '?') { u.query = ''; state = 'query'; }
           else if (c === '#') { u.fragment = ''; state = 'fragment'; }
           else if (c !== '') { u.query = null; shorten(u); state = 'path'; i--; }
@@ -224,7 +488,7 @@ const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = nu
         u.host = '';
         if (c === '/' || c === '\\') state = 'file slash';
         else if (base && base.scheme === 'file') {
-          u.host = base.host; u.path = base.path.slice(); u.query = base.query;
+          u.host = base.host; u.path = pathArr(base).slice(); u.query = base.query;
           if (c === '?') { u.query = ''; state = 'query'; }
           else if (c === '#') { u.fragment = ''; state = 'fragment'; }
           else if (c !== '') { u.query = null; if (!startsWithDrive(input, i)) shorten(u); else u.path = []; state = 'path'; i--; }
@@ -300,16 +564,31 @@ const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = nu
   }
   return only ? true : u;
 };
-const pathOf = u => (typeof u.path === 'string' ? u.path : u.path.map(p => '/' + p).join(''));
+const pathOf = u => {
+  if (u._p !== undefined) return u._p;
+  if (typeof u.path === 'string') return u.path;
+  let s = '';
+  const p = u.path;
+  for (let i = 0; i < p.length; i++) s += '/' + p[i];
+  u._p = s;
+  return s;
+};
 const hrefOf = (u, bare) => {
+  if (u._href !== undefined && (!bare || u.fragment === null)) return u._href;
   let o = u.scheme + ':';
   if (u.host !== null) { o += '//'; if (u.username || u.password) o += u.username + (u.password ? ':' + u.password : '') + '@'; o += u.host; if (u.port !== null) o += ':' + u.port; }
   else if (typeof u.path !== 'string' && u.path.length > 1 && u.path[0] === '') o += '/.';
-  return o + pathOf(u) + (u.query !== null ? '?' + u.query : '') + (!bare && u.fragment !== null ? '#' + u.fragment : '');
+  const res = o + pathOf(u) + (u.query !== null ? '?' + u.query : '') + (!bare && u.fragment !== null ? '#' + u.fragment : '');
+  if (!bare && u._ro) u._href = res;
+  return res;
 };
 const originOf = u => {
-  if (u.scheme === 'blob') { const p = parseURL(pathOf(u)); return p && (p.scheme === 'http' || p.scheme === 'https') ? originOf(p) : 'null'; }
-  return special(u) && u.scheme !== 'file' ? `${u.scheme}://${u.host}${u.port !== null ? ':' + u.port : ''}` : 'null';
+  if (u._orig !== undefined) return u._orig;
+  let res;
+  if (u.scheme === 'blob') { const p = parseURL(pathOf(u)); res = p && (p.scheme === 'http' || p.scheme === 'https') ? originOf(p) : 'null'; }
+  else res = special(u) && u.scheme !== 'file' ? `${u.scheme}://${u.host}${u.port !== null ? ':' + u.port : ''}` : 'null';
+  if (u._ro) u._orig = res;
+  return res;
 };
 // The part setters, shared by URL, links and location.
 const urlParts = {
@@ -319,7 +598,7 @@ const urlParts = {
   host: [u => (u.host === null ? '' : u.host + (u.port !== null ? ':' + u.port : '')), (u, v) => { if (typeof u.path !== 'string') parseURL(v, null, 'UTF-8', u, 'host'); }],
   hostname: [u => u.host || '', (u, v) => { if (typeof u.path !== 'string') parseURL(v, null, 'UTF-8', u, 'hostname'); }],
   port: [u => (u.port === null ? '' : String(u.port)), (u, v) => { if (u.host === null || u.host === '' || u.scheme === 'file') return; if (v === '') u.port = null; else parseURL(v, null, 'UTF-8', u, 'port'); }],
-  pathname: [pathOf, (u, v) => { if (typeof u.path === 'string') return; u.path = []; parseURL(v, null, 'UTF-8', u, 'path start'); }],
+  pathname: [pathOf, (u, v) => { if (typeof u.path === 'string') return; u.path = []; u._p = undefined; parseURL(v, null, 'UTF-8', u, 'path start'); }],
   search: [u => (u.query ? '?' + u.query : ''), (u, v, encoding) => { if (v === '') { u.query = null; return; } u.query = ''; parseURL(v[0] === '?' ? v.slice(1) : v, null, encoding, u, 'query'); }],
   hash: [u => (u.fragment ? '#' + u.fragment : ''), (u, v) => { if (v === '') { u.fragment = null; return; } u.fragment = ''; parseURL(v[0] === '#' ? v.slice(1) : v, null, 'UTF-8', u, 'fragment'); }],
 };
@@ -328,29 +607,108 @@ const urlState = self => {
   if (!self || !Object.hasOwn(self, UD)) throw new TypeError('Illegal invocation');
   return self[UD];
 };
-const usv = v => str(v).toWellFormed();
+const usv = v => (typeof v === 'string' ? v.toWellFormed() : str(v).toWellFormed());
 const blobId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => ((c === 'y' ? 8 : 0) | (Math.random() * (c === 'y' ? 4 : 16))).toString(16));
-const parseAbsoluteURL = $.parseAbsoluteURL ?? parseURL;
+const parsedAbsURLs = new Map();
+const parsedRelByBase = new Map();
+let lastRelBase = null, lastRelBaseRec = null, lastRelMap = null;
+const cloneURL = u => ({
+  scheme: u.scheme, username: u.username, password: u.password, host: u.host, port: u.port,
+  path: typeof u.path === 'string' ? u.path : pathArr(u).slice(),
+  _p: u._p, query: u.query, fragment: u.fragment,
+  _orig: undefined, _href: undefined, _ro: false,
+});
+const getCachedAbsURL = text => {
+  if (text.length > 2048 || !(text.startsWith('http:') || text.startsWith('https:'))) return parseURL(text);
+  let u = parsedAbsURLs.get(text);
+  if (!u) {
+    u = parseURL(text);
+    if (!u || u.username || u.password) return u;
+    u._ro = true;
+    if (parsedAbsURLs.size >= 512) parsedAbsURLs.clear();
+    parsedAbsURLs.set(text, u);
+  }
+  return u;
+};
+const parseAbsoluteURL = $.parseAbsoluteURL ?? (text => getCachedAbsURL(text));
+const parseAbsRaw = url => {
+  if (typeof url === 'string') {
+    const hit = parsedAbsURLs.get(url);
+    if (hit !== undefined) return hit;
+  }
+  return parseAbsoluteURL(usv(url));
+};
+const parseWithBaseRaw = (url, base) => {
+  if (typeof url === 'string' && typeof base === 'string') {
+    if (base === lastRelBase) {
+      const hit = lastRelMap.get(url);
+      if (hit !== undefined) return hit;
+    } else {
+      const entry = parsedRelByBase.get(base);
+      if (entry !== undefined) {
+        lastRelBase = base;
+        lastRelBaseRec = entry[0];
+        lastRelMap = entry[1];
+        const hit = lastRelMap.get(url);
+        if (hit !== undefined) return hit;
+      }
+    }
+  }
+  const urlStr = usv(url);
+  const baseStr = usv(base);
+  if (baseStr === lastRelBase) {
+    const hit = lastRelMap.get(urlStr);
+    if (hit !== undefined) return hit;
+    const r = parseURL(urlStr, lastRelBaseRec);
+    if (!r) return null;
+    if (!r.username && !r.password && urlStr.length <= 512) {
+      r._ro = true;
+      if (lastRelMap.size >= 512) lastRelMap.clear();
+      lastRelMap.set(urlStr, r);
+    }
+    return r;
+  }
+  const b = getCachedAbsURL(baseStr);
+  if (!b) return undefined;
+  const r = parseURL(urlStr, b);
+  if (!r) return null;
+  if (!r.username && !r.password && urlStr.length <= 512 && baseStr.length <= 512) {
+    r._ro = true;
+    let entry = parsedRelByBase.get(baseStr);
+    if (!entry) {
+      if (parsedRelByBase.size >= 16) parsedRelByBase.clear();
+      entry = [b, new Map()];
+      parsedRelByBase.set(baseStr, entry);
+    }
+    const map = entry[1];
+    if (map.size >= 512) map.clear();
+    map.set(urlStr, r);
+    lastRelBase = baseStr;
+    lastRelBaseRec = b;
+    lastRelMap = map;
+  }
+  return r;
+};
 class URL {
   constructor(url, base = undefined) {
-    need(1, arguments, "'URL'");
-    url = usv(url);
-    let b = null;
-    if (base !== undefined) { b = parseAbsoluteURL(usv(base)); if (!b) throw new TypeError("Failed to construct 'URL': Invalid base URL"); }
-    const r = b ? parseURL(url, b) : parseAbsoluteURL(url);
+    if (arguments.length < 1) needCount(1, 0, "'URL'");
+    let r;
+    if (base !== undefined) {
+      r = parseWithBaseRaw(url, base);
+      if (r === undefined) throw new TypeError("Failed to construct 'URL': Invalid base URL");
+    } else {
+      r = parseAbsRaw(url);
+    }
     if (!r) throw new TypeError("Failed to construct 'URL': Invalid URL");
     hide(this, UD, r);
   }
   static canParse(url, base = undefined) {
-    need(1, arguments, "'canParse' on 'URL'");
+    if (arguments.length < 1) needCount(1, 0, "'canParse' on 'URL'");
     return URL.parse(url, base) !== null;
   }
   static parse(url, base = undefined) {
-    need(1, arguments, "'parse' on 'URL'");
-    let b = null;
-    url = usv(url);
-    if (base !== undefined) { b = parseAbsoluteURL(usv(base)); if (!b) return null; }
-    const r = b ? parseURL(url, b) : parseAbsoluteURL(url);
+    if (arguments.length < 1) needCount(1, 0, "'parse' on 'URL'");
+    const r = base !== undefined ? parseWithBaseRaw(url, base) : parseAbsRaw(url);
     if (!r) return null;
     const u = Object.create(URL.prototype);
     hide(u, UD, r);
@@ -372,27 +730,75 @@ class URL {
     ownedURLs?.delete(url);
     if (url.startsWith('blob:')) $.post('blobURL',JSON.stringify({url,revoke:true}));
   }
-  get href() { return hrefOf(urlState(this)); }
+  get href() { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u._href !== undefined ? u._href : hrefOf(u); }
   set href(v) { urlState(this); const r = parseURL(usv(v)); if (!r) throw new TypeError("Failed to set the 'href' property on 'URL': Invalid URL"); this[UD] = r; if (this._sp) this._sp._l = parseQS(r.query || ''); }
-  get origin() { return originOf(urlState(this)); }
+  get origin() { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u._orig !== undefined ? u._orig : originOf(u); }
   get searchParams() { urlState(this); if (!this._sp) { hide(this, '_sp', new URLSearchParams()); this._sp._l = parseQS(this[UD].query || ''); hide(this._sp, '_u', this); } return this._sp; }
-  toString() { return hrefOf(urlState(this)); }
-  toJSON() { return hrefOf(urlState(this)); }
+  toString() { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u._href !== undefined ? u._href : hrefOf(u); }
+  toJSON() { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u._href !== undefined ? u._href : hrefOf(u); }
 }
-for (const k of Object.keys(urlParts)) {
-  const [get, set] = urlParts[k];
-  Object.defineProperty(URL.prototype, k, { get() { return get(urlState(this)); }, set(v) { set(urlState(this), usv(v), 'UTF-8'); if (k === 'search' && this._sp) this._sp._l = parseQS(this[UD].query || ''); }, configurable: true, enumerable: true });
+{
+  const defPart = (k, get) => {
+    const set = urlParts[k][1];
+    Object.defineProperty(URL.prototype, k, {
+      get,
+      set(v) {
+        let u = urlState(this);
+        if (u._ro) { u = cloneURL(u); this[UD] = u; }
+        set(u, usv(v), 'UTF-8');
+        u._href = undefined;
+        u._orig = undefined;
+        if (k === 'search' && this._sp) this._sp._l = parseQS(u.query || '');
+      },
+      configurable: true,
+      enumerable: true,
+    });
+  };
+  defPart('protocol', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); return this[UD].scheme + ':'; });
+  defPart('username', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); return this[UD].username; });
+  defPart('password', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); return this[UD].password; });
+  defPart('host', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u.host === null ? '' : u.host + (u.port !== null ? ':' + u.port : ''); });
+  defPart('hostname', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); return this[UD].host || ''; });
+  defPart('port', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const p = this[UD].port; return p === null ? '' : String(p); });
+  defPart('pathname', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const u = this[UD]; return u._p !== undefined ? u._p : pathOf(u); });
+  defPart('search', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const q = this[UD].query; return q ? '?' + q : ''; });
+  defPart('hash', function () { if (!this || !Object.hasOwn(this, UD)) throw new TypeError('Illegal invocation'); const f = this[UD].fragment; return f ? '#' + f : ''; });
 }
 for (const k of ['canParse', 'parse', 'createObjectURL', 'revokeObjectURL']) Object.defineProperty(URL, k, { enumerable: true });
 tag(URL, 'URL');
 // The parts of the URL an element or location has.
-const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { const u = read(this); if (!u) return; urlParts[k][1](u, usv(v), 'UTF-8'); write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
+const partsOn = (proto, read, write, names = Object.keys(urlParts)) => { for (const k of names) Object.defineProperty(proto, k, { get() { const u = read(this); return u ? urlParts[k][0](u) : k === 'protocol' ? ':' : ''; }, set(v) { let u = read(this); if (!u) return; if (u._ro) u = cloneURL(u); urlParts[k][1](u, usv(v), 'UTF-8'); u._href = undefined; u._orig = undefined; write(this, hrefOf(u)); }, configurable: true, enumerable: true }); };
 let ownedURLs;
 const blobs = K.blobs = embedder ? embedder.blobs : new Map();
 
 const decodeForm = s => unutf8(unpct(s.replace(/\+/g, ' ')));
 const decodeFormBytes = s => unutf8(s.replace(/\+/g, ' ').replace(/%[\da-f]{2}/gi, h => String.fromCharCode(parseInt(h.slice(1), 16))));
-const encodeForm = s => pct(s, /[^*\-.0-9A-Z_a-z]/gu).replace(/%20/g, '+');
+const encodeForm = s => {
+  const len = s.length;
+  let out = '', start = 0;
+  for (let i = 0; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 128) {
+      if (URL_CHAR_MASK[c] & 16) continue;
+      if (i > start) out += s.slice(start, i);
+      out += c === 32 ? '+' : HEX_BYTES[c];
+      start = i + 1;
+    } else {
+      if (i > start) out += s.slice(start, i);
+      let end = i + 1;
+      if (c >= 0xD800 && c <= 0xDBFF && end < len) {
+        const d = s.charCodeAt(end);
+        if (d >= 0xDC00 && d <= 0xDFFF) end++;
+      }
+      out += pctBytes(utf8(s.slice(i, end)));
+      i = end - 1;
+      start = end;
+    }
+  }
+  if (start === 0) return s;
+  if (start < len) out += s.slice(start);
+  return out;
+};
 const parseQS = s => s.split('&').filter(Boolean).map(p => { const i = p.indexOf('='); return i < 0 ? [decodeForm(p), ''] : [decodeForm(p.slice(0, i)), decodeForm(p.slice(i + 1))]; });
 const parseQSBytes = s => s.split('&').filter(Boolean).map(p => { const i = p.indexOf('='); return i < 0 ? [decodeFormBytes(p), ''] : [decodeFormBytes(p.slice(0, i)), decodeFormBytes(p.slice(i + 1))]; });
 // An iterator over a list that may change while it runs.
@@ -437,7 +843,15 @@ class URLSearchParams {
     hide(this, '_l', l);
     hide(this, '_u', null);
   }
-  _ch() { if (this._u) { const s = this.toString(); this._u[UD].query = s === '' ? null : s; } }
+  _ch() {
+    if (this._u) {
+      let u = this._u[UD];
+      if (u._ro) { u = cloneURL(u); this._u[UD] = u; }
+      const s = this.toString();
+      u.query = s === '' ? null : s;
+      u._href = undefined;
+    }
+  }
   get size() { return this._l.length; }
   append(name, value) { need(2, arguments, "'append' on 'URLSearchParams'"); this._l.push([usvStrict(name), usvStrict(value)]); this._ch(); }
   delete(name, value = undefined) { need(1, arguments, "'delete' on 'URLSearchParams'"); name = usvStrict(name); if (value !== undefined) value = usvStrict(value); this._l = this._l.filter(e => e[0] !== name || (value !== undefined && e[1] !== value)); this._ch(); }
@@ -452,11 +866,57 @@ iterable(URLSearchParams, 'URLSearchParams', o => o._l);
 tag(URLSearchParams, 'URLSearchParams');
 
 // A URL as the document reads it: its record, or null; and as text.
-let baseText = null, baseRecord = null;
-const resolveURL = (s, n) => { const b = K.baseURL(); if (b !== baseText) { baseText = b; baseRecord = parseURL(b); } return parseURL(usv(s), baseRecord, n && n.ownerDocument !== document ? 'UTF-8' : outEncoding()); };
-const resolved = (s, n) => { const u = resolveURL(s, n); return u ? hrefOf(u) : null; };
+let baseText = null, baseRecord = null, resolvedCacheBase = null, resolvedCacheEnc = null;
+const resolvedCache = new Map();
+const resolveURL = (s, n) => {
+  const enc = n && n.ownerDocument !== document ? 'UTF-8' : outEncoding();
+  const b = K.baseURL();
+  if (enc === 'UTF-8') {
+    const r = parseWithBaseRaw(s, b);
+    return r === undefined ? null : r;
+  }
+  if (b !== baseText) { baseText = b; baseRecord = parseURL(b); }
+  return parseURL(usv(s), baseRecord, enc);
+};
+const resolved = (s, n) => {
+  const b = K.baseURL();
+  const enc = n && n.ownerDocument !== document ? 'UTF-8' : outEncoding();
+  if (typeof s === 'string' && s.length <= 512 && b === resolvedCacheBase && enc === resolvedCacheEnc) {
+    const hit = resolvedCache.get(s);
+    if (hit !== undefined) return hit;
+  }
+  const raw = usv(s);
+  if (raw.length <= 512) {
+    if (b !== resolvedCacheBase || enc !== resolvedCacheEnc) {
+      resolvedCacheBase = b;
+      resolvedCacheEnc = enc;
+      resolvedCache.clear();
+    }
+    const hit = resolvedCache.get(raw);
+    if (hit !== undefined) return hit;
+    const u = enc === 'UTF-8' ? parseWithBaseRaw(raw, b) : (() => { if (b !== baseText) { baseText = b; baseRecord = parseURL(b); } return parseURL(raw, baseRecord, enc); })();
+    const out = u ? hrefOf(u) : null;
+    if (resolvedCache.size >= 512) resolvedCache.clear();
+    resolvedCache.set(raw, out);
+    return out;
+  }
+  const u = resolveURL(raw, n);
+  return u ? hrefOf(u) : null;
+};
 for (const C of [G.HTMLAnchorElement, G.HTMLAreaElement]) {
   const own = n => { const v = $.attr(n, 'href'); return v === null ? null : resolveURL(v, n); };
   partsOn(C.prototype, own, (n, v) => n.setAttribute('href', v));
   Object.defineProperty(C.prototype, 'origin', { get() { const u = own(this); return u ? originOf(u) : ''; }, configurable: true, enumerable: true });
+}
+if (K._prejit) {
+  K._prejit.push(parseURL, parseAbsRaw, parseWithBaseRaw, getCachedAbsURL, fastHostOk, pathOf, hrefOf, originOf, pathArr, pctBytes, hexByte, encodeForm, special, single, double, shorten, parseV4, endsInNumber, parseV6);
+  for (const k of ['href', 'origin', 'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash']) {
+    const d = Object.getOwnPropertyDescriptor(URL.prototype, k);
+    if (d && d.get) K._prejit.push(d.get);
+  }
+  for (const k of ['pathname', 'href', 'rel', 'search', 'hash']) {
+    const d = Object.getOwnPropertyDescriptor(G.HTMLAnchorElement.prototype, k);
+    if (d && d.get) K._prejit.push(d.get);
+  }
+  K._prejit.push(URL.prototype.toString, URL.prototype.toJSON);
 }

@@ -61,7 +61,14 @@ tag(AbortController, 'AbortController');
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const byteString = v => { v = usvOrThrow(v); if (/[^\0-\xff]/.test(v)) throw new TypeError('Cannot convert argument to a ByteString because it has a character with a value greater than 255.'); return v; };
 const usvOrThrow = v => { if (typeof v === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string'); return String(v); };
-const trimHTTP = v => v.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+const trimHTTP = v => {
+  const n = v.length;
+  if (n === 0) return v;
+  let s = 0, e = n;
+  while (s < e) { const c = v.charCodeAt(s); if (c === 32 || c === 9 || c === 10 || c === 13) s++; else break; }
+  while (e > s) { const c = v.charCodeAt(e - 1); if (c === 32 || c === 9 || c === 10 || c === 13) e--; else break; }
+  return (s === 0 && e === n) ? v : v.slice(s, e);
+};
 const FORBIDDEN = /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|access-control-request-private-network|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|(proxy|sec)-.*)$/;
 const forbiddenHeader = (k, v) => FORBIDDEN.test(k) || (/^x-(http-)?method(-override)?$/.test(k) && k !== 'x-method' && k !== 'x-http-method' ? v.split(',').some(m => /^(connect|trace|track)$/i.test(m.trim())) : k === 'x-http-method' && v.split(',').some(m => /^(connect|trace|track)$/i.test(m.trim())));
 const simpleType = v => { const m = parseMime(v); return !!m && ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'].includes(m.essence); };
@@ -141,10 +148,21 @@ class Headers {
 iterable(Headers, 'Headers', o => sortedHeaders(headersOf(o)));
 tag(Headers, 'Headers');
 // A MIME type, parsed: {essence, params} or null.
+const mimeCache = new Map();
 const parseMime = s => {
   s = trimHTTP(s);
+  const hit = mimeCache.get(s);
+  if (hit !== undefined) {
+    if (hit === null) return null;
+    const params = new Map();
+    for (let i = 0; i < hit.p.length; i += 2) params.set(hit.p[i], hit.p[i + 1]);
+    return { essence: hit.e, params };
+  }
   const m = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\/([!#$%&'*+\-.^_`|~0-9A-Za-z]+)[\t\n\r ]*(?=;|$)/.exec(s);
-  if (!m) return null;
+  if (!m) {
+    if (mimeCache.size < 64 && s.length <= 128) mimeCache.set(s, null);
+    return null;
+  }
   const params = new Map();
   let i = m[0].length;
   while (i < s.length) {
@@ -164,12 +182,36 @@ const parseMime = s => {
     } else { while (i < s.length && s[i] !== ';') v += s[i++]; v = v.replace(/[\t\n\r ]+$/, ''); if (v === '') continue; }
     if (TOKEN.test(k) && /^[\t\x20-\x7e\x80-\xff]*$/.test(v) && !params.has(k)) params.set(k, v);
   }
-  return { essence: lc(m[1] + '/' + m[2]), params };
+  const essence = lc(m[1] + '/' + m[2]);
+  if (mimeCache.size < 64 && s.length <= 128) {
+    const p = [];
+    for (const [pk, pv] of params) { p.push(pk, pv); }
+    mimeCache.set(s, { e: essence, p });
+  }
+  return { essence, params };
 };
+if (K._prejit) K._prejit.push(trimHTTP, parseMime);
 const mimeText = m => m.essence + [...m.params].map(([k, v]) => `;${k}=${TOKEN.test(v) ? v : `"${v.replace(/["\\]/g, '\\$&')}"`}`).join('');
 const splitHeader = input => {
+  const n = input.length;
+  if (n === 0) return [];
+  if (!input.includes('"')) {
+    if (!input.includes(',')) {
+      const c0 = input.charCodeAt(0), c1 = input.charCodeAt(n - 1);
+      if (c0 > 32 && c1 > 32) return [input];
+      return [input.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')];
+    }
+    const raw = input.charCodeAt(n - 1) === 44 ? input.slice(0, n - 1).split(',') : input.split(',');
+    for (let i = 0; i < raw.length; i++) {
+      const s = raw[i];
+      if (s.length > 0 && (s.charCodeAt(0) <= 32 || s.charCodeAt(s.length - 1) <= 32)) {
+        raw[i] = s.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+      }
+    }
+    return raw;
+  }
   const out = [];
-  let i = 0, n = input.length;
+  let i = 0;
   while (i < n) {
     while (i < n && /[\t\n\r ]/.test(input[i])) i++;
     let val = '';

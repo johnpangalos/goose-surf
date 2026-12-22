@@ -45,11 +45,19 @@ fn map_put(es: Es&, tab: i64, key: Val, v: Val) {
         es.map_buckets.resize(64, -1);
     }
     let slot = (h & ((es.map_buckets.len - 1) as u64)) as! i64;
-    let id = es.mapents.len;
+    var id: i64 = 0;
     let chain = es.map_buckets[slot];
+    if es.jit_live_mapents >= 0 && es.jit_live_mapents < es.mapents.len {
+        id = es.jit_live_mapents;
+        es.jit_live_mapents = id + 1;
+        es.mapents[id] = MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain };
+    } else {
+        if es.jit_live_mapents >= 0 { es.jit_live_mapents = -1; }
+        id = es.mapents.len;
+        es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
+    }
     es.map_buckets[slot] = id as i32;
     es.map_live += 1;
-    es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
     let last = es.maptabs[tab].last;
     if last >= 0 { es.mapents[last].next = id as i32; }
     if es.maptabs[tab].first < 0 { es.maptabs[tab].first = id as i32; }
@@ -1295,6 +1303,7 @@ recursive fn set_prototype(es: Es&, o: i64, v: Val) -> bool, bool {
         p = es.objs[p].proto;
     }
     proto_touch(es, o);
+    if es.objs[o].cls == OC_NODE { es.node_proto_mutated = true; }
     es.objs[o].proto = next as i32;
     return true, true;
 }

@@ -996,26 +996,98 @@ const containerQuery = T => {
 // Gives the engine a sheet's text, with the conditions only script can judge
 // already judged.
 const WRITTEN = $.symbol('sheet text'); // [what the engine has, what the sheet says]
+const LOWER_COND_CACHE = new Map();
+const SUPPORTS_MIXED_RE = /@(?:S|sU|suP|supP|suppO|suppoR|supporT|supportS)/;
 const lowered = text => {
-  if (!/@supports/i.test(text)) return text;
-  let out = '', at = 0, m;
-  const top = /^(?:\s+|\/\*[^]*?\*\/|@(?:charset|import|namespace|layer)[^{;]*;)*/i.exec(text)[0] || true;
-  const re = /@supports(?=[\s(])/gi;
-  while ((m = re.exec(text))) {
-    // the condition goes up to a brace outside brackets
-    let i = m.index + 9, d = 0;
-    for (; i < text.length; i++) { const c = text[i]; if (c === '"' || c === "'") { const e = text.indexOf(c, i + 1); if (e < 0) break; i = e; } else if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--; else if (c === ';' && d <= 0) break; else if (c === '{' && d <= 0) break; }
-    if (text[i] !== '{') continue;
-    const condTxt = DECLS.strip(text.slice(m.index + 9, i));
-    if (document.compatMode === 'BackCompat' && !/\b(?:selector|font-tech|font-format|at-rule)\(/i.test(condTxt)) {
-      out += text.slice(at, i + 1);
-      at = re.lastIndex = i + 1;
-      continue;
-    }
-    out += text.slice(at, m.index) + (supportsText(condTxt, top) ? '@media all{' : '@media not all{');
-    at = re.lastIndex = i + 1;
+  const firstLow = text.indexOf('@supports');
+  const hasMixed = text.includes('@') && SUPPORTS_MIXED_RE.test(text);
+  if (firstLow < 0 && !hasMixed) return text;
+  const parts = [];
+  let at = 0;
+  let top = true;
+  let useGlobal = true;
+  if (text.includes('@namespace') || /@namespace/i.test(text)) {
+    top = /^(?:\s+|\/\*[^]*?\*\/|@(?:charset|import|namespace|layer)[^{;]*;)*/i.exec(text)[0] || true;
+    useGlobal = top === true || !/@namespace/i.test(top);
   }
-  return out + text.slice(at);
+  const backCompat = document.compatMode === 'BackCompat';
+  const cache = useGlobal ? LOWER_COND_CACHE : new Map();
+  const cpre = useGlobal ? (backCompat ? 'Q' : 'S') : '';
+  const n = text.length;
+  const re = hasMixed ? /@supports(?=[\s(])/gi : null;
+  let pos = 0;
+  for (;;) {
+    let idx;
+    if (re) {
+      re.lastIndex = pos;
+      const m = re.exec(text);
+      if (!m) break;
+      idx = m.index;
+    } else {
+      idx = pos === 0 ? firstLow : text.indexOf('@supports', pos);
+      if (idx < 0) break;
+      const nxt = text.charCodeAt(idx + 9);
+      if (nxt !== 40 && nxt !== 32 && nxt !== 9 && nxt !== 10 && nxt !== 13 && nxt !== 12 && nxt !== 11 && !(nxt > 127 && /\s/.test(text[idx + 9]))) {
+        pos = idx + 9;
+        continue;
+      }
+    }
+    const start = idx + 9;
+    const brace = text.indexOf('{', start);
+    let i = -1;
+    let rep = undefined;
+    if (brace > start && brace - start <= 256) {
+      const hit = cache.get(cpre + text.slice(start, brace));
+      if (hit !== undefined) {
+        i = brace;
+        rep = hit;
+      }
+    }
+    if (i < 0) {
+      // the condition goes up to a brace outside brackets
+      let d = 0;
+      i = start;
+      for (; i < n; i++) {
+        const cc = text.charCodeAt(i);
+        if (cc === 34 || cc === 39) {
+          const e = text.indexOf(cc === 34 ? '"' : "'", i + 1);
+          if (e < 0) break;
+          i = e;
+        } else if (cc === 40 || cc === 91) d++;
+        else if (cc === 41 || cc === 93) d--;
+        else if (cc === 59 && d <= 0) break;
+        else if (cc === 123 && d <= 0) break;
+      }
+      if (i >= n || text.charCodeAt(i) !== 123) {
+        pos = start;
+        continue;
+      }
+      const rawCond = text.slice(start, i);
+      const ckey = cpre + rawCond;
+      rep = cache.get(ckey);
+      if (rep === undefined) {
+        const condTxt = DECLS.strip(rawCond);
+        if (backCompat && !/\b(?:selector|font-tech|font-format|at-rule)\(/i.test(condTxt)) {
+          rep = null;
+        } else {
+          rep = supportsText(condTxt, top) ? '@media all{' : '@media not all{';
+        }
+        if (i === brace && i - start <= 256) {
+          if (useGlobal && cache.size >= 512) cache.clear();
+          cache.set(ckey, rep);
+        }
+      }
+    }
+    if (rep === null) {
+      parts.push(text.slice(at, i + 1));
+    } else {
+      parts.push(text.slice(at, idx), rep);
+    }
+    at = pos = i + 1;
+  }
+  if (!parts.length) return text;
+  parts.push(text.slice(at));
+  return parts.join('');
 };
 const giveText = (n, text, written = text, base = undefined, chunks = undefined) => {
   let l = '', sources;
@@ -1034,6 +1106,7 @@ const giveText = (n, text, written = text, base = undefined, chunks = undefined)
   } else l = lowered(text);
   $.setValue(n, l, base, sources);
   hide(n, WRITTEN, [l, written]);
+  return l;
 };
 const SH = $.symbol('sheet'); // {owner, text, src, rules, list, disabled, media}
 K.SH = SH;
@@ -1064,8 +1137,9 @@ const sheetRules = s => {
 const writeSheet = (s, text) => {
   const d = s[SH], n = d.owner;
   if (d.rule) return;
-  if (n) { const turn = hide(n, IMPORTED, ++importSeq); giveText(n, text); if (/@import/i.test(text)) withImports(text, K.baseURL(), [], (t, chunks) => { if (n[IMPORTED] === turn) giveText(n, t, text, K.baseURL(), chunks); }, hide(n, IMPORTS, new Map())); } else { d.text = text; syncAdopted(); }
-  readFonts(n || s, text, d.base || K.baseURL());
+  let loweredText = null;
+  if (n) { const turn = hide(n, IMPORTED, ++importSeq); loweredText = giveText(n, text); if (/@import/i.test(text)) withImports(text, K.baseURL(), [], (t, chunks) => { if (n[IMPORTED] === turn) giveText(n, t, text, K.baseURL(), chunks); }, hide(n, IMPORTS, new Map())); } else { d.text = text; syncAdopted(); }
+  readFonts(n || s, text, d.base || K.baseURL(), loweredText);
   $.touch();
 };
 const sheetChanged = s => { const d = s[SH]; if (d.locked) return; d.revision = (d.revision || 0) + 1; d.src = d.rules.map(r => r.cssText).join('\n'); if (!d.disabled) writeSheet(s, d.src); };

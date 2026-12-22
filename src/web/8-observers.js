@@ -156,9 +156,26 @@ class IntersectionObserver {
   takeRecords() { const w = this[WATCH], q = w.queue; w.queue = []; return q; }
 }
 tag(IntersectionObserver, 'IntersectionObserver');
-const holderOf = n => slotOf(n) || (n.parentNode && $.kind(n.parentNode) === 11 ? n.parentNode.host || null : n.parentElement);
+const holderOf = n => {
+  const p = $.parent(n);
+  if (!p) return null;
+  const k = $.kind(p);
+  if (k === 1) {
+    if ($.shadow(p, false)) { const sl = slotOf(n); if (sl) return sl; }
+    return p;
+  }
+  return k === 11 ? p.host || null : null;
+};
 // Whether an element is what holds the absolute, or only the fixed, ones in it.
-const holdsFixed = n => $.style(n, 'transform') !== 'none' || $.style(n, 'filter') !== 'none' || !/^(?:none|)$/.test($.style(n, 'perspective')) || /transform|filter|perspective/.test($.style(n, 'will-change')) || /paint|layout|strict|content/.test($.style(n, 'contain'));
+const hasContain = (c, layout) => c !== 'none' && c !== '' && (c.includes('paint') || c.includes('strict') || c.includes('content') || (layout && c.includes('layout')));
+const holdsFixed = n => {
+  if ($.style(n, 'transform') !== 'none' || $.style(n, 'filter') !== 'none') return true;
+  const persp = $.style(n, 'perspective');
+  if (persp !== 'none' && persp !== '') return true;
+  const wc = $.style(n, 'will-change');
+  if (wc !== 'auto' && wc !== '' && (wc.includes('transform') || wc.includes('filter') || wc.includes('perspective'))) return true;
+  return hasContain($.style(n, 'contain'), true);
+};
 const holdsAbsolute = n => $.style(n, 'position') !== 'static' || holdsFixed(n);
 // The box about what a clip-path leaves of a box.
 const clipPathBox = (n, [l, t, r, b]) => {
@@ -569,37 +586,98 @@ K.frameSightFor = el => {
   return { m, v, hardV, topBounds, v2Effect, occluders, scrollClips: outScrolls };
 };
 
-const sightOf = (w, target) => {
+const sightOf = (w, target, ancCache) => {
   const root = w.root, rootIsElement = root && $.kind(root) === 1, rootDoc = root && (rootIsElement ? root.ownerDocument : root);
   let doc = target.ownerDocument;
   const isSvg = $.ns(target) === 1;
-  if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc) || (rootIsElement && !$.connected(root)) || (!isSvg && !$.rects(target).length)) return NOWHERE;
-  const rect = isSvg ? (() => { K.motionCheck(); const sr = $.rect(target, true); return [sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3]]; })() : edgesOf(target);
-  if (isSvg && !$.rects(target).length && rect[2] === rect[0] && rect[3] === rect[1] && $.name(target) !== 'g') return NOWHERE;
-  let [l, t, r, b] = rect, on = true, dx = 0, dy = 0, n = target, bounds = null;
-  const clip = e => { l = Math.max(l, e[0]); t = Math.max(t, e[1]); r = Math.min(r, e[2]); b = Math.min(b, e[3]); if (r < l || b < t) on = false; };
-  const selfCut = clipPathBox(target, rect);
-  if (selfCut) clip(selfCut);
+  if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc) || (rootIsElement && !$.connected(root))) return NOWHERE;
+  let rect;
+  if (isSvg) {
+    const sr = $.rect(target, true);
+    if (sr[2] === 0 && sr[3] === 0 && $.name(target) !== 'g' && !$.rects(target).length) return NOWHERE;
+    rect = [sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3]];
+  } else {
+    const sr = $.rect(target);
+    if (sr[2] === 0 && sr[3] === 0 && !$.rects(target).length) return NOWHERE;
+    rect = [sr[0], sr[1], sr[0] + sr[2], sr[1] + sr[3]];
+  }
+  let l = rect[0], t = rect[1], r = rect[2], b = rect[3], on = true, dx = 0, dy = 0, n = target, bounds = null;
+  let nm = $.style(target, 1);
+  if (nm < 0 || (nm & 64)) {
+    const selfCut = clipPathBox(target, rect);
+    if (selfCut) { if (selfCut[0] > l) l = selfCut[0]; if (selfCut[1] > t) t = selfCut[1]; if (selfCut[2] < r) r = selfCut[2]; if (selfCut[3] < b) b = selfCut[3]; if (r < l || b < t) on = false; }
+  }
+  let docEl = doc.documentElement, docBody = doc.body, docOv = -1;
   for (;;) {
-    let mode = $.style(n, 'position');
+    let mode;
+    if (nm >= 0) mode = nm & 3;
+    else { const ps = $.style(n, 'position'); mode = ps === 'fixed' ? 3 : ps === 'absolute' ? 2 : ps === 'static' ? 0 : 1; }
     for (let p = holderOf(n); p && !bounds; p = holderOf(p)) {
-      const holder = mode === 'fixed' ? holdsFixed(p) : mode === 'absolute' ? holdsAbsolute(p) : true;
-      const disp = $.style(p, 'display');
-      const flow = $.style(p, 'overflow-x'), boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !/^(?:inline|contents|none|table|inline-table)$/.test(disp)) && p !== doc.documentElement && !(p === doc.body && $.style(doc.documentElement, 'overflow-x') === 'visible');
-      const clips = boxed && (flow !== 'visible' || /paint|strict|content/.test($.style(p, 'contain'))), scrolls = clips && /auto|scroll|hidden/.test(flow);
-      const edges = edgesOf(p);
+      let info = ancCache && ancCache.get(p);
+      if (!info) {
+        const pm = $.style(p, 1);
+        if (pm >= 0) {
+          const pos = pm & 3;
+          const nonBox = (pm & 4) !== 0;
+          const isDocBody = p === docBody;
+          if (isDocBody && docOv < 0) {
+            const dm = docEl ? $.style(docEl, 1) : -1;
+            docOv = dm >= 0 ? ((dm & 8) ? 1 : 0) : (docEl && $.style(docEl, 'overflow-x') === 'visible' ? 0 : 1);
+          }
+          const boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !nonBox) && p !== docEl && !(isDocBody && docOv === 0);
+          const clips = boxed && ((pm & 8) !== 0 || (pm & 32) !== 0);
+          const scrolls = clips && (pm & 16) !== 0;
+          const hasCp = (pm & 64) !== 0;
+          info = { pos, clips, scrolls, hasCp, fixed: (pm & 128) !== 0, edges: null, inside: null, cut: undefined };
+        } else {
+          const ps = $.style(p, 'position');
+          const pos = ps === 'fixed' ? 3 : ps === 'absolute' ? 2 : ps === 'static' ? 0 : 1;
+          const disp = $.style(p, 'display');
+          const flow = $.style(p, 'overflow-x');
+          const nonBox = disp === 'inline' || disp === 'contents' || disp === 'none' || disp === 'table' || disp === 'inline-table';
+          const isDocBody = p === docBody;
+          if (isDocBody && docOv < 0) docOv = docEl && $.style(docEl, 'overflow-x') === 'visible' ? 0 : 1;
+          const boxed = (($.ns(p) === 1 && $.name(p) === 'svg') || !nonBox) && p !== docEl && !(isDocBody && docOv === 0);
+          const clips = boxed && (flow !== 'visible' || hasContain($.style(p, 'contain'), false));
+          const scrolls = clips && (flow === 'auto' || flow === 'scroll' || flow === 'hidden');
+          const cp = $.style(p, 'clip-path') || ($.ns(p) === 1 ? $.attr(p, 'clip-path') : '') || '';
+          const hasCp = !!cp && cp !== 'none';
+          info = { pos, clips, scrolls, hasCp, fixed: null, edges: null, inside: null, cut: undefined };
+        }
+        if (ancCache) ancCache.set(p, info);
+      }
+      let holder = true;
+      if (mode === 3) {
+        if (info.fixed === null) info.fixed = holdsFixed(p);
+        holder = info.fixed;
+      } else if (mode === 2) {
+        if (info.pos !== 0) holder = true;
+        else { if (info.fixed === null) info.fixed = holdsFixed(p); holder = info.fixed; }
+      }
+      const needEdges = p === root || info.clips || info.hasCp;
+      if (needEdges && info.edges === null) info.edges = edgesOf(p);
       if (p === root) {
         if (!holder) return NOWHERE;
-        const rootBox = clips ? insideOf(p, edges) : edges;
+        const rootBox = info.clips ? (info.inside || (info.inside = insideOf(p, info.edges))) : info.edges;
         bounds = widened(rootBox, w.rootMargin);
-        clip(scrolls ? widened(bounds, w.scrollMargin) : bounds);
+        const ce = info.scrolls ? widened(bounds, w.scrollMargin) : bounds;
+        if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
         break;
       }
-      const cut = clipPathBox(p, edges);
-      if (cut) clip(scrolls ? widened(cut, w.scrollMargin) : cut);
+      if (info.hasCp) {
+        if (info.cut === undefined) info.cut = clipPathBox(p, info.edges);
+        if (info.cut) {
+          const ce = info.scrolls ? widened(info.cut, w.scrollMargin) : info.cut;
+          if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
+        }
+      }
       if (!holder) continue;
-      if (clips) clip(scrolls ? widened(insideOf(p, edges), w.scrollMargin) : insideOf(p, edges));
-      mode = $.style(p, 'position');
+      if (info.clips) {
+        const ins = info.inside || (info.inside = insideOf(p, info.edges));
+        const ce = info.scrolls ? widened(ins, w.scrollMargin) : ins;
+        if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
+      }
+      mode = info.pos;
     }
     if (bounds) break;
     if (rootIsElement) return NOWHERE;
@@ -610,7 +688,8 @@ const sightOf = (w, target) => {
       if (!root && ps) {
         // Remote (cross-origin or separate-process) iframe: project through ps.m!
         const useMargin = ps.sameOrigin;
-        clip(useMargin ? widened(page, w.scrollMargin) : page);
+        const ce = useMargin ? widened(page, w.scrollMargin) : page;
+        if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
         if (ps.topSameOrigin) bounds = widened(ps.topBounds, w.rootMargin);
         if (!on || !ps.m || (!ps.v && !(useMargin && ps.scrollClips?.length))) {
           on = false;
@@ -665,17 +744,24 @@ const sightOf = (w, target) => {
       }
       if (root || view === view.top) {
         bounds = widened(page, w.rootMargin);
-        clip(widened(bounds, w.scrollMargin));
+        const ce = widened(bounds, w.scrollMargin);
+        if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
       } else {
-        clip(page);
+        if (page[0] > l) l = page[0]; if (page[1] > t) t = page[1]; if (page[2] < r) r = page[2]; if (page[3] < b) b = page[3]; if (r < l || b < t) on = false;
       }
       break;
     }
-    clip(widened(page, w.scrollMargin));
+    {
+      const ce = widened(page, w.scrollMargin);
+      if (ce[0] > l) l = ce[0]; if (ce[1] > t) t = ce[1]; if (ce[2] < r) r = ce[2]; if (ce[3] < b) b = ce[3]; if (r < l || b < t) on = false;
+    }
     // Clip a covered or offset SVG to the parent's content box while
     // the intersection is still expressed in the child's coordinates.
     const fit = fittedFrame(frame);
-    if (fit) clip([-fit[0], -fit[1], fit[2]-fit[0], fit[3]-fit[1]]);
+    if (fit) {
+      const fl = -fit[0], ft = -fit[1], fr = fit[2] - fit[0], fb = fit[3] - fit[1];
+      if (fl > l) l = fl; if (ft > t) t = ft; if (fr < r) r = fr; if (fb < b) b = fb; if (r < l || b < t) on = false;
+    }
     const fm = iframeContentMatrix(frame, fit);
     if (!isPureTranslation(fm)) {
       const pView = viewAbout(frame.ownerDocument);
@@ -725,6 +811,7 @@ const sightOf = (w, target) => {
       l += x; r += x; t += y; b += y; dx += x; dy += y;
     }
     n = frame; doc = frame.ownerDocument;
+    docEl = doc.documentElement; docBody = doc.body; docOv = -1; nm = $.style(n, 1);
   }
   const area = (rect[2] - rect[0]) * (rect[3] - rect[1]);
   return { rect, part: on ? [l - dx, t - dy, r - dx, b - dy] : [0, 0, 0, 0], root: bounds, on, ratio: on ? (area > 0 ? Math.min(1, ((r - l) * (b - t)) / area) : 1) : 0 };
@@ -778,12 +865,17 @@ const overlies = (a, b) => {
   if (!x || !y) return !!x;
   return x.level !== y.level ? x.level > y.level : !!(y.n.compareDocumentPosition(x.n) & 4);
 };
+let lastSightVer = -1, lastSightParent = undefined;
 const lookAtSight = () => {
+  K.motionCheck();
+  const curVer = $.renderVersion(true);
+  const unchanged = curVer === lastSightVer && parentSight === lastSightParent;
   const now = K.now();
-  let told = false, wait = Infinity;
+  let told = false, wait = Infinity, ancCache = null;
   for (const o of sightWatchers) {
     const w = o[WATCH];
     for (const [n, at] of w.on) {
+      if (unchanged && at.step >= 0 && !w.visible && w.delay === 0) continue;
       const vw = viewAbout(n.ownerDocument);
       if (!w.root && !vw) continue;
       if (!w.root && K.isSubframe && !parentSight && !vw.frameElement) continue;
@@ -792,7 +884,8 @@ const lookAtSight = () => {
         at.at = now;
         if (w.visible) wait = Math.min(wait, w.delay);
       }
-      const s = sightOf(w, n), step = s.on ? w.marks.filter(m => s.ratio >= m).length : 0, seen = w.visible && step > 0 && shownWhole(n);
+      if (!ancCache) ancCache = new Map();
+      const s = sightOf(w, n, ancCache), step = s.on ? w.marks.filter(m => s.ratio >= m).length : 0, seen = w.visible && step > 0 && shownWhole(n);
       if (step === at.step && seen === at.seen) continue;
       at.step = step; at.seen = seen;
       const box = e => e && new DOMRectReadOnly(e[0], e[1], e[2] - e[0], e[3] - e[1]), entry = Object.create(IntersectionObserverEntry.prototype);
@@ -801,6 +894,8 @@ const lookAtSight = () => {
       told = true;
     }
   }
+  lastSightVer = $.renderVersion(true);
+  lastSightParent = parentSight;
   if (wait < Infinity && !sightTimer) { sightTimer = true; setTimeout(() => { sightTimer = false; K.frame(); }, Math.ceil(wait)); }
   if (told) setTimeout(() => {
     for (const o of sightWatchers) { const w = o[WATCH], q = w.queue; if (!q.length) continue; w.queue = []; try { w.call.call(o, q, o); } catch (e) { (K.realms && $.callbackHook(w.call) || report)(e); } $.checkpoint(); }
@@ -831,3 +926,4 @@ K.frame = () => {
     else if (updates !== true) for (const n of updates) scrollNotice(n);
   }
 };
+if (K._prejit) K._prejit.push(holderOf, widened, hasContain, sightOf);

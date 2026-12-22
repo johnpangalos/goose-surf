@@ -9,16 +9,16 @@ import es_lib3;
 import es_lib;
 
 fn gc_slots(es: const Es&) -> i64 {
-    return es.objs.len + es.props.len + es.els.len + es.env_vals.len + es.mapents.len + es.maptabs.len;
+    return objs_len(es) + props_len(es) + els_len(es) + env_vals_len(es) + mapents_len(es) + es.maptabs.len;
 }
 fn gc_slot_bytes(es: const Es&) -> i64 {
-    return es.objs.len * 85 + es.props.len * 17 + es.els.len * 8 + es.env_vals.len * 8 +
-        es.envs.len * 12 + es.mapents.len * 29 + es.maptabs.len * 12;
+    return objs_len(es) * 85 + props_len(es) * 17 + els_len(es) * 8 + env_vals_len(es) * 8 +
+        envs_len(es) * 12 + mapents_len(es) * 29 + es.maptabs.len * 12;
 }
 fn gc_budget(es: Es&) {
     es.gc_retired = 0;
     let used = gc_slots(es);
-    let slack = if es.gc_host { max(12288, used / 2) } else { max(16384, used / 4) };
+    let slack = if es.gc_host { max(262144, used * 2) } else { max(65536, used) };
     es.gc_next = used + slack;
     // Large pages can reuse object slots while allocating many small
     // properties and values. Avoid tracing the entire live graph on every
@@ -27,12 +27,12 @@ fn gc_budget(es: Es&) {
     es.gc_bytes_min = 0;
     if !es.gc_host && used >= 131072 {
         let bytes = gc_slot_bytes(es);
-        es.gc_bytes_min = bytes + min(8388608, bytes / 5);
+        es.gc_bytes_min = bytes + min(33554432, bytes);
     }
-    es.gc_node_next = es.nodes.len + 4096;
-    es.gc_script_next = es.scripts.len + 2048;
+    es.gc_node_next = es.nodes.len + max(8192, es.nodes.len);
+    es.gc_script_next = es.scripts.len + max(4096, es.scripts.len);
     es.gc_pixel_next = es.ipix.len + max(2097152, es.ipix.len / 4);
-    let byte_slack = if es.gc_host { 2097152 } else { 4194304 };
+    let byte_slack = if es.gc_host { 8388608 } else { 4194304 };
     es.gc_byte_next = es.bytes.len + max(byte_slack, es.bytes.len / 4);
 }
 // Pre-hash pre-fork strings, resolve twins, and deduplicate identical UTF-16
@@ -110,6 +110,7 @@ fn gc_boot_text(es: Es&) {
     es.gc_index.clear();
 }
 fn gc_init(es: Es&, roots: i64) {
+    jit_flush_spares(es);
     pin_scripts(es);
     es.gc_floor = roots;
     es.gc_candidates.clear();
@@ -395,18 +396,47 @@ fn gc_text(es: Es&) {
     }
     var n: i64 = 0;
     es.gc_index.resize(es.gc_drop.len, 0);
-    for b in es.gc_drop.len {
+    var b: i64 = 0;
+    while b < es.gc_drop.len {
         let mask = es.gc_drop[b];
         es.gc_index[b] = n;
         let start = b * 64;
         let len = min(64, es.units.len - start);
-        if mask == 0 && n == start { n += len; continue; }
-        if mask == ~(0 as u64) { continue; }
+        if mask == 0 {
+            if n == start { n += len; b += 1; continue; }
+            let n0 = n;
+            let start0 = start;
+            n += len;
+            b += 1;
+            while b < es.gc_drop.len && es.gc_drop[b] == 0 {
+                es.gc_index[b] = n;
+                let blen = min(64, es.units.len - b * 64);
+                n += blen;
+                b += 1;
+            }
+            let total = n - n0;
+            let gap = start0 - n0;
+            if gap >= total {
+                es.units[n0..n0 + total].copy_from(es.units[start0..start0 + total]);
+            } else if gap >= 32 {
+                var off: i64 = 0;
+                while off < total {
+                    let step = min(gap, total - off);
+                    es.units[n0 + off..n0 + off + step].copy_from(es.units[start0 + off..start0 + off + step]);
+                    off += step;
+                }
+            } else {
+                for k in total { es.units[n0 + k] = es.units[start0 + k]; }
+            }
+            continue;
+        }
+        if mask == ~(0 as u64) { b += 1; continue; }
         for i in len {
             if (mask & ((1 as u64) << (i as u64))) != 0 { continue; }
             es.units[n] = es.units[start + i];
             n += 1;
         }
+        b += 1;
     }
     if n < es.units.len {
         for id in es.strs.len {
@@ -1039,10 +1069,14 @@ fn gc_drain(es: Es&) {
             let d = es.nodes[node];
             es.gc_tree.pop();
             // Keep the displayed frame alive during a replacement load.
-            let img = es.node_img.get(node);
-            if img { gc_mark(es, es.imgs[img].owner); }
-            let svg = es.node_svg.get(node);
-            if svg { gc_node(es, svg); }
+            if es.node_img.count > 0 {
+                let img = es.node_img.get(node);
+                if img { gc_mark(es, es.imgs[img].owner); }
+            }
+            if es.node_svg.count > 0 {
+                let svg = es.node_svg.get(node);
+                if svg { gc_node(es, svg); }
+            }
             if es.svg_motion.count > 0 {
                 let lists = es.svg_motion.get(node);
                 if lists { gc_mark(es, lists); }
@@ -1639,6 +1673,7 @@ fn gc_dom(es: Es&) {
             es.anim_slot.remove(i);
             es.anim_watch.remove(i);
             es.css_over.remove(i);
+            if es.motion_base.count > 0 { es.motion_base.remove(i); }
             if es.pseudo_motion && d.kind == NK_ELEMENT {
                 for part in 1..MOTION_PARTS {
                     let key = motion_key(i, part);
@@ -1747,8 +1782,8 @@ fn gc_frames_due(es: const Es&) -> bool {
 }
 fn gc_idle(es: Es&) {
     let used = gc_slots(es);
-    let text_limit = if es.gc_host { 524288 } else { 1048576 };
-    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 1048576) &&
+    let text_limit = if es.gc_host { 33554432 } else { 4194304 };
+    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 4194304) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if within && (used < es.gc_next || es.gc_bytes_min > 0 && gc_slot_bytes(es) < es.gc_bytes_min) { return; }
@@ -1757,7 +1792,7 @@ fn gc_idle(es: Es&) {
     // budget. The long-lived host and large text bursts collect promptly.
     if !es.gc_started && !es.gc_host && within {
         es.gc_started = true;
-        es.gc_next = used + 8192;
+        es.gc_next = used + max(65536, used / 2);
         return;
     }
     let _collected = gc_collect(es);
@@ -1776,7 +1811,7 @@ fn gc_collect(es: Es&) -> bool {
     if !gc_reclaim(es) { return false; }
     // Keep scratch resident for small allocations. Give whole pages back
     // after a large document, script, frame group or host burst has gone away.
-    let trim_at = if es.gc_host { 524288 } else { 4194304 };
+    let trim_at = 4194304;
     if es.gc_finish || before - gc_weight(es) >= trim_at {
         es.gc_finish = false;
         gc_scratch(es);
@@ -1791,6 +1826,7 @@ fn gc_collect(es: Es&) -> bool {
 // code and text in place. Buffers and images must release dead owner IDs
 // before any object slot can be reused.
 fn gc_paused(es: Es&, request: Val) {
+    jit_flush_spares(es);
     gc_trace(es, request);
     gc_suspensions(es);
     gc_compact_maps(es);
@@ -1808,6 +1844,7 @@ fn gc_paused(es: Es&, request: Val) {
 }
 fn gc_reclaim(es: Es&) -> bool {
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
+    jit_flush_spares(es);
     // At a command boundary there is no unwinding call. Caught values
     // are already in their actual owners (bindings, promises, handles).
     es.exc = v_undef();

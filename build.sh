@@ -65,6 +65,21 @@ int ks_rt_region_span(long i, void **base, size_t *used) {
 #endif
 EOF
 }
+patch_runtime_c() {
+  local f="$1"
+  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "$f"
+  if [[ $(uname -s) == Linux || $(uname -s) == Darwin ]]; then
+    python3 - "$f" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, 'r', encoding='utf-8').read()
+old = 'GS_API int g_os_line(GRef out) { GArray a; memcpy(&a,g_rt_addr(out),sizeof a); int64_t start=a.len; int c; int any=0; while((c=fgetc(stdin))!=EOF) { any=1; if(c==10) break; unsigned char b=(unsigned char)c; g_rt_bytes(&a,&b,1); } if(a.len>start && a.data[a.len-1]==13) a.len--; memcpy(g_rt_addr(out),&a,sizeof a); return any; }'
+new = 'GS_API int g_os_line(GRef out) { GArray a; memcpy(&a,g_rt_addr(out),sizeof a); static char *g_lb=NULL; static size_t g_lc=0; ssize_t n=getline(&g_lb,&g_lc,stdin); if(n<=0) return 0; if(g_lb[n-1]==10) n--; if(n>0 && g_lb[n-1]==13) n--; if(n>0) g_rt_bytes(&a,g_lb,(int64_t)n); memcpy(g_rt_addr(out),&a,sizeof a); return 1; }'
+if old in s:
+    open(p, 'w', encoding='utf-8').write(s.replace(old, new))
+PY
+  fi
+}
 compile_split() (
   local source=$1 binary=$2 units=12 dir
   shift 2
@@ -73,7 +88,7 @@ compile_split() (
   trap 'rm -rf -- "$dir"' EXIT
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
     --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
-  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "$dir/runtime.c"
+  patch_runtime_c "$dir/runtime.c"
   if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "$dir/runtime.c"; fi
   cd "$dir"
   # The compiler lists runtime.c and unit-entry.c before the numbered units.
@@ -88,7 +103,7 @@ compile_native() {
   local source=$1 binary=$2
   shift 2
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
-  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "out/$binary.c"
+  patch_runtime_c "out/$binary.c"
   if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "out/$binary.c"; fi
   build_phase "clang-object/$binary" "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
   rm "out/$binary.c"
@@ -360,7 +375,9 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_service crypto KS_CRYPTO libcrypto json-c
     build_service intl KS_ICU icu-i18n icu-uc json-c
     build_node_intl
-    host_cc=("${arch_flags[@]}" -Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
+    host_opt=-O2
+    if [[ "${KS_COMPACT_HOST:-0}" == 1 ]]; then host_opt=-Os; fi
+    host_cc=("${arch_flags[@]}" "$host_opt" -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
     host_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
     host_objs=(out/ks-serve.o out/es-jit.o src/native/host.c src/native/http1.c)
     if [[ "${KS_PGO:-0}" == 1 ]]; then

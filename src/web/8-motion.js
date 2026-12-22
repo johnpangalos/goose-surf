@@ -186,17 +186,31 @@ let motionAt = null;
 const motionNow = () => { if (motionAt === null) motionAt = K.now(); return motionAt; };
 
 // -- easing
-const bezier = (x1, y1, x2, y2) => x => {
-  if (x <= 0) return x1 > 0 ? (x * y1) / x1 : 0;
-  if (x >= 1) return x2 < 1 ? 1 + ((x - 1) * (y2 - 1)) / (x2 - 1) : 1;
-  const at = (a, b, t) => ((1 - t) * 3 * a * t + 3 * b * t * t) * (1 - t) + t * t * t;
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 40; i++) {
-    const m = (lo + hi) / 2, value = at(x1, x2, m);
-    if (value === x) return at(y1, y2, m);
-    if (value < x) lo = m; else hi = m;
-  }
-  return at(y1, y2, (lo + hi) / 2);
+const bezier = (x1, y1, x2, y2) => {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  return x => {
+    if (x <= 0) return x1 > 0 ? (x * y1) / x1 : 0;
+    if (x >= 1) return x2 < 1 ? 1 + ((x - 1) * (y2 - 1)) / (x2 - 1) : 1;
+    let t = x;
+    for (let i = 0; i < 6; i++) {
+      const err = ((ax * t + bx) * t + cx) * t - x;
+      if (err > -1e-7 && err < 1e-7) return ((ay * t + by) * t + cy) * t;
+      const d = (3 * ax * t + 2 * bx) * t + cx;
+      if (d > -1e-6 && d < 1e-6) break;
+      t -= err / d;
+      if (t < 0 || t > 1) break;
+    }
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const m = (lo + hi) * 0.5;
+      const value = ((ax * m + bx) * m + cx) * m;
+      if (value === x) return ((ay * m + by) * m + cy) * m;
+      if (value < x) lo = m; else hi = m;
+    }
+    t = (lo + hi) * 0.5;
+    return ((ay * t + by) * t + cy) * t;
+  };
 };
 const steps = (n, where) => (x, before) => {
   const jumps = where === 'jump-none' ? n - 1 : where === 'jump-both' ? n + 1 : n;
@@ -3185,17 +3199,39 @@ hide(Element.prototype, ANIMATE_ELEMENT, Element.prototype.animate);
 for (const C of [Document, ShadowRoot]) Object.defineProperty(C.prototype, 'getAnimations', { value: function getAnimations() { if (!(this instanceof C) || !$.isNode(this)) illegal(); return listAnimations(n => n.getRootNode() === this); }, writable: true, configurable: true, enumerable: true });
 
 // -- CSS animations and transitions
+const MOTION_LIST_CACHE = new Map();
 const motionList = t => {
-  if (!t.includes(',')) return [t.trim()];
-  const out = []; let depth = 0, start = 0;
-  for (let i = 0; i < t.length; i++) {
-    const c = t[i];
-    if (c === '(') depth++;
-    else if (c === ')') depth--;
-    else if (c === ',' && !depth) { out.push(t.slice(start, i).trim()); start = i + 1; }
+  const hit = MOTION_LIST_CACHE.get(t);
+  if (hit !== undefined) return hit;
+  let out;
+  if (!t.includes(',')) out = [t.trim()];
+  else {
+    out = []; let depth = 0, start = 0;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === ',' && !depth) { out.push(t.slice(start, i).trim()); start = i + 1; }
+    }
+    out.push(t.slice(start).trim());
   }
-  out.push(t.slice(start).trim());
+  if (t.length <= 512) {
+    if (MOTION_LIST_CACHE.size >= 256) MOTION_LIST_CACHE.clear();
+    MOTION_LIST_CACHE.set(t, out);
+  }
   return out;
+};
+const TRANS_PROP_CACHE = new Map();
+const transitionPropFilter = raw => {
+  const hit = TRANS_PROP_CACHE.get(raw);
+  if (hit !== undefined) return hit;
+  const props = motionList(raw);
+  const res = props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none');
+  if (raw.length <= 512) {
+    if (TRANS_PROP_CACHE.size >= 256) TRANS_PROP_CACHE.clear();
+    TRANS_PROP_CACHE.set(raw, res);
+  }
+  return res;
 };
 const millis = t => (/ms$/.test(t) ? parseFloat(t) : parseFloat(t) * 1000) || 0;
 const cyclic = (l, i) => l[i % l.length];
@@ -4105,8 +4141,8 @@ K.motion = fresh => {
         }
       }
       for (let i = 0; i < f2.length; i += 2) {
-        const box = f2[i], props = motionList($.style(boxNode(box), 'transition-property', boxPseudo(box) || ''));
-        COMPUTED.turned(box, f2[i + 1], props.includes('all') ? null : props.filter(p => p !== 'all' && p !== 'none'), f1);
+        const box = f2[i];
+        COMPUTED.turned(box, f2[i + 1], transitionPropFilter($.style(boxNode(box), 'transition-property', boxPseudo(box) || '')), f1);
       }
       const changed = f1.length ? {} : null;
       if (changed) transitionGeneration++;
@@ -4152,3 +4188,4 @@ K.motionFrame = () => {
 };
 const resetTimeline = () => { motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
 K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size || svgTracks.size || svgSamples.size) K.motion(); };
+if (K._prejit) K._prejit.push(bezier(0.25, 0.1, 0.25, 1));

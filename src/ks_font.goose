@@ -599,20 +599,70 @@ fn face_desc(es: const Es&, face: i64, size: f64) -> f64 { return r0(es.faces[fa
 fn face_gap(es: const Es&, face: i64, size: f64) -> f64 { return r0(es.faces[face].gap * size / es.faces[face].upem); }
 // The size a font is scaled to, in 64ths of a pixel.
 fn font_size(size: f64) -> f64 { return floor(size * 64.0 + 0.001) / 64.0; }
+struct TwSlot { gen: i32 = 0, face: i32 = 0, n: i32 = 0, size64: i32 = 0, w0: u64 = 0, w1: u64 = 0, w2: u64 = 0, width: f64 = 0.0 }
+var tw_cache: TwSlot[4096] = [TwSlot {}; 4096];
+
 // Width of es.ltext[lo..lo+n].
 fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> f64 {
-    let size = font_size(size0);
+    let s64 = floor(size0 * 64.0 + 0.001) as! i64;
+    let size = (s64 as f64) / 64.0;
+    var tw_slot: i64 = -1;
+    var tw_w0: u64 = 0;
+    var tw_w1: u64 = 0;
+    var tw_w2: u64 = 0;
+    var all_ascii = false;
+    let end = lo + n;
+    if n >= 1 && n <= 24 && spacing == 0.0 && face >= 0 && face < 32767 {
+        all_ascii = true;
+        var k: i64 = 0;
+        while k < n {
+            let c = es.ltext[lo + k] as i64;
+            if c < 32 || c >= 127 { all_ascii = false; break; }
+            if k < 8 { tw_w0 = tw_w0 | ((c as! u64) << ((k * 8) as! u64)); }
+            else if k < 16 { tw_w1 = tw_w1 | ((c as! u64) << (((k - 8) * 8) as! u64)); }
+            else { tw_w2 = tw_w2 | ((c as! u64) << (((k - 16) * 8) as! u64)); }
+            k += 1;
+        }
+        if all_ascii {
+            let h = ((tw_w0 ^ (tw_w1 * 0x9e3779b97f4a7c15) ^ (tw_w2 * 0xbf58476d1ce4e5b9)) ^ ((face as! u64) << 17) ^ ((s64 as! u64) * 2654435761)) as! i64;
+            tw_slot = ((h ^ (h >> 16) ^ (h >> 32)) & 4095);
+            let e = tw_cache[tw_slot];
+            if e.gen == (font_cache_gen as! i32) && (e.face as i64) == face && (e.size64 as i64) == s64 &&
+               (e.n as i64) == n && e.w0 == tw_w0 && e.w1 == tw_w1 && e.w2 == tw_w2 {
+                return e.width;
+            }
+        }
+    }
+    let asc_ok = n > 0 && ascii_prepare(es, face);
     var w = 0.0;
     var k = 0.0;
     var pg: i64 = -1;
     var pf: i64 = -1;
     var i = lo;
-    let end = lo + n;
-    if n > 0 && ascii_prepare(es, face) {
+    if asc_ok {
         let base = face * 128;
         let lk0 = ascii_faces[face].lk0;
         let lk1 = ascii_faces[face].lk1;
         let nokern = es.faces[face].nokern || (lk0 == 0 && lk1 == 0);
+        if nokern && spacing == 0.0 {
+            if all_ascii {
+                for j in lo..end {
+                    w += ascii_chars[base + (es.ltext[j] as i64)].adv * size;
+                }
+                if tw_slot >= 0 {
+                    tw_cache[tw_slot] = TwSlot { gen: font_cache_gen as! i32, face: face as! i32, n: n as! i32, size64: s64 as! i32, w0: tw_w0, w1: tw_w1, w2: tw_w2, width: w };
+                }
+                return w;
+            }
+            var sum = 0.0;
+            var ok = true;
+            for j in lo..end {
+                let c = es.ltext[j] as i64;
+                if c < 32 || c >= 127 { ok = false; break; }
+                sum += ascii_chars[base + c].adv * size;
+            }
+            if ok { return sum; }
+        }
         let kface = if es.faces[face].base >= 0 { es.faces[face].base } else { face };
         let upem = es.faces[face].upem;
         let hosted = es.hosted;
@@ -622,7 +672,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
             if c < 32 || c >= 127 { break; }
             if i + 1 < end {
                 let nx = es.ltext[i + 1] as i64;
-                if nx >= 0x300 && nx <= 0x36F || hosted && (nx == 0xFE0F || nx == 0x20E3) { break; }
+                if nx >= 0x300 && (nx <= 0x36F || hosted && (nx == 0xFE0F || nx == 0x20E3)) { break; }
             }
             w += ascii_chars[base + c].adv * size + spacing;
             if !nokern && pc >= 0 {
@@ -635,7 +685,13 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
             pc = c;
             i += 1;
         }
-        if i >= end { return w + k * size; }
+        if i >= end {
+            let res = w + k * size;
+            if tw_slot >= 0 {
+                tw_cache[tw_slot] = TwSlot { gen: font_cache_gen as! i32, face: face as! i32, n: n as! i32, size64: s64 as! i32, w0: tw_w0, w1: tw_w1, w2: tw_w2, width: res };
+            }
+            return res;
+        }
         if pc >= 0 { pg = ascii_chars[base + pc].gid; pf = face; }
     }
     while i < end {
@@ -646,7 +702,11 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
         pf = shown;
         i += used;
     }
-    return w + k * size;
+    let res = w + k * size;
+    if tw_slot >= 0 {
+        tw_cache[tw_slot] = TwSlot { gen: font_cache_gen as! i32, face: face as! i32, n: n as! i32, size64: s64 as! i32, w0: tw_w0, w1: tw_w1, w2: tw_w2, width: res };
+    }
+    return res;
 }
 // How far into its n characters the k-th of a text begins.
 fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i64) -> f64 {

@@ -3454,11 +3454,26 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             let world = es.frames[fi].world;
             let lk = lex_key(world, name);
             if !es.global_lex.contains(lk) {
-                let slot = es.env_vals.len;
-                es.env_vals.push(val_pack(v));
+                var slot: i64 = 0;
+                if es.jit_live_env_vals >= 0 && es.jit_live_env_vals < es.env_vals.len {
+                    slot = es.jit_live_env_vals;
+                    es.jit_live_env_vals = slot + 1;
+                    es.env_vals[slot] = val_pack(v);
+                } else {
+                    if es.jit_live_env_vals >= 0 { es.jit_live_env_vals = -1; }
+                    slot = es.env_vals.len;
+                    es.env_vals.push(val_pack(v));
+                }
                 let gk = es.env_gkeys.len;
                 es.env_gkeys.push(lk);
-                es.envs.push(Env { parent: (-2 - gk) as i32, start: slot as i32, len: 1 });
+                if es.jit_live_envs >= 0 && es.jit_live_envs < es.envs.len {
+                    let eid = es.jit_live_envs;
+                    es.jit_live_envs = eid + 1;
+                    es.envs[eid] = Env { parent: (-2 - gk) as i32, start: slot as i32, len: 1 };
+                } else {
+                    if es.jit_live_envs >= 0 { es.jit_live_envs = -1; }
+                    es.envs.push(Env { parent: (-2 - gk) as i32, start: slot as i32, len: 1 });
+                }
                 es.global_lex.insert(lk, slot);
                 es.proto_ver += 1;
             }
@@ -3913,11 +3928,11 @@ fn exec_return_val(es: Es&, v_in: Val, fi: i64, env: i64) -> bool, bool {
     }
     if (es.tmpls[f_tmpl].flags & TF_CLOSED) != 0 && es.frames[fi].gen < 0 {
         var e = env;
-        while e == es.envs.len - 1 {
+        while e == envs_len(es) - 1 {
             let x_start = es.envs[e].start;
             let x_parent = es.envs[e].parent;
-            es.env_vals.resize(x_start);
-            es.envs.resize(e);
+            if es.jit_live_env_vals >= 0 { es.jit_live_env_vals = x_start; } else { es.env_vals.resize(x_start); }
+            if es.jit_live_envs >= 0 { es.jit_live_envs = e; } else { es.envs.resize(e); }
             if e == f_entry_env { break; }
             e = x_parent;
         }
@@ -5240,7 +5255,10 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             OP_DROP_ENV => {
                 let e_start = es.envs[env].start;
                 let e_parent = es.envs[env].parent;
-                if env == es.envs.len - 1 { es.env_vals.resize(e_start); es.envs.resize(env); }
+                if env == envs_len(es) - 1 {
+                    if es.jit_live_env_vals >= 0 { es.jit_live_env_vals = e_start; } else { es.env_vals.resize(e_start); }
+                    if es.jit_live_envs >= 0 { es.jit_live_envs = env; } else { es.envs.resize(env); }
+                }
                 env = e_parent;
                 env_start = if env >= 0 { es.envs[env].start } else { 0 };
             },

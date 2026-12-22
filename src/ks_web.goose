@@ -65,6 +65,7 @@ fn show_realm(es: Es&, r: i64) {
     es.style_ver = -1;
     es.raster_ver = -1;
     es.sd_full = true;     // the styles there are of the other document
+    es.motion_base.clear();
     es.layout_ver = -1;
     es.dl_ver = -1;
 }
@@ -98,7 +99,108 @@ fn source_is(es: Es&, url: Val, line: Val) {
     if url.k == VK_STR { es.src_url = url.r; }
     if line.k == VK_NUM { es.src_line = line.n as! i64; }
 }
-fn fonts_changed(es: Es&) { es.raster_ver = -1; es.face_of.clear(); font_cache_gen += 1; es.layout_ver = -1; es.dl_ver = -1; es.style_ver = -1; for i in es.realms.len { es.realms[i].styled_ver = -1; } }
+fn fonts_changed(es: Es&) {
+    es.raster_ver = -1; es.face_of.clear(); font_cache_gen += 1; es.layout_ver = -1; es.dl_ver = -1; es.layout_struct_dirty = true;
+    if es.font_unit_used { es.style_ver = -1; for i in es.realms.len { es.realms[i].styled_ver = -1; } }
+}
+fn realm_has_pending_font(es: const Es&, r: i64) -> bool {
+    for i in es.web_fonts.len {
+        let w = es.web_fonts[i];
+        if w.live && w.face < 0 && !w.wanted && w.realm == r { return true; }
+    }
+    return false;
+}
+fn face_has_pending_font(es: const Es&, face: i64, r: i64) -> bool {
+    if face < BUILTIN_FACES || face >= es.faces.len { return false; }
+    let f = es.faces[face];
+    if f.chain < 0 { return false; }
+    for k in f.chain_n {
+        let x = es.links[f.chain + k];
+        if x.face < 0 {
+            let w = es.web_fonts[-2 - x.face];
+            if w.live && w.face < 0 && !w.wanted && w.realm == r { return true; }
+        }
+    }
+    return false;
+}
+// Mark unloaded web fonts referenced by rendered text without running a full
+// fallback-font layout pass. Falls back to layout_update only if shadow roots,
+// form controls, or pseudo-elements might still reference an unrequested font.
+fn font_scan_wanted(es: Es&, r: i64) {
+    if !realm_has_pending_font(es, r) { return; }
+    if es.layout_ver == es.dom_ver { return; }
+    if r != es.shown { layout_update(es); return; }
+    style_now(es);
+    if es.realms[es.shown].frame_hidden || es.realms[es.shown].layout_off || es.doc < 0 { return; }
+    let root = doc_element(es);
+    if root < 0 { return; }
+    var need_fallback = false;
+    var cur_parent: i64 = -1;
+    var cur_face: i64 = -1;
+    var cur_pending = false;
+    var n: i64 = root;
+    while n >= 0 {
+        let q = es.nodes[n];
+        if q.kind == NK_ELEMENT {
+            if nd_shadow(es, n) >= 0 { need_fallback = true; }
+            let st = q.style as i64;
+            if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE {
+                n = node_skip(es, n, root);
+                continue;
+            }
+            if q.ns == 1 && q.name == A_SVG {
+                svg_text_fonts(es, n);
+                if !realm_has_pending_font(es, r) { return; }
+                n = node_skip(es, n, root);
+                continue;
+            }
+            if !need_fallback {
+                if q.ns == 0 && (q.name == A_INPUT_TAG || q.name == A_TEXTAREA || q.name == A_SELECT || q.name == A_OPTGROUP || q.name == A_OPTION) {
+                    if face_has_pending_font(es, style_face(es, st), r) { need_fallback = true; }
+                } else if es.styles[st].extra >= 0 {
+                    let pb = st_before(es, st);
+                    let pa = st_after(es, st);
+                    let pm = st_marker(es, st);
+                    let pf = st_first_line(es, st);
+                    if (pb >= 0 && face_has_pending_font(es, style_face(es, pb), r)) ||
+                       (pa >= 0 && face_has_pending_font(es, style_face(es, pa), r)) ||
+                       (pm >= 0 && face_has_pending_font(es, style_face(es, pm), r)) ||
+                       (pf >= 0 && face_has_pending_font(es, style_face(es, pf), r)) {
+                        need_fallback = true;
+                    }
+                }
+            }
+            n = node_next(es, n, root);
+            continue;
+        }
+        if q.kind == NK_TEXT && q.data >= 0 {
+            let p = q.parent as i64;
+            if p != cur_parent {
+                cur_parent = p;
+                let pst = if p >= 0 { es.nodes[p].style as i64 } else { -1 };
+                cur_face = if pst >= 0 { style_face(es, pst) } else { -1 };
+                cur_pending = if cur_face >= 0 { face_has_pending_font(es, cur_face, r) } else { false };
+            }
+            if cur_pending {
+                let s = es.strs[q.data];
+                var i: i64 = 0;
+                while i < s.len {
+                    let cp, step = utf16_scalar(es.units[s.start..s.start + s.len], i);
+                    i += step;
+                    if cp <= 32 { continue; }
+                    let _shown = face_for(es, cur_face, cp);
+                    if !face_has_pending_font(es, cur_face, r) {
+                        cur_pending = false;
+                        if !realm_has_pending_font(es, r) { return; }
+                        break;
+                    }
+                }
+            }
+        }
+        n = node_next(es, n, root);
+    }
+    if need_fallback && realm_has_pending_font(es, r) { layout_update(es); }
+}
 fn font_from(es: Es&, t: i64) -> i64 {
     let s = es.strs[t];
     es.isrc.clear();
@@ -520,6 +622,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "skipsContents", 1650);
     web_fn(es, o, "atScrollOrigin", 1651);
     web_fn(es, o, "parserForm", 1652);
+    web_fn(es, o, "hasScrollSnap", 1653);
+    web_fn(es, o, "hide", 1654);
     web_fn(es, o, "scrollAnchor", 1618);
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
@@ -810,6 +914,7 @@ recursive fn realm_new(es: Es&, slot: i64) -> i64 {
     if embedded && es.seed_valid && seed_restore(es, r) {
         return r;
     }
+    jit_flush_spares(es);
     let record = embedded && !es.seed_tried && !es.loading_prelude;
     let base = es.objs.len;
     let env = es.envs.len;
@@ -1145,6 +1250,77 @@ fn host_leaf(es: Es&, op: i64, base: i64, argc: i64) -> bool {
         es.sp = base - 1;
         return true;
     }
+    if op >= 11 && op <= 16 {
+        let n = node_of(es, es.stack[base - 1]);
+        if n < 0 { return false; }
+        if op == 11 {
+            es.stack[base - 2] = v_int(es.nodes[n].kind as i64);
+        } else if op == 12 {
+            let nx = es.nodes[n].next;
+            es.stack[base - 2] = if nx >= 0 { v_node(es, nx) } else { v_null() };
+        } else if op == 13 {
+            let pa = es.nodes[n].parent;
+            es.stack[base - 2] = if pa >= 0 { v_node(es, pa) } else { v_null() };
+        } else if op == 14 {
+            let la = es.nodes[n].last;
+            es.stack[base - 2] = if la >= 0 { v_node(es, la) } else { v_null() };
+        } else if op == 15 {
+            let pv = es.nodes[n].prev;
+            es.stack[base - 2] = if pv >= 0 { v_node(es, pv) } else { v_null() };
+        } else {
+            if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ext >= 0 { return false; }
+            es.stack[base - 2] = v_null();
+        }
+        es.sp = base - 1;
+        return true;
+    }
+    if op == 17 || op == 18 {
+        let v = es.stack[base - 1];
+        if v.k != VK_OBJ || es.objs[v.r].cls != OC_NODE { return false; }
+        let n = node_of(es, v);
+        if n < 0 { return false; }
+        let k = es.nodes[n].kind;
+        if op == 17 && (k == NK_TEXT || k == NK_COMMENT || k == NK_DOCUMENT || k == NK_DOCTYPE || k == NK_FRAGMENT) {
+            es.stack[base - 2] = v_str(es.nodes[n].name);
+            es.sp = base - 1;
+            return true;
+        }
+        if k == NK_ELEMENT {
+            var no_sym = es.objs[v.r].count == 0;
+            if !no_sym && !es.objs[v.r].indexed && es.objs[v.r].shape == -1 && es.objs[v.r].count <= 8 {
+                no_sym = true;
+                var pp: i64 = es.objs[v.r].first;
+                while pp >= 0 {
+                    if es.props[pp].key < 0 { no_sym = false; break; }
+                    pp = es.props[pp].next;
+                }
+            }
+            if no_sym {
+                if es.nodes[n].ns != 0 {
+                    es.stack[base - 2] = v_str(es.nodes[n].name);
+                    es.sp = base - 1;
+                    return true;
+                }
+                if (es.nodes[n].state & 32768) == 0 {
+                    let nm = es.nodes[n].name;
+                    let s = es.strs[nm];
+                    var ub: u8[>..] = [];
+                    var all_ascii = true;
+                    for i in s.len {
+                        let c = es.units[s.start + i] as i64;
+                        if c >= 128 { all_ascii = false; break; }
+                        ub.push((if c >= 97 && c <= 122 { c - 32 } else { c }) as u8);
+                    }
+                    if all_ascii {
+                        es.stack[base - 2] = v_str(atom(es, ub[..]));
+                        es.sp = base - 1;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
     if op == 5 || op == 9 { return false; } // guarded in scan_items and host_get
     let w = es.dom_watch;
     if w < 0 || es.realms.len != 1 || es.objs[w].el_len != 6 || es.objs[w].el_cap < 6 { return false; }
@@ -1250,7 +1426,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1446, 1448 => { return; }, // parser returns its unread input to the JS caller
         1440, 1443, 1605 => { return; }, // synchronous post, traced hooks and queued callbacks
         1450, 1451, 1454, 1455, 1458, 1529 => { return; }, // geometry and text reads
-        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635, 1636, 1637, 1638, 1639 => { return; }, // append and prelude setup
+        1579, 1582, 1587, 1588, 1590, 1591, 1592, 1593, 1596, 1599, 1600, 1612, 1626, 1627, 1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635, 1636, 1637, 1638, 1639, 1654 => { return; }, // append and prelude setup
         1477 => { return; }, // gc_text traces each active animation overlay
         1585, 1603 => { return; }, // asciiLower and hasName only read the input
         1462, 1463, 1474, 1531, 1594, 1595, 1597, 1598 => { return; }, // UTF-8 conversion, image decode, draw
@@ -1381,8 +1557,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 if dg.k == VK_OBJ && es.objs[dg.r].cls == OC_FUNC { es.dom_doc_getter = es.objs[dg.r].a as i32; }
             }
             if argc >= 13 {
-                let fc = es.stack[ab + 12];
-                if fc.k == VK_OBJ && es.objs[fc.r].cls == OC_FUNC { es.tmpl_tier[es.objs[fc.r].a] = -12; }
+                for j in 0..min(9, argc - 12) {
+                    let gv = es.stack[ab + 12 + j];
+                    if gv.k == VK_OBJ && es.objs[gv.r].cls == OC_FUNC { es.tmpl_tier[es.objs[gv.r].a] = (-12 - j) as i16; }
+                }
             }
         }
         return v_undef(), true;
@@ -1892,11 +2070,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_num(st_zoom(es, es.nodes[n].style)), true;
     }
     if id == 1575 { // fontWants(whether to lay out first): the numbers of fonts without a file that text goes by
-        if truthy(es, a0) { layout_update(es); }
+        let r = realm_now(es);
+        if truthy(es, a0) { font_scan_wanted(es, r); }
         let l = array_new(es);
         for i in es.web_fonts.len {
             let w = es.web_fonts[i];
-            if w.live && w.wanted && w.face < 0 && w.realm == realm_now(es) { es.web_fonts[i].wanted = false; el_push(es, l, v_int(i)); }
+            if w.live && w.wanted && w.face < 0 && w.realm == r { es.web_fonts[i].wanted = false; el_push(es, l, v_int(i)); }
         }
         return v_obj(l), true;
     }
@@ -2047,7 +2226,20 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id >= 1507 && id < 1565 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
-    if id == 1460 { dom_touch(es); return v_undef(), true; }
+    if id == 1460 {
+        if argc >= 1 && truthy(es, a0) && !es.font_unit_used && !es.sd_full && es.realms.len == 1 && es.style_ver == es.dom_ver {
+            es.dom_ver += 1;
+            es.render_all = es.dom_ver;
+            es.style_ver = es.dom_ver;
+            es.realms[es.shown].styled_ver = es.dom_ver;
+            es.layout_struct_dirty = true;
+            es.layout_ver = -1;
+            es.raster_ver = -1;
+        } else {
+            dom_touch(es);
+        }
+        return v_undef(), true;
+    }
     if id == 1506 { // checkpoint(): microtasks run when none of the page's code is on the stack
         for i in es.fp { if !is_prelude(es, es.frames[i].tmpl) { return v_undef(), true; } }
         // A listener dispatched by a promise reaction must finish before
@@ -2206,6 +2398,18 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             selection_overlap(es, node_of(es, a0), a1.n as! i64, node_of(es, a2), end.n as! i64);
         }
         return v_undef(), true;
+    }
+    if id == 1654 { // hide(o, k, v): non-enumerable writable configurable own property
+        if a0.k == VK_OBJ && (a1.k == VK_STR || a1.k == VK_SYM) && es.objs[a0.r].cls != OC_PROXY {
+            let key = if a1.k == VK_SYM { key_sym(a1.r) } else { intern(es, a1.r) };
+            put_prop(es, a0.r, key, a2, PF_HIDDEN);
+            return a2, true;
+        }
+        if a0.k != VK_OBJ { return v_undef(), throw_type(es, "hide requires object"); }
+        let key, ok = to_key(es, a1);
+        if !ok { return v_undef(), false; }
+        put_prop(es, a0.r, key, a2, PF_HIDDEN);
+        return a2, true;
     }
     if id == 1648 {
         let i = a0.n as! i64;

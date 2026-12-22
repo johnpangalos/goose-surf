@@ -537,6 +537,14 @@ fn column_piece_clip(es: const Es&, clip: i64, owner: i64) -> i64 {
 // Place a box; when its transform does more than move it, its contents keep
 // untransformed coordinates and a matrix of their own.
 recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, inherited_clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
+    if es.boxes[b].kind == BX_TEXT && es.boxes[b].ext < 0 && es.boxes[b].out == 0 &&
+       es.stx < 0 && es.sty < 0 && alpha == 1.0 && es.cur_tf < 0 {
+        es.boxes[b].ax = ox;
+        es.boxes[b].ay = oy;
+        es.boxes[b].clip = inherited_clip as i32;
+        es.boxes[b].iclip = inherited_clip as i32;
+        return ox, oy;
+    }
     var clip = inherited_clip;
     let ext = es.boxes[b].ext;
     if ext >= 0 && es.b_ext[ext].before_clip >= 0 { clip = column_piece_clip(es, clip, es.b_ext[ext].before_clip); }
@@ -1049,9 +1057,15 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     if kind == BX_INLINE {
         var mr = ax;
         var mb = ay;
+        let fast_txt = es.stx < 0 && es.sty < 0 && al == 1.0 && es.cur_tf < 0;
         var c = es.boxes[b].first;
         while c >= 0 {
-            if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, kclip, al); mr = max(mr, r); mb = max(mb, d); }
+            if fast_txt && es.boxes[c].kind == BX_TEXT && es.boxes[c].ext < 0 && es.boxes[c].out == 0 {
+                es.boxes[c].ax = ax;
+                es.boxes[c].ay = ay;
+                es.boxes[c].clip = kclip as i32;
+                es.boxes[c].iclip = kclip as i32;
+            } else if es.boxes[c].out >= 3 { let r, d = place_abs(es, c, ax, ay, kcb, kac, kclip, al); mr = max(mr, r); mb = max(mb, d); }
             else { let r, d = place(es, c, ax, ay, kclip, kac, kcb, al); mr = max(mr, r); mb = max(mb, d); }
             c = es.boxes[c].next;
         }
@@ -1112,8 +1126,19 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         if !clips { mr = ax + bw_; mb = ay + bh_; }
         var c = es.boxes[b].first;
         var any_oof = false;
+        let fast_txt = es.stx < 0 && es.sty < 0 && al == 1.0 && es.cur_tf < 0;
         while c >= 0 {
             if es.boxes[c].out >= 3 { any_oof = true; c = es.boxes[c].next; continue; }
+            if fast_txt && es.boxes[c].kind == BX_TEXT && es.boxes[c].ext < 0 && c != legend {
+                es.boxes[c].ax = bx;
+                es.boxes[c].ay = by;
+                es.boxes[c].clip = kclip as i32;
+                es.boxes[c].iclip = kclip as i32;
+                mr = max(mr, bx);
+                mb = max(mb, by);
+                c = es.boxes[c].next;
+                continue;
+            }
             var r = 0.0;
             var d = 0.0;
             if c == legend { let _r, _d = place(es, c, ax, ay, clip, kac, kcb, al); }
@@ -5468,18 +5493,15 @@ fn join_three(es: Es&, n: i64, st: i64, p0: i64, p1: i64, p2: i64, ps: bool) -> 
     return str_from_tail(es, u0);
 }
 fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
-    // CSSOM probes display before every longhand read. Neither display nor
-    // animated opacity needs a box. style_of still settles container queries.
-    if pe < 0 || es.strs[pe].len == 0 {
-        var prop: i64 = -1;
-        if str_eq_ascii(es, name, "display") { prop = X_DISPLAY; }
-        else if str_eq_ascii(es, name, "opacity") { prop = X_OPACITY; }
-        if prop >= 0 {
+    // Non-box CSS properties only depend on computed style (never layout boxes).
+    // style_of still settles container queries if active.
+    if (pe < 0 || es.strs[pe].len == 0) && !es.css_discrete && es.ua_sheet >= 0 {
+        let a_fast = intern(es, name);
+        let id_fast = dict_or(es.css_ids, a_fast, -1);
+        if id_fast >= 0 && (id_fast < X_MARGIN_TOP || (id_fast > X_LEFT && id_fast != X_TRANSFORM && id_fast != X_GRID_TEMPLATE_COLUMNS && id_fast != X_GRID_TEMPLATE_ROWS)) {
             let style = style_of(es, n, pe);
             if style < 0 { return A_EMPTY; }
-            // Overlay transitions check for a previously rendered box in
-            // changeOverlay, even if a different element prompted the read.
-            if !es.css_discrete { return css_value_text(es, style, prop); }
+            return css_value_text(es, style, id_fast);
         }
     }
     layout_update(es);
@@ -6187,8 +6209,14 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_bool(dict_or(es.css_ids, ip, -1) >= 0 || dict_or(es.css_short, ip, 0) > 0), true;
     }
     if id == 1651 { return v_bool(es.doc_sx == 0.0 && es.doc_sy == 0.0), true; }
+    if id == 1653 {
+        if es.style_ver != es.dom_ver { style_update(es); }
+        return v_bool(es.has_scroll_snap), true;
+    }
     if id == 1456 {
-        layout_update(es);
+        if !(a1.k == VK_BOOL && !truthy(es, a1) && es.doc_sx == 0.0 && es.doc_sy == 0.0) {
+            layout_update(es);
+        }
         let o = array_new(es);
         var vw = es.vw;
         var vh = es.vh;
@@ -6466,7 +6494,10 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         if a1.k == VK_STR { es.css_over.insert(key, a1.r); }
         else { es.css_over.remove(key); es.raster_motion.remove(n); }
         es.css_motion = true;
-        if touch_node(es, n) { style_mark(es, n); }
+        if touch_node(es, n) {
+            if key == n && before == after { style_mark_motion(es, n); }
+            else { style_mark(es, n); }
+        }
         if reuse { es.raster_ver = es.dom_ver; }
         return v_undef(), true;
     }
@@ -6481,6 +6512,45 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_obj(o), true;
     }
     if id == 1452 {
+        if a1.k == VK_NUM {
+            if n < 0 || !in_flat_tree(es, n) { return v_int(-1), true; }
+            style_now(es);
+            let st = es.nodes[n].style;
+            if st < 0 { return v_int(-1), true; }
+            let fl = style_flags(es, st);
+            var mask: i64 = 0;
+            if (fl & SF_POS) != 0 {
+                let pos = s_kw(es, st, X_POSITION);
+                if pos == W_FIXED { mask = 3; }
+                else if pos == W_ABSOLUTE { mask = 2; }
+                else if pos != W_STATIC { mask = 1; }
+            }
+            let disp = s_kw(es, st, X_DISPLAY);
+            if disp == W_INLINE || disp == W_CONTENTS || disp == W_NONE || disp == W_TABLE || disp == W_INLINE_TABLE {
+                mask = mask | 4;
+            }
+            let ov = s_kw(es, st, X_OVERFLOW_X);
+            if ov != W_VISIBLE {
+                mask = mask | 8;
+                if ov == W_AUTO || ov == W_SCROLL || ov == W_HIDDEN { mask = mask | 16; }
+            }
+            if (fl & SF_OVF) != 0 && s_kw(es, st, X_CONTAIN) != W_NONE &&
+               (s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content")) {
+                mask = mask | 32;
+            }
+            if ((fl & SF_EFFECTS) != 0 && s_kw(es, st, X_CLIP_PATH) != W_NONE) ||
+               (es.nodes[n].ns == 1 && attr_get(es, n, atom(es, "clip-path")) >= 0) {
+                mask = mask | 64;
+            }
+            if (fl & (SF_XFORM | SF_FILTER | SF_FIX_BLK)) != 0 {
+                var hf = sv(es, st, X_TRANSFORM).k == CV_STR || sv(es, st, X_FILTER).k == CV_STR;
+                if !hf && es.styles[st].deep && !str_eq_ascii(es, perspective_value(es, st), "none") { hf = true; }
+                if !hf && (s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "perspective")) { hf = true; }
+                if !hf && (s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "layout")) { hf = true; }
+                if hf { mask = mask | 128; }
+            }
+            return v_int(mask), true;
+        }
         let name = web_str(es, a1);
         var pe: i64 = -1;
         if a2.k == VK_STR { pe = a2.r; }

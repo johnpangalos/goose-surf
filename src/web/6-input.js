@@ -208,6 +208,7 @@ K.snapCheck = () => {
   if (v === snapCheckedVersion) return;
   snapCheckedVersion = v;
   const hadSnap = K.hasSnap;
+  if (!hadSnap && !$.hasScrollSnap()) return;
   K.hasSnap = false;
   const walk = root => {
     const all = [root, ...$.query(root, '*', true)];

@@ -248,26 +248,37 @@ fn draw_mitred(es: Es&, f: const Sides&, o: const Shape&, j: i64) {
 fn draw_sides(es: Es&, f: const Sides&, o: const Shape&) {
     var one = true;   // all the sides are alike
     var gaps = false;
-    for j in 4 { if f.w[j] != f.w[0] || f.k[j] != f.k[0] || f.c[j] != f.c[0] { one = false; } if f.w[j] > 0.0 && is_gappy(f.k[j]) { gaps = true; } }
+    var all_flat = true;
+    for j in 4 {
+        if f.w[j] != f.w[0] || f.k[j] != f.k[0] || f.c[j] != f.c[0] { one = false; }
+        if f.w[j] > 0.0 {
+            if is_gappy(f.k[j]) { gaps = true; }
+            else if f.k[j] != W_SOLID { all_flat = false; }
+        }
+    }
     let round = is_round(o);
     if one && f.w[0] > 0.0 && is_gappy(f.k[0]) && round { draw_dashes_around(es, o, f.w[0], f.k[0], f.c[0]); return; }
-    if !round && (gaps || one && f.k[0] == W_SOLID) {
+    if !round && all_flat {
+        let adj = (f.w[0] > 0.0 && (f.w[1] > 0.0 || f.w[3] > 0.0)) ||
+                  (f.w[2] > 0.0 && (f.w[1] > 0.0 || f.w[3] > 0.0));
         var plain = true; // no colours to keep apart
         for j in 4 { if f.w[j] > 0.0 && (f.c[j] & 255) < 255 { plain = false; } for i in j { if f.w[j] > 0.0 && f.w[i] > 0.0 && f.c[i] != f.c[j] { plain = false; } } }
-        for j in 4 {
-            let w = f.w[j];
-            if w <= 0.0 { continue; }
-            if gaps && !plain { draw_mitred(es, f, o, j); continue; }
-            let own = is_gappy(f.k[j]);
-            // a solid side goes between the others
-            let a = if own { 0.0 } else { f.w[0] };
-            let b = if own { 0.0 } else { f.w[2] };
-            if j == 0 { draw_side(es, o.x0, o.y0, o.x1, o.y0 + w, f.k[j], f.c[j], 1.0, true); }
-            else if j == 1 { draw_side(es, o.x1 - w, o.y0 + a, o.x1, o.y1 - b, f.k[j], f.c[j], 1.0, false); }
-            else if j == 2 { draw_side(es, o.x0, o.y1 - w, o.x1, o.y1, f.k[j], f.c[j], 1.0, true); }
-            else { draw_side(es, o.x0, o.y0 + a, o.x0 + w, o.y1 - b, f.k[j], f.c[j], 1.0, false); }
+        if !adj || plain || gaps {
+            for j in 4 {
+                let w = f.w[j];
+                if w <= 0.0 { continue; }
+                if adj && gaps && !plain { draw_mitred(es, f, o, j); continue; }
+                let own = is_gappy(f.k[j]);
+                // a solid side goes between the others
+                let a = if own || !adj { 0.0 } else { f.w[0] };
+                let b = if own || !adj { 0.0 } else { f.w[2] };
+                if j == 0 { draw_side(es, o.x0, o.y0, o.x1, o.y0 + w, f.k[j], f.c[j], 1.0, true); }
+                else if j == 1 { draw_side(es, o.x1 - w, o.y0 + a, o.x1, o.y1 - b, f.k[j], f.c[j], 1.0, false); }
+                else if j == 2 { draw_side(es, o.x0, o.y1 - w, o.x1, o.y1, f.k[j], f.c[j], 1.0, true); }
+                else { draw_side(es, o.x0, o.y0 + a, o.x0 + w, o.y1 - b, f.k[j], f.c[j], 1.0, false); }
+            }
+            return;
         }
-        return;
     }
     let i = shape_inset(o, 0.0, f.w[0], f.w[1], f.w[2], f.w[3]);
     if one && f.k[0] == W_SOLID { fill_ring(es, o, i, f.c[0], 1.0); return; }

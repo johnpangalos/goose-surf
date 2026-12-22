@@ -306,6 +306,7 @@ fn dev_x(es: const Es&, x: f64) -> f64 { return (x - es.p_x) * es.p_s; }
 fn dev_y(es: const Es&, y: f64) -> f64 { return (y - es.p_y) * es.p_s; }
 fn blend(es: Es&, x: i64, y: i64, color: i64, a0: f64) {
     if a0 <= 0.0 { return; }
+    if !es.in_layer { es.fb_clean_bg = -1; }
     var a = a0;
     if es.cm_on {
         if x < es.cm_x0 || x >= es.cm_x1 || y < es.cm_y0 || y >= es.cm_y1 { return; }
@@ -654,6 +655,7 @@ fn shape_cov(s: const Shape&, x: f64, y: f64) -> f64 {
 fn fill_span_alpha(es: Es&, y: i64, ix0: i64, ix1: i64, r: u8, g: u8, b: u8, a: f64) {
     let w = ix1 - ix0;
     if w <= 0 { return; }
+    if !es.in_layer { es.fb_clean_bg = -1; }
     let row_k = y * es.pw + ix0;
     let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
     let rf = r as f64; let gf = g as f64; let bf = b as f64;
@@ -680,17 +682,103 @@ fn fill_span_alpha(es: Es&, y: i64, ix0: i64, ix1: i64, r: u8, g: u8, b: u8, a: 
         }
         return;
     }
+    let a16 = (a * 65536.0 + 0.5) as! i64;
+    let ia16 = 65536 - a16;
+    let ra16 = (r as i64) * a16 + 32768;
+    let ga16 = (g as i64) * a16 + 32768;
+    let ba16 = (b as i64) * a16 + 32768;
     for x in w {
         let dp = x * 3;
-        let dr = dst[dp] as f64; let dg = dst[dp + 1] as f64; let db = dst[dp + 2] as f64;
-        dst[dp] = fast_trunc(dr + (rf - dr) * a + 0.5) as! u8;
-        dst[dp + 1] = fast_trunc(dg + (gf - dg) * a + 0.5) as! u8;
-        dst[dp + 2] = fast_trunc(db + (bf - db) * a + 0.5) as! u8;
+        dst[dp] = ((dst[dp] as i64) * ia16 + ra16 >> 16) as! u8;
+        dst[dp + 1] = ((dst[dp + 1] as i64) * ia16 + ga16 >> 16) as! u8;
+        dst[dp + 2] = ((dst[dp + 2] as i64) * ia16 + ba16 >> 16) as! u8;
     }
 }
+const OPAQUE_ALPHA_ROW: u8[4096] = [255; 4096];
+
+fn fill_opaque_span(es: Es&, row_k: i64, w: i64, r: u8, g: u8, b: u8, color: i64) {
+    if !es.in_layer { es.fb_clean_bg = -1; }
+    let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
+    if w >= 16 {
+        let cap = min(w, 4096);
+        ensure_bg_stripe(es, color, cap);
+        var off: i64 = 0;
+        while off < w {
+            let step = min(cap, w - off);
+            dst[off * 3..(off + step) * 3].copy_from(es.bg_stripe[0..step * 3]);
+            off += step;
+        }
+    } else {
+        for x in w { dst[x * 3] = r; dst[x * 3 + 1] = g; dst[x * 3 + 2] = b; }
+    }
+    if es.in_layer {
+        let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
+        if w >= 16 {
+            var off: i64 = 0;
+            while off < w {
+                let step = min(4096, w - off);
+                dla[off..off + step].copy_from(OPAQUE_ALPHA_ROW[0..step]);
+                off += step;
+            }
+        } else {
+            for x in w { dla[x] = 255; }
+        }
+    }
+}
+
+inline fn cm_rect_opaque(es: const Es&, x0: i64, y0: i64, x1: i64, y1: i64) -> bool {
+    if !es.cm_on { return true; }
+    if !es.cm_convex || x0 < es.cm_x0 || x1 > es.cm_x1 || y0 < es.cm_y0 || y1 > es.cm_y1 { return false; }
+    let cmw = es.cm_x1 - es.cm_x0;
+    let ry0 = (y0 - es.cm_y0) * cmw;
+    let ry1 = (y1 - 1 - es.cm_y0) * cmw;
+    let rx0 = x0 - es.cm_x0;
+    let rx1 = x1 - 1 - es.cm_x0;
+    return es.cmask[ry0 + rx0] == 255 && es.cmask[ry0 + rx1] == 255 &&
+           es.cmask[ry1 + rx0] == 255 && es.cmask[ry1 + rx1] == 255;
+}
+
+fn fill_span_cmask(es: Es&, y: i64, sx0: i64, sx1: i64, r: u8, g: u8, b: u8, color: i64, a: f64) {
+    if sx1 <= sx0 { return; }
+    let cmw = es.cm_x1 - es.cm_x0;
+    let row = (y - es.cm_y0) * cmw;
+    let cm = es.cmask[row..row + cmw];
+    let pw = es.pw;
+    let ypw = y * pw;
+    let opaque = a >= 1.0;
+    var x = sx0;
+    while x < sx1 {
+        var cx = x - es.cm_x0;
+        let m = cm[cx];
+        if m == 0 {
+            x += 1;
+            cx += 1;
+            while x + 8 <= sx1 && pixel_pair(cm[cx..cx + 8], 0) == 0 { x += 8; cx += 8; }
+            while x < sx1 && cm[cx] == 0 { x += 1; cx += 1; }
+            continue;
+        }
+        if m == 255 {
+            let run0 = x;
+            x += 1;
+            cx += 1;
+            while x + 8 <= sx1 && pixel_pair(cm[cx..cx + 8], 0) == 0xFFFFFFFFFFFFFFFF { x += 8; cx += 8; }
+            while x < sx1 && cm[cx] == 255 { x += 1; cx += 1; }
+            if opaque { fill_opaque_span(es, ypw + run0, x - run0, r, g, b, color); }
+            else { fill_span_alpha(es, y, run0, x, r, g, b, a); }
+            continue;
+        }
+        blend(es, x, y, color, a);
+        x += 1;
+    }
+}
+
 fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
+    if !es.in_layer && !es.sh_on && es.fb_clean_bg >= 0 {
+        if a >= 1.0 && color == es.fb_clean_bg { return; }
+        es.fb_clean_bg = -1;
+    }
     if es.sh_on {
         // Decoration geometry joins glyph coverage before the blur.
         // Clip the source to the mask, not the final compositing bounds.
@@ -706,29 +794,27 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
         } }
         return;
     }
-    let x0 = max(es.cx0, floor(s.x0) as! i64);
-    let y0 = max(es.cy0, floor(s.y0) as! i64);
-    let x1 = min(es.cx1, ceil_f(s.x1) as! i64);
-    let y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    var x0 = max(es.cx0, floor(s.x0) as! i64);
+    var y0 = max(es.cy0, floor(s.y0) as! i64);
+    var x1 = min(es.cx1, ceil_f(s.x1) as! i64);
+    var y1 = min(es.cy1, ceil_f(s.y1) as! i64);
+    if es.cm_on {
+        x0 = max(x0, es.cm_x0); y0 = max(y0, es.cm_y0);
+        x1 = min(x1, es.cm_x1); y1 = min(y1, es.cm_y1);
+    }
     if x1 <= x0 || y1 <= y0 { return; }
     let square = !is_round(s);
-    if !es.cm_on {
-        let r = ((color >> 24) & 255) as! u8;
-        let g = ((color >> 16) & 255) as! u8;
-        let b = ((color >> 8) & 255) as! u8;
-        let pw = es.pw;
+    let cm_op = cm_rect_opaque(es, x0, y0, x1, y1);
+    let r = ((color >> 24) & 255) as! u8;
+    let g = ((color >> 16) & 255) as! u8;
+    let b = ((color >> 8) & 255) as! u8;
+    let pw = es.pw;
+    if cm_op {
         if square {
             if a >= 1.0 {
                 let w = x1 - x0;
-                for y in y0..y1 {
-                    let row_k = y * pw + x0;
-                    let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
-                    for x in w { dst[x * 3] = r; dst[x * 3 + 1] = g; dst[x * 3 + 2] = b; }
-                    if es.in_layer {
-                        let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
-                        for x in w { dla[x] = 255; }
-                    }
-                }
+                if w >= 16 { ensure_bg_stripe(es, color, min(w, 4096)); }
+                for y in y0..y1 { fill_opaque_span(es, y * pw + x0, w, r, g, b, color); }
             } else {
                 for y in y0..y1 { fill_span_alpha(es, y, x0, x1, r, g, b, a); }
             }
@@ -737,6 +823,7 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
         if s.tl_dx >= 0.0 && s.tr_dx >= 0.0 && s.br_dx >= 0.0 && s.bl_dx >= 0.0 {
             let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv);
             let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
+            if a >= 1.0 && x1 - x0 >= 16 { ensure_bg_stripe(es, color, min(x1 - x0, 4096)); }
             for y in y0..y1 {
                 let py = (y as f64) + 0.5;
                 if py < s.y0 || py >= s.y1 {
@@ -754,14 +841,7 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
                 if ix0 < ix1 {
                     for x in x0..ix0 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
                     if a >= 1.0 {
-                        let w = ix1 - ix0;
-                        let row_k = y * pw + ix0;
-                        let dst = es.fb[es.fb_at + row_k * 3..es.fb_at + (row_k + w) * 3];
-                        for x in w { dst[x * 3] = r; dst[x * 3 + 1] = g; dst[x * 3 + 2] = b; }
-                        if es.in_layer {
-                            let dla = es.la[es.la_at + row_k..es.la_at + row_k + w];
-                            for x in w { dla[x] = 255; }
-                        }
+                        fill_opaque_span(es, y * pw + ix0, ix1 - ix0, r, g, b, color);
                     } else {
                         fill_span_alpha(es, y, ix0, ix1, r, g, b, a);
                     }
@@ -772,6 +852,37 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
             }
             return;
         }
+    } else if square {
+        if a >= 1.0 && x1 - x0 >= 16 { ensure_bg_stripe(es, color, min(x1 - x0, 4096)); }
+        for y in y0..y1 { fill_span_cmask(es, y, x0, x1, r, g, b, color, a); }
+        return;
+    } else if s.tl_dx >= 0.0 && s.tr_dx >= 0.0 && s.br_dx >= 0.0 && s.bl_dx >= 0.0 {
+        let lv = down_of(s.tl, s.tlv); let rv = down_of(s.tr, s.trv);
+        let bv = down_of(s.br, s.brv); let kv = down_of(s.bl, s.blv);
+        if a >= 1.0 && x1 - x0 >= 16 { ensure_bg_stripe(es, color, min(x1 - x0, 4096)); }
+        for y in y0..y1 {
+            let py = (y as f64) + 0.5;
+            if py < s.y0 || py >= s.y1 {
+                for x in x0..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                continue;
+            }
+            var lc = s.x0;
+            if s.tl > 0.0 && py < s.y0 + lv { lc = max(lc, s.x0 + s.tl); }
+            if s.bl > 0.0 && py > s.y1 - kv { lc = max(lc, s.x0 + s.bl); }
+            var rc = s.x1;
+            if s.tr > 0.0 && py < s.y0 + rv { rc = min(rc, s.x1 - s.tr); }
+            if s.br > 0.0 && py > s.y1 - bv { rc = min(rc, s.x1 - s.br); }
+            let ix0 = max(x0, (floor(lc) as! i64) + 1);
+            let ix1 = min(x1, floor(rc) as! i64);
+            if ix0 < ix1 {
+                for x in x0..ix0 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+                fill_span_cmask(es, y, ix0, ix1, r, g, b, color, a);
+                for x in ix1..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+            } else {
+                for x in x0..x1 { blend(es, x, y, color, a * shape_cov(s, (x as f64) + 0.5, py)); }
+            }
+        }
+        return;
     }
     for y in y0..y1 { for x in x0..x1 {
         if square { blend(es, x, y, color, a); }
@@ -780,6 +891,7 @@ fn fill_shape(es: Es&, s: const Shape&, color: i64, alpha: f64) {
 }
 // The area of `o` outside `i`.
 fn fill_ring(es: Es&, o: const Shape&, i: const Shape&, color: i64, alpha: f64) {
+    if !es.in_layer { es.fb_clean_bg = -1; }
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
     let x0 = max(es.cx0, floor(o.x0) as! i64);
@@ -806,7 +918,7 @@ fn fill_ring(es: Es&, o: const Shape&, i: const Shape&, color: i64, alpha: f64) 
     let in_x1 = if can_skip { floor(bx1 - 1.0) as! i64 } else { 0 };
     let mid_x0 = if can_skip { ceil_f(bx0 + hr_x + 1.0) as! i64 } else { 0 };
     let mid_x1 = if can_skip { floor(bx1 - hr_x - 1.0) as! i64 } else { 0 };
-    let fast_straight = !es.cm_on && !es.in_layer &&
+    let fast_straight = cm_rect_opaque(es, x0, y0, x1, y1) && !es.in_layer &&
         o.tl_dx >= 0.0 && o.tr_dx >= 0.0 && o.br_dx >= 0.0 && o.bl_dx >= 0.0 &&
         i.tl_dx >= 0.0 && i.tr_dx >= 0.0 && i.br_dx >= 0.0 && i.bl_dx >= 0.0;
     let sr = ((color >> 24) & 255) as! u8;
@@ -1026,6 +1138,7 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
 recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool, mark_size: f64 = -1.0) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
+    if !es.in_layer { es.fb_clean_bg = -1; }
     if down && es.record_spans { es.span_failed = true; return; }
     let face = style_face(es, st);
     let fs = if mark_size >= 0.0 { mark_size } else { s_fs(es, st) };
@@ -1122,23 +1235,61 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
                 color, m.at + (top - gy) * m.w + left, m.w);
             continue;
         }
+        let gtop = max(0, es.cy0 - gy);
+        let gbot = min(m.h, es.cy1 - gy);
+        if gtop >= gbot { continue; }
         // Coverage already has 8-bit precision. On an opaque destination
         // integer source-over rounds exactly as the floating-point path.
-        let opaque = a == 1.0 && !es.cm_on;
-        for yy in max(0, es.cy0 - gy)..min(m.h, es.cy1 - gy) {
+        let opaque = a == 1.0 && cm_rect_opaque(es, gx + left, gy + gtop, gx + right, gy + gbot);
+        let sr = (color >> 24) & 255;
+        let sg = (color >> 16) & 255;
+        let sb = (color >> 8) & 255;
+        let sr8 = sr as! u8; let sg8 = sg as! u8; let sb8 = sb as! u8;
+        let fast_opaque = opaque && !es.in_layer;
+        for yy in gtop..gbot {
             let from = m.at + yy * m.w;
             let row = (gy + yy) * es.pw + gx;
-            for xx in left..right {
-                let cov = es.gcov[from + xx] as i64;
-                if cov == 0 { continue; }
-                if opaque && (!es.in_layer || es.la[es.la_at + row + xx] == 255) {
-                    let at = es.fb_at + (row + xx) * 3;
-                    for c in 3 {
-                        let source = (color >> (24 - 8*c)) & 255;
-                        let dest = es.fb[at+c] as i64;
-                        es.fb[at+c] = ((source * cov + dest * (255-cov) + 127) / 255) as! u8;
+            if fast_opaque {
+                let fb_row = es.fb_at + row * 3;
+                for xx in left..right {
+                    let cov = es.gcov[from + xx] as i64;
+                    if cov == 0 { continue; }
+                    let at = fb_row + xx * 3;
+                    if cov == 255 {
+                        es.fb[at] = sr8;
+                        es.fb[at + 1] = sg8;
+                        es.fb[at + 2] = sb8;
+                    } else {
+                        let icov = 255 - cov;
+                        let tr = sr * cov + (es.fb[at] as i64) * icov + 128;
+                        let tg = sg * cov + (es.fb[at + 1] as i64) * icov + 128;
+                        let tb = sb * cov + (es.fb[at + 2] as i64) * icov + 128;
+                        es.fb[at] = ((tr + (tr >> 8)) >> 8) as! u8;
+                        es.fb[at + 1] = ((tg + (tg >> 8)) >> 8) as! u8;
+                        es.fb[at + 2] = ((tb + (tb >> 8)) >> 8) as! u8;
                     }
-                } else { blend(es, gx + xx, gy + yy, color, a * (cov as f64) / 255.0); }
+                }
+            } else {
+                for xx in left..right {
+                    let cov = es.gcov[from + xx] as i64;
+                    if cov == 0 { continue; }
+                    if opaque && es.la[es.la_at + row + xx] == 255 {
+                        let at = es.fb_at + (row + xx) * 3;
+                        if cov == 255 {
+                            es.fb[at] = sr8;
+                            es.fb[at + 1] = sg8;
+                            es.fb[at + 2] = sb8;
+                        } else {
+                            let icov = 255 - cov;
+                            let tr = sr * cov + (es.fb[at] as i64) * icov + 128;
+                            let tg = sg * cov + (es.fb[at + 1] as i64) * icov + 128;
+                            let tb = sb * cov + (es.fb[at + 2] as i64) * icov + 128;
+                            es.fb[at] = ((tr + (tr >> 8)) >> 8) as! u8;
+                            es.fb[at + 1] = ((tg + (tg >> 8)) >> 8) as! u8;
+                            es.fb[at + 2] = ((tb + (tb >> 8)) >> 8) as! u8;
+                        }
+                    } else { blend(es, gx + xx, gy + yy, color, a * (cov as f64) / 255.0); }
+                }
             }
         }
     }
@@ -1267,17 +1418,13 @@ fn shadow_span(at: f64, lo: f64, hi: f64, blur: f64) -> f64 {
 }
 // Fast cache for parsed box-shadow lists (identical across cards & band strips).
 struct ParsedShadow { l0: f64 = 0.0, l1: f64 = 0.0, l2: f64 = 0.0, l3: f64 = 0.0, color: i64 = 0, inset: bool = false }
-var sh_cache_str: i64 = -1;
-var sh_cache_start: i64 = -1;
-var sh_cache_len: i64 = -1;
-var sh_cache_gc: i64 = -1;
-var sh_cache_own: i64 = 0;
-var sh_cache_scheme: i64 = 0;
-var sh_cache_zoom: f64 = 1.0;
-var sh_cache_n: i64 = 0;
-var sh_cache_has_in: bool = false;
-var sh_cache_has_out: bool = false;
-var sh_cache_items: ParsedShadow[16] = [ParsedShadow {}; 16];
+struct ShadowCacheSlot {
+    str_id: i64 = -1, start: i64 = -1, len: i64 = -1, gc: i64 = -1,
+    own: i64 = 0, scheme: i64 = 0, zoom: f64 = 1.0, n: i64 = 0,
+    has_in: bool = false, has_out: bool = false,
+    items: ParsedShadow[8] = [ParsedShadow {}; 8],
+}
+var sh_cache: ShadowCacheSlot[16] = [ShadowCacheSlot {}; 16];
 
 // A box's shadows: those around it, or those inside its padding edge.
 fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
@@ -1290,11 +1437,12 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     var count: i64 = 0;
     var items: ParsedShadow[64] = [ParsedShadow {}; 64];
     var from_cache = false;
-    if sh_cache_str == v.s && sh_cache_start == q.start && sh_cache_len == q.len &&
-       sh_cache_gc == es.collections && sh_cache_own == own_col && sh_cache_scheme == scheme && sh_cache_zoom == zoom {
-        if within && !sh_cache_has_in { return; }
-        if !within && !sh_cache_has_out { return; }
-        count = sh_cache_n;
+    let cslot = ((v.s * 31 + own_col) & 15);
+    if sh_cache[cslot].str_id == v.s && sh_cache[cslot].start == q.start && sh_cache[cslot].len == q.len &&
+       sh_cache[cslot].gc == es.collections && sh_cache[cslot].own == own_col && sh_cache[cslot].scheme == scheme && sh_cache[cslot].zoom == zoom {
+        if within && !sh_cache[cslot].has_in { return; }
+        if !within && !sh_cache[cslot].has_out { return; }
+        count = sh_cache[cslot].n;
         from_cache = true;
     } else {
         let mark = es.vt.len;
@@ -1304,7 +1452,7 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
         var n: i64 = 1;
         at[0] = mark;
         for t in mark..end { if n < 64 && es.vt[t].t == VT_CHAR && es.vt[t].s == ',' { at[n] = t + 1; n += 1; } }
-        var cacheable = n <= 16;
+        var cacheable = n <= 8;
         var has_in = false;
         var has_out = false;
         while n > 0 {
@@ -1333,18 +1481,18 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
             count += 1;
         }
         es.vt.resize(mark);
-        if cacheable && count <= 16 {
-            sh_cache_str = v.s;
-            sh_cache_start = q.start;
-            sh_cache_len = q.len;
-            sh_cache_gc = es.collections;
-            sh_cache_own = own_col;
-            sh_cache_scheme = scheme;
-            sh_cache_zoom = zoom;
-            sh_cache_n = count;
-            sh_cache_has_in = has_in;
-            sh_cache_has_out = has_out;
-            for ci in count { sh_cache_items[ci] = items[ci]; }
+        if cacheable && count <= 8 {
+            sh_cache[cslot].str_id = v.s;
+            sh_cache[cslot].start = q.start;
+            sh_cache[cslot].len = q.len;
+            sh_cache[cslot].gc = es.collections;
+            sh_cache[cslot].own = own_col;
+            sh_cache[cslot].scheme = scheme;
+            sh_cache[cslot].zoom = zoom;
+            sh_cache[cslot].n = count;
+            sh_cache[cslot].has_in = has_in;
+            sh_cache[cslot].has_out = has_out;
+            for ci in count { sh_cache[cslot].items[ci] = items[ci]; }
             from_cache = true;
         }
         if within && !has_in { return; }
@@ -1355,7 +1503,7 @@ fn draw_shadow(es: Es&, st: i64, s: const Shape&, within: bool) {
     var hole = s;
     if solid { hole = shape_inset(s, 0.0, 1.0, 1.0, 1.0, 1.0); }
     for idx in count {
-        let item = if from_cache { sh_cache_items[idx] } else { items[idx] };
+        let item = if from_cache { sh_cache[cslot].items[idx] } else { items[idx] };
         let l0 = item.l0; let l1 = item.l1; let l2 = item.l2; let l3 = item.l3;
         let color = item.color; let inset = item.inset;
         if inset != within { continue; }
@@ -1851,6 +1999,12 @@ fn decor(es: Es&, b: i64, x: f64, y: f64, w: f64, h: f64, left_open: bool, right
     let q = es.boxes[b];
     let st = q.st;
     if w <= 0.0 && h <= 0.0 { return; }
+    if !es.record_spans && sv(es, st, X_BORDER_SHAPE).k != CV_STR && sv(es, st, X_BOX_SHADOW).k != CV_STR &&
+        (b == es.canvas_box || ((s_color(es, st, X_BACKGROUND_COLOR) & 255) == 0 && sv(es, st, X_BACKGROUND_IMAGE).k != CV_STR)) &&
+        lb_bt(es, q) == 0.0 && lb_br(es, q) == 0.0 && lb_bb(es, q) == 0.0 && lb_bl(es, q) == 0.0 &&
+        sv(es, st, X_BORDER_IMAGE_SOURCE).k != CV_STR && s_kw(es, st, X_OUTLINE_STYLE) == W_NONE {
+        return;
+    }
     if sv(es, st, X_BORDER_SHAPE).k == CV_STR {
         let r = Rect { x: x, y: y, w: w, h: h };
         let paths = border_paths(es, b, r);
@@ -3711,7 +3865,17 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         set_clip(es, if q.kind == BX_BLOCK && (f.k == 1 || f.st >= 0) { q.iclip } else { q.clip });
         let x = q.ax + f.x;
         let y = q.ay + f.y;
-        if dev_y(es, y) > es.ph as f64 || dev_y(es, y + f.h) < 0.0 { return; }
+        let dy0 = dev_y(es, y);
+        let dy1 = dev_y(es, y + f.h);
+        if dy0 > es.ph as f64 || dy1 < 0.0 { return; }
+        if es.cx1 <= es.cx0 || es.cy1 <= es.cy0 { return; }
+        if !q.vertical_stack && !es.record_spans && (f.k == 2 || (sv(es, q.st, X_TEXT_SHADOW).k != CV_STR && !es.has_emphasis)) {
+            let cmarg = max(32.0, f.h * es.p_s);
+            if dy0 >= (es.cy1 as f64) + cmarg || dy1 <= (es.cy0 as f64) - cmarg { return; }
+            let dx0 = dev_x(es, x);
+            let dx1 = dev_x(es, x + f.w);
+            if dx0 >= (es.cx1 as f64) + cmarg || dx1 <= (es.cx0 as f64) - cmarg { return; }
+        }
         let alpha = if f.st >= 0 { s_num(es, f.st, X_OPACITY, 1.0) } else { 1.0 };
         if alpha <= 0.0 { return; }
         // Blending and the root inline background need the raster buffer.
@@ -3774,6 +3938,15 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     if q.anon || q.hid || is_hidden(es, q.st) { return; }
     if dev_y(es, q.ay) > (es.ph as f64) + 100.0 || dev_y(es, q.ay + q.h) < -100.0 { return; }
     set_clip(es, q.clip);
+    if es.cx1 <= es.cx0 || es.cy1 <= es.cy0 { return; }
+    if d.k != DL_OUTLINE && !q.vertical_stack && !es.record_spans && d.box != es.root_box &&
+       (q.node < 0 || (es.nodes[q.node].name != A_BODY && es.nodes[q.node].name != A_HTML)) &&
+       sv(es, q.st, X_BOX_SHADOW).k != CV_STR && sv(es, q.st, X_BORDER_IMAGE_SOURCE).k != CV_STR {
+        if dev_y(es, q.ay) >= (es.cy1 as f64) + 16.0 || dev_y(es, q.ay + q.h) <= (es.cy0 as f64) - 16.0 ||
+           dev_x(es, q.ax) >= (es.cx1 as f64) + 16.0 || dev_x(es, q.ax + q.w) <= (es.cx0 as f64) - 16.0 {
+            return;
+        }
+    }
     if d.k == DL_OUTLINE {
         if q.w > 0.0 || q.h > 0.0 {
             let shape = box_shape(es, d.box, q.ax, q.ay, q.w, q.h);
@@ -3872,6 +4045,7 @@ fn object_offset(es: Es&, st: i64, fw: f64, fh: f64) -> f64, f64 {
 // Draw an image in a replaced element's content box.
 // Share foreground image painting with PDF output, including content: url().
 fn draw_replaced_image(es: Es&, b: i64) -> bool {
+    if !es.in_layer { es.fb_clean_bg = -1; }
     let q = es.boxes[b];
     if content_is_image(es, q.st) {
         let pic = content_picture(es, q.st);
@@ -5775,6 +5949,20 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
     // Only the opt-in repaint probe samples direct transformed canvases.
     let profile_canvas = es.profile_canvas_paint && !es.in_layer &&
         node >= 0 && es.nodes[node].name == A_CANVAS;
+    if revision < 0 && solid < 0 && retained < 0 && flat &&
+       t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0 &&
+       mode == 0 && opacity == 1.0 && !strip_effects_opacity &&
+       !es.any_blend && !profile_canvas &&
+       es.clips[max(t.clip, 0)].r < 0 &&
+       kx0 == 0 && ky0 == 0 && kx1 == es.pw && ky1 == es.ph &&
+       t.e * ps == floor(t.e * ps) && t.f * ps == floor(t.f * ps) {
+        es.p_x -= t.e;
+        es.p_y -= t.f;
+        paint_range(es, start, hi);
+        es.p_x = pdx;
+        es.p_y = pdy;
+        return;
+    }
     if solid < 0 && retained < 0 {
         let scratch_begin = if profile_canvas { page_ticks(es) } else { 0 };
         let view = layer_open(es, 0, 0, w, h);
@@ -5993,6 +6181,7 @@ recursive fn paint_group(es: Es&, b: i64, lo: i64, hi: i64) {
             bg_r: (fbg >> 24) & 255, bg_g: (fbg >> 16) & 255, bg_b: (fbg >> 8) & 255,
         };
         if pox1 > pox0 && poy1 > poy0 {
+            if !es.in_layer { es.fb_clean_bg = -1; }
             let project_begin = if profile_canvas { page_ticks(es) } else { 0 };
             if solid >= 0 {
                 let mask_len = (w + 2) * (h + 2);
@@ -7263,15 +7452,32 @@ fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
     let orig_py = es.p_y;
     let orig_ph = es.ph;
     let total_bytes = es.pw * bh * 3;
-    let chunk_px = min(es.pw * bh, max(es.pw, 4096));
-    ensure_bg_stripe(es, bg, chunk_px);
-    let chunk_bytes = chunk_px * 3;
-    es.fb.clear();
-    var rem = total_bytes;
-    while rem > 0 {
-        let n = min(chunk_bytes, rem);
-        es.fb.append(es.bg_stripe[0..n]);
-        rem -= n;
+    let bg_r = ((bg >> 24) & 255) as! u8;
+    let bg_g = ((bg >> 16) & 255) as! u8;
+    let bg_b = ((bg >> 8) & 255) as! u8;
+    if bg_r == bg_g && bg_g == bg_b {
+        es.fb.clear();
+        es.fb.resize(total_bytes, bg_r);
+    } else if total_bytes > 0 {
+        let chunk_px = min(es.pw * bh, max(es.pw, 4096));
+        ensure_bg_stripe(es, bg, chunk_px);
+        let chunk_bytes = chunk_px * 3;
+        if es.fb.len >= total_bytes {
+            es.fb.resize(total_bytes);
+        } else {
+            es.fb.clear();
+            es.fb.resize(total_bytes, 0);
+        }
+        let first = min(chunk_bytes, total_bytes);
+        es.fb[0..first].copy_from(es.bg_stripe[0..first]);
+        var done = first;
+        while done < total_bytes {
+            let step = min(done, total_bytes - done);
+            es.fb[done..done + step].copy_from(es.fb[0..step]);
+            done += step;
+        }
+    } else {
+        es.fb.clear();
     }
     es.p_y = orig_py + (start as f64);
     es.ph = bh;
@@ -7391,18 +7597,35 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.band_ranges.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
     let total_bytes = w * h * 3;
-    let chunk_px = min(w * h, max(w, 4096));
-    ensure_bg_stripe(es, bg, chunk_px);
-    let chunk_bytes = chunk_px * 3;
-    es.fb.clear();
-    var rem = total_bytes;
-    while rem > 0 {
-        let n = min(chunk_bytes, rem);
-        es.fb.append(es.bg_stripe[0..n]);
-        rem -= n;
+    let bg_r = ((bg >> 24) & 255) as! u8;
+    let bg_g = ((bg >> 16) & 255) as! u8;
+    let bg_b = ((bg >> 8) & 255) as! u8;
+    if bg_r == bg_g && bg_g == bg_b {
+        es.fb.clear();
+        es.fb.resize(total_bytes, bg_r);
+    } else if total_bytes > 0 {
+        let chunk_px = min(w * h, 4096);
+        ensure_bg_stripe(es, bg, chunk_px);
+        let chunk_bytes = chunk_px * 3;
+        if es.fb.len >= total_bytes {
+            es.fb.resize(total_bytes);
+        } else {
+            es.fb.clear();
+            es.fb.resize(total_bytes, 0);
+        }
+        var done: i64 = 0;
+        while done < total_bytes {
+            let step = min(chunk_bytes, total_bytes - done);
+            es.fb[done..done + step].copy_from(es.bg_stripe[0..step]);
+            done += step;
+        }
+    } else {
+        es.fb.clear();
     }
     es.cm_for = -1;
+    es.fb_clean_bg = if !es.in_layer && (bg & 255) == 255 { bg } else { -1 };
     if !grouped && es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
+        es.fb_clean_bg = -1;
         set_clip(es, 0);
         let q = es.boxes[es.root_box];
         let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
@@ -7426,6 +7649,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     } else {
         paint_range(es, 0, es.dl.len);
     }
+    es.fb_clean_bg = -1;
     // The viewport's reserved tracks are outside the document canvas.
     if tracks {
         es.cx0 = 0; es.cy0 = 0; es.cx1 = w; es.cy1 = h;
@@ -7436,6 +7660,358 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
         if track_x > 0.0 { fill_rect(es, dev_x(es, es.vw - track_x), dev_y(es, 0.0), right, bottom, surface, 1.0); }
         if track_y > 0.0 { fill_rect(es, dev_x(es, 0.0), dev_y(es, es.vh - track_y), right, bottom, surface, 1.0); }
     }
+}
+
+// General tall-strip painter + direct PNG band encoder for large full-page PNGs.
+// Paints into a single L3-resident <= 1.9 MiB strip buffer (528 rows at 1200px wide),
+// avoiding tens of MB of page-faulted framebuffer allocation and trim_memory() teardown.
+fn strip_sub_safe(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_rows: i64, n_strips: i64) -> bool {
+    for k in lo..hi {
+        let d = es.dl[k];
+        if d.k == 4 {
+            let q = es.boxes[d.box];
+            let st = q.st;
+            if st < 0 { continue; }
+            if filter_has_url(es, st, X_FILTER) || filter_has_url(es, st, X_BACKDROP_FILTER) ||
+               filter_has_url(es, st, X_CLIP_PATH) || filter_has_url(es, st, X_MASK_IMAGE) {
+                return false;
+            }
+            let has_bd = s_kw(es, st, X_BACKDROP_FILTER) != W_NONE;
+            let has_sp = filter_has_spread(es, st, X_FILTER);
+            let has_mc = s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_CLIP_PATH) != W_NONE;
+            if has_bd || has_sp || has_mc {
+                var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
+                if has_sp {
+                    let gx0, gy0, gx1, gy1 = items_bounds(es, k + 1, d.f, -1);
+                    if gx1 > gx0 && gy1 > gy0 {
+                        r = Rect { x: min(r.x, gx0), y: min(r.y, gy0), w: max(r.x + r.w, gx1) - min(r.x, gx0), h: max(r.y + r.h, gy1) - min(r.y, gy0) };
+                    }
+                }
+                var tf = lb_tf(es, q);
+                while tf >= 0 {
+                    let t = es.tforms[tf];
+                    let up = t.parent;
+                    es.tforms[tf].parent = -1;
+                    r = tf_bounds(es, tf, r.x, r.y, r.w, r.h);
+                    es.tforms[tf].parent = up;
+                    tf = up;
+                }
+                let margin = if has_bd || has_sp { 128.0 } else { 8.0 };
+                let iy0 = floor(r.y - margin - y) as! i64;
+                let iy1 = ceil_f(r.y + r.h + margin - y) as! i64;
+                if iy1 > 0 && iy0 < h {
+                    let s0 = max(0, iy0 / strip_rows);
+                    let s1 = min(n_strips - 1, (min(h, iy1) - 1) / strip_rows);
+                    if s0 != s1 { return false; }
+                }
+            }
+        } else if d.k == 3 {
+            let ti = bx_tf(es, d.box);
+            if ti < 0 { continue; }
+            let t = es.tforms[ti];
+            let pure_shift = t.parent < 0 && t.g == 0.0 && t.h == 0.0 && t.w == 1.0 &&
+                             t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0;
+            if !pure_shift {
+                let gx0, gy0, gx1, gy1 = items_bounds(es, k + 1, d.f, ti);
+                if gx1 > gx0 && gy1 > gy0 {
+                    var r = Rect { x: gx0, y: gy0, w: gx1 - gx0, h: gy1 - gy0 };
+                    var tf = ti;
+                    while tf >= 0 {
+                        let tn = es.tforms[tf];
+                        let up = tn.parent;
+                        es.tforms[tf].parent = -1;
+                        r = tf_bounds(es, tf, r.x, r.y, r.w, r.h);
+                        es.tforms[tf].parent = up;
+                        tf = up;
+                    }
+                    let iy0 = (floor(r.y - y) as! i64) - 8;
+                    let iy1 = (ceil_f(r.y + r.h - y) as! i64) + 8;
+                    if iy1 > 0 && iy0 < h {
+                        let s0 = max(0, iy0 / strip_rows);
+                        let s1 = min(n_strips - 1, (min(h, iy1) - 1) / strip_rows);
+                        if s0 != s1 { return false; }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
+    if es.print || w <= 0 || h < 1024 || w > 8192 || w * h <= 1398101 || w * h * 3 < 524288 ||
+       x != floor(x) || y != floor(y) || es.sel_lo.len > 0 || es.hi_spans.len > 0 {
+        return false;
+    }
+    display_list(es);
+    if es.any_blend || es.dl.len == 0 { return false; }
+    var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
+    let under = es.under as f64;
+    es.canvas_box = -1;
+    var grouped = false;
+    if es.root_box >= 0 {
+        let c = canvas_source(es);
+        let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
+        if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
+        if (col & 255) > 0 { es.canvas_box = c; }
+        grouped = es.canvas_box >= 0 && canvas_in_effects(es);
+        if !grouped && (col & 255) > 0 {
+            let a = ((col & 255) as f64) / 255.0;
+            var out_: i64 = 0;
+            for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((under + (v - under) * a + 0.5) as! i64); }
+            bg = out_ * 256 + 255;
+        }
+    }
+    if grouped { return false; }
+    if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR { return false; }
+    if es.root_box >= 0 && (es.icb.w < es.vw || es.icb.h < es.vh) {
+        let tx, ty = viewport_tracks(es, es.boxes[es.root_box].st);
+        if tx > 0.0 || ty > 0.0 { return false; }
+    }
+    let stride = 3 * w;
+    let row_stride = stride + 1;
+    let rows = band_rows(stride);
+    let strip_bands = max(1, min(22, 528 / rows));
+    let strip_rows = rows * strip_bands;
+    let n_strips = (h + strip_rows - 1) / strip_rows;
+    if n_strips < 2 || n_strips > 256 { return false; }
+
+    var strip_lo: i32[256] = [0; 256];
+    var strip_hi: i32[256] = [0; 256];
+    let dl_n = es.dl.len as! i32;
+    for s in n_strips { strip_lo[s] = dl_n; strip_hi[s] = 0; }
+    es.band_ranges.clear();
+    es.band_ranges.resize(es.dl.len, 0xFFFFFFFF);
+
+    var i: i64 = 0;
+    while i < es.dl.len {
+        let d = es.dl[i];
+        var next_i = i + 1;
+        var iy0: i64 = 0;
+        var iy1: i64 = h;
+        if d.k == 1 {
+            let q = es.boxes[d.box];
+            let st = q.st;
+            if q.anon || q.hid || (st >= 0 && is_hidden(es, st)) {
+                i = next_i;
+                continue;
+            }
+            if (q.ext >= 0 && es.b_ext[q.ext].copies_n > 0) ||
+               (q.kind == BX_REPL && q.node >= 0 && es.nodes[q.node].ns == 1 && es.nodes[q.node].name == A_SVG &&
+                q.clip <= 0 && st >= 0 && s_kw(es, st, X_OVERFLOW_Y) == W_VISIBLE) {
+                iy0 = 0;
+                iy1 = h;
+            } else {
+                var by0 = q.ay;
+                var by1 = q.ay + q.h;
+                var edge = 8.0;
+                if st >= 0 {
+                    if sv(es, st, X_BOX_SHADOW).k == CV_STR {
+                        let sy0, sy1, sh_ok = band_shadow_bounds(es, st, q.ay, q.ay + q.h);
+                        if sh_ok { by0 = min(by0, sy0); by1 = max(by1, sy1); }
+                        else { by0 = y; by1 = y + (h as f64); }
+                    }
+                    if sv(es, st, X_OUTLINE_STYLE).s != W_NONE {
+                        let ow = abs_f(s_len(es, st, X_OUTLINE_OFFSET, 0.0)) + s_len(es, st, X_OUTLINE_WIDTH, 3.0) + 8.0;
+                        edge = max(edge, max(ow, 16.0));
+                    }
+                    if sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR { edge = max(edge, 150.0); }
+                }
+                if q.ctl == CT_MARK || q.ctl == CT_GENERATED || lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 {
+                    edge = max(edge, 64.0);
+                }
+                iy0 = floor(by0 - edge - y) as! i64;
+                iy1 = ceil_f(by1 + edge - y) as! i64;
+            }
+        } else if d.k == 2 {
+            let f = visible_fragment(es, d.f);
+            let q = es.boxes[f.box];
+            let st = q.st;
+            if f.k == 1 && f.n == 0 { i = next_i; continue; }
+            if st >= 0 && is_hidden(es, st) { i = next_i; continue; }
+            if q.ext >= 0 && es.b_ext[q.ext].copies_n > 0 {
+                iy0 = 0; iy1 = h;
+            } else {
+                let fs = if st >= 0 { s_fs(es, st) } else { 16.0 };
+                let fy = q.ay + f.y;
+                var tpad = max(8.0, fs * 2.0);
+                if st >= 0 && sv(es, st, X_TEXT_SHADOW).k == CV_STR { tpad = max(tpad, 150.0); }
+                if es.has_emphasis { tpad = max(tpad, fs * 3.0); }
+                var y0 = min(fy, fy + f.base - tpad) - 4.0;
+                var y1 = max(fy + f.h, fy + f.base + tpad) + 4.0;
+                if st >= 0 && s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB {
+                    y1 = max(y1, fy + f.w + tpad);
+                }
+                iy0 = floor(y0 - y) as! i64;
+                iy1 = ceil_f(y1 - y) as! i64;
+            }
+        } else if d.k == 3 {
+            next_i = d.f as i64;
+            if !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
+                es.band_ranges.clear();
+                return false;
+            }
+            let ti = bx_tf(es, d.box);
+            if ti < 0 { i = next_i; continue; }
+            let gx0, gy0, gx1, gy1 = items_bounds(es, i + 1, next_i, ti);
+            if gx1 <= gx0 || gy1 <= gy0 { i = next_i; continue; }
+            let t = es.tforms[ti];
+            es.tforms[ti].parent = -1;
+            let o = tf_bounds(es, ti, gx0, gy0, gx1 - gx0, gy1 - gy0);
+            es.tforms[ti].parent = t.parent;
+            iy0 = (floor(o.y - y) as! i64) - 8;
+            iy1 = (ceil_f(o.y + o.h - y) as! i64) + 8;
+        } else if d.k == 4 {
+            next_i = d.f as i64;
+            if !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
+                es.band_ranges.clear();
+                return false;
+            }
+            let q = es.boxes[d.box];
+            let gx0, gy0, gx1, gy1 = items_bounds(es, i + 1, next_i, -1);
+            var by0 = q.ay - 8.0;
+            var by1 = q.ay + q.h + 8.0;
+            if gx1 > gx0 && gy1 > gy0 {
+                by0 = min(by0, gy0 - 8.0);
+                by1 = max(by1, gy1 + 8.0);
+            }
+            if q.st >= 0 && filter_has_spread(es, q.st, X_FILTER) {
+                by0 -= 150.0;
+                by1 += 150.0;
+            }
+            iy0 = floor(by0 - y) as! i64;
+            iy1 = ceil_f(by1 - y) as! i64;
+        } else {
+            es.band_ranges.clear();
+            return false;
+        }
+        if iy1 > 0 && iy0 < h {
+            let s0 = max(0, iy0 / strip_rows);
+            let s1 = min(n_strips - 1, (min(h, iy1) - 1) / strip_rows);
+            es.band_ranges[i] = (s0 as! u32) | ((s1 as! u32) << 16);
+            let i32_cur = i as! i32;
+            let i32_next = next_i as! i32;
+            for s in s0..s1 + 1 {
+                if i32_cur < strip_lo[s] { strip_lo[s] = i32_cur; }
+                strip_hi[s] = i32_next;
+            }
+        }
+        i = next_i;
+    }
+
+    clear_png_bands(es);
+    es.frame_direct = false;
+    es.frame_ready = false;
+    es.frame_partial = false;
+    es.band_ready = false;
+    es.span_ready = false;
+    es.scene_capture = -1;
+    es.frame_key[5] = bg as f64;
+
+    let bg_r = ((bg >> 24) & 255) as! u8;
+    let bg_g = ((bg >> 16) & 255) as! u8;
+    let bg_b = ((bg >> 8) & 255) as! u8;
+    let bg_gray = bg_r == bg_g && bg_g == bg_b;
+
+    es.zout.clear();
+    es.zout.push(0x78);
+    es.zout.push(0x01);
+    let n_total_bands = (h + rows - 1) / rows;
+    band_dictionary(es, h * (row_stride + 1) + n_total_bands);
+    let idat_hdr: u8[6] = [73, 68, 65, 84, 0x78, 0x01];
+    var idat_crc = crc_of(idat_hdr[..]);
+    var sum: i64 = 1;
+    let empty_row_adler = adler_rgb_repeat(65537, (bg >> 24) & 255, (bg >> 16) & 255, (bg >> 8) & 255, w);
+
+    for si in n_strips {
+        let sy0 = si * strip_rows;
+        let sy1 = min(h, sy0 + strip_rows);
+        let sh = sy1 - sy0;
+        let total_bytes = w * sh * 3;
+        if bg_gray {
+            es.fb.clear();
+            es.fb.resize(total_bytes, bg_r);
+        } else {
+            let chunk_px = min(w * sh, 4096);
+            ensure_bg_stripe(es, bg, chunk_px);
+            let chunk_bytes = chunk_px * 3;
+            if es.fb.len >= total_bytes { es.fb.resize(total_bytes); }
+            else { es.fb.clear(); es.fb.resize(total_bytes, 0); }
+            var done: i64 = 0;
+            while done < total_bytes {
+                let step = min(chunk_bytes, total_bytes - done);
+                es.fb[done..done + step].copy_from(es.bg_stripe[0..step]);
+                done += step;
+            }
+        }
+        es.p_x = x;
+        es.p_y = y + (sy0 as f64);
+        es.p_s = 1.0;
+        es.pw = w;
+        es.ph = sh;
+        es.cm_for = -1;
+        es.fb_clean_bg = if (bg & 255) == 255 { bg } else { -1 };
+
+        var k = strip_lo[si] as i64;
+        let hi = strip_hi[si] as i64;
+        while k < hi {
+            let rng = es.band_ranges[k];
+            let d = es.dl[k];
+            let next_k = if d.k == 3 || d.k == 4 { d.f as i64 } else { k + 1 };
+            if rng != 0xFFFFFFFF {
+                let s0 = (rng & 65535) as i64;
+                let s1 = (rng >> 16) as i64;
+                if si >= s0 && si <= s1 {
+                    if d.k == 3 { paint_group(es, d.box, k + 1, d.f); }
+                    else if d.k == 4 { paint_effects(es, d.box, k + 1, d.f); }
+                    else { paint_item(es, d); }
+                }
+            }
+            k = next_k;
+        }
+        es.fb_clean_bg = -1;
+
+        var by: i64 = 0;
+        while by < sh {
+            let bend = min(by + rows, sh);
+            let bh = bend - by;
+            let n = bh * row_stride;
+            let is_last = (sy0 + bend) == h;
+            let at = es.zout.len;
+            var local: i64 = 1;
+            let direct = encode_fb_band(es, by, bend, row_stride, is_last, empty_row_adler);
+            if direct >= 0 {
+                local = direct;
+            } else {
+                es.zin.clear();
+                for yy in by..bend {
+                    es.zin.push(0);
+                    es.zin.append(es.fb[yy * stride..(yy + 1) * stride]);
+                }
+                let band_src = es.zin[0..n];
+                local = adler32(band_src);
+                encode_band_fast(es, band_src, es.zhash_base, row_stride, is_last);
+                es.zhash_base += n + 1;
+            }
+            let band_crc = crc_of(es.zout[at..]);
+            idat_crc = crc_combine(idat_crc, band_crc, es.zout.len - at);
+            sum = png_sum(sum, local, n);
+            by = bend;
+        }
+    }
+
+    let tr_at = es.zout.len;
+    put32(es, sum);
+    es.idat_crc = crc_combine(idat_crc, crc_of(es.zout[tr_at..]), 4);
+    es.p_x = x;
+    es.p_y = y;
+    es.p_s = 1.0;
+    es.pw = w;
+    es.ph = h;
+    es.cm_for = -1;
+    es.band_ranges.clear();
+    es.fb.clear();
+    return true;
 }
 
 // --------------------------------------------------------------------- PNG
@@ -7984,7 +8560,7 @@ fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
     let h = end - start;
     let w = es.pw;
     let stride = w * 3;
-    if h <= 0 || h > 24 || h * stride > 262144 { return -1; }
+    if h <= 0 || h > 31 || h * stride > 262144 { return -1; }
     let bg = es.frame_key[5] as! i64;
     let bg_r = (bg >> 24) & 255;
     let bg_g = (bg >> 16) & 255;
@@ -7999,8 +8575,8 @@ fn encode_fb_band(es: Es&, start: i64, end: i64, row_stride: i64, is_last: bool,
     let total_n = h * row_stride;
     let stored_budget = total_n + 5 * ((total_n + 65534) / 65535);
 
-    var row_lo: i32[24] = [0; 24];
-    var row_hi: i32[24] = [0; 24];
+    var row_lo: i32[32] = [0; 32];
+    var row_hi: i32[32] = [0; 32];
     let use_layers = es.frame_ready && !es.band_ready && !es.span_ready;
     if use_layers {
         for dy in h { row_lo[dy] = w as! i32; row_hi[dy] = 0; }
@@ -8796,9 +9372,9 @@ fn png_bands_strip(es: Es&) {
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
     let row_stride = stride + 1;
+    let keep = es.frame_ready;
     let rows = band_rows(stride);
     let count = (es.ph + rows - 1) / rows;
-    let keep = es.frame_ready;
     // The span and direct-fb encoders only scan the portion of a row containing ink.
     // Reuse a single background row checksum for the rest.
     var empty_row_adler: i64 = 1;
@@ -8938,7 +9514,8 @@ fn png_deflate(es: Es&) {
     es.scene_capture = -1;
     es.idat_crc = -1;
     es.png_b64_ok = false;
-    if es.fa.len == 0 && png_band_size(es.pw, es.ph) {
+    let nbytes = es.pw * es.ph * 3;
+    if es.fa.len == 0 && es.pw <= 8192 && nbytes >= 524288 && (!es.frame_ready || nbytes <= 4194304) {
         png_bands(es);
         return;
     }
@@ -9467,14 +10044,22 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     let ink = region && es.frame_allow && s == 1.0 && param_true(es, p, "sceneInk");
     es.scene_ink = if ink { InkRect { x: pw as! i64, y: ph as! i64 } } else { InkRect { x: -1 } };
     es.under = 255;
-    if transparent && !jpeg {
+    let pw_i = pw as! i64;
+    let ph_i = ph as! i64;
+    var strip_done = false;
+    if !transparent && !jpeg && !webp && !has_overlay && caret.k != VK_OBJ &&
+       ticket < 0 && stream.k != VK_OBJ && s == 1.0 && ph_i >= 1024 && pw_i * ph_i > 1398101 &&
+       es.sel_lo.len == 0 && es.hi_spans.len == 0 {
+        strip_done = paint_and_encode_strips(es, x, y, pw_i, ph_i);
+    }
+    if !strip_done && transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
+        paint(es, x, y, s, pw_i, ph_i); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         es.itmp.clear();
         es.itmp.append(es.fb[..]);
         es.under = 255;
-        paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
+        paint(es, x, y, s, pw_i, ph_i); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q);
         let pixels = es.pw * es.ph;
         es.fa.resize(pixels, 0);
         let fb = es.fb[0..pixels * 3];
@@ -9501,7 +10086,7 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             }
         }
         es.itmp.clear();
-    } else { paint(es, x, y, s, pw as! i64, ph as! i64); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
+    } else if !strip_done { paint(es, x, y, s, pw_i, ph_i); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
     if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
     es.profile_canvas_paint = false;
     let painted = if profile { page_ticks(es) } else { 0 };
@@ -9510,7 +10095,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     var top: i64 = 0;
     var height = es.ph;
     var shifted = false;
-    if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
+    if strip_done { }
+    else if jpeg { jpeg_encode(es, param_num(es, p, "quality", 80.0) as! i64); }
     else if webp {
         // Chromium reserves quality 100 and an absent quality for VP8L.
         let quality = param_num(es, p, "quality", 100.0);
@@ -9641,8 +10227,8 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     es.frame_direct = false;
     if !es.frame_ready { es.fb.clear(); }
     // Reclaim commit + first-capture scratch + pool buffers once per document
-    // (after replying to the client), and whenever large scratch drops >= 256 KiB.
-    if (es.doc >= 0 && es.doc != es.trimmed_doc) || es.capture_peak - es.fb.len >= 262144 {
+    // (after replying to the client), and whenever large scratch drops >= 8 MiB.
+    if (es.doc >= 0 && es.doc != es.trimmed_doc && es.capture_peak >= 4194304) || es.capture_peak - es.fb.len >= 8388608 {
         if es.doc >= 0 { es.trimmed_doc = es.doc; }
         if es.hp_stack.len == 0 {
             es.hp_vb.clear(); es.hp_nb.clear(); es.hp_an.clear(); es.hp_av.clear();

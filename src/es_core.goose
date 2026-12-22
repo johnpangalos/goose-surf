@@ -559,7 +559,7 @@ struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
 struct CssSourceRange { lo: i64, hi: i64, base: i64 }
 struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
-struct ActRule { rule: i32, origin: i32, root: i32 }
+struct ActRule { rule: i32, origin: i32, root: i32, flags: u8 = 0 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
 // a cycle, 3 known (val is -1 when there is none).
@@ -578,6 +578,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
 struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false }
+struct MotionBase { style: i32 = -1, parent: i32 = -1, rule_gen: i32 = -1, imp_mask: u8 = 0, moving: bool = false, easing: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
 // Fonts and layout (ks_font, ks_layout).
@@ -977,6 +978,8 @@ root struct Es {
     scan_proto_ver: i64 = -1,
     scan_proto_tier: i32 = 0,
     dom_map_size_ver: i64 = -1,
+    jit_dom_atoms_done: bool = false,
+    node_proto_mutated: bool = false,
     dom_doc_ver: i64 = -1,
     dom_doc_prop: i32 = -1,
     dom_doc_getter: i32 = -1,
@@ -1178,6 +1181,8 @@ root struct Es {
     sd_cvals: i64 = 0,             // how many computed values the last whole pass made
     sx_struct: i64 = 0,            // what selectors so far look at: where elements are among their siblings
     sx_reverse: bool = false,      // :last-child and other indices counted from the end
+    sx_nth_rev: bool = false,      // :nth-last-child / :nth-last-of-type beyond plain :last-child/:last-of-type
+    sx_last_type: bool = false,    // :last-of-type / :only-of-type / :nth-last-of-type
     sx_empty: bool = false,        // a text edit can affect :empty
     sx_auto_dir: bool = false,     // a descendant can set an ancestor's direction
     sx_struct_up: bool = false,    // and that above the one they're of
@@ -1191,6 +1196,12 @@ root struct Es {
     has_attr: dictionary<i64, bool> = dictionary<i64, bool> {},   // the attributes
     has_any: bool = false,         // anything, as far as can be told
     has_struct: bool = false,      // where elements are among their siblings
+    has_gate_mask: i64 = 0,        // dynamic pseudo-state gates inside :has()
+    has_rel_sib: bool = false,     // any :has() uses + or ~ relative combinator
+    has_subj_feat: dictionary<i64, bool> = dictionary<i64, bool> {}, // tag/class/id on ungated :has() subject
+    has_subj_attr: dictionary<i64, bool> = dictionary<i64, bool> {}, // attr on ungated :has() subject
+    has_subj_any: bool = false,    // an ungated :has() subject has no tag/class/id/attr guard
+    sx_has_ungated: i64 = 0,       // parser scratch: count of unconsumed ungated :has() in current compound
     sx_style_attr: bool = false,   // the style attribute
     sx_nth_of: bool = false,       // siblings' other traits
     focus: i64 = -1,
@@ -1259,7 +1270,17 @@ root struct Es {
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_discrete: bool = false,  // a transition may need the previous box
     css_motion: bool = false,  // some style animates or transitions
+    layout_struct_dirty: bool = true, // DOM tree or layout-relevant HTML attr changed since layout_pass
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
+    motion_base: dictionary<i64, MotionBase> = dictionary<i64, MotionBase> {}, // node -> pre-overlay base style for fast visual motion ticks
+    jit_fl_pver: i64 = -1, jit_fl_realms: i64 = -1, jit_fl_bits: i64 = 0,
+    jit_meta_gen: i64 = -1, jit_meta_world: i64 = -1, jit_meta_pver: i64 = -1, jit_meta_apver: i64 = -1,
+    jit_meta_realms: i64 = -1, jit_meta_code: i64 = -1, jit_meta_tmpls: i64 = -1, jit_meta_names: i64 = -1,
+    jit_meta_doc_wrap: i64 = -2, jit_meta_doc_prop: i64 = -2, jit_meta_doc_ver: i64 = -1, jit_meta_map_ver: i64 = -1,
+    jit_meta_protos: i64 = -1, jit_meta_doc: i64 = -2, jit_meta_watch: i64 = -2, jit_meta_quiet: i64 = -1,
+    jit_meta_floor: i64 = -1, jit_meta_dmg: i64 = -1, jit_meta_auto: i64 = -1, jit_meta_node_mut: bool = false,
+    jit_live_objs: i64 = -1, jit_live_props: i64 = -1, jit_live_els: i64 = -1,
+    jit_live_envs: i64 = -1, jit_live_env_vals: i64 = -1, jit_live_mapents: i64 = -1,
     svg_motion: dictionary<i64, i64> = dictionary<i64, i64> {}, // node -> sampled x, y, dx, dy, startOffset, class, motion matrix, points, gradient transform, viewBox and filter values
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
     pseudo_motion: bool = false,
@@ -1358,6 +1379,8 @@ root struct Es {
     over_d0: i64 = 0, over_dn: i64 = 0, mq_node: i64 = -1, css_moves_at: i64 = 0, css_base_was: CVal[>..] = [], css_held_was: bool[>..] = [],
     css_known: dictionary<i64, i64> = dictionary<i64, i64> {},    // properties only the prelude knows
     rule_cand: i64[>..] = [],
+    pe_b_c_act: i32[>..] = [],
+    pe_a_c_act: i32[>..] = [],
     named_use: i64[>..] = [],      // active keyframes, counter styles, page and position-try rules
     named_roots: i64[>..] = [],    // tree root of each active named rule
     css_seq: i64 = 0,
@@ -1409,7 +1432,7 @@ root struct Es {
     sub_units: u8 = 0, sub_image: bool = false,
     cvup: i64 = -1,
     style_ver: i64 = -1,
-    root_fs: f64 = 16.0, root_st: i64 = -1, root_custom_scrollbar: bool = false,
+    root_fs: f64 = 16.0, root_st: i64 = -1, root_custom_scrollbar: bool = false, font_unit_used: bool = false,
     // whose fonts, line height and siblings units and functions speak of
     cx_st: i64 = -1, cx_lh: i64 = -1, cx_node: i64 = -1,
     fs_base: f64 = 16.0, cx_zoom: f64 = 1.0, // cx_zoom: how much bigger than they say lengths are to be
@@ -1479,6 +1502,7 @@ root struct Es {
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     has_text_trim: bool = false,
     has_emphasis: bool = false,
+    has_scroll_snap: bool = false,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
     // The last long wrapped textarea. No references into the JS heap.
@@ -1530,6 +1554,7 @@ root struct Es {
     capture_peak: i64 = 0, // RGB bytes since the last screenshot trim
     fb: u8[>..] = [],
     fb_at: i64 = 0,    // start of the active layer in the RGB stack
+    fb_clean_bg: i64 = -1, // solid opaque bg color when es.fb[0..] is still untouched, else -1
     la: u8[>..] = [],         // alpha of the layer; the framebuffer itself is opaque
     la_at: i64 = 0,    // start of the active layer in the alpha stack
     scan_row: u8[>..] = [], scan_row_bg: i64 = -1,
@@ -1587,7 +1612,8 @@ root struct Es {
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
-    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
+    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
+    ascii1_atom: i32[128] = [-1; 128], kw_atom: i32[52] = [-1; 52],
     falls: dictionary<i64, i64> = dictionary<i64, i64> {}, falls_asked: dictionary<i64, i64> = dictionary<i64, i64> {}, fall_list: FileFace[>..] = [], file_faces: FileFace[>..] = [], emojis: Emoji[>..] = [], emoji_at: dictionary<i64, i64> = dictionary<i64, i64> {}, feats_used: bool = false,
     feats_lang: bool = false,
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -2054,24 +2080,54 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     return nid;
 }
 fn utf8_to_units(out: u16[>..]&, b: const u8[:]) {
-    var i = 0;
-    while i < b.len {
+    let blen = b.len;
+    if blen == 0 { return; }
+    let base = out.len;
+    out.resize(base + blen, 0);
+    let dst = out[base..base + blen];
+    var i: i64 = 0;
+    var w: i64 = 0;
+    while i < blen {
+        while i + 8 <= blen {
+            let b0 = b[i]; let b1 = b[i + 1]; let b2 = b[i + 2]; let b3 = b[i + 3];
+            let b4 = b[i + 4]; let b5 = b[i + 5]; let b6 = b[i + 6]; let b7 = b[i + 7];
+            if ((b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7) & 0x80) != 0 { break; }
+            dst[w] = b0 as u16; dst[w + 1] = b1 as u16; dst[w + 2] = b2 as u16; dst[w + 3] = b3 as u16;
+            dst[w + 4] = b4 as u16; dst[w + 5] = b5 as u16; dst[w + 6] = b6 as u16; dst[w + 7] = b7 as u16;
+            i += 8;
+            w += 8;
+        }
+        if i >= blen { break; }
         let c: i64 = b[i];
+        if c < 0x80 {
+            dst[w] = c as u16;
+            w += 1;
+            i += 1;
+            continue;
+        }
         var cp: i64 = 0xFFFD;
-        var n = 1;
-        if c < 0x80 { cp = c; }
-        else if c >= 0xC2 && c < 0xE0 && i + 1 < b.len && (b[i + 1] & 0xC0) == 0x80 {
+        var n: i64 = 1;
+        if c >= 0xC2 && c < 0xE0 && i + 1 < blen && (b[i + 1] & 0xC0) == 0x80 {
             cp = ((c & 0x1F) << 6) | ((b[i + 1] as i64) & 0x3F); n = 2;
-        } else if c >= 0xE0 && c < 0xF0 && i + 2 < b.len && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 {
+        } else if c >= 0xE0 && c < 0xF0 && i + 2 < blen && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 {
             cp = ((c & 0x0F) << 12) | (((b[i + 1] as i64) & 0x3F) << 6) | ((b[i + 2] as i64) & 0x3F); n = 3;
             if cp < 0x800 { cp = 0xFFFD; }
-        } else if c >= 0xF0 && c < 0xF5 && i + 3 < b.len && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 && (b[i + 3] & 0xC0) == 0x80 {
+        } else if c >= 0xF0 && c < 0xF5 && i + 3 < blen && (b[i + 1] & 0xC0) == 0x80 && (b[i + 2] & 0xC0) == 0x80 && (b[i + 3] & 0xC0) == 0x80 {
             cp = ((c & 0x07) << 18) | (((b[i + 1] as i64) & 0x3F) << 12) | (((b[i + 2] as i64) & 0x3F) << 6) | ((b[i + 3] as i64) & 0x3F); n = 4;
             if cp < 0x10000 || cp > 0x10FFFF { cp = 0xFFFD; }
         }
-        push_cp(out, cp);
+        if cp >= 0x10000 {
+            let v = cp - 0x10000;
+            dst[w] = (0xD800 + (v >> 10)) as u16;
+            dst[w + 1] = (0xDC00 + (v & 0x3FF)) as u16;
+            w += 2;
+        } else {
+            dst[w] = cp as u16;
+            w += 1;
+        }
         i += n;
     }
+    if w < blen { out.resize(base + w); }
 }
 fn push_cp(out: u16[>..]&, cp: i64) {
     if cp >= 0x10000 {
@@ -2097,8 +2153,29 @@ fn utf16_scalar(u: const u16[:], i: i64) -> i64, i64 {
     return 0xFFFD, 1;
 }
 fn units_to_utf8(out: u8[>..]&, u: const u16[:]) {
-    var i = 0;
-    while i < u.len {
+    let ulen = u.len;
+    if ulen == 0 { return; }
+    let base = out.len;
+    out.resize(base + ulen, 0);
+    let dst = out[base..base + ulen];
+    var i: i64 = 0;
+    while i + 8 <= ulen {
+        let u0 = u[i]; let u1 = u[i + 1]; let u2 = u[i + 2]; let u3 = u[i + 3];
+        let u4 = u[i + 4]; let u5 = u[i + 5]; let u6 = u[i + 6]; let u7 = u[i + 7];
+        if ((u0 | u1 | u2 | u3 | u4 | u5 | u6 | u7) & 0xFF80) != 0 { break; }
+        dst[i] = u0 as! u8; dst[i + 1] = u1 as! u8; dst[i + 2] = u2 as! u8; dst[i + 3] = u3 as! u8;
+        dst[i + 4] = u4 as! u8; dst[i + 5] = u5 as! u8; dst[i + 6] = u6 as! u8; dst[i + 7] = u7 as! u8;
+        i += 8;
+    }
+    while i < ulen && u[i] < 0x80 {
+        dst[i] = u[i] as! u8;
+        i += 1;
+    }
+    if i >= ulen { return; }
+    out.resize(base + i);
+    while i < ulen {
+        let c = u[i];
+        if c < 0x80 { out.push(c as! u8); i += 1; continue; }
         let cp, n = utf16_scalar(u, i);
         push_utf8_cp(out, cp);
         i += n;
@@ -2424,6 +2501,43 @@ fn traced_atom(es: Es&, u: const u16[:]) -> i64 {
     es.strs[id].managed = true;
     return id;
 }
+fn traced_atom_ascii(es: Es&, b: const u8[:]) -> i64 {
+    var h64: u64 = 14695981039346656037;
+    for c in b {
+        h64 = (h64 ^ (c as u64)) * 1099511628211;
+    }
+    let h = str_hash32(h64);
+    let traced = es.gc_floor > 0 && !es.gc_host && !es.loading_prelude;
+    if es.base_atoms.len > 0 {
+        var cur: i64 = es.base_atoms[atom_base_slot(h, es.base_atoms.len)];
+        while cur >= 0 {
+            if es.strs[cur].hash == h && str_eq_ascii(es, cur, b) {
+                if traced { return cur; }
+                return permanent_atom(es, cur);
+            }
+            cur = es.strs[cur].chain;
+        }
+    }
+    if es.atom_buckets.len > 0 {
+        var cur: i64 = es.atom_buckets[(h & ((es.atom_buckets.len - 1) as u32)) as! i64];
+        while cur >= 0 {
+            if es.strs[cur].hash == h && str_eq_ascii(es, cur, b) {
+                if traced { return cur; }
+                return permanent_atom(es, cur);
+            }
+            cur = es.strs[cur].chain;
+        }
+    }
+    let at = es.units.len;
+    es.units.resize(at + b.len, 0);
+    for i in b.len { es.units[at + i] = b[i] as u16; }
+    es.strs.push(Str { start: at, len: b.len, hash: h, hashed: true });
+    if !traced { return intern(es, es.strs.len - 1); }
+    let slot = manage_result(es, es.strs.len - 1);
+    let id = intern(es, slot);
+    es.strs[id].managed = true;
+    return id;
+}
 
 // Canonical array index of a string, or -1. Never mutates es.strs so
 // pre-fork string pages stay copy-on-write shared across pages.
@@ -2709,6 +2823,22 @@ fn to_integer_f(n: f64) -> f64 {
 // ---------------------------------------------------------------------------
 // Objects and properties
 
+inline fn objs_len(es: const Es&) -> i64 { return if es.jit_live_objs >= 0 { es.jit_live_objs } else { es.objs.len }; }
+inline fn props_len(es: const Es&) -> i64 { return if es.jit_live_props >= 0 { es.jit_live_props } else { es.props.len }; }
+inline fn els_len(es: const Es&) -> i64 { return if es.jit_live_els >= 0 { es.jit_live_els } else { es.els.len }; }
+inline fn envs_len(es: const Es&) -> i64 { return if es.jit_live_envs >= 0 { es.jit_live_envs } else { es.envs.len }; }
+inline fn env_vals_len(es: const Es&) -> i64 { return if es.jit_live_env_vals >= 0 { es.jit_live_env_vals } else { es.env_vals.len }; }
+inline fn mapents_len(es: const Es&) -> i64 { return if es.jit_live_mapents >= 0 { es.jit_live_mapents } else { es.mapents.len }; }
+
+fn jit_flush_spares(es: Es&) {
+    if es.jit_live_objs >= 0 { if es.jit_live_objs < es.objs.len { es.objs.resize(es.jit_live_objs); } es.jit_live_objs = -1; }
+    if es.jit_live_props >= 0 { if es.jit_live_props < es.props.len { es.props.resize(es.jit_live_props); } es.jit_live_props = -1; }
+    if es.jit_live_els >= 0 { if es.jit_live_els < es.els.len { es.els.resize(es.jit_live_els); } es.jit_live_els = -1; }
+    if es.jit_live_envs >= 0 { if es.jit_live_envs < es.envs.len { es.envs.resize(es.jit_live_envs); } es.jit_live_envs = -1; }
+    if es.jit_live_env_vals >= 0 { if es.jit_live_env_vals < es.env_vals.len { es.env_vals.resize(es.jit_live_env_vals); } es.jit_live_env_vals = -1; }
+    if es.jit_live_mapents >= 0 { if es.jit_live_mapents < es.mapents.len { es.mapents.resize(es.jit_live_mapents); } es.jit_live_mapents = -1; }
+}
+
 fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
     // IDL callback interfaces use the creating realm even when their
     // prototype changes or a proxy has been revoked. Keep the seed's
@@ -2722,6 +2852,15 @@ fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
         es.gc_free = es.objs[id].a;
         es.objs[id] = Obj { proto: proto as i32, cls: cls as! i8, owner_realm: owner };
         return id;
+    }
+    if es.jit_live_objs >= 0 {
+        let id = es.jit_live_objs;
+        if id < es.objs.len {
+            es.jit_live_objs = id + 1;
+            es.objs[id] = Obj { proto: proto as i32, cls: cls as! i8, owner_realm: owner };
+            return id;
+        }
+        es.jit_live_objs = -1;
     }
     let id = es.objs.len;
     es.objs.push(Obj { proto: proto as i32, cls: cls as! i8, owner_realm: owner });
@@ -2956,6 +3095,7 @@ fn pmap_base_add(es: Es&, slot: PMapSlot) {
     es.base_pmap[j] = slot;
 }
 fn pmap_freeze(es: Es&) {
+    jit_flush_spares(es);
     if es.pmap_count == 0 || es.base_pmap.len > 0 { return; }
     pmap_base_init(es, es.pmap_count);
     for i in es.pmap_slots.len {
@@ -2998,7 +3138,8 @@ fn map_rehash(es: Es&, cap: i64) {
     es.map_buckets.clear();
     es.map_buckets.resize(cap, -1);
     let mask = (cap - 1) as u64;
-    for i in es.mapents.len {
+    let mlen = mapents_len(es);
+    for i in mlen {
         let ent = es.mapents[i];
         if !ent.live { continue; }
         let slot = (map_slot(ent.tab, map_key_hash_pv(es, ent.key)) & mask) as! i64;
@@ -3012,11 +3153,19 @@ fn seed_map_put_pv(es: Es&, tab: i64, pk_in: u64, pv: u64) {
     if es.map_buckets.len == 0 { es.map_buckets.resize(64, -1); }
     else if es.map_live >= es.map_buckets.len { map_rehash(es, es.map_buckets.len * 2); }
     let slot = (map_slot(tab, map_key_hash_pv(es, pk)) & ((es.map_buckets.len - 1) as u64)) as! i64;
-    let id = es.mapents.len;
+    var id: i64 = 0;
     let chain = es.map_buckets[slot];
+    if es.jit_live_mapents >= 0 && es.jit_live_mapents < es.mapents.len {
+        id = es.jit_live_mapents;
+        es.jit_live_mapents = id + 1;
+        es.mapents[id] = MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain };
+    } else {
+        if es.jit_live_mapents >= 0 { es.jit_live_mapents = -1; }
+        id = es.mapents.len;
+        es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
+    }
     es.map_buckets[slot] = id as i32;
     es.map_live += 1;
-    es.mapents.push(MapEnt { key: pk, v: pv, tab: tab as i32, chain: chain });
     let last = es.maptabs[tab].last;
     if last >= 0 { es.mapents[last].next = id as i32; }
     if es.maptabs[tab].first < 0 { es.maptabs[tab].first = id as i32; }
@@ -3175,8 +3324,20 @@ recursive fn seed_obj_for(es: Es&, r: i64, ref: i64) -> i64 {
     }
     if so.el_len > 0 {
         let n: i64 = so.el_len;
-        let dst = es.els.len;
-        for _ in n { es.els.push(PV_UNDEF); }
+        let dst = els_len(es);
+        if es.jit_live_els >= 0 {
+            if dst + n <= es.els.len {
+                for i in n { es.els[dst + i] = PV_UNDEF; }
+                es.jit_live_els = dst + n;
+            } else {
+                let old = es.els.len;
+                for i in dst..old { es.els[i] = PV_UNDEF; }
+                for _ in old..(dst + n) { es.els.push(PV_UNDEF); }
+                es.jit_live_els = -1;
+            }
+        } else {
+            for _ in n { es.els.push(PV_UNDEF); }
+        }
         es.objs[id].el_start = dst as u32;
         es.objs[id].el_len = so.el_len;
         es.objs[id].el_cap = so.el_len;
@@ -3197,19 +3358,37 @@ recursive fn seed_env_for(es: Es&, r: i64, e_idx: i64) -> i64 {
     // Materialize parent first so parents precede children in es.envs (required by gc_scopes).
     var parent: i64 = -1;
     if se.parent >= 0 { parent = seed_env_for(es, r, se.parent); }
-    let id = es.envs.len;
-    let start = es.env_vals.len;
+    let id = envs_len(es);
+    let start = env_vals_len(es);
     let src: i64 = se.start;
     let n: i64 = se.len;
-    for j in n {
-        let u = es.seed_vals[src + j];
-        if pv_k(u) == VK_OBJ && pv_r(u) < -1 {
-            es.env_vals.push(pv_tag(VK_SEED, pv_r(u)));
-        } else {
-            es.env_vals.push(u);
+    if es.jit_live_env_vals >= 0 {
+        let old = es.env_vals.len;
+        for j in n {
+            let u = es.seed_vals[src + j];
+            let v = if pv_k(u) == VK_OBJ && pv_r(u) < -1 { pv_tag(VK_SEED, pv_r(u)) } else { u };
+            if start + j < old { es.env_vals[start + j] = v; }
+            else { es.env_vals.push(v); }
+        }
+        es.jit_live_env_vals = if start + n < es.env_vals.len { start + n } else { -1 };
+    } else {
+        for j in n {
+            let u = es.seed_vals[src + j];
+            if pv_k(u) == VK_OBJ && pv_r(u) < -1 {
+                es.env_vals.push(pv_tag(VK_SEED, pv_r(u)));
+            } else {
+                es.env_vals.push(u);
+            }
         }
     }
-    es.envs.push(Env { parent: parent as i32, start: start as i32, len: se.len });
+    let env_item = Env { parent: parent as i32, start: start as i32, len: se.len };
+    if es.jit_live_envs >= 0 && id < es.envs.len {
+        es.envs[id] = env_item;
+        es.jit_live_envs = id + 1;
+    } else {
+        if es.jit_live_envs >= 0 { es.jit_live_envs = -1; }
+        es.envs.push(env_item);
+    }
     seed_env_set(es, r, e_idx, id);
     es.realms[r].seed_slots += (1 + n) as i32;
     return id;
@@ -3318,12 +3497,24 @@ fn seed_materialize_all_props(es: Es&, obj: i64) {
 
     let n = out_props.len;
     if n > 0 {
-        let first = es.props.len as i32;
-        let last = (es.props.len + n - 1) as i32;
-        for i in n {
-            var pr = out_props[i];
-            pr.next = if i + 1 == n { -1 } else { first + (i as i32) + 1 };
-            es.props.push(pr);
+        let first_i = props_len(es);
+        let first = first_i as i32;
+        let last = (first_i + n - 1) as i32;
+        if es.jit_live_props >= 0 {
+            let old = es.props.len;
+            for i in n {
+                var pr = out_props[i];
+                pr.next = if i + 1 == n { -1 } else { first + (i as i32) + 1 };
+                if first_i + i < old { es.props[first_i + i] = pr; }
+                else { es.props.push(pr); }
+            }
+            es.jit_live_props = if first_i + n < es.props.len { first_i + n } else { -1 };
+        } else {
+            for i in n {
+                var pr = out_props[i];
+                pr.next = if i + 1 == n { -1 } else { first + (i as i32) + 1 };
+                es.props.push(pr);
+            }
         }
         es.objs[obj].first = first;
         es.objs[obj].last = last;
@@ -3340,7 +3531,7 @@ fn seed_materialize_all_props(es: Es&, obj: i64) {
 // index for each short-lived descriptor, result or function. Once promoted,
 // keep the index even after deletions so repeated edits never rebuild it.
 // shape == -2 marks a pre-fork indexed object backed by read-only base_pmap.
-const SMALL_PROPS: i64 = 6;
+const SMALL_PROPS: i64 = 24;
 fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
     var hit: i64 = -1;
     if !es.objs[obj].indexed {
@@ -3446,9 +3637,18 @@ fn cached_proto_prop(es: Es&, site: i64, start_proto: i64, key: i64) -> i64 {
 }
 fn add_prop(es: Es&, obj: i64, key: i64, v: Val, flags: i64) -> i64 {
     proto_touch(es, obj);
-    let id = es.props.len as i32;
+    var id: i32 = 0;
     let last = es.objs[obj].last;
-    es.props.push(Prop { key: key as i32, v: val_pack(v), flags: flags as u8 });
+    if es.jit_live_props >= 0 && es.jit_live_props < es.props.len {
+        let lid = es.jit_live_props;
+        es.jit_live_props = lid + 1;
+        id = lid as i32;
+        es.props[lid] = Prop { key: key as i32, v: val_pack(v), flags: flags as u8 };
+    } else {
+        if es.jit_live_props >= 0 { es.jit_live_props = -1; }
+        id = es.props.len as i32;
+        es.props.push(Prop { key: key as i32, v: val_pack(v), flags: flags as u8 });
+    }
     if last >= 0 { es.props[last].next = id; } else { es.objs[obj].first = id; }
     es.objs[obj].last = id;
     es.objs[obj].count += 1;
@@ -3551,8 +3751,16 @@ fn el_hash(i: i64, mask: i64) -> i64 {
 fn el_repeat(es: Es&, obj: i64, n: i64, v: Val) {
     let pv = val_pack(v);
     if es.objs[obj].el_cap == 0 {
-        es.objs[obj].el_start = es.els.len as u32;
-        es.els.push(pv);
+        if es.jit_live_els >= 0 && es.jit_live_els < es.els.len {
+            let at = es.jit_live_els;
+            es.jit_live_els = at + 1;
+            es.objs[obj].el_start = at as u32;
+            es.els[at] = pv;
+        } else {
+            if es.jit_live_els >= 0 { es.jit_live_els = -1; }
+            es.objs[obj].el_start = es.els.len as u32;
+            es.els.push(pv);
+        }
     } else {
         es.els[es.objs[obj].el_start] = pv;
     }
@@ -3624,12 +3832,22 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
     if new_cap >= el_len || new_cap > el_len / 4 { return false; }
     let fill = es.els[start];
     let nmask = new_buckets - 1;
-    var nstart = es.els.len;
-    if el_cap == 1 && start + 1 == es.els.len {
-        nstart = start;
-        es.els.resize(nstart + new_cap, PV_UNDEF);
+    let cur_els = els_len(es);
+    var nstart = cur_els;
+    let in_place = el_cap == 1 && start + 1 == cur_els;
+    if in_place { nstart = start; }
+    let new_end = nstart + new_cap;
+    if es.jit_live_els >= 0 && new_end <= es.els.len {
+        for k in cur_els..new_end { es.els[k] = PV_UNDEF; }
+        es.jit_live_els = new_end;
     } else {
-        es.els.resize(nstart + new_cap, PV_UNDEF);
+        if es.jit_live_els >= 0 {
+            for k in cur_els..es.els.len { es.els[k] = PV_UNDEF; }
+            es.jit_live_els = -1;
+        }
+        es.els.resize(new_end, PV_UNDEF);
+    }
+    if !in_place {
         es.els[nstart] = fill;
         if el_cap > 1 {
             let old_buckets = (el_cap - 2) >> 1;
@@ -3658,9 +3876,19 @@ fn el_patch(es: Es&, obj: i64, i: i64, v: Val) -> bool {
 }
 fn el_expand(es: Es&, obj: i64, n: i64) {
     let o = es.objs[obj];
-    let at = es.els.len;
+    let at = els_len(es);
     let fill = es.els[o.el_start];
-    es.els.resize(at + n, fill);
+    let new_end = at + n;
+    if es.jit_live_els >= 0 && new_end <= es.els.len {
+        for k in at..new_end { es.els[k] = fill; }
+        es.jit_live_els = new_end;
+    } else {
+        if es.jit_live_els >= 0 {
+            for k in at..es.els.len { es.els[k] = fill; }
+            es.jit_live_els = -1;
+        }
+        es.els.resize(new_end, fill);
+    }
     if o.el_cap > 1 {
         let keep = min(o.el_len as i64, n);
         let buckets = ((o.el_cap as i64) - 2) >> 1;
@@ -3687,14 +3915,35 @@ fn el_reserve(es: Es&, obj: i64, n: i64) {
     var cap = max(el_cap * 2, 4);
     while cap < n { cap *= 2; }
     let el_start: i64 = es.objs[obj].el_start;
+    let cur_els = els_len(es);
     // Extend in place if at the end of the arena.
-    if el_start + el_cap == es.els.len && el_cap > 0 {
-        es.els.resize(el_start + cap, PV_HOLE);
+    if el_start + el_cap == cur_els && el_cap > 0 {
+        let new_end = el_start + cap;
+        if es.jit_live_els >= 0 && new_end <= es.els.len {
+            for k in cur_els..new_end { es.els[k] = PV_HOLE; }
+            es.jit_live_els = new_end;
+        } else {
+            if es.jit_live_els >= 0 {
+                for k in cur_els..es.els.len { es.els[k] = PV_HOLE; }
+                es.jit_live_els = -1;
+            }
+            es.els.resize(new_end, PV_HOLE);
+        }
         es.objs[obj].el_cap = cap as u32;
         return;
     }
-    let start = es.els.len;
-    es.els.resize(start + cap, PV_HOLE);
+    let start = cur_els;
+    let new_end = start + cap;
+    if es.jit_live_els >= 0 && new_end <= es.els.len {
+        for k in start..new_end { es.els[k] = PV_HOLE; }
+        es.jit_live_els = new_end;
+    } else {
+        if es.jit_live_els >= 0 {
+            for k in start..es.els.len { es.els[k] = PV_HOLE; }
+            es.jit_live_els = -1;
+        }
+        es.els.resize(new_end, PV_HOLE);
+    }
     if el_len > 0 { es.els[start..start + el_len].copy_from(es.els[el_start..el_start + el_len]); }
     es.objs[obj].el_start = start as u32;
     es.objs[obj].el_cap = cap as u32;
@@ -3827,18 +4076,49 @@ fn env_gkey(es: const Es&, e: Env) -> i64 {
     return -1;
 }
 fn env_new(es: Es&, parent: i64, n: i64) -> i64 {
+    let start = env_vals_len(es);
+    let new_end = start + n;
+    if es.jit_live_env_vals >= 0 && new_end <= es.env_vals.len {
+        for k in start..new_end { es.env_vals[k] = PV_UNDEF; }
+        es.jit_live_env_vals = new_end;
+    } else {
+        if es.jit_live_env_vals >= 0 {
+            for k in start..es.env_vals.len { es.env_vals[k] = PV_UNDEF; }
+            es.jit_live_env_vals = -1;
+        }
+        es.env_vals.resize(new_end, PV_UNDEF);
+    }
+    if es.jit_live_envs >= 0 && es.jit_live_envs < es.envs.len {
+        let id = es.jit_live_envs;
+        es.jit_live_envs = id + 1;
+        es.envs[id] = Env { parent: parent as i32, start: start as i32, len: n as i32 };
+        return id;
+    }
+    if es.jit_live_envs >= 0 { es.jit_live_envs = -1; }
     let id = es.envs.len;
-    let start = es.env_vals.len;
-    es.env_vals.resize(start + n, PV_UNDEF);
     es.envs.push(Env { parent: parent as i32, start: start as i32, len: n as i32 });
     return id;
 }
 fn env_copy(es: Es&, e: i64) -> i64 {
     let src = es.envs[e];
+    let n: i64 = src.len;
+    let start = env_vals_len(es);
+    let new_end = start + n;
+    if es.jit_live_env_vals >= 0 && new_end <= es.env_vals.len {
+        es.jit_live_env_vals = new_end;
+    } else {
+        if es.jit_live_env_vals >= 0 { es.jit_live_env_vals = -1; }
+        es.env_vals.resize(new_end, PV_UNDEF);
+    }
+    if n > 0 { es.env_vals[start..start + n].copy_from(es.env_vals[src.start..src.start + n]); }
+    if es.jit_live_envs >= 0 && es.jit_live_envs < es.envs.len {
+        let id = es.jit_live_envs;
+        es.jit_live_envs = id + 1;
+        es.envs[id] = Env { parent: src.parent, start: start as i32, len: src.len };
+        return id;
+    }
+    if es.jit_live_envs >= 0 { es.jit_live_envs = -1; }
     let id = es.envs.len;
-    let start = es.env_vals.len;
-    es.env_vals.resize(start + src.len, PV_UNDEF);
-    if src.len > 0 { es.env_vals[start..start + src.len].copy_from(es.env_vals[src.start..src.start + src.len]); }
     es.envs.push(Env { parent: src.parent, start: start as i32, len: src.len });
     return id;
 }

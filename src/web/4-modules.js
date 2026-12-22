@@ -26,7 +26,25 @@ const mapped = (list, key) => {
 };
 const resolveModule = (spec, base) => {
   let url = null;
-  try { url = new URL(spec, /^(\/|\.\.?\/)/.test(spec) ? base : undefined).href; } catch {}
+  if (typeof spec === 'string') {
+    const c0 = spec.charCodeAt(0);
+    const rel = c0 === 47 || (c0 === 46 && (spec.charCodeAt(1) === 47 || (spec.charCodeAt(1) === 46 && spec.charCodeAt(2) === 47)));
+    if (rel && typeof base === 'string') {
+      const rec = parseWithBaseRaw(spec, base);
+      if (rec) url = hrefOf(rec);
+    } else if (!rel) {
+      const rec = parseURL(spec);
+      if (rec) url = hrefOf(rec);
+    } else {
+      try { url = new URL(spec, base).href; } catch {}
+    }
+  } else {
+    try { url = new URL(spec, /^(\/|\.\.?\/)/.test(spec) ? base : undefined).href; } catch {}
+  }
+  if (importMap.scopes.length === 0 && importMap.imports.length === 0) {
+    if (!url) throw new TypeError(`Failed to resolve module specifier "${spec}". Relative references must start with either "/", "./", or "../".`);
+    return url;
+  }
   const key = url ?? spec;
   for (const [prefix, list] of importMap.scopes) if (base === prefix || (prefix.endsWith('/') && base.startsWith(prefix))) { const hit = mapped(list, key); if (hit) return hit; }
   const hit = mapped(importMap.imports, key) ?? url;
@@ -34,6 +52,7 @@ const resolveModule = (spec, base) => {
   return hit;
 };
 K.resolveImport = resolveModule;
+if (K._prejit) K._prejit.push(resolveModule, mapped);
 // A late debugger attachment can inspect recent scripts without
 // streaming page sources to the host during normal execution.
 let watchingScripts = false, sourceUnits = 0, scriptSerial = 0;
@@ -186,6 +205,15 @@ const loadGraph = async m => {
     for (const [name, dep, imported] of x.exports) if (name !== null) x.names.set(name, dep < 0 ? getters[g++] : imported === null ? () => x.deps[dep].ns : () => x.deps[dep].ns[imported]);
   }
   for (const x of fresh) {
+    // Flatten direct re-export chains to the originating leaf getter so the JIT can inline live env loads.
+    for (const [name, dep, imported] of x.exports) {
+      if (name === null || dep < 0 || imported === null) continue;
+      const orig = exportOrigin(x.deps[dep], imported);
+      if (orig && orig[1] !== null && orig[0].names) {
+        const leaf = orig[0].names.get(orig[1]);
+        if (leaf) x.names.set(name, leaf);
+      }
+    }
     const star = new Map();
     const AMBIGUOUS = {};
     for (const [name, dep, origMod, origName] of starNames(x, new Set())) {
@@ -194,7 +222,10 @@ const loadGraph = async m => {
       if (!prev) star.set(name, { dep, origMod, origName });
       else if (prev !== AMBIGUOUS && (prev.origMod !== origMod || prev.origName !== origName)) star.set(name, AMBIGUOUS);
     }
-    for (const [name, entry] of star) if (entry !== AMBIGUOUS) x.names.set(name, () => entry.dep.ns[name]);
+    for (const [name, entry] of star) if (entry !== AMBIGUOUS) {
+      const leaf = entry.origName !== null && entry.origMod?.names?.get(entry.origName);
+      x.names.set(name, leaf || (() => entry.dep.ns[name]));
+    }
     for (const [name, get] of [...x.names].sort((a, b) => (a[0] < b[0] ? -1 : 1))) Object.defineProperty(x.ns, name, { get, enumerable: true });
   }
   for (const x of fresh) {
@@ -299,3 +330,4 @@ const sourceImporter = base => async spec => {
 };
 Object.defineProperty(K, '%import', { value: importer(() => K.baseURL()) });
 Object.defineProperty(K, '%import_source', { value: sourceImporter(() => K.baseURL()) });
+K.fetchModule = fetchModule;

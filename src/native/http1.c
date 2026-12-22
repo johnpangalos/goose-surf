@@ -598,7 +598,7 @@ static int parse_head(Http1Conn *c, char *head, size_t len, size_t count) {
             }
         }
     }
-    c->reusable = persistent && !http10 && !c->empty && !c->eof_mode && status >= 200 && status <= 599;
+    c->reusable = persistent && !http10 && status != 101 && !c->eof_mode && status >= 200 && status <= 599;
     if (!c->empty && encoding.len > 0) {
         buf_putc(&encoding, '\0');
         int dec_err = 0;
@@ -624,12 +624,13 @@ static int parse_head(Http1Conn *c, char *head, size_t len, size_t count) {
     buf_append(&resp, headers_json.data, headers_json.len);
     buf_puts(&resp, ",\"requestHeaders\":");
     buf_append(&resp, c->req_headers_json.data, c->req_headers_json.len);
-    n = snprintf(hdr_num, sizeof hdr_num, ",\"headerBytes\":%zu}", count);
+    n = snprintf(hdr_num, sizeof hdr_num, ",\"headerBytes\":%zu%s}", count, c->empty ? ",\"noBody\":true" : "");
     buf_append(&resp, hdr_num, (size_t)n);
 
     c->state = ST_BODY_IDLE;
     hcb.post(6, c->id, resp.data, resp.len);
     buf_free(&resp);
+    if (c->empty) finish_conn(c, 1, NULL);
     ok_parse = 1;
 
 invalid:
@@ -814,20 +815,29 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
             return (ssize_t)take;
         }
 
-        ssize_t got = recv(c->fd, out, want, 0);
-        if (got > 0) {
-            c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
-            if (!c->eof_mode) c->chunk_left -= (uint64_t)got;
-            c->wire_received += (uint64_t)got;
-            return got;
+        size_t total = 0;
+        while (total < want) {
+            ssize_t got = recv(c->fd, out + total, want - total, 0);
+            if (got > 0) {
+                c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
+                if (!c->eof_mode) c->chunk_left -= (uint64_t)got;
+                c->wire_received += (uint64_t)got;
+                total += (size_t)got;
+                if (!c->eof_mode && c->chunk_left == 0) break;
+                continue;
+            }
+            if (got == 0) {
+                if (total > 0) return (ssize_t)total;
+                if (c->eof_mode) { c->raw_done = 1; return 0; }
+                return -1;
+            }
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return total > 0 ? (ssize_t)total : -2;
+            }
+            return total > 0 ? (ssize_t)total : -1;
         }
-        if (got == 0) {
-            if (c->eof_mode) { c->raw_done = 1; return 0; }
-            return -1;
-        }
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return -2;
-        return -1;
+        return (ssize_t)total;
     }
 }
 
@@ -843,10 +853,7 @@ static void try_read_body(Http1Conn *c) {
         if (n == 0) { finish_conn(c, 1, NULL); return; }
         c->decoded_received += (size_t)n;
         if (c->decoded_received > MAX_BODY) { finish_conn(c, 0, NULL); return; }
-        Buf b64; buf_init(&b64);
-        buf_append_b64(&b64, out, (size_t)n);
-        hcb.post(14, c->id, b64.data, b64.len);
-        buf_free(&b64);
+        hcb.post(17, c->id, out, (size_t)n);
         return;
     }
 
@@ -858,10 +865,7 @@ static void try_read_body(Http1Conn *c) {
             c->state = ST_BODY_IDLE;
             c->decoded_received += produced;
             if (c->decoded_received > MAX_BODY) { finish_conn(c, 0, NULL); return; }
-            Buf b64; buf_init(&b64);
-            buf_append_b64(&b64, out, produced);
-            hcb.post(14, c->id, b64.data, b64.len);
-            buf_free(&b64);
+            hcb.post(17, c->id, out, produced);
             return;
         }
         if (rc == KS_DEC_EOF) {

@@ -51,7 +51,15 @@ $.lowerDOM(domWatch, Document.prototype.createElement, Node.prototype.appendChil
   Object.getOwnPropertyDescriptor(Element.prototype, 'id').set,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'length').get,
   Object.getOwnPropertyDescriptor(G, 'document').get,
-  Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get);
+  Object.getOwnPropertyDescriptor(Node.prototype, 'firstChild').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'nextSibling').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'lastChild').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'previousSibling').get,
+  Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get,
+  Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get,
+  Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get);
 for (const n of ['self', 'frames', 'parent']) getter(n, selfOf);
 // Elements are reachable from the global scope by id (and some by name).
 const wpNamed = k => {
@@ -788,7 +796,7 @@ const flushHistoryScroll = () => {
   if (scrollDirty && !K.left) saveHistoryScroll(hist[histAt]);
 };
 const historyEntry = (url, state, restoration = 'auto') => {
-  const view = vp();
+  const view = $.viewport(true, scrollDirty);
   return {url,state,restoration,x:view[2],y:view[3]};
 };
 const restoredEntry = e => ({
@@ -956,7 +964,32 @@ const hashTo = (href, replace, source = null, user = false, explicit = false) =>
   if (href !== old) queueTask(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })));
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
-for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
+let locUrl = null, locRec = null;
+const locState = () => {
+  const u = K.url;
+  if (u !== locUrl) { locUrl = u; locRec = parseAbsRaw(u); }
+  return locRec;
+};
+{
+  const defLoc = (p, get) => {
+    Object.defineProperty(Location.prototype, p, {
+      get,
+      set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); },
+      configurable: true,
+      enumerable: true,
+    });
+    K._prejit.push(get);
+  };
+  defLoc('protocol', () => locState().scheme + ':');
+  defLoc('host', () => { const u = locState(); return u.host === null ? '' : u.host + (u.port !== null ? ':' + u.port : ''); });
+  defLoc('hostname', () => locState().host || '');
+  defLoc('port', () => { const pt = locState().port; return pt === null ? '' : String(pt); });
+  defLoc('pathname', () => { const u = locState(); return u._p !== undefined ? u._p : pathOf(u); });
+  defLoc('search', () => { const q = locState().query; return q ? '?' + q : ''; });
+  defLoc('hash', () => { const f = locState().fragment; return f ? '#' + f : ''; });
+  defLoc('origin', () => { const u = locState(); return u._orig !== undefined ? u._orig : originOf(u); });
+  K._prejit.push(locState, Object.getOwnPropertyDescriptor(Location.prototype, 'href').get);
+}
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
 for (const k of Object.getOwnPropertyNames(Location.prototype)) {
@@ -968,6 +1001,7 @@ for (const k of Object.getOwnPropertyNames(Location.prototype)) {
 Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(G, 'location', { get() { checkGlobal(this); return location; }, set(v) { checkGlobal(this); goTo(v); }, configurable: true, enumerable: true });
+if (K._prejit) K._prejit.push(Object.getOwnPropertyDescriptor(G, 'location').get);
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0, historyHead = 0;
 K.historyGroup = {length:1, at:0};
@@ -1119,7 +1153,7 @@ K.link = (n, parsed) => {
       if (n[LINKED] !== h) { end(); return; }
       if (!ok) { giveText(n, ''); end(); return; }
       const kept = hide(n, IMPORTS, new Map());
-      withImports(r.body || '', r.url || url, [url], (t, chunks) => { giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url, chunks); readFonts(n, t, K.baseURL()); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
+      withImports(r.body || '', r.url || url, [url], (t, chunks) => { const loweredText = giveText(n, t, /@import/i.test(r.body || '') ? absoluteURLs(r.body, r.url || url) : t, r.url || url, chunks); readFonts(n, t, K.baseURL(), loweredText); if (/(^|\s)alternate(\s|$)/i.test($.attr(n, 'rel')) && $.attr(n, 'title') && !n[K.ENABLED]) sheetOf(n).disabled = true; if (inline) setTimeout(end, 0); else end(); }, kept);
     };
     const key = 'stylesheet\0' + url;
     const hit = preloaded.get(key);
@@ -1153,6 +1187,21 @@ K.link = (n, parsed) => {
       for (const w of waiters) w(r);
       if ($.connected(n) && n[PRELOADED] === sig) fireSimple(n, !r.error && r.status < 400 ? 'load' : 'error');
       K.settle();
+    });
+    return;
+  }
+  if (rels.includes('modulepreload')) {
+    const h = $.attr(n, 'href'), as = lc($.attr(n, 'as') || 'script');
+    if (!h || (as !== 'script' && as !== '') || !$.connected(n) || K.scriptsDisabled) return;
+    const sig = 'modulepreload\0' + h;
+    if (n[PRELOADED] === sig) return;
+    hide(n, PRELOADED, sig);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    if (!allowed(n, 'script', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+    const m = K.fetchModule(url);
+    if (m.loaded) m.loaded.then(() => {
+      if ($.connected(n) && n[PRELOADED] === sig) fireSimple(n, m.failure ? 'error' : 'load');
     });
     return;
   }
@@ -1648,8 +1697,9 @@ K.style = (n, parsed) => {
   const loaded = () => queueTask(() => { fireSimple(n, 'load'); K.settle(); });
   const hasAt = text.includes('@');
   if (!hasAt || !/@import/i.test(text)) {
-    if (hasAt && /@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); giveText(n, text); }
-    if (n[RULED] || (hasAt && /@(font-face|supports)/i.test(text))) readFonts(n, text, K.baseURL());
+    let loweredText = null;
+    if (hasAt && /@supports/i.test(text)) { hide(n, IMPORTED, ++importSeq); loweredText = giveText(n, text); }
+    if (n[RULED] || (hasAt && /@(font-face|supports)/i.test(text))) readFonts(n, text, K.baseURL(), loweredText);
     loaded();
     return;
   }
@@ -1657,7 +1707,7 @@ K.style = (n, parsed) => {
   if (parsed && $.attr(n, 'media') && !$.media($.attr(n, 'media'))) parsed = false;
   if (parsed) K.sheets++;
   withImports(text, K.baseURL(), [], (t, chunks) => {
-    if (n[IMPORTED] === turn) { giveText(n, t, text, K.baseURL(), chunks); readFonts(n, t, K.baseURL()); }
+    if (n[IMPORTED] === turn) { const loweredText = giveText(n, t, text, K.baseURL(), chunks); readFonts(n, t, K.baseURL(), loweredText); }
     if (parsed) { K.sheets--; parse(); }
     loaded();
   }, hide(n, IMPORTS, new Map()));
@@ -2019,20 +2069,75 @@ const parse = () => {
 K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
 K.documentChunk = r => {
   if (!parser.on || r.documentStream !== parser.network) return;
+  const first = !parser.lines && !parser.rest;
   parser.rest += r.text;
+  if (first && r.text.length >= 32) fetchAhead(r.text);
   if (r.end) { parser.network = null; parser.closed = true; }
   parse();
 };
-// Scripts the page is sure to ask for are fetched side by side.
+// Scripts, stylesheets, and modulepreload links the page is sure to ask for are fetched side by side.
 const early = new Map(); // URL -> {result} or {then}
 const fetchAhead = html => {
-  if (K.scriptsDisabled || policies.length || html.length < 32 || !/<script\b[^>]*\ssrc\s*=/i.test(html)) return;
-  if (/<base\b|<meta[^>]*security-policy/i.test(html)) return;
+  if (policies.length || html.length < 32) return;
+  const headRaw = html.length > 32768 ? html.slice(0, 32768) : html;
+  if (/<base\b|security-policy/i.test(headRaw)) return;
+  if (html.length > 32768 && (html.includes('<base') || html.includes('<BASE') || html.includes('security-policy') || html.includes('SECURITY-POLICY'))) {
+    if (/<base\b|<meta[^>]*security-policy/i.test(html)) return;
+  }
+  const headClean = headRaw.includes('<!--') ? headRaw.replace(/<!--[^]*?-->/g, '') : headRaw;
+  const base = K.baseURL();
+  // Preload stylesheets first, then ES modulepreload links from the head so CSS and JS overlap with HTML parsing.
+  const hasImportMap = /<script\b[^>]*\btype\s*=\s*["']?importmap\b/i.test(headClean);
+  if (/<link\b/i.test(headClean)) {
+    const modUrls = [];
+    for (const m of headClean.matchAll(/<link\b([^>]*)>/gi)) {
+      const attrs = m[1];
+      const relM = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attrs);
+      if (!relM) continue;
+      const rels = lc(relM[1] || relM[2] || relM[3]).split(/\s+/);
+      const hrefM = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attrs);
+      if (!hrefM) continue;
+      const href = hrefM[1] || hrefM[2] || hrefM[3];
+      if (!href || href.startsWith('data:')) continue;
+      let url;
+      try { url = new URL(href, base).href; } catch { continue; }
+      if (rels.includes('stylesheet') && !rels.includes('alternate') && !/\b(disabled|media)\b/i.test(attrs)) {
+        const key = 'stylesheet\0' + url;
+        if (!preloaded.has(key) && allowed(null, 'style', url)) {
+          const entry = { result: null, waiters: [] };
+          preloaded.set(key, entry);
+          loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, r => {
+            entry.result = r;
+            const waiters = entry.waiters.splice(0);
+            for (const w of waiters) w(r);
+          });
+        }
+      } else if (!K.scriptsDisabled && !hasImportMap && rels.includes('modulepreload')) {
+        const asM = /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attrs);
+        const as = asM ? lc(asM[1] || asM[2] || asM[3]) : 'script';
+        if (as === 'script' || as === '') modUrls.push(url);
+      }
+    }
+    for (const url of modUrls) K.fetchModule(url);
+  }
+  if (K.scriptsDisabled) return;
+  const scriptSrc = html.length <= 65536
+    ? (html.includes('<!--') ? html.replace(/<!--[^]*?-->/g, '') : html)
+    : headClean;
+  if (!/<script\b[^>]*\ssrc\s*=/i.test(scriptSrc)) return;
   const urls = new Set();
-  for (const m of html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b([^>]*)>|<(template|noscript|textarea|style|xmp)\b[^]*?<\/\2\s*>/gi)) {
-    if (!m[1] || /\s(type|nomodule|async|integrity)\b/i.test(m[1])) continue;
+  for (const m of scriptSrc.matchAll(/<script\b([^>]*)>|<(template|noscript|textarea|style|xmp)\b[^]*?<\/\2\s*>/gi)) {
+    if (!m[1]) continue;
     const src = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(m[1]);
-    if (src) try { urls.add(new URL(src[1] || src[2] || src[3], K.baseURL()).href); } catch {}
+    if (!src) continue;
+    let url;
+    try { url = new URL(src[1] || src[2] || src[3], base).href; } catch { continue; }
+    if (/\btype\s*=\s*(?:"module"|'module'|module(?:\s|$))/i.test(m[1])) {
+      if (!hasImportMap && !/\bintegrity\b/i.test(m[1])) K.fetchModule(url);
+      continue;
+    }
+    if (/\s(type|nomodule|async|integrity)\b/i.test(m[1])) continue;
+    urls.add(url);
   }
   if (urls.size < 2) return;
   for (const url of urls) { const e = { result: null, then: null }; early.set(url, e); loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => { if (e.then) e.then(r); else e.result = r; }); }

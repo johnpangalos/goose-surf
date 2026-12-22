@@ -69,6 +69,7 @@ fn seed_reject(es: Es&) {
 // This is a local graph walk. It neither moves nor releases any active
 // storage. Already existing objects are stops, including the parent.
 fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
+    jit_flush_spares(es);
     let realm = es.realms[r];
     let g = realm.global;
     // A different prelude may initialize asynchronous state. Let it run

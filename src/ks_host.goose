@@ -44,6 +44,17 @@ fn incoming(es: Es&) -> Val {
     if n > 262144 { host_in_buf.clear(); }
     return v_str(js_tail(es, start));
 }
+fn incoming_latin1(es: Es&) -> Val {
+    let n = payload_size();
+    if n == 0 { return v_str(A_EMPTY); }
+    host_in_buf.resize(n, 0);
+    copy_payload(host_in_buf[..]);
+    let start = es.units.len;
+    es.units.resize(start + n, 0);
+    for i in n { es.units[start + i] = host_in_buf[i] as u16; }
+    if n > 262144 { host_in_buf.clear(); }
+    return v_str(js_tail(es, start));
+}
 recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     if id != 2000 { return v_undef(), true; }
     let op = arg(es, ab, argc, 0).n as! i64;
@@ -58,7 +69,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return charset_decode(es, kind, bytes.r, (channel & 1) != 0, (channel & 2) != 0, state), true;
     }
     host_out_buf.clear();
-    if data.k == VK_STR { str_utf8(es, data.r, host_out_buf); }
+    if data.k == VK_STR {
+        if op == 34 && channel == 1 {
+            let s = es.strs[data.r];
+            host_out_buf.resize(s.len, 0);
+            for i in s.len { host_out_buf[i] = es.units[s.start + i] as u8; }
+        } else if (op == 37 && (channel & 2) != 0) || op == 39 {
+            str_utf8(es, data.r, host_out_buf);
+            host_out_buf.push(10);
+            let raw = arg(es, ab, argc, 3);
+            if raw.k == VK_STR {
+                let rs = es.strs[raw.r];
+                let base = host_out_buf.len;
+                host_out_buf.resize(base + rs.len, 0);
+                for i in rs.len { host_out_buf[base + i] = es.units[rs.start + i] as u8; }
+            }
+        } else {
+            str_utf8(es, data.r, host_out_buf);
+        }
+    }
     let result = transport(op, channel, host_out_buf[..]);
     if host_out_buf.len > 262144 { host_out_buf.clear(); }
     if result == -2 { return incoming(es), true; }
@@ -164,7 +193,7 @@ fn main() {
         host_clock(es);
         var burst: i64 = 0;
         while kind > 0 {
-            let msg = incoming(es);
+            let msg = if kind == 17 { incoming_latin1(es) } else { incoming(es) };
             let result, success = call3(es, dispatch, v_undef(), v_int(kind), v_int(event_id()), msg);
             if !success { let e = es.exc; host_report(es, e); }
             run_microtasks(es);
@@ -175,7 +204,7 @@ fn main() {
         run_event_loop(es, 0);
         flush_logs(es);
         gc_spins += 1;
-        if kind == 0 || gc_spins >= 4 {
+        if kind == 0 || gc_spins >= 32 {
             gc_idle(es);
             gc_spins = 0;
         }

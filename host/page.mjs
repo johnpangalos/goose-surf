@@ -324,6 +324,11 @@ export class Page {
       return result;
     });
   }
+  singleNetSession() {
+    if (this.sessions.size !== 1) return null;
+    for (const [id, domains] of this.sessions) return domains.has('Network') ? id : null;
+    return null;
+  }
   // Sends an event to the sessions that enabled `domain` ('' for all).
   emit(domain, method, params) {
     if (method === 'Runtime.consoleAPICalled' || method === 'Log.entryAdded') {
@@ -1971,6 +1976,10 @@ export class Page {
           p = {...p, inspectedNodes:list.map(item => item.base === frame.base ? item.id : 0)};
         }
         if (this.#debuggers.size) {
+          if (method === 'Runtime.evaluate' && typeof p._ksExpr === 'number' && typeof Process !== 'undefined' && Process.readCachedExpr) {
+            const { _ksExpr, ...rest } = p;
+            p = { ...rest, expression: Process.readCachedExpr(_ksExpr) };
+          }
           const text = method === 'Runtime.evaluate' ? p.expression : p.functionDeclaration;
           const debugScript = this.#nextScript++;
           if (typeof text === 'string' && text.length <= 1048576) {

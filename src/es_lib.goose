@@ -3062,8 +3062,9 @@ recursive fn native_array_impl(es: Es&, code: i64, f: i64, this: Val, ab: i64, a
                                             var buf_cap = min(len, max(kept + 64, 1024));
                                             bytes_grow_zero(es, buf_cap * src_size);
                                             if kept > 0 { let _ = typed_write_els_checked(es, buf_start, src_kind, init_start, kept); }
-                                            if init_start + (es.objs[out].el_cap as i64) == es.els.len {
-                                                es.els.resize(init_start);
+                                            if init_start + (es.objs[out].el_cap as i64) == els_len(es) {
+                                                if es.jit_live_els >= 0 { es.jit_live_els = init_start; }
+                                                else { es.els.resize(init_start); }
                                                 es.objs[out].el_len = 0;
                                                 es.objs[out].el_cap = 0;
                                             }

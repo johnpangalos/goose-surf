@@ -80,12 +80,13 @@ export class CookieJar {
   }
   // The Cookie header of a request made from `fromSite` (a URL, or null for a user's own navigation).
   header(href, from = null, topLevel = false) {
+    if (this.#cookies.length === 0) return '';
     const same = from === null || site(href) === site(from);
     return this.#for(href).filter(c => same || c.sameSite === 'None' || (topLevel && c.sameSite !== 'Strict')).map(c => (c.name ? `${c.name}=${c.value}` : c.value)).join('; ');
   }
   // [name, value] pairs that scripts on the page may read.
   forScript(href) {
-    if (!/^https?:/.test(href)) return [];
+    if (this.#cookies.length === 0 || !/^https?:/.test(href)) return [];
     return this.#for(href).filter(c => !c.httpOnly).map(c => [c.name, c.value]);
   }
 

@@ -20,11 +20,34 @@ export const encodingOf = label => {
   return /^[\x20-\x7e]+$/.test(name) ? NAMES.get(name.toLowerCase()) ?? null : null;
 };
 export const decodeAs = (bytes, name) => {
+  if (name === 'UTF-8' && typeof bytes.bytes === 'string') {
+    if (bytes._utf8 !== undefined) return bytes._utf8;
+    let out;
+    if (typeof bridge === 'function') {
+      out = bridge(28, 0, 'UTF-8', bytes.bytes, 0);
+      if (out === null) throw TypeError('Invalid encoded text');
+      if (out.charCodeAt(0) === 0xFEFF) out = out.slice(1);
+    } else {
+      out = (decoderFor(name) ?? new TextDecoder(name)).decode(bytes);
+    }
+    bytes._utf8 = out;
+    return out;
+  }
   if (name === 'x-user-defined') return bytes.toString('latin1').replace(/[\x80-\xff]/g, c => String.fromCharCode(0xf700 + c.charCodeAt(0)));
   if (name === 'replacement') return bytes.length ? '�' : '';
   return (decoderFor(name) ?? new TextDecoder(name)).decode(bytes);
 };
-const bom = b => (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'UTF-8' : b[0] === 0xfe && b[1] === 0xff ? 'UTF-16BE' : b[0] === 0xff && b[1] === 0xfe ? 'UTF-16LE' : null);
+const bom = b => {
+  if (b.length < 2) return null;
+  const s = b.bytes;
+  if (typeof s === 'string') {
+    const b0 = s.charCodeAt(0), b1 = s.charCodeAt(1);
+    return b0 === 0xef && b1 === 0xbb && b.length >= 3 && s.charCodeAt(2) === 0xbf ? 'UTF-8'
+      : b0 === 0xfe && b1 === 0xff ? 'UTF-16BE'
+      : b0 === 0xff && b1 === 0xfe ? 'UTF-16LE' : null;
+  }
+  return b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 'UTF-8' : b[0] === 0xfe && b[1] === 0xff ? 'UTF-16BE' : b[0] === 0xff && b[1] === 0xfe ? 'UTF-16LE' : null;
+};
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const trimHttpWs = s => s.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
 export const splitHeaderValue = input => {
@@ -78,25 +101,51 @@ export const parseMime = s => {
   }
   return { essence: (m[1] + '/' + m[2]).toLowerCase(), params };
 };
+const EXTRACT_MIME_CACHE = new Map();
+const EMPTY_MIME_PARAMS = new Map();
 export const extractMime = raw => {
   if (!raw) return null;
-  const combined = Array.isArray(raw) ? raw.join(', ') : raw;
+  const combined = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : raw.join(', ')) : raw;
   if (!combined) return null;
-  let charset = null, essence = null, type = null;
-  for (const part of splitHeaderValue(combined)) {
-    const m = parseMime(part);
-    if (!m || m.essence === '*/*') continue;
-    type = m;
-    if (m.essence !== essence) { charset = m.params.has('charset') ? m.params.get('charset') : null; essence = m.essence; }
-    else if (!m.params.has('charset') && charset !== null) m.params.set('charset', charset);
+  if (combined.length <= 128) {
+    const hit = EXTRACT_MIME_CACHE.get(combined);
+    if (hit !== undefined) return hit;
+  }
+  let type = null;
+  if (!combined.includes(',') && !combined.includes(';')) {
+    const s = trimHttpWs(combined);
+    const sl = s.indexOf('/');
+    if (sl > 0 && sl < s.length - 1 && s.indexOf('/', sl + 1) < 0 && HTTP_TOKEN.test(s.slice(0, sl)) && HTTP_TOKEN.test(s.slice(sl + 1))) {
+      const ess = s.toLowerCase();
+      if (ess !== '*/*') type = { essence: ess, params: EMPTY_MIME_PARAMS };
+    }
+  } else {
+    let charset = null, essence = null;
+    for (const part of splitHeaderValue(combined)) {
+      const m = parseMime(part);
+      if (!m || m.essence === '*/*') continue;
+      type = m;
+      if (m.essence !== essence) { charset = m.params.has('charset') ? m.params.get('charset') : null; essence = m.essence; }
+      else if (!m.params.has('charset') && charset !== null) m.params.set('charset', charset);
+    }
+  }
+  if (combined.length <= 128) {
+    if (EXTRACT_MIME_CACHE.size >= 128) EXTRACT_MIME_CACHE.clear();
+    EXTRACT_MIME_CACHE.set(combined, type);
   }
   return type;
 };
 export const isNoSniff = headers => {
-  const raw = Array.isArray(headers)
-    ? headers.filter(([k]) => k.toLowerCase() === 'x-content-type-options').map(([, v]) => v).join(', ')
-    : (headers ?? '');
+  let raw = '';
+  if (Array.isArray(headers)) {
+    for (let i = 0; i < headers.length; i++) {
+      if (headers[i][0].toLowerCase() === 'x-content-type-options') {
+        raw = raw ? raw + ', ' + headers[i][1] : headers[i][1];
+      }
+    }
+  } else raw = headers ?? '';
   if (!raw) return false;
+  if (!raw.includes(',')) return /^[\t ]*nosniff[\t ]*$/i.test(raw);
   const first = splitHeaderValue(raw)[0] ?? '';
   return /^[\t ]*nosniff[\t ]*$/i.test(first);
 };

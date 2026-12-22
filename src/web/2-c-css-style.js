@@ -855,11 +855,47 @@ const keyframed = (el, name, text, pe = '') => {
 };
 const underlying = (el, p, pe = '') => p.startsWith('--') || native(p) ? $.style(el, p, pe) : withCast(1, () => get(el, p, pe));
 const longsOf = name => { const p = CSSP.resolveName(name), s = SHORTS.get(p); return s ? s.longs : [p]; };
+const EMPTY_KEPT = [];
+const KEPT_LONGS = new Map();
+const keptLongsOf = name => {
+  let hit = KEPT_LONGS.get(name);
+  if (hit !== undefined) return hit;
+  const all = longsOf(name);
+  let out = null;
+  for (let i = 0; i < all.length; i++) {
+    const l = all[i];
+    if (PROPS.has(l) && !native(l)) (out ??= []).push(l);
+  }
+  hit = out ?? EMPTY_KEPT;
+  if (KEPT_LONGS.size >= 512) KEPT_LONGS.clear();
+  KEPT_LONGS.set(name, hit);
+  return hit;
+};
 const turned = (box, moved, list, out) => {
+  let hasWork = false;
+  for (let i = 0; i < moved.length; i++) {
+    const name = moved[i];
+    if (name === 'all' || name.startsWith('--') || keptLongsOf(name).length) { hasWork = true; break; }
+  }
+  if (!hasWork) return;
   const el = Array.isArray(box) ? box[0] : box;
   const pe = Array.isArray(box) ? (pseudoNames[box[1]] || '') : '';
-  const seen = new Set(), wanted = list && new Set(list.flatMap(longsOf));
-  for (const name of moved) {
+  let wanted = null;
+  if (list) {
+    wanted = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const ln = list[i];
+      if (ln.startsWith('--')) wanted.add(ln);
+      else {
+        const kl = keptLongsOf(ln);
+        for (let j = 0; j < kl.length; j++) wanted.add(kl[j]);
+      }
+    }
+    if (!wanted.size) return;
+  }
+  const seen = new Set();
+  for (let mi = 0; mi < moved.length; mi++) {
+    const name = moved[mi];
     if (name.startsWith('--')) {
       if (seen.has(name) || (wanted && !wanted.has(name))) continue;
       const syn = $.registered(name);
@@ -873,10 +909,12 @@ const turned = (box, moved, list, out) => {
       if (was !== now && was && now) out.push(box, name, was, now);
       continue;
     }
-    for (const l of name === 'all' ? list || [] : longsOf(name)) {
+    const items = name === 'all' ? (list || EMPTY_KEPT) : keptLongsOf(name);
+    for (let ii = 0; ii < items.length; ii++) {
+      const l = items[ii];
       if (!PROPS.has(l) || native(l)) continue;
       const p = physical(l, el, pe);
-      if (seen.has(p) || native(p) || wanted && !wanted.has(p) && !wanted.has(l)) continue;
+      if (seen.has(p) || native(p) || (wanted && !wanted.has(p) && !wanted.has(l))) continue;
       seen.add(p);
       const was = withCast(2, () => get(el, p, pe)), now = withCast(1, () => get(el, p, pe));
       if (was !== now) out.push(box, p, was, now);

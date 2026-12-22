@@ -242,7 +242,7 @@ const takeFont = (face, more) => {
   f.status = 'loaded';
   f.yes(face);
   for (const s of f.sets) fontsChanged(s);
-  $.touch();
+  $.touch(true);
   return true;
 };
 const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; if (f.id !== null) { $.dropFont(f.id); waitingFonts.delete(f.id); f.id = null; } f.no(e); for (const s of f.sets) fontsChanged(s); };
@@ -360,13 +360,29 @@ const pageFonts = () => {
 const ruledOwners = new Set();
 // The @font-face rules of a stylesheet, whose owner had others before.
 const RULED = $.symbol('font rules');
-const readFonts = (owner, text, base) => {
+const readFonts = (owner, text, base, preLowered = null) => {
   if (owner[RULED]) for (const f of owner[RULED]) removeFont(pageFonts(), f);
   hide(owner, RULED, null);
   if (!/@font-face/i.test(text)) return;
   const all = [];
   // Keep the native parser's offsets when skipping comments.
-  const source = lowered(text).replace(/\/\*[^]*?\*\//g, m => ' '.repeat(m.length));
+  const raw = preLowered !== null ? preLowered : lowered(text);
+  let source = raw;
+  let ci = raw.indexOf('/*');
+  if (ci >= 0) {
+    const segs = [];
+    let pos = 0;
+    while (ci >= 0) {
+      segs.push(raw.slice(pos, ci));
+      const ce = raw.indexOf('*/', ci + 2);
+      if (ce < 0) { segs.push(' '.repeat(raw.length - ci)); pos = raw.length; break; }
+      segs.push(' '.repeat(ce + 2 - ci));
+      pos = ce + 2;
+      ci = raw.indexOf('/*', pos);
+    }
+    if (pos < raw.length) segs.push(raw.slice(pos));
+    source = segs.join('');
+  }
   for (const m of source.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
     const d = {};
     for (const p of m[1].matchAll(/([\w-]+)\s*:\s*((?:"[^"]*"|'[^']*'|\([^)]*\)|[^;])*)/g)) d[lc(p[1])] = p[2].trim();
@@ -395,9 +411,27 @@ const cssRequestOptions = parsed => ({
 // Custom property values retain relative URLs until a declaration
 // substitutes them. Ordinary URLs are relative to this sheet immediately.
 const absoluteURLs = (text, base) => {
-  if (base === K.baseURL() || !/\burl\(/i.test(text)) return text;
+  if (base === K.baseURL()) return text;
+  const urlRe = /\burl\(/gi;
+  let um = urlRe.exec(text);
+  if (!um) return text;
+  const offsets = [];
+  let hasCustomUrl = false;
+  do {
+    const idx = um.index;
+    offsets.push(idx);
+    if (!hasCustomUrl) {
+      let j = idx;
+      while (j > 0) {
+        const ch = text.charCodeAt(j - 1);
+        if (ch === 59 || ch === 123 || ch === 125) break; // ';' '{' '}'
+        j--;
+      }
+      if (/--[^:;{}\s]+\s*:/.test(text.slice(j, idx))) hasCustomUrl = true;
+    }
+  } while ((um = urlRe.exec(text)));
   const deferred = [];
-  if (/--[^:;{}\s]+\s*:[^;{}]*\burl\(/i.test(text)) {
+  if (hasCustomUrl) {
     const pending = [[0, text.length]];
     while (pending.length) {
       const [start, end] = pending.pop();
@@ -407,14 +441,47 @@ const absoluteURLs = (text, base) => {
     }
     deferred.sort((a,b) => a[0] - b[0]);
   }
-  let next = 0;
-  return text.replace(/\burl\(\s*("[^"]*"|'[^']*'|[^"')\s][^\s)]*)\s*\)/gi, (all, u, offset) => {
-    while (next < deferred.length && deferred[next][1] <= offset) next++;
-    if (next < deferred.length && deferred[next][0] <= offset) return all;
-    u = unquote(u);
-    if (!u || /^(data:|#)/i.test(u)) return all;
-    try { return `url("${new URL(u, base).href}")`; } catch { return all; }
-  });
+  const n = text.length;
+  let out = null, lastEnd = 0, next = 0;
+  for (let k = 0; k < offsets.length; k++) {
+    const off = offsets[k];
+    while (next < deferred.length && deferred[next][1] <= off) next++;
+    if (next < deferred.length && deferred[next][0] <= off) continue;
+    let i = off + 4;
+    while (i < n && (text.charCodeAt(i) <= 32)) i++;
+    if (i >= n) continue;
+    const q = text.charCodeAt(i);
+    let uStart = i, uEnd = i;
+    if (q === 34 || q === 39) {
+      i++;
+      uStart = i;
+      while (i < n && text.charCodeAt(i) !== q) i++;
+      if (i >= n) continue;
+      uEnd = i;
+      i++;
+    } else {
+      if (q === 41) continue;
+      while (i < n) {
+        const c = text.charCodeAt(i);
+        if (c <= 32 || c === 41) break;
+        i++;
+      }
+      uEnd = i;
+    }
+    while (i < n && text.charCodeAt(i) <= 32) i++;
+    if (i >= n || text.charCodeAt(i) !== 41) continue;
+    const rawEnd = i + 1;
+    const u = text.slice(uStart, uEnd);
+    if (!u || /^(data:|#)/i.test(u)) continue;
+    let resolved;
+    try { resolved = `url("${new URL(u, base).href}")`; } catch { continue; }
+    if (!out) out = [];
+    out.push(text.slice(lastEnd, off), resolved);
+    lastEnd = rawEnd;
+  }
+  if (!out) return text;
+  out.push(text.slice(lastEnd));
+  return out.join('');
 };
 const IMPORTS = $.symbol('what a sheet imports'); // Map of URL to text
 const withImports = (text, base, seen, done, got) => {

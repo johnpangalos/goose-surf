@@ -464,6 +464,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.flow_reuse = false;
     if defer_place { es.placement_pending = true; return; }
     layout_place(es);
+    es.layout_struct_dirty = false;
     if !was_reuse && es.doc >= 0 && es.doc != es.trimmed_doc && es.boxes.len >= 512 {
         es.trimmed_doc = es.doc;
         if es.hp_stack.len == 0 {
@@ -892,6 +893,43 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     let disp = s_kw(es, st, X_DISPLAY);
     let _p = pst;
     if disp == W_NONE { return; }
+    if disp == W_INLINE && d.ns == 0 && (d.name == A_SPAN || d.name == A_A) &&
+       !lay_has_ruby && es.styles[st].extra < 0 &&
+       nd_shadow(es, c) < 0 && s_kw(es, st, X_POSITION) != W_ABSOLUTE && s_kw(es, st, X_POSITION) != W_FIXED &&
+       s_kw(es, st, X_FLOAT) == W_NONE && sv(es, st, X_CONTENT).k != CV_STR {
+        if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
+        let b = box_new(es, pb, c, st, BX_INLINE);
+        es.boxes[b].inl = true;
+        es.nodes[c].box = b as i32;
+        let ch = d.first;
+        if ch >= 0 && es.nodes[ch].next < 0 && is_text(es.nodes[ch].kind) {
+            let td = es.nodes[ch].data;
+            if es.strs[td].len > 0 && caps_of(es, st) == 0 {
+                let tb = box_new(es, b, ch, st, BX_TEXT);
+                es.boxes[tb].txt = td as i32;
+                es.boxes[tb].inl = true;
+                es.boxes[tb].anon = true;
+                es.nodes[ch].box = tb as i32;
+            }
+            return;
+        }
+        var k = ch;
+        while k >= 0 {
+            build_node(es, k, b, st);
+            k = es.nodes[k].next;
+        }
+        var all_inl = true;
+        var cb = es.boxes[b].first;
+        while cb >= 0 {
+            if (es.boxes[cb].out == 0 && (!es.boxes[cb].inl || (es.boxes[cb].kind == BX_INLINE && holds_block(es, cb)))) || table_part(es, cb) > 0 {
+                all_inl = false;
+                break;
+            }
+            cb = es.boxes[cb].next;
+        }
+        if !all_inl { box_fixup(es, b); }
+        return;
+    }
     if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
     if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) && !is_el(es, c, A_BUTTON) &&
         !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
@@ -1281,7 +1319,7 @@ fn box_fixup(es: Es&, b: i64) {
         if k == BX_BLOCK && ruby_in(es, b) { ruby_fixup(es, b, false); }
         else if !ruby_in(es, b) && !ruby_rtc(es, b) { ruby_fixup(es, b, true); }
     }
-    if k == BX_BLOCK && !es.any_letter && dict_or(es.rule_pes, atom(es, "first-line"), 0) == 0 {
+    if k == BX_BLOCK && !es.any_letter && pe_line < 0 {
         var any_tbl = false;
         var blk = false;
         var c = es.boxes[b].first;
@@ -4234,6 +4272,139 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             es.il_ws = false;
         }
         if !fell { return; }
+    } else if !upright && !wrap && sp == 0.0 && wsp == 0.0 && tt == W_NONE && ascii_prepare(es, face) {
+        let size = font_size(fs);
+        let base = face * 128;
+        let lk0 = ascii_faces[face].lk0;
+        let lk1 = ascii_faces[face].lk1;
+        let nokern = es.faces[face].nokern || (lk0 == 0 && lk1 == 0);
+        let kface = if es.faces[face].base >= 0 { es.faces[face].base } else { face };
+        let upem = es.faces[face].upem;
+        if ws == W_PRE && !collapse && keep_nl && pe_line < 0 && text_alignment(es, st) != W_JUSTIFY {
+            var fell = false;
+            while i < s.len {
+                let c = es.units[s.start + i] as i64;
+                if c == 10 { es.items.push(LItem { k: IT_BR, box: b, d0: i, dn: 1 }); es.il_ws = true; i += 1; continue; }
+                if c < 32 || c >= 127 { fell = true; break; }
+                let st0 = i;
+                let at = es.ltext.len;
+                var w = 0.0;
+                var kv = 0.0;
+                var pc: i64 = -1;
+                while i < s.len {
+                    let u = es.units[s.start + i] as i64;
+                    if u < 32 || u >= 127 { break; }
+                    es.ltext.push(u as u16);
+                    w += ascii_chars[base + u].adv * size;
+                    if !nokern && pc >= 0 {
+                        let has_l = if pc < 64 { (lk0 & (1 << pc)) != 0 } else { (lk1 & (1 << (pc - 64))) != 0 };
+                        if has_l {
+                            let lg = ascii_chars[base + pc].gid;
+                            if lg > 0 { kv += (kern_of(es, kface, lg, ascii_chars[base + u].gid) as f64) / upem; }
+                        }
+                    }
+                    pc = u;
+                    i += 1;
+                }
+                let n = i - st0;
+                es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: false });
+                es.il_ws = false;
+            }
+            if !fell { return; }
+        } else if ws == W_NOWRAP && collapse && !keep_nl {
+            var fell = false;
+            while i < s.len {
+                let c = es.units[s.start + i] as i64;
+                if c <= 32 && is_text_space(c) {
+                    let st0 = i;
+                    while i < s.len && is_text_space(es.units[s.start + i] as i64) { i += 1; }
+                    if es.il_ws { continue; }
+                    if discard_segment(es, s.start, s.len, st0, i) { continue; }
+                    es.il_ws = true;
+                    let at = es.ltext.len;
+                    es.ltext.push(32);
+                    es.items.push(LItem { k: IT_SPACE, box: b, s: at, n: 1, d0: st0, dn: i - st0, w: space, wrap: false });
+                    continue;
+                }
+                let st0 = i;
+                let at = es.ltext.len;
+                var w = 0.0;
+                var kv = 0.0;
+                var pc: i64 = -1;
+                var ok = true;
+                while i < s.len {
+                    let u = es.units[s.start + i] as i64;
+                    if u <= 32 && is_text_space(u) { break; }
+                    if u < 32 || u >= 127 || u == '-' { ok = false; break; }
+                    es.ltext.push(u as u16);
+                    w += ascii_chars[base + u].adv * size;
+                    if !nokern && pc >= 0 {
+                        let has_l = if pc < 64 { (lk0 & (1 << pc)) != 0 } else { (lk1 & (1 << (pc - 64))) != 0 };
+                        if has_l {
+                            let lg = ascii_chars[base + pc].gid;
+                            if lg > 0 { kv += (kern_of(es, kface, lg, ascii_chars[base + u].gid) as f64) / upem; }
+                        }
+                    }
+                    pc = u;
+                    i += 1;
+                }
+                if !ok {
+                    es.ltext.resize(at);
+                    i = st0;
+                    fell = true;
+                    break;
+                }
+                let n = i - st0;
+                es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: w + kv * size, brk: false, wrap: false,
+                    word_head: text_word_head(es, b, st0, s.start, mark) });
+                es.il_ws = false;
+            }
+            if !fell { return; }
+        }
+    } else if !upright && sp == 0.0 && wsp == 0.0 && tt == W_NONE &&
+              ((wrap && (fl & LF_PLAIN_TEXT) != 0) || (!wrap && ws == W_NOWRAP && collapse && !keep_nl)) {
+        // Fast ASCII word splitter for web fonts (where ascii_prepare is false):
+        // feeds words directly into text_width's 4096-entry tw_cache.
+        var fell = false;
+        while i < s.len {
+            let c = es.units[s.start + i] as i64;
+            if c <= 32 && is_text_space(c) {
+                let st0 = i;
+                while i < s.len && is_text_space(es.units[s.start + i] as i64) { i += 1; }
+                if es.il_ws {
+                    if st0 == 0 && wrap { collapsed_opportunity(es, mark); }
+                    continue;
+                }
+                if discard_segment(es, s.start, s.len, st0, i) { continue; }
+                es.il_ws = true;
+                let at = es.ltext.len;
+                es.ltext.push(32);
+                es.items.push(LItem { k: IT_SPACE, box: b, s: at, n: 1, d0: st0, dn: i - st0, w: space, wrap: wrap });
+                continue;
+            }
+            let st0 = i;
+            let at = es.ltext.len;
+            var ok = true;
+            while i < s.len {
+                let u = es.units[s.start + i] as i64;
+                if u <= 32 && is_text_space(u) { break; }
+                if u < 32 || u >= 127 || u == '-' || (u < 64 && i + 1 < s.len && (es.units[s.start + i + 1] as i64) >= 0xFE00) { ok = false; break; }
+                es.ltext.push(u as u16);
+                i += 1;
+            }
+            if !ok {
+                es.ltext.resize(at);
+                i = st0;
+                fell = true;
+                break;
+            }
+            let n = i - st0;
+            let ww = text_width(es, face, fs, 0.0, at, n);
+            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: st0, dn: n, w: ww, brk: false, wrap: wrap,
+                word_head: text_word_head(es, b, st0, s.start, mark) });
+            es.il_ws = false;
+        }
+        if !fell { return; }
     }
     let use_dictionary = wrap && wb != W_BREAK_ALL && !anywhere &&
         (wb == W_NORMAL || wb < 0 || !str_eq_ascii(es, wb, "manual"));
@@ -5248,6 +5419,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
     var paragraph = true;
     var visible_height = -1.0;
     var ruby_tail = 0.0;
+    var line_opens: OpenI[32] = [OpenI { box: 0, x: 0.0, shift: 0.0 }; 32];
+    var line_opens_n: i64 = 0;
+    var line_opens_over = false;
     while p < end {
         let line_top = y;
         let line_st = if fl_done { -1 } else { fl_st };
@@ -5641,6 +5815,17 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if !blank && !quirky { inline_line_extent(es, ob, groups, active_group, shift, a, d); }
             es.opens[j].shift = shift;
         }
+        if has_open || bidi {
+            let cur_n = es.opens.len - om;
+            if cur_n <= 32 {
+                line_opens_over = false;
+                line_opens_n = cur_n;
+                for j in cur_n { line_opens[j] = es.opens[om + j]; }
+            } else {
+                line_opens_over = true;
+                line_opens_n = 0;
+            }
+        }
         // Checkboxes and radios anchor to their border box. Only lines
         // sharing this baseline need to recenter fallback font metrics.
         // Look at the final line range after resolving wrap opportunities.
@@ -5741,7 +5926,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             while active_group >= 0 { finish_inline_group(groups, active_group, a, d, tall, bottom_extent); }
             // undo the open-box bookkeeping; positioning repeats it
-            if p == mark { es.opens.resize(om); } else { restore_opens(es, om, mark, p); }
+            if has_open {
+                if !line_opens_over {
+                    es.opens.resize(om);
+                    for j in line_opens_n { es.opens.push(line_opens[j]); }
+                } else {
+                    restore_opens(es, om, mark, p);
+                }
+            }
         }
         if p == e {
             // The marker is a child of the root inline. A displaced
@@ -5868,7 +6060,13 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             es.opens.resize(om);
             bidi_line(es, p, e, cx, ln, groups[..]);
             cx = lx + lw;
-            restore_opens(es, om, mark, e);
+            if !line_opens_over {
+                es.opens.resize(om);
+                for j in line_opens_n { es.opens.push(line_opens[j]); }
+                advance_opens(es, om, p, e);
+            } else {
+                restore_opens(es, om, mark, e);
+            }
         } else if !has_open && !has_atom && !forced && !has_abs && !has_float && es.opens.len == om {
             for j in p..e {
                 let it = es.items[j];
@@ -6126,7 +6324,14 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         }
         first = false;
         if !blank { indent = if forced { hard_indent } else { soft_indent }; }
-        if e != next_line { restore_opens(es, om, mark, next_line); }
+        if measure && has_open && es.opens.len > om {
+            var s = 0.0;
+            for j in om..es.opens.len {
+                s += inl_shift(es, es.opens[j].box);
+                es.opens[j].shift = s;
+            }
+        }
+        if e != next_line { advance_opens(es, om, e, next_line); }
         p = next_line;
     }
     es.opens.resize(om);
@@ -6536,12 +6741,10 @@ fn next_float_edge(es: const Es&, y: f64) -> f64 {
     for i in es.fl_mark..es.floats.len { let e = es.floats[i].y1 - es.bfc_y; if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; } }
     return ny;
 }
-// Put es.opens back to the inline boxes open at item p, after the measuring
-// walk over its line.
-fn restore_opens(es: Es&, om: i64, mark: i64, p: i64) {
-    es.opens.resize(om);
-    var i = mark;
-    while i < p {
+// Advance es.opens across items [from, to) without rescanning from mark.
+fn advance_opens(es: Es&, om: i64, from: i64, to: i64) {
+    var i = from;
+    while i < to {
         let it = es.items[i];
         if it.k == IT_OPEN {
             var s = inl_shift(es, it.box);
@@ -6551,6 +6754,12 @@ fn restore_opens(es: Es&, om: i64, mark: i64, p: i64) {
         else if it.k == IT_CLOSE && es.opens.len > om { es.opens.resize(es.opens.len - 1); }
         i += 1;
     }
+}
+// Put es.opens back to the inline boxes open at item p, after the measuring
+// walk over its line.
+fn restore_opens(es: Es&, om: i64, mark: i64, p: i64) {
+    es.opens.resize(om);
+    advance_opens(es, om, mark, p);
 }
 // The block container whose lines hold inline-level box b.
 fn ifc_root(es: const Es&, b: i64) -> i64 {

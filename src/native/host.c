@@ -95,9 +95,27 @@ void buf_puts(Buf *b, const char *s) { buf_append(b, s, strlen(s)); }
 void buf_putc(Buf *b, char c) { buf_reserve(b, 1); b->data[b->len++] = c; b->data[b->len] = '\0'; }
 
 static void append_json_escaped(Buf *b, const char *s, size_t n, int latin1) {
+    buf_reserve(b, n + 16);
     buf_putc(b, '"');
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
+    size_t i = 0;
+    while (i < n) {
+        size_t run = i;
+        if (latin1) {
+            while (i < n) {
+                unsigned char c = (unsigned char)s[i];
+                if (c < 0x20 || c >= 0x80 || c == '"' || c == '\\') break;
+                i++;
+            }
+        } else {
+            while (i < n) {
+                unsigned char c = (unsigned char)s[i];
+                if (c < 0x20 || c == '"' || c == '\\') break;
+                i++;
+            }
+        }
+        if (i > run) buf_append(b, s + run, i - run);
+        if (i >= n) break;
+        unsigned char c = (unsigned char)s[i++];
         if (c == '"') buf_puts(b, "\\\"");
         else if (c == '\\') buf_puts(b, "\\\\");
         else if (c == '\b') buf_puts(b, "\\b");
@@ -109,11 +127,9 @@ static void append_json_escaped(Buf *b, const char *s, size_t n, int latin1) {
             char esc[8];
             snprintf(esc, sizeof esc, "\\u%04x", c);
             buf_puts(b, esc);
-        } else if (latin1 && c >= 0x80) {
+        } else {
             buf_putc(b, (char)(0xC0 | (c >> 6)));
             buf_putc(b, (char)(0x80 | (c & 0x3F)));
-        } else {
-            buf_putc(b, (char)c);
         }
     }
     buf_putc(b, '"');
@@ -1042,6 +1058,20 @@ static void ws_send_frame(Client *c, uint8_t opcode, const void *data, size_t le
     ws_send_iov(c, opcode, &p, len ? 1 : 0);
 }
 
+static void ws_queue_frame(Client *c, uint8_t opcode, const void *data, size_t len) {
+    if (!c || !c->ws_open || c->closing) return;
+    if (len >= 16384) {
+        if (c->out_off < c->out.len) client_flush(c);
+        ws_send_frame(c, opcode, data, len);
+        return;
+    }
+    uint8_t hdr[10];
+    size_t hlen = ws_make_hdr(hdr, (uint8_t)(0x80 | opcode), len);
+    buf_append(&c->out, (const char *)hdr, hlen);
+    if (len > 0) buf_append(&c->out, (const char *)data, len);
+    if (c->out.len - c->out_off >= 16384) client_flush(c);
+}
+
 static int is_browser_ws_path(const char *path) {
     if (strncmp(path, "/devtools/browser", 17) != 0) return 0;
     const char *p = path + 17;
@@ -1176,6 +1206,8 @@ static void handle_client_http(Client *c) {
     free(req);
 }
 
+static void post_ws_client_text(int client_id, const uint8_t *payload, size_t plen);
+
 static void handle_client_ws(Client *c) {
     for (;;) {
         size_t avail = c->in.len - c->in_off;
@@ -1237,11 +1269,11 @@ static void handle_client_ws(Client *c) {
             }
             if (c->frag.len + (size_t)plen > MAX_WS_PAYLOAD) { c->closing = 1; break; }
             if (fin && c->frag.len == 0) {
-                if (c->frag_op == 0x1) post_event(2, c->id, payload, (size_t)plen);
+                if (c->frag_op == 0x1) post_ws_client_text(c->id, payload, (size_t)plen);
             } else {
                 buf_append(&c->frag, payload, (size_t)plen);
                 if (fin) {
-                    if (c->frag_op == 0x1) post_event(2, c->id, c->frag.data, c->frag.len);
+                    if (c->frag_op == 0x1) post_ws_client_text(c->id, (const uint8_t *)c->frag.data, c->frag.len);
                     if (c->frag.cap > 262144) buf_free(&c->frag);
                     else c->frag.len = 0;
                 }
@@ -1366,6 +1398,302 @@ static void recycle_clear(void) {
     }
 }
 
+/* Bounded C-side pre-escaped JSON body cache (<= 128 entries, <= 24 MiB,
+   cleared when all pages close) so repeated subresource deliveries bypass
+   JS JSON.stringify and str_utf8 completely. */
+#define BODY_CACHE_SLOTS 128
+#define BODY_CACHE_MAX_BYTES (24ULL * 1024 * 1024)
+#define BODY_CACHE_MAX_ITEM (4ULL * 1024 * 1024)
+
+typedef struct {
+    uint32_t id;
+    char *json;
+    size_t len;
+} CachedBody;
+
+static CachedBody body_cache[BODY_CACHE_SLOTS];
+static uint32_t body_cache_next_id = 1;
+static uint32_t body_cache_ring;
+static size_t body_cache_bytes;
+
+static void body_cache_clear(void) {
+    for (int i = 0; i < BODY_CACHE_SLOTS; i++) {
+        free(body_cache[i].json);
+        body_cache[i].json = NULL;
+        body_cache[i].len = 0;
+        body_cache[i].id = 0;
+    }
+    body_cache_bytes = 0;
+    body_cache_ring = 0;
+}
+
+static const CachedBody *body_cache_find(uint32_t id) {
+    if (id == 0) return NULL;
+    for (int i = 0; i < BODY_CACHE_SLOTS; i++) {
+        if (body_cache[i].id == id && body_cache[i].json) return &body_cache[i];
+    }
+    return NULL;
+}
+
+#define EXPR_CACHE_SLOTS 16
+typedef struct {
+    CachedBody body;
+    uint64_t hash;
+} ExprCacheSlot;
+static ExprCacheSlot expr_cache[EXPR_CACHE_SLOTS];
+static uint32_t expr_cache_ring = 0;
+static uint32_t expr_cache_seq = 1;
+
+static const CachedBody *expr_cache_find(uint32_t id) {
+    if ((id & 0x80000000u) == 0) return NULL;
+    for (int i = 0; i < EXPR_CACHE_SLOTS; i++) {
+        if (expr_cache[i].body.id == id && expr_cache[i].body.json) return &expr_cache[i].body;
+    }
+    return NULL;
+}
+
+static uint32_t expr_cache_put_raw(const uint8_t *json_str, size_t n) {
+    if (n < 2 || n > BODY_CACHE_MAX_ITEM * 2) return 0;
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < n; i++) {
+        h ^= (uint64_t)json_str[i];
+        h *= 1099511628211ULL;
+    }
+    for (int i = 0; i < EXPR_CACHE_SLOTS; i++) {
+        if (expr_cache[i].body.json && expr_cache[i].hash == h &&
+            expr_cache[i].body.len == n && memcmp(expr_cache[i].body.json, json_str, n) == 0) {
+            return expr_cache[i].body.id;
+        }
+    }
+    char *copy = (char *)malloc(n);
+    if (!copy) return 0;
+    memcpy(copy, json_str, n);
+    uint32_t slot = expr_cache_ring++ & (EXPR_CACHE_SLOTS - 1);
+    if (expr_cache[slot].body.json) free(expr_cache[slot].body.json);
+    uint32_t seq = expr_cache_seq++ & 0x7FFFFFFFu;
+    if (seq == 0) seq = expr_cache_seq++ & 0x7FFFFFFFu;
+    uint32_t id = 0x80000000u | seq;
+    expr_cache[slot].body.id = id;
+    expr_cache[slot].body.json = copy;
+    expr_cache[slot].body.len = n;
+    expr_cache[slot].hash = h;
+    return id;
+}
+
+static size_t json_skip_ws(const uint8_t *s, size_t pos, size_t n) {
+    while (pos < n && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n')) pos++;
+    return pos;
+}
+
+static size_t json_scan_str(const uint8_t *s, size_t pos, size_t n) {
+    if (pos >= n || s[pos] != '"') return n + 1;
+    pos++;
+    while (pos < n) {
+        uint8_t c = s[pos++];
+        if (c == '"') return pos;
+        if (c == '\\') {
+            if (pos >= n) return n + 1;
+            pos++;
+        }
+    }
+    return n + 1;
+}
+
+static size_t json_skip_val(const uint8_t *s, size_t pos, size_t n, int depth) {
+    if (depth > 32) return n + 1;
+    pos = json_skip_ws(s, pos, n);
+    if (pos >= n) return n + 1;
+    uint8_t c = s[pos];
+    if (c == '"') return json_scan_str(s, pos, n);
+    if (c == '{' || c == '[') {
+        uint8_t close = (c == '{') ? '}' : ']';
+        pos = json_skip_ws(s, pos + 1, n);
+        if (pos < n && s[pos] == close) return pos + 1;
+        for (;;) {
+            if (c == '{') {
+                pos = json_scan_str(s, pos, n);
+                if (pos > n) return n + 1;
+                pos = json_skip_ws(s, pos, n);
+                if (pos >= n || s[pos] != ':') return n + 1;
+                pos++;
+            }
+            pos = json_skip_val(s, pos, n, depth + 1);
+            if (pos > n) return n + 1;
+            pos = json_skip_ws(s, pos, n);
+            if (pos >= n) return n + 1;
+            if (s[pos] == close) return pos + 1;
+            if (s[pos] != ',') return n + 1;
+            pos = json_skip_ws(s, pos + 1, n);
+        }
+    }
+    while (pos < n && s[pos] != ',' && s[pos] != '}' && s[pos] != ']' &&
+           s[pos] != ' ' && s[pos] != '\t' && s[pos] != '\r' && s[pos] != '\n') pos++;
+    return pos;
+}
+
+/* Intercept large incoming Runtime.evaluate expressions before UTF-16 decode & JSON.parse. */
+static void post_ws_client_text(int client_id, const uint8_t *payload, size_t plen) {
+    if (plen < 4096 || plen > BODY_CACHE_MAX_ITEM * 2) {
+        post_event(2, client_id, payload, plen);
+        return;
+    }
+    size_t pos = json_skip_ws(payload, 0, plen);
+    if (pos >= plen || payload[pos] != '{') {
+        post_event(2, client_id, payload, plen);
+        return;
+    }
+    pos = json_skip_ws(payload, pos + 1, plen);
+    int is_eval = 0;
+    size_t key_start = 0, val_start = 0, val_end = 0;
+    int has_expr = 0, has_ks_expr = 0;
+    while (pos < plen && payload[pos] != '}') {
+        size_t ks = pos;
+        size_t ke = json_scan_str(payload, ks, plen);
+        if (ke > plen) { has_expr = 0; break; }
+        size_t klen = ke - ks;
+        pos = json_skip_ws(payload, ke, plen);
+        if (pos >= plen || payload[pos] != ':') { has_expr = 0; break; }
+        pos = json_skip_ws(payload, pos + 1, plen);
+        if (klen == 8 && memcmp(payload + ks, "\"method\"", 8) == 0) {
+            size_t ve = json_scan_str(payload, pos, plen);
+            if (ve > plen) { has_expr = 0; break; }
+            if (ve - pos == 18 && memcmp(payload + pos, "\"Runtime.evaluate\"", 18) == 0) is_eval = 1;
+            pos = ve;
+        } else if (klen == 8 && memcmp(payload + ks, "\"params\"", 8) == 0 && pos < plen && payload[pos] == '{') {
+            pos = json_skip_ws(payload, pos + 1, plen);
+            while (pos < plen && payload[pos] != '}') {
+                size_t pks = pos;
+                size_t pke = json_scan_str(payload, pks, plen);
+                if (pke > plen) { has_expr = 0; pos = plen + 1; break; }
+                size_t pklen = pke - pks;
+                pos = json_skip_ws(payload, pke, plen);
+                if (pos >= plen || payload[pos] != ':') { has_expr = 0; pos = plen + 1; break; }
+                pos = json_skip_ws(payload, pos + 1, plen);
+                if (pklen == 12 && memcmp(payload + pks, "\"expression\"", 12) == 0 && pos < plen && payload[pos] == '"') {
+                    size_t ve = json_scan_str(payload, pos, plen);
+                    if (ve > plen) { has_expr = 0; pos = plen + 1; break; }
+                    if (ve - pos >= 4096) {
+                        key_start = pks;
+                        val_start = pos;
+                        val_end = ve;
+                        has_expr = 1;
+                    }
+                    pos = ve;
+                } else {
+                    if (pklen == 9 && memcmp(payload + pks, "\"_ksExpr\"", 9) == 0) has_ks_expr = 1;
+                    pos = json_skip_val(payload, pos, plen, 1);
+                    if (pos > plen) { has_expr = 0; break; }
+                }
+                pos = json_skip_ws(payload, pos, plen);
+                if (pos < plen && payload[pos] == ',') { pos = json_skip_ws(payload, pos + 1, plen); continue; }
+                break;
+            }
+            if (pos >= plen || payload[pos] != '}') { has_expr = 0; break; }
+            pos++;
+        } else {
+            pos = json_skip_val(payload, pos, plen, 0);
+            if (pos > plen) { has_expr = 0; break; }
+        }
+        pos = json_skip_ws(payload, pos, plen);
+        if (pos < plen && payload[pos] == ',') { pos = json_skip_ws(payload, pos + 1, plen); continue; }
+        break;
+    }
+    if (is_eval && has_expr && !has_ks_expr && pos < plen && payload[pos] == '}') {
+        uint32_t handle = expr_cache_put_raw(payload + val_start, val_end - val_start);
+        if (handle != 0) {
+            char rep[32];
+            int rlen = snprintf(rep, sizeof rep, "\"_ksExpr\":%u", handle);
+            size_t tail_len = plen - val_end;
+            size_t out_len = key_start + (size_t)rlen + tail_len;
+            char small[16384];
+            char *out = out_len <= sizeof small ? small : (char *)malloc(out_len);
+            if (out) {
+                memcpy(out, payload, key_start);
+                memcpy(out + key_start, rep, (size_t)rlen);
+                memcpy(out + key_start + (size_t)rlen, payload + val_end, tail_len);
+                post_event(2, client_id, out, out_len);
+                if (out != small) free(out);
+                return;
+            }
+        }
+    }
+    post_event(2, client_id, payload, plen);
+}
+
+static int utf8_valid_strict(const uint8_t *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        while (i + 8 <= n) {
+            uint64_t v;
+            memcpy(&v, s + i, 8);
+            if (v & 0x8080808080808080ULL) break;
+            i += 8;
+        }
+        if (i >= n) break;
+        uint8_t c = s[i];
+        if (c < 0x80) { i++; continue; }
+        if (c >= 0xC2 && c <= 0xDF) {
+            if (i + 1 >= n || (s[i + 1] & 0xC0) != 0x80) return 0;
+            i += 2;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            if (i + 2 >= n || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80) return 0;
+            if (c == 0xE0 && s[i + 1] < 0xA0) return 0;
+            if (c == 0xED && s[i + 1] >= 0xA0) return 0; /* surrogates */
+            i += 3;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            if (i + 3 >= n || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80 || (s[i + 3] & 0xC0) != 0x80) return 0;
+            if (c == 0xF0 && s[i + 1] < 0x90) return 0;
+            if (c == 0xF4 && s[i + 1] >= 0x90) return 0;
+            i += 4;
+        } else {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int utf8_has_surrogate(const uint8_t *s, size_t n) {
+    for (size_t i = 0; i + 2 < n; i++) {
+        if (s[i] == 0xED && (s[i + 1] & 0xE0) == 0xA0) return 1;
+    }
+    return 0;
+}
+
+static int64_t body_cache_put(const char *src, size_t n, int latin1) {
+    if (n == 0 || n > BODY_CACHE_MAX_ITEM) return 0;
+    if (!latin1 && utf8_has_surrogate((const uint8_t *)src, n)) return 0;
+    Buf b; buf_init(&b);
+    if (latin1) buf_append_latin1_json_str(&b, src, n);
+    else buf_append_json_str(&b, src, n);
+    if (b.len > BODY_CACHE_MAX_ITEM * 2) { buf_free(&b); return 0; }
+
+    /* Evict oldest entries while over byte budget. */
+    int tries = 0;
+    while (body_cache_bytes + b.len > BODY_CACHE_MAX_BYTES && tries < BODY_CACHE_SLOTS) {
+        uint32_t slot = (body_cache_ring + (uint32_t)tries) & (BODY_CACHE_SLOTS - 1);
+        if (body_cache[slot].json) {
+            body_cache_bytes -= body_cache[slot].len;
+            free(body_cache[slot].json);
+            body_cache[slot].json = NULL;
+            body_cache[slot].len = 0;
+            body_cache[slot].id = 0;
+        }
+        tries++;
+    }
+    uint32_t slot = body_cache_ring++ & (BODY_CACHE_SLOTS - 1);
+    if (body_cache[slot].json) {
+        body_cache_bytes -= body_cache[slot].len;
+        free(body_cache[slot].json);
+    }
+    uint32_t id = body_cache_next_id++;
+    if (id == 0) id = body_cache_next_id++;
+    body_cache[slot].id = id;
+    body_cache[slot].json = b.data;
+    body_cache[slot].len = b.len;
+    body_cache_bytes += b.len;
+    return (int64_t)id;
+}
+
 static void page_fd_set(int fd, Page *p) {
     if (fd < 0) return;
     if ((size_t)fd >= page_by_fd_cap) {
@@ -1413,7 +1741,10 @@ static void drop_page(Page *p) {
     buf_free(&p->input);
     buf_free(&p->output);
     free(p);
-    if (pages_count == 0) recycle_clear();
+    if (pages_count == 0) {
+        recycle_clear();
+        body_cache_clear();
+    }
 }
 
 static int plain_text(const char *data, size_t n) {
@@ -1634,6 +1965,10 @@ static int open_page(int from_reserved) {
 static int poll_event(int64_t due) {
     static struct pollfd *pfds;
     static int pfds_cap;
+
+    for (Client *c = clients_head; c; c = c->next) {
+        if (c->out_off < c->out.len) client_flush(c);
+    }
 
     while (!ev_head) {
 #ifdef KS_PGO_TRAIN
@@ -2174,12 +2509,13 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
         Client *c = find_client((int)id);
         if (c && c->ws_open && !c->closing) {
             if (op == 4) {
+                if (c->out_off < c->out.len) client_flush(c);
                 uint8_t code[2] = { 0x03, 0xE8 };
                 ws_send_frame(c, 0x8, code, 2);
                 c->closing = 1;
                 if (c->out_off == c->out.len) drop_client(c, 0);
             } else {
-                ws_send_frame(c, 0x1, data.data, (size_t)data.len);
+                ws_queue_frame(c, 0x1, data.data, (size_t)data.len);
             }
         }
         return 0;
@@ -2206,6 +2542,236 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
             buf_putc(&p->output, '\n');
             page_flush(p);
         }
+        return 0;
+    }
+    if (op == 34) return body_cache_put((const char *)data.data, (size_t)data.len, id != 0);
+    if (op == 35) {
+        Page *p = find_page((int)id);
+        if (!p) return 0;
+        const char *s = (const char *)data.data;
+        size_t n = (size_t)data.len;
+        uint32_t handle = 0;
+        size_t pos = 0;
+        while (pos < n && s[pos] >= '0' && s[pos] <= '9') {
+            handle = handle * 10u + (uint32_t)(s[pos++] - '0');
+        }
+        if (pos == 0 || pos + 2 > n || s[pos] != '{') return -1;
+        const char *hdr = s + pos;
+        size_t hlen = n - pos;
+        if (hlen < 2 || hdr[hlen - 2] != '}' || hdr[hlen - 1] != '}') return -1;
+        const CachedBody *cb = (handle & 0x80000000u) ? expr_cache_find(handle) : body_cache_find(handle);
+        if (!cb) return -1;
+        static const char body_key[] = ",\"body\":";
+        static const char body_end[] = "}}\n";
+        size_t total = (hlen - 2) + (sizeof(body_key) - 1) + cb->len + (sizeof(body_end) - 1);
+        size_t queued = p->output.len - p->out_off;
+        if ((uint64_t)total >= max_page_bytes - queued) {
+            page_ended(p);
+            return -1;
+        }
+        if (queued == 0) {
+            struct iovec iov[4] = {
+                { .iov_base = (void *)hdr, .iov_len = hlen - 2 },
+                { .iov_base = (void *)body_key, .iov_len = sizeof(body_key) - 1 },
+                { .iov_base = cb->json, .iov_len = cb->len },
+                { .iov_base = (void *)body_end, .iov_len = sizeof(body_end) - 1 },
+            };
+            ssize_t w = writev(p->fd, iov, 4);
+            if (w == (ssize_t)total) return 0;
+            size_t skip = (w > 0) ? (size_t)w : 0;
+            if (w < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                shutdown(p->fd, SHUT_RDWR);
+                return 0;
+            }
+            buf_reserve(&p->output, total - skip);
+            for (int k = 0; k < 4; k++) {
+                if (skip >= iov[k].iov_len) { skip -= iov[k].iov_len; continue; }
+                buf_append(&p->output, (const char *)iov[k].iov_base + skip, iov[k].iov_len - skip);
+                skip = 0;
+            }
+            page_flush(p);
+            return 0;
+        }
+        buf_reserve(&p->output, total);
+        buf_append(&p->output, hdr, hlen - 2);
+        buf_append(&p->output, body_key, sizeof(body_key) - 1);
+        buf_append(&p->output, cb->json, cb->len);
+        buf_append(&p->output, body_end, sizeof(body_end) - 1);
+        page_flush(p);
+        return 0;
+    }
+    if (op == 36) {
+        /* Splice cached JSON string as "expression" into {"t":"cdp",...,"params":{...}} */
+        Page *p = find_page((int)id);
+        if (!p) return 0;
+        const char *s = (const char *)data.data;
+        size_t n = (size_t)data.len;
+        uint32_t handle = 0;
+        size_t pos = 0;
+        while (pos < n && s[pos] >= '0' && s[pos] <= '9') {
+            handle = handle * 10u + (uint32_t)(s[pos++] - '0');
+        }
+        if (pos == 0 || pos + 2 > n || s[pos] != '{') return -1;
+        const char *hdr = s + pos;
+        size_t hlen = n - pos;
+        if (hlen < 3 || hdr[hlen - 2] != '}' || hdr[hlen - 1] != '}') return -1;
+        const CachedBody *cb = (handle & 0x80000000u) ? expr_cache_find(handle) : body_cache_find(handle);
+        if (!cb) return -1;
+        int empty_params = (hdr[hlen - 3] == '{');
+        const char *ekey = empty_params ? "\"expression\":" : ",\"expression\":";
+        size_t ekey_len = empty_params ? 13 : 14;
+        static const char expr_end[] = "}}\n";
+        size_t total = (hlen - 2) + ekey_len + cb->len + (sizeof(expr_end) - 1);
+        size_t queued = p->output.len - p->out_off;
+        if ((uint64_t)total >= max_page_bytes - queued) {
+            page_ended(p);
+            return -1;
+        }
+        if (queued == 0) {
+            struct iovec iov[4] = {
+                { .iov_base = (void *)hdr, .iov_len = hlen - 2 },
+                { .iov_base = (void *)ekey, .iov_len = ekey_len },
+                { .iov_base = cb->json, .iov_len = cb->len },
+                { .iov_base = (void *)expr_end, .iov_len = sizeof(expr_end) - 1 },
+            };
+            ssize_t w = writev(p->fd, iov, 4);
+            if (w == (ssize_t)total) return 0;
+            size_t skip = (w > 0) ? (size_t)w : 0;
+            if (w < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                shutdown(p->fd, SHUT_RDWR);
+                return 0;
+            }
+            buf_reserve(&p->output, total - skip);
+            for (int k = 0; k < 4; k++) {
+                if (skip >= iov[k].iov_len) { skip -= iov[k].iov_len; continue; }
+                buf_append(&p->output, (const char *)iov[k].iov_base + skip, iov[k].iov_len - skip);
+                skip = 0;
+            }
+            page_flush(p);
+            return 0;
+        }
+        buf_reserve(&p->output, total);
+        buf_append(&p->output, hdr, hlen - 2);
+        buf_append(&p->output, ekey, ekey_len);
+        buf_append(&p->output, cb->json, cb->len);
+        buf_append(&p->output, expr_end, sizeof(expr_end) - 1);
+        page_flush(p);
+        return 0;
+    }
+    if (op == 38) {
+        uint32_t handle = (uint32_t)id;
+        const CachedBody *cb = (handle & 0x80000000u) ? expr_cache_find(handle) : body_cache_find(handle);
+        if (!cb) return -1;
+        set_current_take(cb->json, cb->len);
+        return -2;
+    }
+    if (op == 39) {
+        /* Direct C JSON-escape + send for Commit with raw UTF-8 HTML bytes. */
+        int page_id = (int)(id >> 1);
+        int streaming = (int)(id & 1);
+        Page *p = find_page(page_id);
+        if (!p) return 0;
+        const char *s = (const char *)data.data;
+        size_t n = (size_t)data.len;
+        const char *nl = memchr(s, '\n', n);
+        if (!nl || nl == s) return -1;
+        size_t hlen = (size_t)(nl - s);
+        if (hlen < 2 || s[0] != '{' || s[hlen - 1] != '}') return -1;
+        const char *raw = nl + 1;
+        size_t rlen = n - hlen - 1;
+        if (rlen >= 3 && (uint8_t)raw[0] == 0xEF && (uint8_t)raw[1] == 0xBB && (uint8_t)raw[2] == 0xBF) {
+            raw += 3;
+            rlen -= 3;
+        }
+        if (streaming && rlen > 0 && raw[rlen - 1] == '\r') return -1;
+        if (!utf8_valid_strict((const uint8_t *)raw, rlen)) return -1;
+        static Buf cm_buf;
+        cm_buf.len = 0;
+        buf_reserve(&cm_buf, hlen + rlen + 64);
+        buf_append(&cm_buf, s, hlen - 1);
+        buf_puts(&cm_buf, ",\"html\":");
+        buf_append_json_str(&cm_buf, raw, rlen);
+        buf_puts(&cm_buf, "}\n");
+        size_t total = cm_buf.len;
+        size_t queued = p->output.len - p->out_off;
+        if ((uint64_t)total >= max_page_bytes - queued) {
+            page_ended(p);
+            return -1;
+        }
+        if (queued == 0) {
+            ssize_t w = send(p->fd, cm_buf.data, total, MSG_NOSIGNAL);
+            if (w == (ssize_t)total) {
+                if (cm_buf.cap > 524288) buf_free(&cm_buf);
+                return 0;
+            }
+            size_t skip = (w > 0) ? (size_t)w : 0;
+            if (w < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                shutdown(p->fd, SHUT_RDWR);
+                if (cm_buf.cap > 524288) buf_free(&cm_buf);
+                return 0;
+            }
+            buf_append(&p->output, cm_buf.data + skip, total - skip);
+            page_flush(p);
+            if (cm_buf.cap > 524288) buf_free(&cm_buf);
+            return 0;
+        }
+        buf_append(&p->output, cm_buf.data, total);
+        page_flush(p);
+        if (cm_buf.cap > 524288) buf_free(&cm_buf);
+        return 0;
+    }
+    if (op == 37) {
+        /* Direct C JSON-escape + writev for streaming HTML document chunks. */
+        int page_id = (int)(id >> 2);
+        int is_end = (int)(id & 1);
+        int is_raw = (int)(id & 2);
+        Page *p = find_page(page_id);
+        if (!p) return 0;
+        const char *s = (const char *)data.data;
+        size_t n = (size_t)data.len;
+        const char *nl = memchr(s, '\n', n);
+        if (!nl || nl == s) return -1;
+        size_t l_len = (size_t)(nl - s);
+        const char *txt = nl + 1;
+        size_t t_len = n - l_len - 1;
+        if (is_raw) {
+            if (!is_end && t_len > 0 && txt[t_len - 1] == '\r') return -1;
+            if (!utf8_valid_strict((const uint8_t *)txt, t_len)) return -1;
+        } else if (utf8_has_surrogate((const uint8_t *)txt, t_len)) return -1;
+        static Buf ds_buf;
+        ds_buf.len = 0;
+        buf_reserve(&ds_buf, t_len + l_len + 96);
+        buf_puts(&ds_buf, "{\"t\":\"fetched\",\"id\":-1,\"r\":{\"documentStream\":");
+        buf_append_json_str(&ds_buf, s, l_len);
+        buf_puts(&ds_buf, ",\"text\":");
+        buf_append_json_str(&ds_buf, txt, t_len);
+        buf_puts(&ds_buf, is_end ? ",\"end\":true}}\n" : ",\"end\":false}}\n");
+        size_t total = ds_buf.len;
+        size_t queued = p->output.len - p->out_off;
+        if ((uint64_t)total >= max_page_bytes - queued) {
+            page_ended(p);
+            return -1;
+        }
+        if (queued == 0) {
+            ssize_t w = send(p->fd, ds_buf.data, total, MSG_NOSIGNAL);
+            if (w == (ssize_t)total) {
+                if (ds_buf.cap > 524288) buf_free(&ds_buf);
+                return 0;
+            }
+            size_t skip = (w > 0) ? (size_t)w : 0;
+            if (w < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
+                shutdown(p->fd, SHUT_RDWR);
+                if (ds_buf.cap > 524288) buf_free(&ds_buf);
+                return 0;
+            }
+            buf_append(&p->output, ds_buf.data + skip, total - skip);
+            page_flush(p);
+            if (ds_buf.cap > 524288) buf_free(&ds_buf);
+            return 0;
+        }
+        buf_append(&p->output, ds_buf.data, total);
+        page_flush(p);
+        if (ds_buf.cap > 524288) buf_free(&ds_buf);
         return 0;
     }
     if (op == 7) {

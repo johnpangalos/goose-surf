@@ -7,6 +7,7 @@ import { Process } from './process.mjs';
 const STUCK_MS = 60_000;
 const IDLE_NEG1 = Object.freeze({ idle: -1 });
 const COMMITTED_TRUE = Object.freeze({ committed: true });
+const EXPR_HANDLES = new Map();
 
 export class Engine {
   get owner() { return this; }
@@ -206,7 +207,73 @@ export class Engine {
     // Progress reports and dialog completion restart the clock.
     if (this.#owed === 1) this.#guard();
   }
-  #write(message) { if (!this.#exited) this.#process.writeLine(JSON.stringify(message)); }
+  #write(message) {
+    if (this.#exited) return;
+    if (message.t === 'commit' && message._rawHtml) {
+      const { html: _h, _rawHtml, ...crest } = message;
+      if (this.#process.writeCommitHtmlRaw &&
+          this.#process.writeCommitHtmlRaw(JSON.stringify(crest), _rawHtml.bytes, !!message.opts?.documentStream)) return;
+      const dec = new TextDecoder('utf-8').decode(_rawHtml);
+      this.#process.writeLine(JSON.stringify({ ...crest, html: dec }));
+      return;
+    }
+    if (message.t === 'fetched' && message.r) {
+      const r = message.r;
+      if (r._bodyHandle && this.#process.writeFetchedCached) {
+        const handle = r._bodyHandle;
+        const { body, _bodyHandle, _getBody, _onEvict, ...rest } = r;
+        const env = { t: 'fetched', id: message.id, ...(message.place !== undefined ? { place: message.place } : {}), ...(message.burst ? { burst: true } : {}), r: rest };
+        if (this.#process.writeFetchedCached(handle, JSON.stringify(env))) return;
+        if (_onEvict) _onEvict();
+        const mat = _getBody ? _getBody() : body;
+        this.#process.writeLine(JSON.stringify({ ...env, r: { ...rest, body: mat } }));
+        return;
+      }
+      if (message.id === -1 && r.documentStream !== undefined && r._rawBytes &&
+          message.place === undefined && !message.burst) {
+        if (this.#process.writeDocumentStreamRaw &&
+            this.#process.writeDocumentStreamRaw(r.documentStream, r._rawBytes.bytes, !!r.end)) return;
+        const text = new TextDecoder('utf-8').decode(r._rawBytes);
+        if (text.length >= 256 && this.#process.writeDocumentStream &&
+            this.#process.writeDocumentStream(r.documentStream, text, !!r.end)) return;
+        this.#process.writeLine(JSON.stringify({ t: 'fetched', id: -1, r: { documentStream: r.documentStream, text, end: !!r.end } }));
+        return;
+      }
+      if (message.id === -1 && r.documentStream !== undefined && typeof r.text === 'string' &&
+          r.text.length >= 256 && message.place === undefined && !message.burst && this.#process.writeDocumentStream) {
+        if (this.#process.writeDocumentStream(r.documentStream, r.text, !!r.end)) return;
+      }
+    } else if (message.t === 'cdp' && message.method === 'Runtime.evaluate' && message.params &&
+               this.#process.writeCdpExprCached) {
+      if (typeof message.params._ksExpr === 'number') {
+        const h = message.params._ksExpr;
+        const { _ksExpr, ...prest } = message.params;
+        const env = { t: 'cdp', ...(message.paused ? { paused: true } : {}), id: message.id, ...(message.place !== undefined ? { place: message.place } : {}), method: message.method, params: prest };
+        if (this.#process.writeCdpExprCached(h, JSON.stringify(env))) return;
+        const raw = typeof Process !== 'undefined' && Process.readCachedExpr ? Process.readCachedExpr(h) : null;
+        if (typeof raw === 'string') {
+          this.#process.writeLine(JSON.stringify({ ...env, params: { ...prest, expression: raw } }));
+          return;
+        }
+      } else if (typeof message.params.expression === 'string' && message.params.expression.length >= 4096 &&
+                 typeof Process !== 'undefined' && Process.cacheBody) {
+        const expr = message.params.expression;
+        let h = EXPR_HANDLES.get(expr);
+        if (h === undefined) {
+          h = Process.cacheBody(expr, false) || -1;
+          if (EXPR_HANDLES.size >= 16) EXPR_HANDLES.clear();
+          EXPR_HANDLES.set(expr, h);
+        }
+        if (h > 0) {
+          const { expression, ...prest } = message.params;
+          const env = { t: 'cdp', ...(message.paused ? { paused: true } : {}), id: message.id, ...(message.place !== undefined ? { place: message.place } : {}), method: message.method, params: prest };
+          if (this.#process.writeCdpExprCached(h, JSON.stringify(env))) return;
+          EXPR_HANDLES.delete(expr);
+        }
+      }
+    }
+    this.#process.writeLine(JSON.stringify(message));
+  }
   #guard() {
     clearTimeout(this.#watchdog);
     if (this.#owed > 0 && !this.#dialogOpen && !this.#exited) this.#watchdog = setTimeout(() => this.#crashed(), STUCK_MS);

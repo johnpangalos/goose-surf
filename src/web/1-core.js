@@ -8,7 +8,7 @@ const queueTask = $.queueTask;
 const { Date, Map, Set, WeakMap, Promise, Proxy, Reflect, RegExp, String, Number, Array, Error, TypeError, Symbol, setTimeout, clearTimeout, queueMicrotask } = G;
 // The VM shares intrinsic prototypes between same-origin realms.
 if (!$.embedder()) for (const [k, f] of [['__defineSetter__', { __defineSetter__(key, set) { const o = Object(this); if (typeof set !== 'function') throw new TypeError('Object.prototype.__defineSetter__: Expecting function'); Object.defineProperty(o, key, { set, enumerable: true, configurable: true }); } }], ['__lookupSetter__', { __lookupSetter__(key) { for (let o = Object(this); o !== null; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, key); if (d) return d.set; } } }]]) Object.defineProperty(Object.prototype, k, { value: f[k], writable: true, configurable: true, enumerable: false });
-const K = {}; // hooks called by the host, and shared internals
+const K = { _prejit: [] }; // hooks called by the host, and shared internals
 let listenerLimit = -1;
 K.watchViolations = config => {
   listenerLimit = config.handler ?? -1;
@@ -31,7 +31,7 @@ const isGlobal = t => t === G || (typeof t === 'object' && t !== null && $.class
   (_hasOwn.call(t, GLOBAL_BRAND) && t[GLOBAL_BRAND] === G) ||
   (_getProto(t) === G && _hasOwn.call(t, 'globalThis') && t.globalThis === t)
 ));
-const checkGlobal = t => { if (t !== undefined && t !== null && !isGlobal(t)) throw new TypeError('Illegal invocation'); return G; };
+const checkGlobal = t => { if (t === G || t === undefined || t === null || isGlobal(t)) return G; throw new TypeError('Illegal invocation'); };
 const checkET = t => {
   if (t === undefined || t === null || isGlobal(t)) return G;
   if (typeof t !== 'object') throw new TypeError('Illegal invocation');
@@ -58,10 +58,17 @@ const getters = (proto, map) => {
     Object.defineProperty(proto, k, { get: d.get || d, set: d.set, configurable: true, enumerable: true });
   }
 };
-const hide = (o, k, v) => { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); return v; };
+const hide = $.hide ?? ((o, k, v) => { Object.defineProperty(o, k, { value: v, writable: true, configurable: true, enumerable: false }); return v; });
 const str = v => (typeof v === 'string' ? v : typeof v === 'symbol' ? `${v}` : String(v));
 const lc = s => $.asciiLower(str(s));
-const uc = s => s.replace(/[a-z]+/g, x => x.toUpperCase());
+const UC_CACHE = new Map();
+const uc = s => {
+  let r = UC_CACHE.get(s);
+  if (r !== undefined) return r;
+  r = s.replace(/[a-z]+/g, x => x.toUpperCase());
+  if (s.length <= 64 && UC_CACHE.size < 256) UC_CACHE.set(s, r);
+  return r;
+};
 const illegal = () => { throw new TypeError('Illegal constructor'); };
 // Checks for arguments a caller left out.
 const needCount = (n, count, what) => { if (count < n) throw new TypeError(`Failed to execute ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${count} present.`); };
@@ -743,6 +750,7 @@ const addListener = (t, type, l) => {
   if (!arr.some(x => x.handler) && handlerOf(t, type)) arr[arr.length] = { handler: true, capture: false };
   arr[arr.length] = l;
 };
+if (K._prejit) K._prejit.push(checkGlobal, listOf, addListener, isRootShadow, isClosed, isClosedRoot);
 // Nodes consult their current document, including after adoption. An
 // inert HTML document is usable even though it also has no defaultView.
 const LEFT_DOC = $.symbol('document left');

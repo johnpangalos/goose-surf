@@ -664,6 +664,7 @@ class TreeWalker {
     }
   }
 }
+if (K._prejit) K._prejit.push(Object.getOwnPropertyDescriptor(TreeWalker.prototype, 'currentNode').get);
 const walkChild = (w, first, next) => {
   let n = first(w.at);
   while (n) {
