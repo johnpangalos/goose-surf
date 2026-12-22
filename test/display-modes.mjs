@@ -225,6 +225,17 @@ export async function displayModes({page,reference}) {
   }
 }
 
+function assertGreenSquare(rgb,file) {
+  let green=0,red=0;
+  for(let i=0;i<rgb.length;i+=3) {
+    const pixel=rgb.readUIntBE(i,3);
+    if(pixel===0x008000) green++;
+    if(pixel===0xff0000) red++;
+  }
+  console.log(file,{green,red});
+  assert.deepEqual({green,red},{green:10000,red:0},file);
+}
+
 // These two URLs are reference documents with no testharness completion.
 export async function displayReferences({page}) {
   await page.setViewportSize({width:320,height:240});
@@ -232,16 +243,10 @@ export async function displayReferences({page}) {
     const html=await readFile(join(process.env.WPT_SRC ?? '.wpt-ci','quirks',file),'utf8');
     await page.setContent(html);
     const rgb=colors(await page.screenshot(),320,240);
-    let green=0,red=0;
-    for(let i=0;i<rgb.length;i+=3) {
-      const pixel=rgb.readUIntBE(i,3);
-      if(pixel===0x008000) green++;
-      if(pixel===0xff0000) red++;
-    }
-    console.log(file,{green,red});
-    assert.deepEqual({green,red},{green:10000,red:0});
+    assertGreenSquare(rgb,file);
   }
   await flexGapReferences(page);
+  await absoluteSizingReferences(page);
 }
 
 // With 8px body margins the 304px inline axis fits three 88px items
@@ -279,5 +284,42 @@ async function flexGapReferences(page) {
     const actual = await capture(name + '.html');
     assert(actual.equals(await capture(ref)),name + ' differs from ' + ref);
     console.log(name,ref,'exact RGB match');
+  }
+}
+
+// Percentage edges resolve after intrinsic width selection (001, 003).
+// An intrinsic height does not make a 100% child resolve against the
+// 50px containing block (005–008). The reference uses a fixed square.
+async function absoluteSizingReferences(page) {
+  const root = join(process.env.WPT_SRC ?? '.wpt-ci','css/css-sizing');
+  const ref = '../reference/ref-filled-green-100px-square-only.html';
+  await page.setViewportSize({width:480,height:288});
+  await page.setContent(await readFile(join(root,ref),'utf8'));
+  const expected = colors(await page.screenshot(),480,288);
+  assertGreenSquare(expected,ref);
+  const square = [0,0,100,100];
+  for (const [id,height,child] of [
+    ['001',100,[-50,0,100,100]], // margin-left: -50%
+    ['003',100,[0,0,150,100]],  // padding-left: 50%
+    ['005',50,square], // fit-content block
+    ['006',50,square], // fit-content flex container
+    ['007',50,square], // min-content
+    ['008',50,square], // max-content
+  ]) {
+    const file = 'abspos-auto-sizing-fit-content-percentage-' + id + '.html';
+    await page.setContent(await readFile(join(root,file),'utf8'));
+    const layout = await page.evaluate(() => {
+      const container = document.querySelector('.container').getBoundingClientRect();
+      const box = selector => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return [r.left-container.left,r.top-container.top,r.width,r.height];
+      };
+      return {match:document.querySelector('link[rel=match]').getAttribute('href'),
+        height:container.height, absolute:box('.abs'), child:box('.child')};
+    });
+    assert.deepEqual(layout,{match:ref,height,absolute:square,child},file);
+    const actual = colors(await page.screenshot(),480,288);
+    assert(actual.equals(expected),file+' differs from '+ref);
+    console.log(file,layout,'exact RGB match');
   }
 }
