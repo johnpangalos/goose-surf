@@ -317,19 +317,40 @@ async function generatedMargins(browser, engine) {
         2147483647,2147483647);
       await numbers('low',`@page{counter-increment:page -1;${count}} @page:first{counter-reset:page -2147483647}`,
         -2147483648,-2147483648);
+
+      // A margin set wins over its own reset and increment. Reading the same
+      // name twice and then in another margin must not mutate the sheet.
+      const labels = (a,b,c) => `@top-left{width:50%;content:${a}}
+        @top-right{width:50%;content:${b}} @bottom-center{content:${c}}`;
+      const isolated = await capture('scopes',card(`html{counter-reset:folio 10}
+        @page{counter-increment:folio;
+          @top-left{counter-reset:folio 2;counter-increment:folio;counter-set:folio 7}
+          @top-right{counter-increment:folio folio}
+          ${labels('counter(folio)','counter(folio) "/" counters(folio,".",decimal)','counter(folio)')}}`),true);
+      const literal = await capture('scopes-ref',card(`@page{${labels('"7"','"13/13"','"11"')}}
+        @page:left{${labels('"7"','"14/14"','"12"')}}`));
+      assert.equal(isolated.sheets.length,2);
+      assertSamePages(literal.sheets,isolated.sheets,'isolated margin counters');
+
+      // An out-of-range increment is ignored before applying the next step.
+      // Repeat the job to detect accidental retention of its root seed.
+      await numbers('namedHigh',`html{counter-reset:folio 2147483647}
+        @page{counter-increment:folio 1 folio -1;
+          ${top('"Page " counter(folio) " / " counters(pages,".")')}}`,2147483646,2147483646);
     }
 
     // A static Grid reference places real text in the same 4em bands
     // without using generated content. 006 and 007 reuse 005's reference.
-    for (const id of ['004','005','006','007','008','009']) {
+    for (const id of ['004','005','006','007','008','009','010','011','012','013']) {
       const key = 'content-'+id+'-print';
       const html = await readFile(join(dirname(file),key+'.html'),'utf8');
       const refId = id==='006' || id==='007' ? '005' : id;
       const href = 'content-'+refId+'-print-ref.html';
       assert(html.includes('<link rel="match" href="'+href+'">'));
-      const result = await capture(key,html);
+      const scoped = Number(id)>=10;
+      const result = await capture(key,html,scoped);
       const reference = await capture(key+'-ref',await readFile(join(dirname(file),href),'utf8'));
-      const four = id==='008' || id==='009';
+      const four = Number(id)>=8;
       assert.equal(result.sheets.length,four ? 4 : 3,key);
       assertSamePages(reference.sheets,result.sheets,engine+' '+key);
       // Guard against shared blank labels, including :first suppression.
@@ -338,7 +359,7 @@ async function generatedMargins(browser, engine) {
         const rgb = sheet.subarray(-480*288*3);
         const hasInk = y => rgb.subarray(y*480*3,(y+64)*480*3).some(c=>c!==255);
         const numbered = id==='004' || i>0;
-        assert.equal(hasInk(0),four ? i===0 : numbered,key+' header '+(i+1));
+        assert.equal(hasInk(0),scoped ? id!=='010' : four ? i===0 : numbered,key+' header '+(i+1));
         assert.equal(hasInk(224),four || numbered,key+' footer '+(i+1));
       }
     }
