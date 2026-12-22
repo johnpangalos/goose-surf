@@ -606,6 +606,7 @@ const ParentNode = {
     replaceAll(this, f);
   },
   moveBefore(n, ref) {
+    need(2, arguments, "'moveBefore'");
     isNode(n, 'moveBefore'); ref = isNodeOrNull(ref, 'moveBefore', 2);
     const k = $.kind(n);
     if (k === 11 || k === 9 || k === 10 || k === 2 || $.root(n) !== $.root(this) && ($.connected(n) !== $.connected(this) || hostTop(n) !== hostTop(this))) hierarchy('State-preserving atomic move cannot be performed on nodes participating in an invalid hierarchy.');
