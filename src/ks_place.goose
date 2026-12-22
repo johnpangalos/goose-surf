@@ -5826,10 +5826,13 @@ fn kept_moved(es: Es&, key: i64) -> i64 {
     let st = motion_style(es, n, part);
     let told = if part == 0 { es.nodes[n].style_told } else { dict_or(es.told_pseudo, key, -1) };
     if st < 0 || told < 0 || told >= es.told_styles.len { return -1; }
+    if es.told_same_arena && st == told { return -1; }
     var a = es.told_styles[told].plain_vars;
     if a == -2 { a = es.told_styles[told].vars; }
     var b = es.styles[st].plain_vars;
     if b == -2 { b = es.styles[st].vars; }
+    if es.told_same_arena && a == b { return -1; }
+    if a < 0 && b < 0 { return -1; }
     var l: i64 = -1;
     for now in 2 {
         es.kept_seen.clear();
@@ -6316,7 +6319,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let easing = array_new(es);
         for i in es.css_easing.len {
             let k = es.css_easing[i];
-            if motion_owner(es, motion_node(k)) != es.doc { continue; }
+            let mn = motion_node(k);
+            if es.told_same_arena && motion_part(k) == 0 && es.nodes[mn].style == es.nodes[mn].style_told { continue; }
+            if motion_owner(es, mn) != es.doc { continue; }
             let names = kept_moved(es, k);
             if names < 0 { continue; }
             let w = motion_target(es, k);

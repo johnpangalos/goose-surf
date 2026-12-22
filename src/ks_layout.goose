@@ -180,11 +180,12 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
 }
 
 fn row_metrics_idx(es: Es&, st: i64) -> i64 {
-    if es.feats_used || style_building || st < 0 { return -1; }
+    if es.feats_lang || style_building || st < 0 { return -1; }
     let v = es.styles[st].values;
     if v < 0 { return -1; }
+    let fo = es.styles[st].feat_owner;
     let row = v / NX;
-    if row < style_row_cache.len && style_row_cache[row].mgen == font_cache_gen { return row; }
+    if row < style_row_cache.len && style_row_cache[row].mgen == font_cache_gen && style_row_cache[row].mfeat == fo { return row; }
     if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
     let face = style_face(es, st);
     let fs = s_fs(es, st);
@@ -203,6 +204,7 @@ fn row_metrics_idx(es: Es&, st: i64) -> i64 {
     style_row_cache[row].sd = lh - sa;
     ascii_prepare(es, face);
     style_row_cache[row].sp = metric_advance(es, face, 32, font_size(fs));
+    style_row_cache[row].mfeat = fo;
     style_row_cache[row].mgen = font_cache_gen;
     return row;
 }
@@ -2063,7 +2065,7 @@ fn intrinsic_override(es: Es&, st: i64, height: bool, is_block: bool) -> f64, bo
 fn track_intrinsic_sizes(es: Es&, n: i64, st: i64) {
     var i = remembered_index(es, n);
     let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
-    if i < 0 && cv != W_AUTO && es.styles[st].vars < 0 { return; }
+    if i < 0 && cv != W_AUTO && !es.styles[st].has_intrinsic { return; }
     let vertical = writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0;
     let _a, across = intrinsic_override(es, st, vertical, false);
     let _b, down = intrinsic_override(es, st, !vertical, true);
@@ -4723,7 +4725,7 @@ fn kern_items(es: Es&, mark: i64) {
                 let was = es.items[last];
                 let st = es.boxes[it.box].st;
                 let sw = es.boxes[was.box].st;
-                let face = if !es.feats_used { style_face_plain(es, st) } else { style_face(es, st) };
+                let face = if !es.feats_lang && es.styles[st].feat_owner < 0 { style_face_plain(es, st) } else { style_face(es, st) };
                 let a = es.ltext[was.s + was.n - 1] as i64;
                 let b2 = es.ltext[it.s] as i64;
                 // RTL text has already been mirrored, but the items
@@ -6076,7 +6078,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     if tf_ >= 0 { ts = tf_; }
                     var ta = asc;
                     var td = desc;
-                    if ts != st && (es.feats_used || st_vals < 0 || es.styles[ts].values != st_vals) {
+                    if ts != st && (es.feats_lang || es.styles[ts].feat_owner != es.styles[st].feat_owner || st_vals < 0 || es.styles[ts].values != st_vals) {
                         let trm = row_metrics_idx(es, ts);
                         if trm >= 0 { ta = style_row_cache[trm].asc; td = style_row_cache[trm].desc; }
                         else {
@@ -6133,7 +6135,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                         if tf_ >= 0 { ts = tf_; }
                         var ta = asc;
                         var td = desc;
-                        if ts != st && (es.feats_used || st_vals < 0 || es.styles[ts].values != st_vals) {
+                        if ts != st && (es.feats_lang || es.styles[ts].feat_owner != es.styles[st].feat_owner || st_vals < 0 || es.styles[ts].values != st_vals) {
                             let trm = row_metrics_idx(es, ts);
                             if trm >= 0 { ta = style_row_cache[trm].asc; td = style_row_cache[trm].desc; }
                             else {

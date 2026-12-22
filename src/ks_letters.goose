@@ -69,7 +69,7 @@ fn caps_said(es: Es&, st: i64) -> i64 {
 }
 // Those that have to be made, as the font has none.
 fn caps_of(es: Es&, st: i64) -> i64 {
-    if !es.feats_used { return 0; }
+    if !es.feats_lang && (st < 0 || es.styles[st].feat_owner < 0) { return 0; }
     let c = caps_said(es, st);
     if c == 0 { return 0; }
     if face_has(es, style_face_plain(es, st), if c == 3 { "unic" } else { "smcp" }) { return 0; }
@@ -110,24 +110,19 @@ fn local_features(es: const Es&, st: i64, parent: i64) -> bool {
     return false;
 }
 // The features a style asks for, as a text like `-kern+smcp`; -1 for none.
-fn feat_spec(es: Es&, st: i64, face: i64) -> i64 {
+fn feat_spec(es: Es&, st_in: i64, face: i64) -> i64 {
     // Petite caps depend on the face. Language can change the ligatures
     // without a declaration, so keep those documents keyed by element.
+    var st = st_in;
+    if !es.feats_lang {
+        let fo = es.styles[st].feat_owner as i64;
+        if fo < 0 { return -1; }
+        st = fo;
+    }
     let key = (st << 32) | face;
     let hit = es.feat_of.get(key);
     if hit { return hit; }
     var owner = st;
-    while !es.feats_lang && es.styles[owner].parent >= 0 {
-        let parent = es.styles[owner].parent;
-        if local_features(es, owner, parent) { break; }
-        owner = parent;
-        let inherited = es.feat_of.get((owner << 32) | face);
-        if inherited {
-            let spec: i64 = inherited;
-            es.feat_of.insert(key, spec);
-            return spec;
-        }
-    }
     var out: u8[>..] = [];
     var v, w = kept_of(es, st, "font-kerning", "font", "font", true);
     if v >= 0 && w == 0 && str_holds(es, v, "none") { feat_put(out, "kern", false); }

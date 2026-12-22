@@ -38,7 +38,7 @@ struct StyleRowCache {
     sgen: i64 = 0, sflags: i64 = 0,
     lgen: i64 = 0, lflags: i64 = 0,
     rfgen: i64 = 0, rface: i64 = -1,
-    mgen: i64 = 0, mface: i64 = 0,
+    mgen: i64 = 0, mface: i64 = 0, mfeat: i32 = -2,
     fs: f64 = 0.0, lh: f64 = 0.0, asc: f64 = 0.0, desc: f64 = 0.0,
     xh: f64 = 0.0, sa: f64 = 0.0, sd: f64 = 0.0, sp: f64 = 0.0
 }

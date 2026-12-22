@@ -176,11 +176,25 @@ fn ua_css(b: u8[>..]&) {
 
 var W_PERSPECTIVE: i64 = -1;
 var W_WEBKIT_PERSPECTIVE: i64 = -1;
+var W_FONT_PROP: i64 = -1;
+
+fn css_str_holds_ci(es: const Es&, id: i64, w: const u8[:]) -> bool {
+    let s = es.strs[id];
+    var i: i64 = 0;
+    while i + w.len <= s.len {
+        var ok = true;
+        for c, k in w { var u = es.units[s.start + i + k] as i64; if u >= 'A' && u <= 'Z' { u += 32; } if u != (c as i64) { ok = false; break; } }
+        if ok { return true; }
+        i += 1;
+    }
+    return false;
+}
 
 fn css_init(es: Es&) {
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
+    W_FONT_PROP = atom(es, "font");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
@@ -190,7 +204,10 @@ fn css_init(es: Es&) {
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
-    es.keep_bits.insert(atom(es, "scroll-snap-type"), 8);
+    es.keep_bits.insert(atom(es, "scroll-snap-type"), 9);
+    for w in ["contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-block-size", "contain-intrinsic-size"] {
+        es.keep_bits.insert(atom(es, w), 10);
+    }
     for w in [atom(es, "page-break-before"), atom(es, "page-break-after"), atom(es, "break-before"), atom(es, "break-after"), atom(es, "break-inside"), atom(es, "page-break-inside"), atom(es, "column-span"), atom(es, "-webkit-column-span"), atom(es, "-webkit-column-break-before"), atom(es, "-webkit-column-break-after"), atom(es, "-webkit-column-break-inside")] { es.keep_bits.insert(w, 3); }
     var i: i64 = 0;
     let t = CSS_PROPS;
@@ -4443,8 +4460,12 @@ fn style_update(es: Es&) {
                 }
             }
         }
+        es.told_same_arena = false;
+        es.told_changed.clear();
     } else {
         es.css_told = true;
+        es.told_same_arena = false;
+        es.told_changed.clear();
         es.told_vars.clear();
         es.told_styles.clear();
         es.told_pseudo.clear();
@@ -5526,24 +5547,49 @@ fn style_partial(es: Es&, layout_synced: bool) {
     if es.css_motion {
         if es.css_told {
             es.css_told = false;
-            es.told_vars.clear();
-            es.told_vars.append(es.cvars[..]);
-            es.told_styles.clear();
-            es.told_styles.append(es.styles[..]);
-            es.told_pseudo.clear();
-            for i in es.nodes.len {
-                let st = es.nodes[i].style;
-                es.nodes[i].style_told = st;
-                if st >= 0 && es.styles[st].extra >= 0 {
-                    for part in 1..MOTION_PARTS {
-                        let ps = motion_style(es, i, part);
-                        if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
+            if es.told_same_arena && es.told_vars.len <= es.cvars.len && es.told_styles.len <= es.styles.len {
+                if es.cvars.len > es.told_vars.len { es.told_vars.append(es.cvars[es.told_vars.len..]); }
+                if es.styles.len > es.told_styles.len { es.told_styles.append(es.styles[es.told_styles.len..]); }
+                let had_pseudo = es.told_pseudo.count > 0;
+                for ni in es.told_changed {
+                    let i = ni as i64;
+                    if i < 0 || i >= es.nodes.len { continue; }
+                    let st = es.nodes[i].style;
+                    es.nodes[i].style_told = st;
+                    if (st >= 0 && es.styles[st].extra >= 0) || had_pseudo {
+                        for part in 1..MOTION_PARTS {
+                            let key = motion_key(i, part);
+                            let ps = if st >= 0 && es.styles[st].extra >= 0 { motion_style(es, i, part) } else { -1 };
+                            if ps >= 0 { es.told_pseudo.insert(key, ps); }
+                            else if had_pseudo { es.told_pseudo.remove(key); }
+                        }
                     }
                 }
+                es.told_changed.clear();
+            } else {
+                es.told_vars.clear();
+                es.told_vars.append(es.cvars[..]);
+                es.told_styles.clear();
+                es.told_styles.append(es.styles[..]);
+                es.told_pseudo.clear();
+                for i in es.nodes.len {
+                    let st = es.nodes[i].style;
+                    es.nodes[i].style_told = st;
+                    if st >= 0 && es.styles[st].extra >= 0 {
+                        for part in 1..MOTION_PARTS {
+                            let ps = motion_style(es, i, part);
+                            if ps >= 0 { es.told_pseudo.insert(motion_key(i, part), ps); }
+                        }
+                    }
+                }
+                es.told_same_arena = true;
+                es.told_changed.clear();
             }
         }
     } else {
         es.css_told = true;
+        es.told_same_arena = false;
+        es.told_changed.clear();
     }
     let m0 = es.css_moving.len;
     let e0 = es.css_easing.len;
@@ -5801,6 +5847,7 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
     }
     let st = style_clone_for_motion(es, mb.style as i64, c);
     es.nodes[c].style = st as i32;
+    if es.sd_inc && es.told_same_arena { es.told_changed.push(c as i32); }
     if mb.moving { es.css_moving.push(c); }
     if mb.easing { es.css_easing.push(c); }
     if over >= 0 {
@@ -6221,9 +6268,13 @@ fn style_reset(es: Es&, st: i64) {
 fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
     let st = es.styles.len;
     var vars: i64 = -1;
-    if parent >= 0 { vars = es.styles[parent].vars; }
+    var feat_owner: i32 = -1;
+    if parent >= 0 {
+        vars = es.styles[parent].vars;
+        feat_owner = es.styles[parent].feat_owner;
+    }
     vars = css_vars_start(es, vars);
-    es.styles.push(Style { node: node as i32, parent: parent as i32, values: es.cvals.len as i32, vars: vars as i32 });
+    es.styles.push(Style { node: node as i32, parent: parent as i32, values: es.cvals.len as i32, vars: vars as i32, feat_owner: feat_owner });
     let at = es.cvals.len;
     es.cvals.resize(at + NX, CVal {});
     style_reset(es, st);
@@ -7278,6 +7329,8 @@ fn shared_key(es: const Es&, n: i64, parent: i64, inl: i64) -> i64 {
     for r in es.mroots { if r >= 0 && r != es.doc { return -1; } }
     for h in es.mhosts { if h >= 0 { return -1; } }
     var key: i64 = (((es.styles[parent].values as i64) + 1) * 31 + (es.nodes[n].name as i64)) & 0x7FFFFFFF;
+    let pf = es.styles[parent].feat_owner as i64;
+    if pf >= 0 { key = (key * 31 + pf + 1) & 0x7FFFFFFF; }
     if inl != 0 { key = (key * 131 + (inl >> 16) * 17 + (inl & 65535)) & 0x7FFFFFFF; }
     for r in es.mlist { key = (key * 257 + r) & 0x7FFFFFFF; }
     return key;
@@ -7302,7 +7355,7 @@ fn shared_find(es: const Es&, key: i64, n: i64, parent: i64, inl: i64) -> i64 {
     }
     if slot < 0 { return -1; }
     let x = es.shared_styles[slot];
-    if x.tag != es.nodes[n].name || x.inherited != es.styles[parent].values || x.inl != inl || x.count != es.mlist.len { return -1; }
+    if x.tag != es.nodes[n].name || x.inherited != es.styles[parent].values || x.parent_feat != es.styles[parent].feat_owner || x.inl != inl || x.count != es.mlist.len { return -1; }
     for i in x.count {
         if es.shared_rules[x.start + 2 * i] != es.mlist[i] || es.shared_rules[x.start + 2 * i + 1] != es.mkeys[i] { return -1; }
     }
@@ -7321,7 +7374,7 @@ fn shared_save(es: Es&, key: i64, st: i64, inl: i64) {
     sh_ckey[bi] = key;
     sh_cslot[bi] = slot;
     es.shared_styles.push(SharedStyle { tag: es.nodes[s.node].name, inherited: es.styles[s.parent].values,
-        start: es.shared_rules.len as i32, count: es.mlist.len as i32, inl: inl, template: s });
+        parent_feat: es.styles[s.parent].feat_owner, start: es.shared_rules.len as i32, count: es.mlist.len as i32, inl: inl, template: s });
     for i in es.mlist.len { es.shared_rules.push(es.mlist[i]); es.shared_rules.push(es.mkeys[i]); }
 }
 // Element n's style, inheriting from style `parent`.
@@ -7399,9 +7452,11 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         s.parent = parent as i32;
         es.styles.push(s);
         es.nodes[n].style = st as i32;
+        if es.sd_inc && es.told_same_arena { es.told_changed.push(n as i32); }
     } else {
         let _st = style_new(es, n, parent);
         es.nodes[n].style = st as i32;
+        if es.sd_inc && es.told_same_arena { es.told_changed.push(n as i32); }
         es.node_dependent = false;
         style_building = true;
         style_apply(es, st, inl);
@@ -8829,13 +8884,22 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
-        if bits == KEEP_FONT_FEATURE { return; }
+        if bits == KEEP_FONT_FEATURE {
+            if text >= 0 && (name != W_FONT_PROP || es.styles[st].feat_owner >= 0 || css_str_holds_ci(es, text, "small-caps")) {
+                es.styles[st].feat_owner = st as i32;
+            }
+            return;
+        }
         if bits == 7 {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_emphasis = true; }
             return;
         }
-        if bits == 8 {
+        if bits == 9 {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_scroll_snap = true; }
+            return;
+        }
+        if bits == 10 {
+            es.styles[st].has_intrinsic = true;
             return;
         }
         if bits == 6 {

@@ -229,7 +229,7 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
         return;
     }
     es_jit_set_arenas_b(es.code[..], es.wide_code[..], es.wide_base[..], es.consts[..], es.tmpls[..], es.reductions[..]);
-    var meta: i64[66] = [0; 66];
+    var meta: i64[72] = [0; 72];
     meta[0] = es.proto_ver;
     meta[1] = world;
     meta[2] = realm_global(es, world);
@@ -311,6 +311,12 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
     meta[63] = intrinsic_in(es, r, P_ARRAY_ITER);
     meta[64] = if SYM_HAS_INSTANCE >= 0 { key_sym(SYM_HAS_INSTANCE) } else { 0 };
     meta[65] = FN_HAS_INSTANCE_OBJ;
+    meta[66] = A_VALUE;
+    meta[67] = A_WRITABLE;
+    meta[68] = A_ENUMERABLE;
+    meta[69] = A_CONFIGURABLE;
+    meta[70] = A_GET;
+    meta[71] = A_SET;
     if es.dom_watch >= 0 {
         meta[35] = es.dom_doc_prop as i64;
         meta[36] = es.dom_doc_getter as i64;

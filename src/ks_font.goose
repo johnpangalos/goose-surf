@@ -386,7 +386,7 @@ fn web_cost(w: const WebFont&, weight: f64, slant: i64) -> f64 {
 }
 fn style_face(es: Es&, st: i64) -> i64 {
     let f = style_face_plain(es, st);
-    if !es.feats_used { return f; }
+    if !es.feats_lang && (st < 0 || es.styles[st].feat_owner < 0) { return f; }
     let spec = feat_spec(es, st, f);
     if spec < 0 { return f; }
     return face_variant(es, f, spec);
