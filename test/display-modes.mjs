@@ -247,6 +247,7 @@ export async function displayReferences({page,browser,reference}) {
   }
   await flexGapReferences(page);
   await absoluteSizingReferences(page);
+  await transformedTableReferences(page);
   await exhaustedColumns(page,reference ? browser.version() : null);
 }
 
@@ -322,6 +323,31 @@ async function absoluteSizingReferences(page) {
     const actual = colors(await page.screenshot(),480,288);
     assert(actual.equals(expected),file+' differs from '+ref);
     console.log(file,layout,'exact RGB match');
+  }
+}
+
+// Each table part must contain its fixed child just like the transformed
+// block in its own reference. Compare within each host, including the bold th.
+async function transformedTableReferences(page) {
+  const root = join(process.env.WPT_SRC ?? '.wpt-ci','css/css-transforms');
+  await page.setViewportSize({width:800,height:600});
+  for (const part of ['tbody','td','tfoot','th','thead','tr']) {
+    const name = 'transform-transformed-' + part + '-contains-fixed-position';
+    const ref = name + '-ref.html';
+    await page.setContent(await readFile(join(root,name+'.html'),'utf8'));
+    assert.equal(await page.getAttribute('link[rel=match]','href'),ref,name);
+    const actual = colors(await page.screenshot(),800,600);
+    await page.setContent(await readFile(join(root,ref),'utf8'));
+    assert(actual.equals(colors(await page.screenshot(),800,600)),name+' differs from '+ref);
+
+    // The 50px spacer and 45° rotation carry the lightblue label down
+    // past y=100. A blank pair or a viewport-fixed label at top:15px fails.
+    let blue = 0;
+    for (let y=100; y<140; y++) for (let x=0; x<96; x++) {
+      if (actual.readUIntBE((800*y+x)*3,3) === 0xadd8e6) blue++;
+    }
+    assert(blue > 0,name+' missing transformed fixed label');
+    console.log(name,ref,'exact RGB match',{blue});
   }
 }
 
