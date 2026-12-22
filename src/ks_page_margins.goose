@@ -14,7 +14,10 @@ const PDF_MARGIN_NAMES: const u8[:][16] = [
 
 struct PdfMarginDecl { d: CssDecl, text: i64 = -1, first: i64 = 0, count: i64 = 0 }
 struct PdfMarginBlock { parent: i64, position: i64, first: i64, count: i64 }
+struct PdfNamedCounter { name: i64, running: i64 = 0, value: i64 = 0, scoped: bool = false }
 root struct PdfMargins {
+    counters: PdfNamedCounter[>..] = [],
+    sheet: PrintCounterStyle = PrintCounterStyle {},
     used: bool[16] = [false; 16],
     blocks: PdfMarginBlock[>..] = [],
     decls: PdfMarginDecl[>..] = [],
@@ -49,9 +52,55 @@ fn pdf_page_counter(es: Es&, style: const PdfStyle&) -> bool, i64 {
     return reset, if reset { cnt_increment_value(start, delta) } else { delta };
 }
 
+// Resolve one name without touching the document's counter stack. As for
+// elements, apply repeated increments separately at the signed endpoints.
+fn pdf_counter_apply(es: Es&, ops: const PrintCounterStyle&, name: i64, base: i64) -> bool, bool, i64 {
+    let reset, start = cnt_said_value(es, ops.reset, X_COUNTER_RESET, name, 0);
+    let set, assigned = cnt_said_value(es, ops.assigned, X_COUNTER_SET, name, 0);
+    if set { return reset, true, assigned; }
+    var value = if reset { start } else { base };
+    var scoped = reset;
+    let inc = ops.increment;
+    if inc.k == CV_KW && inc.s == name { scoped = true; value = cnt_increment_value(value, 1); }
+    if inc.k == CV_STR {
+        let s = es.strs[inc.s];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if t.t == VT_IDENT && cnt_name(es, t) == name {
+                scoped = true;
+                value = cnt_increment_value(value, cnt_int(es, i + 1, 1));
+            }
+        }
+        es.vt.resize(mark);
+    }
+    return reset, scoped, value;
+}
+
+// Document input to the print job. Only the root seed is available today.
+// A fragment snapshot must come from layout, never the final DOM counter stack.
+fn pdf_counter_seed(es: Es&, name: i64) -> i64 {
+    if es.root_st < 0 { return 0; }
+    let root_ops = PrintCounterStyle { reset: sv(es, es.root_st, X_COUNTER_RESET),
+        increment: sv(es, es.root_st, X_COUNTER_INCREMENT), assigned: sv(es, es.root_st, X_COUNTER_SET) };
+    let _reset, _scoped, value = pdf_counter_apply(es, root_ops, name, 0);
+    return value;
+}
+
 // Advance once per final sheet, including sheets with no generated boxes.
 // Speculative pagination and repeated margin measurements cannot advance it.
-fn pdf_margin_advance(margins: PdfMargins&, page: const PrintSheet&, pages: i64) {
+fn pdf_margin_advance(es: Es&, margins: PdfMargins&, page: const PrintSheet&, pages: i64) {
+    margins.sheet = page.counters;
+    for i in margins.counters.len {
+        let c = margins.counters[i];
+        let base = if margins.total == 0 { pdf_counter_seed(es, c.name) } else { c.running };
+        let reset, scoped, value = pdf_counter_apply(es, page.counters, c.name, base);
+        // A page reset shadows the outer sequence for this sheet alone.
+        margins.counters[i].scoped = scoped;
+        margins.counters[i].value = value;
+        margins.counters[i].running = if reset { base } else { value };
+    }
     margins.total = pages;
     margins.number = if page.page_restart { page.page_step } else { cnt_increment_value(margins.number, page.page_step) };
 }
@@ -61,14 +110,31 @@ fn pdf_margin_advance(margins: PdfMargins&, page: const PrintSheet&, pages: i64)
 const PDF_CURRENT_PAGE: i64 = -2;
 const PDF_TOTAL_PAGES: i64 = -3;
 
-fn pdf_margin_part(es: Es&, t: VTok) -> i64 {
+const PDF_FIRST_NAMED: i64 = -4;
+fn pdf_margin_part(es: Es&, margins: PdfMargins&, t: VTok) -> i64 {
     if t.t == VT_STR { return t.s; }
-    if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "counter") { return -1; }
+    if t.t != VT_FUNC { return -1; }
+    let plural = str_eq_ascii(es, t.s, "counters");
+    if !plural && !str_eq_ascii(es, t.s, "counter") { return -1; }
     var sp = SelP { pos: t.lo, end: t.hi };
     sp_ws(es, sp);
     let name = sp_ident(es, sp, false);
     if name < 0 { return -1; }
+    let key = str_lower_ascii(es, name);
+    if key == W_NONE || key == W_INITIAL || key == W_INHERIT || key == W_UNSET ||
+        css_reverts(key) || str_eq_ascii(es, key, "default") { return -1; }
     sp_ws(es, sp);
+    if plural {
+        // Page and margin operations obscure outer names. With a single
+        // visible value the required separator is parsed but never emitted.
+        if sp_unit(es, sp, 0) != ',' { return -1; }
+        sp.pos += 1;
+        sp_ws(es, sp);
+        let q = sp_unit(es, sp, 0);
+        if q != 34 && q != 39 { return -1; }
+        let _separator = sp_string(es, sp);
+        sp_ws(es, sp);
+    }
     if sp_unit(es, sp, 0) == ',' {
         sp.pos += 1;
         sp_ws(es, sp);
@@ -78,31 +144,44 @@ fn pdf_margin_part(es: Es&, t: VTok) -> i64 {
     if sp.pos != sp.end { return -1; }
     if str_eq_ascii(es, name, "page") { return PDF_CURRENT_PAGE; }
     if str_eq_ascii(es, name, "pages") { return PDF_TOTAL_PAGES; }
-    return -1;
+    for c, i in margins.counters { if c.name == name { return PDF_FIRST_NAMED - i; } }
+    margins.counters.push(PdfNamedCounter { name: name });
+    return PDF_FIRST_NAMED - (margins.counters.len - 1);
 }
 
-fn pdf_margin_text(es: Es&, margins: const PdfMargins&, first: i64, count: i64) -> i64 {
-    let start = es.units.len;
+fn pdf_margin_text(es: Es&, margins: const PdfMargins&, first: i64, count: i64, ops: PrintCounterStyle) -> i64 {
+    let start = es.cnt_buf.len;
     var space = false;
     for i in first..first + count {
         let id = margins.parts[i];
         if id < 0 {
-            if space { es.units.push(32); space = false; }
-            let mark = es.cnt_buf.len;
-            cnt_decimal(es, if id == PDF_CURRENT_PAGE { margins.number } else { margins.total }, 0);
-            for j in mark..es.cnt_buf.len { es.units.push(es.cnt_buf[j]); }
-            es.cnt_buf.resize(mark);
+            if space { es.cnt_buf.push(32); space = false; }
+            var value = margins.total; // "pages" is immutable at every scope.
+            if id != PDF_TOTAL_PAGES {
+                let c = if id == PDF_CURRENT_PAGE {
+                    PdfNamedCounter { name: atom(es, "page"), value: margins.number, scoped: true }
+                } else { margins.counters[PDF_FIRST_NAMED - id] };
+                let _reset, scoped, local = pdf_counter_apply(es, ops, c.name, c.value);
+                // Unshadowed document values need the actual stack at the
+                // fragment boundary. Keep those labels unsupported for now.
+                if !scoped && !c.scoped { es.cnt_buf.resize(start); return -1; }
+                value = local;
+            }
+            cnt_decimal(es, value, 0);
             continue;
         }
         let part = es.strs[id];
         for j in part.start..part.start + part.len {
             let c = es.units[j];
-            if is_css_space(c as i64) { space = es.units.len > start; continue; }
-            if space { es.units.push(32); space = false; }
-            es.units.push(c);
+            if is_css_space(c as i64) { space = es.cnt_buf.len > start; continue; }
+            if space { es.cnt_buf.push(32); space = false; }
+            es.cnt_buf.push(c);
         }
     }
-    return str_from_tail(es, start);
+    let text = es.units.len;
+    es.units.append(es.cnt_buf[start..]);
+    es.cnt_buf.resize(start);
+    return str_from_tail(es, text);
 }
 
 // Compile once. Keep the literal fast path and suppress the entire label
@@ -116,7 +195,7 @@ fn pdf_margin_decl(es: Es&, margins: PdfMargins&, d: CssDecl) -> PdfMarginDecl {
     let first = margins.parts.len;
     var dynamic = false;
     for i in mark..es.vt.len {
-        let part = pdf_margin_part(es, es.vt[i]);
+        let part = pdf_margin_part(es, margins, es.vt[i]);
         if part == -1 { margins.parts.resize(first); break; }
         if part < 0 { dynamic = true; }
         margins.parts.push(part);
@@ -126,7 +205,7 @@ fn pdf_margin_decl(es: Es&, margins: PdfMargins&, d: CssDecl) -> PdfMarginDecl {
     if count > 0 {
         if dynamic { result.first = first; result.count = count; }
         else {
-            result.text = pdf_margin_text(es, margins, first, count);
+            result.text = pdf_margin_text(es, margins, first, count, PrintCounterStyle {});
             margins.parts.resize(first);
         }
     }
@@ -138,6 +217,7 @@ fn pdf_margin_rules(es: Es&, margins: PdfMargins&) {
     margins.blocks.clear();
     margins.decls.clear();
     margins.parts.clear();
+    margins.counters.clear();
     margins.number = 0; margins.total = 0;
     if !es.print { return; }
     for parent, i in es.named_use {
@@ -181,6 +261,14 @@ fn pdf_margin_rules(es: Es&, margins: PdfMargins&) {
     }
 }
 
+// Counter properties are not inherited by default. Explicit inherit takes
+// the winning page declaration, independently of the current counter value.
+fn pdf_margin_op(style: const PdfStyle&, prop: i64, parent: CVal) -> CVal {
+    if style.priority[prop] == 0 { return CVal {}; }
+    let v = style.values[prop];
+    return if v.k == CV_KW && v.s == W_INHERIT { parent } else { v };
+}
+
 // Declared physical longhands only. Keep unresolved and logical declarations
 // on the block for a future computed-style pass with the page as parent.
 fn pdf_margin_resolve(es: Es&, margins: const PdfMargins&, position: i64, name: i64, index: i64, style: PdfStyle&) -> i64 {
@@ -207,10 +295,11 @@ fn pdf_margin_resolve(es: Es&, margins: const PdfMargins&, position: i64, name: 
     if winner < 0 { return -1; }
     let decl = margins.decls[winner];
     if decl.count == 0 { return decl.text; }
-    // Margin-local counter scopes are separate from the page context.
-    if margins.total == 0 || style.priority[X_COUNTER_RESET] != 0 ||
-        style.priority[X_COUNTER_INCREMENT] != 0 || style.priority[X_COUNTER_SET] != 0 { return -1; }
-    return pdf_margin_text(es, margins, decl.first, decl.count);
+    if margins.total == 0 { return -1; }
+    let ops = PrintCounterStyle { reset: pdf_margin_op(style, X_COUNTER_RESET, margins.sheet.reset),
+        increment: pdf_margin_op(style, X_COUNTER_INCREMENT, margins.sheet.increment),
+        assigned: pdf_margin_op(style, X_COUNTER_SET, margins.sheet.assigned) };
+    return pdf_margin_text(es, margins, decl.first, decl.count, ops);
 }
 
 // Physical CSS pixels from the upper-left corner of the output paper.

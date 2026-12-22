@@ -785,7 +785,9 @@ struct PrintFrame {
     padding: f64[4] = [0.0; 4], border: f64[4] = [0.0; 4], color: i64[4] = [0; 4],
     dotted: bool[4] = [false; 4], outline: f64 = 0.0, offset: f64 = 0.0, ink: i64 = 0,
 }
+struct PrintCounterStyle { reset: CVal = CVal {}, increment: CVal = CVal {}, assigned: CVal = CVal {} }
 struct PrintSheet {
+    counters: PrintCounterStyle = PrintCounterStyle {},
     // Same-side sheets can share a cascade, never the running page number.
     page_step: i64 = 1, page_restart: bool = false,
     frame: PrintFrame = PrintFrame {},
