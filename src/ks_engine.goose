@@ -3,6 +3,7 @@
 import ks_page;
 import ks_prelude;
 import es_gc;
+import es_jit;
 import ks_canvas;
 import ks_codec;
 import os;
@@ -608,6 +609,8 @@ fn main() {
                 settle(es);
                 if armed { present_cast(es); }
             }
+            // Deliver completed CDP replies before idle GC so clients do not stall behind compaction.
+            if es.out.len > 0 { out_flush(es); }
         }
         es.heap_peak = max(es.heap_peak, heap_slots(es));
         gc_idle(es);

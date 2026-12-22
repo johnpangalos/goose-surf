@@ -73,6 +73,7 @@ compile_split() (
   trap 'rm -rf -- "$dir"' EXIT
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G \
     --c-split-dir "$dir" --c-units "$units" -o "$dir/$binary.c"
+  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "$dir/runtime.c"
   if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "$dir/runtime.c"; fi
   cd "$dir"
   # The compiler lists runtime.c and unit-entry.c before the numbered units.
@@ -87,6 +88,7 @@ compile_native() {
   local source=$1 binary=$2
   shift 2
   build_phase "goose-to-c/$binary" "$goosew" "src/$source.goose" --target native -O2 --stack-reserve 64G -o "out/$binary.c"
+  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "out/$binary.c"
   if [[ $binary == ks-engine || $binary == ks-serve ]]; then append_region_hooks "out/$binary.c"; fi
   build_phase "clang-object/$binary" "$cc" "$@" -w -fstack-protector-strong -fPIE -c "out/$binary.c" -o "out/$binary.o"
   rm "out/$binary.c"
@@ -97,9 +99,13 @@ compile_aot() {
     "$host" 2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc
 
   python3 -B tools/check-aot.py profile > out/engine.regions
-  build_phase goose-to-wasm/ks-engine "$goosew" src/ks_engine.goose \
+  local aot_src="src/.ks_engine_aot.goose"
+  sed 's/^import es_jit;$/import es_jit_stub;/' src/ks_engine.goose > "$aot_src"
+  trap 'rm -f -- "$aot_src"' RETURN
+  build_phase goose-to-wasm/ks-engine "$goosew" "$aot_src" \
     --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 \
     --wasm-region-profile out/engine.regions -O2 -o out/engine.wasm
+  rm -f -- "$aot_src"
   build_phase verify/wasm python3 -B tools/check-aot.py wasm "$host"
   # CI shares engine.so across runners. A native target can require AVX-512.
   build_phase wtime-aot/ks-engine "$wtime/wtime-aot" out/engine.wasm --backend x64 \
@@ -166,6 +172,7 @@ elif [[ "${KS_BROTLI:-auto}" == 1 ]]; then
   exit 1
 fi
 "$cc" "${arch_flags[@]}" "${font_cflags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/sandbox.c -o out/ks-sandbox.o
+"$cc" "${arch_flags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/es_jit.c -o out/es-jit.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
 build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
@@ -184,6 +191,7 @@ if [[ $(uname -s) == Linux ]] && command -v ld.lld >/dev/null; then
 fi
 engine_ld=()
 engine_libs=()
+jit_objs=()
 if [[ $backend == aot ]]; then
   rm -f out/ks-engine out/engine.so
   compile_aot
@@ -193,12 +201,14 @@ elif [[ "${KS_PGO:-0}" == 1 ]]; then
   source tools/profile/engine.sh
   train_engine
   engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
+  jit_objs=(out/es-jit.o)
 else
   compile_native ks_engine ks-engine "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
   engine_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
+  jit_objs=(out/es-jit.o)
 fi
 link_engine() {
-  build_phase "native-link/ks-engine" "$cc" "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o out/ks-sandbox.o \
+  build_phase "native-link/ks-engine" "$cc" "${arch_flags[@]}" -O2 -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -pie -Wl,-s,-z,relro,-z,now "${engine_ld[@]}" out/ks-engine.o "${jit_objs[@]}" out/ks-sandbox.o \
     src/native/prelude.c "$@" -o out/ks-engine.new "${engine_libs[@]}" -ldl -lm "${font_libs[@]}"
   if [[ $backend == aot ]]; then
     build_phase verify/linked python3 -B tools/check-aot.py linked
@@ -209,8 +219,8 @@ link_engine
 mv out/ks-engine.new out/ks-engine
 if [[ $backend == clang ]]; then rm -f out/engine.so; fi
 if [[ "${1:-}" != --browser ]]; then
-  compile_native es_main es -O2
-  "$cc" -pie -Wl,-s,-z,relro,-z,now out/es.o -o out/es.new -lm
+  compile_native es_main es "${arch_flags[@]}" -O2
+  "$cc" -pie -Wl,-s,-z,relro,-z,now out/es.o out/es-jit.o -o out/es.new -lm
   mv out/es.new out/es
   rm out/es.o
 fi
@@ -352,11 +362,11 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     build_node_intl
     host_cc=("${arch_flags[@]}" -Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables)
     host_ld=(-Wl,--gc-sections,--as-needed "${lld_flags[@]}")
-    host_objs=(out/ks-serve.o src/native/host.c src/native/http1.c)
+    host_objs=(out/ks-serve.o out/es-jit.o src/native/host.c src/native/http1.c)
     if [[ "${KS_PGO:-0}" == 1 ]]; then
       source tools/profile/engine.sh
       train_host
-      host_objs=(out/ks-serve.o out/ks-host-c.o out/ks-http1.o)
+      host_objs=(out/ks-serve.o out/es-jit.o out/ks-host-c.o out/ks-http1.o)
     else
       compile_native ks_host ks-serve "${host_cc[@]}"
     fi
@@ -367,7 +377,7 @@ if [[ "${KS_NATIVE_HOST:-auto}" != 0 ]]; then
     link_host
     mv out/ks-serve.new out/ks-serve
     embed_program ks-serve host --record-host --embed-host link_host
-    rm -f out/ks-host-c.o out/ks-http1.o
+    rm -f out/ks-host-c.o out/ks-http1.o out/es-jit.o
   elif [[ "${KS_NATIVE_HOST:-auto}" == 1 ]]; then
     echo 'ks-serve needs Python 3, pkg-config, libsoup-3.0, json-c, zlib, libbrotlidec and libzstd development files' >&2
     exit 1

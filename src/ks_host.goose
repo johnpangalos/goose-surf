@@ -6,6 +6,7 @@ import es_lib3;
 import es_regex;
 import es_run;
 import es_gc;
+import es_jit;
 import ks_encoding;
 import ks_prelude;
 import os;

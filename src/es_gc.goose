@@ -132,6 +132,7 @@ fn gc_init(es: Es&, roots: i64) {
     es.field_ic.clear();
     es.proto_ic.clear();
     es.global_ic.clear();
+    jit_on_gc();
     es.leaves.clear();
     es.cond_plans.clear();
     for i in es.tmpl_tier.len {
@@ -1798,6 +1799,7 @@ fn gc_paused(es: Es&, request: Val) {
     gc_scopes(es);
     gc_sweep(es);
     gc_dom(es);
+    jit_on_gc();
     // Reuse storage while the script runs, then trim the whole batch
     // once the stack and command parameters are no longer roots.
     es.gc_retired = 0;
@@ -1824,5 +1826,6 @@ fn gc_reclaim(es: Es&) -> bool {
     gc_scopes(es);
     gc_sweep(es);
     gc_dom(es);
+    jit_on_gc();
     return true;
 }
