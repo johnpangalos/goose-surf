@@ -362,12 +362,50 @@ async function generatedMargins(browser, engine) {
   } finally { await page.close(); }
 }
 
+// CSS2 pagination. The references use forced breaks instead of avoidance.
+async function nestedKeeps(browser, engine) {
+  const dir = join(root,'css/CSS2/pagination');
+  const paper = ['5in','3in'];
+  const refs = new Map();
+  const render = (file,html) => print(browser,engine,join(dir,file),engine+'-'+basename(file,'.html'),html,paper);
+  for (const id of ['block-6','block-10','block-11','block-12','block-13','float-3']) {
+    const [kind,n] = id.split('-');
+    const file = kind+'-page-break-inside-avoid-'+n+'-print.html';
+    const ref = 'block-page-break-inside-avoid-'+(id==='block-13'?'8-':'')+'print-ref.html';
+    const html = await readFile(join(dir,file),'utf8');
+    assert(html.includes('<link rel="match" href="'+ref+'">'),file);
+    if (!refs.has(ref)) refs.set(ref,await render(ref));
+    const sheets = await render(file,html);
+    assert.equal(sheets.length,id==='block-13'?3:2,file);
+    assertSamePages(refs.get(ref),sheets,engine+' '+file);
+  }
+
+  // Both sections exceed a fresh sheet. The inner one must split too,
+  // keeping the smaller pair intact and pushing the trailing marker forward.
+  const progress = `<!doctype html><style>
+    @page {size:5in 3in; margin:0.5in;}
+    body {margin:0; print-color-adjust:exact}
+    section {break-inside:avoid}
+    header {height:64px; background:blue}
+    div {height:96px; background:green}
+    div+div {background:purple}
+    footer {height:48px; background:yellow}
+  </style><section><section><header></header><section><div></div><div></div></section></section></section><footer></footer>`;
+  const sheets = await render('oversized-inner.html',progress);
+  assert.deepEqual(sheets.map(sheet=>bands(sheet,100)),[
+    [480,288,[[0,'ffffff'],[48,'0000ff'],[112,'ffffff']]],
+    [480,288,[[0,'ffffff'],[48,'008000'],[144,'800080'],[240,'ffffff']]],
+    [480,288,[[0,'ffffff'],[48,'ffff00'],[96,'ffffff']]],
+  ],engine+' oversized inner group');
+}
+
 async function check(browser, engine) {
   let counts = 0, exact = 0, positives = 0, different = 0;
   try {
     if (engine === 'chromium') assert.equal(browser.version(), '159.0.8154.6');
     await fixedMargins(browser,engine);
     await generatedMargins(browser,engine);
+    await nestedKeeps(browser,engine);
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);
