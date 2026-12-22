@@ -7,6 +7,8 @@ import ks_css_tables;
 import ks_html;
 import es_math;
 
+const KEEP_FONT_FEATURE: i64 = 8;
+
 // Value kinds CV_* are defined in es_core.goose.
 
 const U_VI: i64 = 31; const U_VB: i64 = 32;
@@ -182,6 +184,9 @@ fn css_init(es: Es&) {
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
+    for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font"] {
+        es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
+    }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
@@ -4454,6 +4459,7 @@ fn style_update(es: Es&) {
     for i in es.nodes.len { es.nodes[i].style = -1; }
     es.css_moving.clear();
     es.css_easing.clear();
+    es.css_discrete = false;
     es.root_fs = 16.0;
     es.root_st = -1;
     if es.rule_stale { css_index(es); }
@@ -6423,7 +6429,8 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     let hidden = s_kw(es, st, X_DISPLAY) == W_NONE;
     let behavior = sv(es, st, X_TRANSITION_BEHAVIOR);
     let rendered = d.k == CV_STR && style_displayed(es, es.styles[st].parent);
-    if rendered && (!hidden || behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal")) {
+    let discrete = behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal");
+    if rendered && (!hidden || discrete) {
         let s = es.strs[d.s];
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
     }
@@ -6434,7 +6441,10 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // Otherwise an interrupted sample becomes the next before-change style.
     if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && style_displayed(es, es.styles[st].parent) {
         if key != n { es.pseudo_motion = true; }
-        if on { es.css_easing.push(key); }
+        if on {
+            es.css_easing.push(key);
+            if discrete { es.css_discrete = true; }
+        }
         if slot < 0 {
             slot = es.css_held.len;
             es.css_held.push(false);
@@ -7500,6 +7510,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
+        if bits == KEEP_FONT_FEATURE { return; }
         if bits == 7 {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_emphasis = true; }
             return;

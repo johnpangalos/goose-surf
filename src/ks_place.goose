@@ -5468,6 +5468,20 @@ fn join_three(es: Es&, n: i64, st: i64, p0: i64, p1: i64, p2: i64, ps: bool) -> 
     return str_from_tail(es, u0);
 }
 fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
+    // CSSOM probes display before every longhand read. Neither display nor
+    // animated opacity needs a box. style_of still settles container queries.
+    if pe < 0 || es.strs[pe].len == 0 {
+        var prop: i64 = -1;
+        if str_eq_ascii(es, name, "display") { prop = X_DISPLAY; }
+        else if str_eq_ascii(es, name, "opacity") { prop = X_OPACITY; }
+        if prop >= 0 {
+            let style = style_of(es, n, pe);
+            if style < 0 { return A_EMPTY; }
+            // Overlay transitions check for a previously rendered box in
+            // changeOverlay, even if a different element prompted the read.
+            if !es.css_discrete { return css_value_text(es, style, prop); }
+        }
+    }
     layout_update(es);
     if n < 0 { return A_EMPTY; }
     var st: i64 = es.nodes[n].style;

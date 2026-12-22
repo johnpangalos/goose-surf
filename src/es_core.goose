@@ -1257,6 +1257,7 @@ root struct Es {
     try_pending: TryResult[>..] = [],
     position_before: PositionBefore[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
+    css_discrete: bool = false,  // a transition may need the previous box
     css_motion: bool = false,  // some style animates or transitions
     css_over: dictionary<i64, i64> = dictionary<i64, i64> {},    // motion key -> declarations of its running animations
     svg_motion: dictionary<i64, i64> = dictionary<i64, i64> {}, // node -> sampled x, y, dx, dy, startOffset, class, motion matrix, points, gradient transform, viewBox and filter values
