@@ -383,6 +383,24 @@ async function generatedMargins(browser, engine) {
   } finally { await page.close(); }
 }
 
+// After the spanner, the pink column pair crosses a sheet boundary.
+// Its gutter must survive both fragments, as in the independent blocks.
+async function pagedColumns(browser, engine) {
+  const dir = join(root,'css/css-multicol');
+  const name = 'column-balancing-paged-001-print';
+  const source = await readFile(join(dir,name+'.html'),'utf8');
+  assert(source.includes('<link rel="match" href="'+name+'-ref.html">'));
+  const paper = ['5in','3in'];
+  const test = await print(browser,engine,join(dir,name+'.html'),engine+'-columns',source,paper);
+  const ref = await print(browser,engine,join(dir,name+'-ref.html'),engine+'-columns-ref',undefined,paper);
+  assert.equal(test.length,3);
+  assertSamePages(ref,test,engine+' '+name);
+  for (const sheet of test.slice(1)) {
+    // Sample inside the gap, clear of the central column rule.
+    assert(bands(sheet,235)[2].some(([,color])=>color==='90ee90'),engine+' missing column gutter');
+  }
+}
+
 // CSS2 pagination. The references use forced breaks instead of avoidance.
 async function nestedKeeps(browser, engine) {
   const dir = join(root,'css/CSS2/pagination');
@@ -446,6 +464,7 @@ async function check(browser, engine) {
     await fixedMargins(browser,engine);
     await generatedMargins(browser,engine);
     await nestedKeeps(browser,engine);
+    await pagedColumns(browser,engine);
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);
