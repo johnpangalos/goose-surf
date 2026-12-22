@@ -786,6 +786,8 @@ struct PrintFrame {
     dotted: bool[4] = [false; 4], outline: f64 = 0.0, offset: f64 = 0.0, ink: i64 = 0,
 }
 struct PrintSheet {
+    // Same-side sheets can share a cascade, never the running page number.
+    page_step: i64 = 1, page_restart: bool = false,
     frame: PrintFrame = PrintFrame {},
     name: i64, top: f64, w: f64, h: f64, pw: f64, ph: f64,
     ml: f64, mt: f64, mb: f64, k: f64, rotate: i64,

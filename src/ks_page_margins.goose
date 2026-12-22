@@ -12,12 +12,14 @@ const PDF_MARGIN_NAMES: const u8[:][16] = [
     "left-bottom", "left-middle", "left-top"
 ];
 
-struct PdfMarginDecl { d: CssDecl, text: i64 = -1 }
+struct PdfMarginDecl { d: CssDecl, text: i64 = -1, first: i64 = 0, count: i64 = 0 }
 struct PdfMarginBlock { parent: i64, position: i64, first: i64, count: i64 }
 root struct PdfMargins {
     used: bool[16] = [false; 16],
     blocks: PdfMarginBlock[>..] = [],
     decls: PdfMarginDecl[>..] = [],
+    parts: i64[>..] = [],
+    number: i64 = 0, total: i64 = 0,
 }
 
 fn pdf_margin_position(es: Es&, start: i64, end: i64) -> i64 {
@@ -32,21 +34,67 @@ fn pdf_margin_position(es: Es&, start: i64, end: i64) -> i64 {
     return -1;
 }
 
-// Resolve literal strings once per declaration, including adjacent strings.
-// A generated empty string keeps its box. Leave counters, images and other
-// generated values unresolved as a whole, without printing a partial label.
-fn pdf_margin_text(es: Es&, v: CVal) -> i64 {
-    if v.k != CV_STR { return -1; }
-    let raw = es.strs[v.s];
-    let mark = es.vt.len;
-    css_tokens(es, raw.start, raw.start + raw.len);
+// CSS Page §6.1. Apply the winning page declarations in reset, increment,
+// set order. Only an explicit increment of "page" replaces the implicit +1.
+// "pages" is read-only and comes from the final physical sheet count.
+fn pdf_page_counter(es: Es&, style: const PdfStyle&) -> bool, i64 {
+    if style.priority[X_COUNTER_RESET] == 0 && style.priority[X_COUNTER_INCREMENT] == 0 &&
+        style.priority[X_COUNTER_SET] == 0 { return false, 1; }
+    let name = atom(es, "page");
+    let set, value = cnt_said_value(es, pdf_value(es, style, X_COUNTER_SET), X_COUNTER_SET, name, 0);
+    if set { return true, value; }
+    let reset, start = cnt_said_value(es, pdf_value(es, style, X_COUNTER_RESET), X_COUNTER_RESET, name, 0);
+    let inc, step = cnt_said_value(es, pdf_value(es, style, X_COUNTER_INCREMENT), X_COUNTER_INCREMENT, name, 1);
+    let delta = if inc { step } else { 1 };
+    return reset, if reset { cnt_increment_value(start, delta) } else { delta };
+}
+
+// Advance once per final sheet, including sheets with no generated boxes.
+// Speculative pagination and repeated margin measurements cannot advance it.
+fn pdf_margin_advance(margins: PdfMargins&, page: const PrintSheet&, pages: i64) {
+    margins.total = pages;
+    margins.number = if page.page_restart { page.page_step } else { cnt_increment_value(margins.number, page.page_step) };
+}
+
+// Nonnegative parts are literal string IDs. Negative parts defer substitution
+// until the matching declaration has won the cascade for a physical sheet.
+const PDF_CURRENT_PAGE: i64 = -2;
+const PDF_TOTAL_PAGES: i64 = -3;
+
+fn pdf_margin_part(es: Es&, t: VTok) -> i64 {
+    if t.t == VT_STR { return t.s; }
+    if t.t != VT_FUNC || !str_eq_ascii(es, t.s, "counter") { return -1; }
+    var sp = SelP { pos: t.lo, end: t.hi };
+    sp_ws(es, sp);
+    let name = sp_ident(es, sp, false);
+    if name < 0 { return -1; }
+    sp_ws(es, sp);
+    if sp_unit(es, sp, 0) == ',' {
+        sp.pos += 1;
+        sp_ws(es, sp);
+        if sp_ident(es, sp, true) != W_DECIMAL { return -1; }
+        sp_ws(es, sp);
+    }
+    if sp.pos != sp.end { return -1; }
+    if str_eq_ascii(es, name, "page") { return PDF_CURRENT_PAGE; }
+    if str_eq_ascii(es, name, "pages") { return PDF_TOTAL_PAGES; }
+    return -1;
+}
+
+fn pdf_margin_text(es: Es&, margins: const PdfMargins&, first: i64, count: i64) -> i64 {
     let start = es.units.len;
-    var valid = es.vt.len > mark;
     var space = false;
-    for i in mark..es.vt.len {
-        let t = es.vt[i];
-        if t.t != VT_STR { valid = false; break; }
-        let part = es.strs[t.s];
+    for i in first..first + count {
+        let id = margins.parts[i];
+        if id < 0 {
+            if space { es.units.push(32); space = false; }
+            let mark = es.cnt_buf.len;
+            cnt_decimal(es, if id == PDF_CURRENT_PAGE { margins.number } else { margins.total }, 0);
+            for j in mark..es.cnt_buf.len { es.units.push(es.cnt_buf[j]); }
+            es.cnt_buf.resize(mark);
+            continue;
+        }
+        let part = es.strs[id];
         for j in part.start..part.start + part.len {
             let c = es.units[j];
             if is_css_space(c as i64) { space = es.units.len > start; continue; }
@@ -54,15 +102,43 @@ fn pdf_margin_text(es: Es&, v: CVal) -> i64 {
             es.units.push(c);
         }
     }
-    es.vt.resize(mark);
-    if !valid { es.units.resize(start); return -1; }
     return str_from_tail(es, start);
+}
+
+// Compile once. Keep the literal fast path and suppress the entire label
+// for unsupported content instead of printing a misleading partial number.
+fn pdf_margin_decl(es: Es&, margins: PdfMargins&, d: CssDecl) -> PdfMarginDecl {
+    var result = PdfMarginDecl { d: d };
+    if d.prop != X_CONTENT || d.v.k != CV_STR { return result; }
+    let raw = es.strs[d.v.s];
+    let mark = es.vt.len;
+    css_tokens(es, raw.start, raw.start + raw.len);
+    let first = margins.parts.len;
+    var dynamic = false;
+    for i in mark..es.vt.len {
+        let part = pdf_margin_part(es, es.vt[i]);
+        if part == -1 { margins.parts.resize(first); break; }
+        if part < 0 { dynamic = true; }
+        margins.parts.push(part);
+    }
+    es.vt.resize(mark);
+    let count = margins.parts.len - first;
+    if count > 0 {
+        if dynamic { result.first = first; result.count = count; }
+        else {
+            result.text = pdf_margin_text(es, margins, first, count);
+            margins.parts.resize(first);
+        }
+    }
+    return result;
 }
 
 fn pdf_margin_rules(es: Es&, margins: PdfMargins&) {
     margins.used = [false; 16];
     margins.blocks.clear();
     margins.decls.clear();
+    margins.parts.clear();
+    margins.number = 0; margins.total = 0;
     if !es.print { return; }
     for parent, i in es.named_use {
         let rule = es.named_rules[parent];
@@ -96,9 +172,8 @@ fn pdf_margin_rules(es: Es&, margins: PdfMargins&) {
             margins.blocks.push(PdfMarginBlock { parent: parent, position: position,
                 first: margins.decls.len, count: es.decls.len - mark });
             for i in mark..es.decls.len {
-                let d = es.decls[i];
-                let text = if d.prop == X_CONTENT { pdf_margin_text(es, d.v) } else { -1 };
-                margins.decls.push(PdfMarginDecl { d: d, text: text });
+                let decl = pdf_margin_decl(es, margins, es.decls[i]);
+                margins.decls.push(decl);
             }
             es.decls.resize(mark);
             es.css_flow = flow;
@@ -111,7 +186,7 @@ fn pdf_margin_rules(es: Es&, margins: PdfMargins&) {
 fn pdf_margin_resolve(es: Es&, margins: const PdfMargins&, position: i64, name: i64, index: i64, style: PdfStyle&) -> i64 {
     style.values = [CVal {}; NX];
     style.priority = [0; NX];
-    var text = -1;
+    var winner = -1;
     for entry in margins.blocks {
         if entry.position != position { continue; }
         let parent = es.named_rules[entry.parent];
@@ -125,11 +200,17 @@ fn pdf_margin_resolve(es: Es&, margins: const PdfMargins&, position: i64, name: 
             if rank >= style.priority[d.prop] {
                 style.priority[d.prop] = rank;
                 style.values[d.prop] = d.v;
-                if d.prop == X_CONTENT { text = margins.decls[i].text; }
+                if d.prop == X_CONTENT { winner = i; }
             }
         }
     }
-    return text;
+    if winner < 0 { return -1; }
+    let decl = margins.decls[winner];
+    if decl.count == 0 { return decl.text; }
+    // Margin-local counter scopes are separate from the page context.
+    if margins.total == 0 || style.priority[X_COUNTER_RESET] != 0 ||
+        style.priority[X_COUNTER_INCREMENT] != 0 || style.priority[X_COUNTER_SET] != 0 { return -1; }
+    return pdf_margin_text(es, margins, decl.first, decl.count);
 }
 
 // Physical CSS pixels from the upper-left corner of the output paper.
