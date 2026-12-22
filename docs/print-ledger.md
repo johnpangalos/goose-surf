@@ -74,3 +74,37 @@ including the trailing newline.
 | Run 50855992946 | `718d7f9f9760f4db10ab53155943272cb1d171a700f0f7726f8c4da522105264` |
 | Run 50857734057 | `c9f218dc3ae49c6ef245d63f6c4aa91c1c95d6c1c34f5abcf95c7fa970afab9a` |
 | Run 50858992006 | `7528b33c18b390d9257a36475dbfdc45493d5ec4d0ec47dbd52a650f2dff9901` |
+
+
+## Later historical samples
+
+For the same pinned 456-URL inventory, five reviewed first-attempt
+archives cover 47 distinct URLs: 41 ordinary cases and six
+infrastructure controls. The other 409 have no receipt in these
+archives. This is a union of historical inputs, not a pass rate or a
+run on current main. Keep each run's original status.
+
+| Run | URLs | Surf Node / native ordinary passes (each) | Chromium ordinary passes |
+| --- | ---: | ---: | ---: |
+| [50858992006](https://github.com/mewhhaha/goose-surf/actions/runs/50858992006) | 22 | 16/16 | 15/16 |
+| [50880679877](https://github.com/mewhhaha/goose-surf/actions/runs/50880679877) | 7 | 7/7 | 7/7 |
+| [50929637706](https://github.com/mewhhaha/goose-surf/actions/runs/50929637706) | 6 | 6/6 | 6/6 |
+| [50938866272](https://github.com/mewhhaha/goose-surf/actions/runs/50938866272) | 6 | 4/6 | 6/6 |
+| [50958103590](https://github.com/mewhhaha/goose-surf/actions/runs/50958103590) | 6 | 5/6 | 6/6 |
+
+The 22-URL run's six infrastructure controls produced four passes and
+two deliberate failures per engine; they are outside the ordinary
+denominators.
+
+Keep the later acceptance checks separate from the historical failures:
+
+- **#236:** blocks 12 and 13 failed on both Surf hosts in
+  50938866272. They passed the
+  [required print checks on the merged #237 tree](https://github.com/mewhhaha/goose-surf/actions/runs/50940652820/job/157256887084).
+- **#239:** `float-page-break-inside-avoid-2-print.html` failed on both
+  Surf hosts in 50958103590. It passed the
+  [required print checks on the merged #240 tree](https://github.com/mewhhaha/goose-surf/actions/runs/50960255367/job/157321771671).
+
+These later checks do not add reviewed URLs or replace the original
+receipts. The version 1 tool still audits one snapshot at a time; it
+does not ingest this table.
