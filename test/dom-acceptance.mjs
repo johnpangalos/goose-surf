@@ -2,6 +2,29 @@
 import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
+async function checkMoveBefore(page) {
+  const results = await page.evaluate(() => {
+    const xml = document.implementation.createDocument(null, '', null);
+    const parents = [new Document(), xml, document.createDocumentFragment(), xml.createElementNS(null, 'test')];
+    const typeError = fn => {
+      try { fn(); return false; } catch (e) { return e instanceof TypeError; }
+    };
+    return parents.map(parent => {
+      // Documents can hold multiple comments, but only one root element.
+      const child = name => parent.nodeType === 9 ? parent.createComment(name) : parent.ownerDocument.createElement(name);
+      const a = parent.appendChild(child('a')), b = parent.appendChild(child('b'));
+      const ordered = (first, last) => parent.firstChild === first && parent.lastChild === last && first.nextSibling === last;
+      const empty = typeError(() => parent.moveBefore());
+      const detached = typeError(() => parent.moveBefore(document.createTextNode('abc')));
+      const missing = typeError(() => parent.moveBefore(a)) && ordered(a,b);
+      const end = parent.moveBefore(a, null) === undefined && ordered(b,a);
+      const before = parent.moveBefore(a, b) === undefined && ordered(a,b);
+      return {arity:parent.moveBefore.length, empty, detached, missing, end, before};
+    });
+  });
+  assert.deepEqual(results, Array(4).fill({arity:2, empty:true, detached:true, missing:true, end:true, before:true}));
+}
+
 async function checkTokenLists(page) {
   const result = await page.evaluate(() => {
     const el = frames[0].document.createElement('span'), list = el.classList;
@@ -177,6 +200,7 @@ export function domAcceptance(base) {
       assert.deepEqual(result, {typeErrors:Array(9).fill(true), converted:[], borrowed:[true,true],
                                 before:[true,true,true,1], after:[2,2,1,true,true,true]});
 
+      await checkMoveBefore(page);
       await checkTokenLists(page);
 
       // Web IDL converts the options before DOM looks up the node's root.
