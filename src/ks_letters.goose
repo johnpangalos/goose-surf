@@ -5,7 +5,6 @@ import ks_columns;
 import dictionary;
 
 // ------------------------------------------------------------ features of fonts
-const FEAT_PROPS: const u8[:][10] = ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "font"];
 // Match canvas textSetup for languages where a common Latin ligature
 // can obscure the distinction between dotted and dotless i.
 fn dotted_i_lang(es: Es&, lang: i64) -> bool {
@@ -33,15 +32,16 @@ fn feats_look(es: Es&) {
     es.feats_used = es.feats_lang;
     es.feat_of.clear();
     es.caps_st.clear();
-    var names: i64[10] = [0; 10];
-    for i in 10 { let a = atom(es, FEAT_PROPS[i]); names[i] = a; }
+    let font = atom(es, "font");
     var was: i64 = -1;
     for i in es.cvars.len {
         let v = es.cvars[i];
-        var hit: i64 = -1;
-        for k in 10 { if v.name == names[k] { hit = k; } }
-        if hit < 0 || v.val < 0 || v.val == was { continue; }
-        if hit == 9 && !str_holds(es, v.val, "small-caps") { was = v.val; continue; }
+        if v.val < 0 || dict_or(es.keep_bits, v.name, 0) != KEEP_FONT_FEATURE { continue; }
+        if v.name == font {
+            if v.val == was { continue; }
+            was = v.val;
+            if !str_holds(es, v.val, "small-caps") { continue; }
+        }
         es.feats_used = true;
         return;
     }
@@ -98,10 +98,36 @@ fn feat_put(out: u8[>..]&, tag: const u8[:], on: bool) {
     out.push(if on { '+' } else { '-' });
     for k in 4 { out.push(tag[k]); }
 }
+// A shorthand or a reverted declaration can change any inherited feature.
+// Stop at the first style that needs the full cascade.
+fn local_features(es: const Es&, st: i64, parent: i64) -> bool {
+    var v = es.styles[st].vars;
+    let stop = es.styles[parent].vars;
+    while v >= 0 && v != stop {
+        if dict_or(es.keep_bits, es.cvars[v].name, 0) == KEEP_FONT_FEATURE { return true; }
+        v = es.cvars[v].next;
+    }
+    return false;
+}
 // The features a style asks for, as a text like `-kern+smcp`; -1 for none.
 fn feat_spec(es: Es&, st: i64, face: i64) -> i64 {
-    let hit = es.feat_of.get(st);
+    // Petite caps depend on the face. Language can change the ligatures
+    // without a declaration, so keep those documents keyed by element.
+    let key = (st << 32) | face;
+    let hit = es.feat_of.get(key);
     if hit { return hit; }
+    var owner = st;
+    while !es.feats_lang && es.styles[owner].parent >= 0 {
+        let parent = es.styles[owner].parent;
+        if local_features(es, owner, parent) { break; }
+        owner = parent;
+        let inherited = es.feat_of.get((owner << 32) | face);
+        if inherited {
+            let spec: i64 = inherited;
+            es.feat_of.insert(key, spec);
+            return spec;
+        }
+    }
     var out: u8[>..] = [];
     var v, w = kept_of(es, st, "font-kerning", "font", "font", true);
     if v >= 0 && w == 0 && str_holds(es, v, "none") { feat_put(out, "kern", false); }
@@ -172,7 +198,8 @@ fn feat_spec(es: Es&, st: i64, face: i64) -> i64 {
     }
     var r: i64 = -1;
     if out.len > 0 { r = atom(es, out[..]); }
-    es.feat_of.insert(st, r);
+    es.feat_of.insert(key, r);
+    if owner != st { es.feat_of.insert((owner << 32) | face, r); }
     return r;
 }
 // A face with the features a text names.

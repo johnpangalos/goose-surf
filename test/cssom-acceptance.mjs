@@ -3,6 +3,7 @@ import { colors } from '../tools/reference-png.mjs';
 
 export async function cssomValues({page,reference,base}) {
   await liveStyleReads(page);
+  await inheritedKerning(page);
 
   // get and has read the live declarations, even when script shadows getAll.
   await page.setContent(`<!doctype html><style>#sheet { width: 10px }</style>
@@ -224,6 +225,33 @@ async function liveStyleReads(page) {
     parent.style.width = '100px';
     return [initial, changed, wide, read()];
   }), [['block','0.5','60px'], ['block','0.25','100px'], ['flex','0.75','100px'], ['block','0.5','50px']]);
+}
+
+async function inheritedKerning(page) {
+  // AV pairs are narrower with kerning. Compare within each face so the
+  // check doesn't depend on a particular font's metrics.
+  await page.setContent(`<!doctype html><style>
+    section { font: 64px serif; font-kerning: none }
+    span { display: inline-block }
+    .on { font-kerning: normal }
+    .reset { font: 64px serif }
+    .feature { font-feature-settings: "kern" 1 }
+  </style><section><div><span>AVAVAV</span><span class="on">AVAVAV</span>
+    <span class="reset">AVAVAV</span><span class="feature">AVAVAV</span><span>AVAVAV</span></div></section>`);
+  const [before, enabled, restored] = await page.evaluate(() => {
+    const parent = document.querySelector('section');
+    const widths = () => Array.from(parent.querySelectorAll('span'), el => el.getBoundingClientRect().width);
+    const initial = widths();
+    parent.style.fontKerning = 'normal';
+    const changed = widths();
+    parent.style.fontKerning = 'none';
+    return [initial, changed, widths()];
+  });
+  const [off, on] = before;
+  assert.ok(off > on);
+  assert.deepEqual(before, [off, on, on, on, off]);
+  assert.deepEqual(enabled, Array(5).fill(on));
+  assert.deepEqual(restored, before);
 }
 
 // Constrain a smaller or larger box so the winning size limit affects layout.
