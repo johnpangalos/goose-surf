@@ -2,6 +2,30 @@
 import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
+async function checkElementCreation(page) {
+  const result = await page.evaluate(() => {
+    const {createElement, createElementNS} = Document.prototype;
+    const typeError = fn => {
+      try { fn(); return false; } catch (e) { return e instanceof TypeError; }
+    };
+    const create = (...options) => {
+      const html = document.createElement('DIV', ...options);
+      const item = document.createElementNS('urn:test', 'p:item', ...options);
+      return [html.localName, item.namespaceURI, item.prefix, item.localName];
+    };
+    return {
+      methods: [createElement.name, createElement.length, createElementNS.name, createElementNS.length],
+      missing: [typeError(() => document.createElement()), typeError(() => document.createElementNS(null))],
+      elements: [create(), create(undefined), create({})],
+    };
+  });
+  assert.deepEqual(result, {
+    methods: ['createElement', 1, 'createElementNS', 2],
+    missing: [true, true],
+    elements: Array(3).fill(['div', 'urn:test', 'p', 'item']),
+  });
+}
+
 async function checkMoveBefore(page) {
   const results = await page.evaluate(() => {
     const xml = document.implementation.createDocument(null, '', null);
@@ -283,6 +307,7 @@ export function domAcceptance(base) {
 
     async namespaceReceivers({page}) {
       await page.goto(base + '/frames');
+      await checkElementCreation(page);
       const result = await page.evaluate(() => {
         const doc = frames[0].document, root = doc.createElement('section');
         const child = doc.createElementNS('urn:child','p:item');

@@ -376,7 +376,7 @@ class Document extends Node {
   getElementsByTagName(n) { checkDocumentReceiver(this); need(1, arguments, "'getElementsByTagName' on 'Document'"); return byTag(this, n); }
   getElementsByTagNameNS(ns, n) { checkDocumentReceiver(this); need(2, arguments, "'getElementsByTagNameNS' on 'Document'"); return byTagNS(this, ns, n); }
   getElementsByClassName(n) { checkDocumentReceiver(this); need(1, arguments, "'getElementsByClassName' on 'Document'"); return byClass(this, n); }
-  createElement(n, o) {
+  createElement(n, o = undefined) {
     const w = documentRealm(this); if (w) return w.Document.prototype.createElement.apply(this, arguments);
     if (n === undefined) needCount(1, $.argumentCount(), "'createElement' on 'Document'");
     n = str(n);
@@ -389,7 +389,7 @@ class Document extends Node {
     const html = this.contentType === 'application/xhtml+xml';
     return html ? makeElement(this, n, o) : own2($.create(1, n, 3), this);
   }
-  createElementNS(ns, n, o) {
+  createElementNS(ns, n, o = undefined) {
     const w = documentRealm(this); if (w) return w.Document.prototype.createElementNS.apply(this, arguments);
     need(2, arguments, "'createElementNS' on 'Document'");
     const [uri, prefix, local] = extract(ns, n, true);
