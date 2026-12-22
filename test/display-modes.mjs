@@ -241,4 +241,43 @@ export async function displayReferences({page}) {
     console.log(file,{green,red});
     assert.deepEqual({green,red},{green:10000,red:0});
   }
+  await flexGapReferences(page);
+}
+
+// With 8px body margins the 304px inline axis fits three 88px items
+// and two 20px gaps. The references use logical margins instead of gap.
+async function flexGapReferences(page) {
+  const root = join(process.env.WPT_SRC ?? '.wpt-ci','css/css-flexbox');
+  await page.setViewportSize({width:320,height:320});
+  for (const mode of ['ltr','rtl','lr','rl']) {
+    const name = 'gap-001-' + mode, ref = name + '-ref.html';
+    const vertical = mode === 'lr' || mode === 'rl';
+    const starts = mode === 'rtl' ? [216,108,0] : [0,108,216];
+    const boxes = starts.map(n => vertical ? [0,n,100,88] : [n,0,88,100]);
+    async function capture(file) {
+      await page.setContent(await readFile(join(root,file),'utf8'));
+      const layout = await page.evaluate(() => {
+        const section = document.querySelector('section');
+        const {left,top} = section.getBoundingClientRect();
+        const items = Array.from(section.children, item => {
+          const r = item.getBoundingClientRect();
+          return [r.left-left,r.top-top,r.width,r.height];
+        });
+        return {left,top,items,match:document.querySelector('link[rel=match]')?.getAttribute('href')};
+      });
+      if (file !== ref) assert.equal(layout.match,ref,file);
+      assert.deepEqual(layout.items,boxes,file);
+      const rgb = colors(await page.screenshot(),320,320);
+      // Equality alone could accept two identically blank screenshots.
+      for (const n of [44,98,152,206,260]) {
+        const x = Math.floor(layout.left) + (vertical ? 50 : n);
+        const y = Math.floor(layout.top) + (vertical ? n : 50);
+        assert.equal(rgb.readUIntBE((y*320+x)*3,3), n === 98 || n === 206 ? 0x008000 : 0x808080, file);
+      }
+      return rgb;
+    }
+    const actual = await capture(name + '.html');
+    assert(actual.equals(await capture(ref)),name + ' differs from ' + ref);
+    console.log(name,ref,'exact RGB match');
+  }
 }
