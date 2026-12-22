@@ -255,7 +255,7 @@ async function generatedMargins(browser, engine) {
   const file = join(root,'css/css-page/margin-boxes/content-001-print');
   const options = {width:'5in', height:'3in', printBackground:true, preferCSSPageSize:true,
     margin:{left:'0.5in',right:'0.5in',top:'0.5in',bottom:'0.5in'}};
-  async function capture(name, html) {
+  async function capture(name, html, repeat=false) {
     const key = engine+'-margin-'+name;
     await page.setContent(html);
     await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -264,7 +264,13 @@ async function generatedMargins(browser, engine) {
     const screen = await page.screenshot();
     await page.pdf({...options, path:join(out,key+'.pdf')});
     assert(screen.equals(await page.screenshot()), key+' changed screen pixels after printing');
-    return {screen, sheets:await raster(key)};
+    const sheets = await raster(key);
+    if (repeat) {
+      await page.pdf({...options, path:join(out,key+'-again.pdf')});
+      assert(screen.equals(await page.screenshot()), key+' changed screen pixels after reprinting');
+      assertSamePages(sheets,await raster(key+'-again'),key+' repeat print');
+    }
+    return {screen, sheets};
   }
   try {
     // Distinct in-flow page markers test order and detect accidental
@@ -285,6 +291,57 @@ async function generatedMargins(browser, engine) {
     assert.equal(off.sheets.length,2);
     for (const [i,color] of ['0000ff','008000'].entries())
       assert.deepEqual(bands(off.sheets[i],150),[400,400,[[0,'ffffff'],[100,color],[140,'ffffff']]]);
+
+    // Compare both prints of the same document with independent literal labels.
+    const card = css => '<!doctype html><style>body{margin:0;print-color-adjust:exact}'+
+      'div{height:40px;background:blue}div+div{break-before:page;background:green}'+css+'</style><div></div><div></div>';
+    const top = label => `@top-center {text-align:left;vertical-align:top;content:${label}}`;
+    const count = top('"Page " counter(page) " / " counter(pages)');
+    async function numbers(name, css, first, second) {
+      const literal = n => top(`"Page ${n} / 2"`);
+      const result = await capture(name,card(css),true);
+      const ref = await capture(name+'-ref',card(`@page{${literal(first)}} @page:left{${literal(second)}}`));
+      assert.equal(result.sheets.length,2,name);
+      assertSamePages(ref.sheets,result.sheets,engine+' '+name);
+      for (const sheet of result.sheets) {
+        assert.deepEqual(bands(sheet,0).slice(0,2),[480,288],name);
+        const rgb = sheet.subarray(-480*288*3);
+        assert(rgb.subarray(0,48*480*3).some(c=>c!==255),name+' missing label');
+      }
+    }
+    await numbers('defaultNumbers',`@page{${count}}`,1,2);
+    // Surf retains the previous value on overflow, like its element counters.
+    // Chromium 159.0.8154.6 printed 1 and -1 on sheet two in run 50927650087.
+    if (engine === 'goose') {
+      await numbers('high',`@page{counter-increment:page 1;${count}} @page:first{counter-reset:page 2147483646}`,
+        2147483647,2147483647);
+      await numbers('low',`@page{counter-increment:page -1;${count}} @page:first{counter-reset:page -2147483647}`,
+        -2147483648,-2147483648);
+    }
+
+    // A static Grid reference places real text in the same 4em bands
+    // without using generated content. 006 and 007 reuse 005's reference.
+    for (const id of ['004','005','006','007','008','009']) {
+      const key = 'content-'+id+'-print';
+      const html = await readFile(join(dirname(file),key+'.html'),'utf8');
+      const refId = id==='006' || id==='007' ? '005' : id;
+      const href = 'content-'+refId+'-print-ref.html';
+      assert(html.includes('<link rel="match" href="'+href+'">'));
+      const result = await capture(key,html);
+      const reference = await capture(key+'-ref',await readFile(join(dirname(file),href),'utf8'));
+      const four = id==='008' || id==='009';
+      assert.equal(result.sheets.length,four ? 4 : 3,key);
+      assertSamePages(reference.sheets,result.sheets,engine+' '+key);
+      // Guard against shared blank labels, including :first suppression.
+      for (const [i,sheet] of result.sheets.entries()) {
+        assert.deepEqual(bands(sheet,0).slice(0,2),[480,288],key);
+        const rgb = sheet.subarray(-480*288*3);
+        const hasInk = y => rgb.subarray(y*480*3,(y+64)*480*3).some(c=>c!==255);
+        const numbered = id==='004' || i>0;
+        assert.equal(hasInk(0),four ? i===0 : numbered,key+' header '+(i+1));
+        assert.equal(hasInk(224),four || numbered,key+' footer '+(i+1));
+      }
+    }
 
     await page.setContent('<!doctype html>');
     const blank = await page.screenshot();
