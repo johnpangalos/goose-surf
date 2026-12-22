@@ -3089,8 +3089,9 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 // by forced breaks and can exceed n times the height.
                 h = minimum;
                 let _s = cut_at(es, um, s0, s1, h);
-            } else if full && (room >= 0.0 || unbounded && !forced_break) {
-                // Even a zero-height column must make progress.
+            } else if room == 0.0 || (full && (room > 0.0 || unbounded && !forced_break)) {
+                // CSS Break §4: once a spanner exhausts the available height,
+                // balanced and sequential columns both need 1px to make progress.
                 h = if room == 0.0 { 1.0 } else if ch >= 0.0 { room }
                     else if room > 0.0 { min(room, s1 - s0) } else { s1 - s0 };
                 let _s = cut_at(es, um, s0, s1, h);

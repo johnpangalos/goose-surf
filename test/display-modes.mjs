@@ -237,7 +237,7 @@ function assertGreenSquare(rgb,file) {
 }
 
 // These two URLs are reference documents with no testharness completion.
-export async function displayReferences({page}) {
+export async function displayReferences({page,browser,reference}) {
   await page.setViewportSize({width:320,height:240});
   for (const file of ['body-fills-html-quirk-ref2.html','reference/green-100px-square-no-red.html']) {
     const html=await readFile(join(process.env.WPT_SRC ?? '.wpt-ci','quirks',file),'utf8');
@@ -247,6 +247,7 @@ export async function displayReferences({page}) {
   }
   await flexGapReferences(page);
   await absoluteSizingReferences(page);
+  await exhaustedColumns(page,reference ? browser.version() : null);
 }
 
 // With 8px body margins the 304px inline axis fits three 88px items
@@ -322,4 +323,97 @@ async function absoluteSizingReferences(page) {
     assert(actual.equals(expected),file+' differs from '+ref);
     console.log(file,layout,'exact RGB match');
   }
+}
+
+function columnPixels(rgb,standard,target) {
+  let vsStandardPixels = 0;
+  for (let i=0; i<standard.length; i+=3) {
+    if (rgb.readUIntBE(i,3)!==standard.readUIntBE(i,3)) vsStandardPixels++;
+  }
+  return {vsStandardPixels,exactRGB:rgb.equals(target)};
+}
+
+async function exhaustedColumns(page,referenceVersion) {
+  const root = join(process.env.WPT_SRC ?? '.wpt-ci','css/css-multicol');
+  await page.setViewportSize({width:480,height:480});
+  for (const id of ['001','002','003','008']) {
+    const name = 'multicol-span-all-children-height-' + id;
+    const ref = name + '-ref.html';
+    await page.setContent(await readFile(join(root,name+'.html'),'utf8'));
+    assert.equal(await page.getAttribute('link[rel=match]','href'),ref,name);
+    const actual = colors(await page.screenshot(),480,480);
+    await page.setContent(await readFile(join(root,ref),'utf8'));
+    assert(actual.equals(colors(await page.screenshot(),480,480)),name+' differs from '+ref);
+    console.log(name,ref,'exact RGB match');
+  }
+
+  // CSS Break §4 requires progress. Use the 003 model of a 1px column
+  // after exhaustion for both Surf hosts, independent of prior content.
+  // Chromium 159 has a separate measured result for balanced -1px only
+  // (Contracts 157548201341). Report the full difference from the Surf
+  // target and require an exact image of the pinned result as well.
+  const diagnostic = referenceVersion !== null;
+  if (diagnostic) assert.equal(referenceVersion,'159.0.8154.6');
+  await page.setViewportSize({width:400,height:120});
+  const observations = [], targets = [], diagnosticFlows = [];
+  for (const [fill,flow,offsets] of [
+    // Prior content height (%), then [footer top, fragment height] in px.
+    ['balance',0,[[96,2],[99,1],[100,1],[101,1]]],
+    ['auto',0,[[96,4],[99,1],[100,1],[101,1]]],
+    ['balance',100,[[99,1],[100,1],[101,1]]],
+    ['balance',300,[[101,1]]],
+  ]) for (const [top,height] of offsets) {
+    const label = 'column-fill '+fill+', prior '+flow+'%, remaining '+(100-top);
+    const priorHeight = Math.min(flow/2,100);
+    const priorWidth = flow===300 ? 300 : 200;
+    const prior = flow ? '<div style="height:'+flow+'%;background:purple"></div>' : '';
+    const width = 400/height;
+    await page.setContent(`<!doctype html><style>
+      body{margin:0} article{width:200px;height:100px;columns:2;column-gap:0;column-fill:${fill}}
+      header{column-span:all;height:${top-priorHeight}px;background:navy}
+      footer{height:4px;background:green}
+    </style><article>${prior}<header></header><footer></footer></article>`);
+    const boxes = await page.evaluate(() => Array.from(document.querySelector('article').children, el => {
+      const r = el.getBoundingClientRect();
+      return [r.left,r.top,r.width,r.height];
+    }));
+    const expectedBoxes = [[0,priorHeight,200,top-priorHeight],[0,top,width,height]];
+    if (flow) expectedBoxes.unshift([0,0,priorWidth,priorHeight]);
+    const stride = 400*3;
+    const expected = Buffer.alloc(stride*120,255);
+    const purple = Buffer.from([128,0,128]), navy = Buffer.from([0,0,128]), green = Buffer.from([0,128,0]);
+    for (let y=0; y<priorHeight; y++) expected.fill(purple,y*stride,y*stride+priorWidth*3);
+    for (let y=priorHeight; y<top; y++) expected.fill(navy,y*stride,y*stride+200*3);
+    for (let y=top; y<top+height; y++) expected.fill(green,y*stride,y*stride+width*3);
+    const rgb = colors(await page.screenshot(),400,120);
+    if (diagnostic && fill==='balance' && top===101) {
+      // A 100×4 bar and four 100×1 strips share just the first 100 pixels.
+      diagnosticFlows.push(flow);
+      const pinned = Buffer.from(expected);
+      pinned.fill(255,top*stride);
+      for (let y=top; y<top+4; y++) pinned.fill(green,y*stride,y*stride+100*3);
+      const pinnedBoxes = [...expectedBoxes.slice(0,-1),[0,101,100,4]];
+      if (flow===0) {
+        // Recolor a pixel already outside the standard bar. The difference
+        // count is unchanged, but the exact pinned image must be rejected.
+        const wrong = Buffer.from(pinned);
+        wrong[(top+1)*stride] = 255;
+        assert.deepEqual(columnPixels(wrong,expected,pinned),{vsStandardPixels:600,exactRGB:false});
+      }
+      const pixels = columnPixels(rgb,expected,pinned);
+      observations.push({label,boxes,...pixels});
+      targets.push({label,boxes:pinnedBoxes,vsStandardPixels:600,exactRGB:true});
+      console.log('Chromium interop diagnostic',referenceVersion,label,boxes,pixels);
+    } else {
+      const pixels = columnPixels(rgb,expected,expected);
+      observations.push({label,boxes,...pixels});
+      targets.push({label,boxes:expectedBoxes,vsStandardPixels:0,exactRGB:true});
+      console.log('Standards control',label,boxes,pixels);
+    }
+  }
+  assert.equal(observations.length,12);
+  assert.deepEqual(diagnosticFlows,diagnostic ? [0,100,300] : []);
+  assert.deepEqual(observations,targets,'post-spanner geometry and exact RGB');
+  console.log('Post-spanner controls',{standards:observations.length-diagnosticFlows.length,
+    chromiumInterop:diagnosticFlows.length});
 }
