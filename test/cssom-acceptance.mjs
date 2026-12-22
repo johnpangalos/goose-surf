@@ -2,6 +2,38 @@ import assert from 'node:assert/strict';
 import { colors } from '../tools/reference-png.mjs';
 
 export async function cssomValues({page,reference,base}) {
+  // get and has read the live declarations, even when script shadows getAll.
+  await page.setContent(`<!doctype html><style>#sheet { width: 10px }</style>
+    <div id="sheet"></div><div id="direct" style="width:10px"></div><div id="copy"></div>`);
+  const lookups = await page.evaluate(() => {
+    const rule = document.styleSheets[0].cssRules[0], direct = document.getElementById('direct');
+    const copy = document.getElementById('copy');
+    const maps = [direct.attributeStyleMap, rule.styleMap, direct.computedStyleMap()];
+    return maps.map((map, i) => {
+      const style = i === 1 ? rule.style : direct.style;
+      style.width = '10px';
+      let calls = 0;
+      map.getAll = () => { calls++; return [CSS.px(1)]; };
+      function read() {
+        copy.attributeStyleMap.set('width', map.get('wIdTh'));
+        return [copy.offsetWidth, map.has('width'), map.has('--missing')];
+      }
+      const before = read();
+      style.width = '20px';
+      const after = read();
+      delete map.getAll;
+      const borrowed = ['get','getAll','has'].map(name => {
+        try {
+          map[name].call({getAll() { return []; }}, {toString() { calls++; return 'width'; }});
+          return 'accepted';
+        } catch (e) { return e.name; }
+      });
+      return [before, after, calls, String(map.getAll('width')[0]), borrowed];
+    });
+  });
+  for (const row of lookups)
+    assert.deepEqual(row, [[10,true,false], [20,true,false], 0, '20px', Array(3).fill('TypeError')]);
+
   await page.setContent(`<!doctype html><style>body { color: rgb(12, 34, 56) } #rule {}</style>
     <div id="inline"></div><div id="rule"></div>`);
   // Equal-sized declaration blocks can differ in order, priority or just

@@ -521,15 +521,18 @@ const mapValues = (source, p) => {
   const text = source.get(p);
   return text === '' ? [] : reify(p, text, source.sorted);
 };
+// Each operation reads the backing map, independent of public method overrides.
+const readMapProperty = (map, args, what) => {
+  if (!map || !Object.hasOwn(map, M)) throw new TypeError('Illegal invocation');
+  need(1, args, what);
+  const n = propArg(str(args[0]), what);
+  return mapValues(map[M], n.startsWith('--') ? n : CSSP.resolveName(n));
+};
 class StylePropertyMapReadOnly {
   constructor() { illegal(); }
-  get(p) { need(1, arguments, "'get' on 'StylePropertyMapReadOnly'"); return this.getAll(p)[0]; }
-  getAll(p) {
-    need(1, arguments, "'getAll' on 'StylePropertyMapReadOnly'");
-    const n = propArg(str(p), "'getAll' on 'StylePropertyMapReadOnly'");
-    return mapValues(this[M], n.startsWith('--') ? n : CSSP.resolveName(n));
-  }
-  has(p) { need(1, arguments, "'has' on 'StylePropertyMapReadOnly'"); return this.getAll(p).length > 0; }
+  get(p) { return readMapProperty(this, arguments, "'get' on 'StylePropertyMapReadOnly'")[0]; }
+  getAll(p) { return readMapProperty(this, arguments, "'getAll' on 'StylePropertyMapReadOnly'"); }
+  has(p) { return readMapProperty(this, arguments, "'has' on 'StylePropertyMapReadOnly'").length > 0; }
   get size() { return this[M].names().length; }
   *entries() { const l = this[M].sorted ? sortedNames(this) : this[M].names(); for (const n of l) yield [n, mapValues(this[M], n)]; }
   *keys() { for (const e of this.entries()) yield e[0]; }
