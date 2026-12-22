@@ -271,4 +271,5 @@ fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
     es.mark_pos.resize(cut.marks);
     es.src.resize(cut.src);
     es.srcs.resize(cut.files);
+    jit_on_script_gc();
 }

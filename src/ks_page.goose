@@ -1664,6 +1664,11 @@ recursive fn call_command(es: Es&, request: Val, f: Val, this: Val, arr: i64) ->
     push(es, f); push(es, this);
     let argc = if arr < 0 { 0 } else { push_array_args(es, arr) };
     if try_leaf(es, es.objs[f.r].a, 2, argc) { return pop(es), true; }
+    let jit_ran, jit_ok = jit_try_call(es, f.r, 2, argc);
+    if jit_ran {
+        if !jit_ok { es.sp = 0; return v_undef(), false; }
+        return pop(es), true;
+    }
     if !enter_frame(es, f.r, 2, argc, false, v_undef(), true) { es.sp = 0; return v_undef(), false; }
     es.depth = 1;
     var status = run_loop(es, 0, true);

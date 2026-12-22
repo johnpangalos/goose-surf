@@ -2122,6 +2122,22 @@ fn typed_map_num_leaf(es: Es&, src_base: i64, dst_base: i64, src_kind: i64, dst_
                 return;
             },
             TK_U16 => {
+                if nl.right_assoc && nl.combine == OP_ADD && nl.first == OP_MUL && nl.sa == 1 &&
+                    ((nl.sb == 2 && nl.sc == 0) || (nl.sb == 0 && nl.sc == 2)) {
+                    let kf = if nl.sb == 0 { nl.vb } else { nl.vc };
+                    if kf == floor(kf) && kf >= -1048576.0 && kf <= 1048576.0 && bound <= 16777216 {
+                        let k = kf as! i64;
+                        var delta = i * k;
+                        while i < bound {
+                            let x = (bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8);
+                            let u = x + delta;
+                            bytes[dat] = (u & 255) as! u8;
+                            bytes[dat + 1] = ((u >> 8) & 255) as! u8;
+                            sat += 2; dat += 2; delta += k; i += 1;
+                        }
+                        return;
+                    }
+                }
                 while i < bound {
                     let x = ((bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8)) as f64;
                     let u = eval_num_leaf_f64(nl, x, i as f64, 0.0) as! i64;
@@ -2205,6 +2221,30 @@ fn typed_filter_chunk(es: Es&, src_base: i64, buf_start: i64, src_kind: i64, src
     var dat = buf_start + kept * src_size;
     let raw_int = src_kind != TK_F32 && src_kind != TK_F64 && src_kind != TK_F16;
     if raw_int && src_size == 2 {
+        if !nl.right_assoc && nl.second == 0 && nl.first == OP_BAND &&
+            (nl.combine == OP_SEQ || nl.combine == OP_SNE || nl.combine == OP_EQ || nl.combine == OP_NE) &&
+            ((nl.sa == 1 && nl.sb == 0) || (nl.sa == 0 && nl.sb == 1)) && nl.sc == 0 &&
+            nl.vc == floor(nl.vc) && nl.vc >= -2147483648.0 && nl.vc <= 2147483647.0 {
+            let mask = to_int32(if nl.sa == 0 { nl.va } else { nl.vb }) as! i32;
+            let cmp = nl.vc as! i32;
+            let want = nl.combine == OP_SEQ || nl.combine == OP_EQ;
+            let is_signed = src_kind == TK_I16;
+            while i < chunk_end {
+                let b0 = bytes[sat];
+                let b1 = bytes[sat + 1];
+                let u = (b0 as i64) | ((b1 as i64) << 8);
+                let xi = (if is_signed && u >= 32768 { u - 65536 } else { u }) as! i32;
+                if ((xi & mask) == cmp) == want {
+                    bytes[dat] = b0;
+                    bytes[dat + 1] = b1;
+                    dat += 2;
+                    kept += 1;
+                }
+                sat += 2;
+                i += 1;
+            }
+            return kept;
+        }
         while i < chunk_end {
             let b0 = bytes[sat];
             let b1 = bytes[sat + 1];
@@ -2270,6 +2310,17 @@ fn typed_reduce_num_leaf(es: const Es&, src_base: i64, src_kind: i64, src_size: 
     var k = start_k;
     if !rev && src_kind == TK_U16 {
         var sat = src_base + k * 2;
+        if nl.combine == 0 && nl.first == OP_ADD &&
+            ((nl.sa == 1 && nl.sb == 2) || (nl.sa == 2 && nl.sb == 1)) &&
+            acc_n == floor(acc_n) && acc_n >= -1000000000000.0 && acc_n <= 1000000000000.0 && (bound - k) <= 100000000 {
+            var sum_i: i64 = acc_n as! i64;
+            while k < bound {
+                sum_i += (bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8);
+                sat += 2;
+                k += 1;
+            }
+            return sum_i as f64;
+        }
         while k < bound {
             let x = ((bytes[sat] as i64) | ((bytes[sat + 1] as i64) << 8)) as f64;
             acc_n = eval_num_leaf_f64(nl, acc_n, x, k as f64);

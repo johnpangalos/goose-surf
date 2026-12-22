@@ -1551,6 +1551,10 @@ recursive fn invoke(es: Es&, argbase: i64, argc: i64, construct: bool, newtarget
             return invoke_special(es, f, argbase, argc, tf);
         }
         if !construct && es.depth < 400 && try_leaf(es, es.objs[f].a, argbase, argc) { return true; }
+        if !construct {
+            let jit_ran, jit_ok = jit_try_call(es, f, argbase, argc);
+            if jit_ran { return jit_ok; }
+        }
         if !enter_frame(es, f, argbase, argc, construct, newtarget, true) { es.sp = argbase - 2; return false; }
         es.depth += 1;
         if es.depth > 400 {
@@ -4990,7 +4994,11 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             }
                             es.frames[fi].pc = pc;
                             es.frames[fi].env = env;
-                            if !enter_frame(es, f, argbase, argc, false, fv, false) { ok = false; }
+                            let jit_ran, jit_ok = jit_try_call(es, f, argbase, argc);
+                            if jit_ran {
+                                if jit_ok { continue; }
+                                ok = false;
+                            } else if !enter_frame(es, f, argbase, argc, false, fv, false) { ok = false; }
                             else {
                                 fi = es.fp - 1;
                                 pc = es.frames[fi].pc;

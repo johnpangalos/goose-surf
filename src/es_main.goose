@@ -4,6 +4,7 @@ import es_lib2;
 import es_lib3;
 import es_regex;
 import es_run;
+import es_jit;
 import es_host_stub;
 import os;
 
