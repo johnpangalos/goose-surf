@@ -40,6 +40,18 @@ const ident = (text, p, re) => {
   }
   return [o, q];
 };
+// Keep adjacent unparsed segments from merging into a single identifier.
+// A final escape can include punctuation or a hex escape's terminating space.
+const joinsName = (left, right) => {
+  // The hash name grammar accepts any identifier continuation, including escapes.
+  if (!at(RE_HASH, right, 0)) return false;
+  const last = left.length - 1;
+  if (at(RE_ID_CH, left, last > 0 && left.codePointAt(last - 1) > 0xffff ? last - 1 : last)) return true;
+  let slash = left.lastIndexOf('\\');
+  if (slash < 0) return false;
+  while (slash && left[slash - 1] === '\\') slash--;
+  return ident(left, slash, RE_HASH)[1] === left.length;
+};
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
 const tokenize = (text, comments) => {
   if (/[\0\ud800-\udfff]/.test(text)) text = text.replace(/\0/g, '\ufffd').toWellFormed();
@@ -1362,7 +1374,7 @@ const PROPS = new Map();
 
 return {
   tokenize, some, low, join, rawText, tokText, numText, strText, idText, urlText, parseUrlFn, formatUrlFn, SYNTAX, SERIAL, LEAF, PROPS, WIDE, MATH, UNITS, production, compile, longhandMatch, matchAll, numeric, splitComma, mathTree: mathFn, calculation, readColor, blend, colText, colorText, colorBytes, bytesOf, rgbText, mathTextOf, readMethod, methodText, convert,
-  sizeMath, withRandProp, stampRandom,
+  sizeMath, withRandProp, stampRandom, joinsName,
   // Runs f while values mean what `c` says.
   computing(c, f) { const old = C; C = c; try { return f(); } finally { C = old; } },
   computed: () => C,

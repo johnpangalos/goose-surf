@@ -62,7 +62,17 @@ class CSSUnparsedValue extends CSSStyleValue {
 const member = m => (m instanceof CSSVariableReferenceValue ? m : str(m));
 listy(CSSUnparsedValue);
 tag(CSSUnparsedValue, 'CSSUnparsedValue');
-printer(CSSUnparsedValue, (o, d) => { let s = ''; for (const m of d.list) { const t = typeof m === 'string' ? m : `var(${CSSV.idText(m.variable)}${m.fallback ? ',' + m.fallback : ''})`; s += (s && t && d.list.length > 1 && /[-\w]$/.test(s) && /^[-\w]/.test(t) ? '/**/' : '') + t; } return s; });
+printer(CSSUnparsedValue, (o, d) => {
+  let s = '', previous = '';
+  for (const m of d.list) {
+    const t = typeof m === 'string' ? m : `var(${CSSV.idText(m.variable)}${m.fallback ? ',' + m.fallback : ''})`;
+    if (!t) continue;
+    if (previous && CSSV.joinsName(previous, t)) s += '/**/';
+    s += t;
+    previous = t;
+  }
+  return s;
+});
 // The pieces of a value with var() in it.
 const unparsed = text => {
   const comments = text.includes('/*') ? [] : null;

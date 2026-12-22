@@ -151,6 +151,7 @@ export async function cssomValues({page,reference,base}) {
   await sizeLimitOrder(page);
   await identifierMaps(page,reference);
   await escapedIdentifiers(page);
+  await unparsedIdentifiers(page);
   await backgroundPositions(page,reference);
   await backgroundLayers(page,reference);
   const errors = n => Array(n).fill('TypeError');
@@ -347,6 +348,46 @@ async function numericConversions(page,reference) {
   }, 'postMessage((' + resolutionUnits + ')())');
   assert.deepEqual(workerResult,{...expected,factory:reference ? null : expected.factory,
     parsers:Array(3).fill('undefined')});
+}
+
+// Like cssUnparsedValue.html, preserve the identifier before a var() token.
+// Write a fresh declaration so a rejected assignment cannot retain the input.
+async function unparsedIdentifiers(page) {
+  const cases = [
+    ['bar/*comment*/var(--foo)','bar/**/var(--foo)'],
+    ['café/*comment*/var(--foo)','café/**/var(--foo)'],
+    ['茶/**/var(--foo)','茶/**/var(--foo)'],
+    ['🌸/**/var(--foo)','🌸/**/var(--foo)'],
+    ['café·/**/var(--foo)','café·/**/var(--foo)'],
+    ['café\\!/**/var(--foo)','café\\!/**/var(--foo)'],
+    ['café var(--foo)','café var(--foo)'],
+    ['var(--foo)var(--bar)','var(--foo)var(--bar)'],
+    ['var(--alt,café/**/var(--foo))','var(--alt,café/**/var(--foo))'],
+  ];
+  const {rows,hex,segments} = await page.evaluate(inputs => {
+    const p = 'color-scheme', rows = [];
+    for (const text of inputs) {
+      const from = document.createElement('div'), to = document.createElement('div');
+      from.style.setProperty(p,text);
+      const value = from.attributeStyleMap.get(p);
+      to.style.cssText = '--foo: dark; --bar: light; color-scheme: normal';
+      to.attributeStyleMap.set(p,value);
+      rows.push([String(value),to.style.getPropertyValue(p),String(to.attributeStyleMap.get(p))]);
+    }
+    // The space terminates the hex escape. It cannot separate the tokens.
+    // Compare the variable itself regardless of how the escape was spelled.
+    const source = document.createElement('div'), target = document.createElement('div');
+    source.style.setProperty(p,'caf\\e9 /**/var(--foo)');
+    target.attributeStyleMap.set(p,source.attributeStyleMap.get(p));
+    const value = target.attributeStyleMap.get(p);
+    const hex = [value.length,value[1].variable];
+    const segments = [['nav','茶'],['one','🌸'],['a','\\!'],['café',','],['café',' '],['café','','tea']]
+      .map(parts => String(new CSSUnparsedValue(parts)));
+    return {rows,hex,segments};
+  },cases.map(([text]) => text));
+  assert.deepEqual(rows,cases.map(([,expected]) => Array(3).fill(expected)));
+  assert.deepEqual(hex,[2,'--foo']);
+  assert.deepEqual(segments,['nav/**/茶','one/**/🌸','a/**/\\!','café,','café ','café/**/tea']);
 }
 
 // A simple escape consumes one Unicode code point, even when it spans two
