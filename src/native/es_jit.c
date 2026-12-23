@@ -404,8 +404,8 @@ typedef struct {
     int32_t proto_holder;   /* holder object on proto chain (-1 = confirmed missing) */
     int32_t proto_prop;     /* prop index on holder (-1 = confirmed missing, -2 = uncached) */
     int64_t proto_ver;      /* ctx->proto_ver when proto cache was filled */
-    int32_t single_obj;     /* singleton object id (Object, Math, large OC_PLAIN, etc.) */
-    int32_t single_prop;    /* direct GsProp index on single_obj (-1 = empty) */
+    int32_t single_obj;     /* singleton object id (or oloop mono_cnt: -1=unseen, 0=poly, >0=count) */
+    int32_t single_prop;    /* direct GsProp index on single_obj (or oloop mono_bytes = off*sizeof(GsProp)) */
     int32_t single_env_idx; /* direct env_vals index for non-configurable ES module getters (-1 = empty) */
     int32_t single_elem_env;/* env_vals index for `() => obj[key]` getter (-1 = empty) */
     int32_t single_elem_key;/* >=0: env_vals index of key; <=-2: literal atom key = -val-2 (-1 = empty) */
@@ -417,6 +417,16 @@ typedef struct {
     int32_t kind;           /* 0=uncached, 1=lex(env_vals), 2=global_prop, 3=doc */
     int32_t idx;
 } JitGlobalIC;
+
+typedef struct {
+    JitGlobalIC gic;        /* base global IC (must be first!) */
+    int32_t m_idx;          /* cached GsProp index on Math object (-1 = uncached) */
+    int32_t idx_bytes;      /* cached gic.idx * sizeof(GsProp) */
+    int32_t m_idx_bytes;    /* cached m_idx * sizeof(GsProp) */
+    int32_t pad;
+    uint64_t m_obj_pv;      /* cached Math object PV */
+    uint64_t m_fn_pv;       /* cached Math.<fn> native PV */
+} JitMathIC;
 
 typedef struct {
     int32_t tmpl;           /* cached OC_FUNC template id (-1 = uncached) */
@@ -586,6 +596,7 @@ struct JitCtx {
     size_t   prelude_prop_ic_end;
     size_t   prelude_global_ic_end;
     size_t   prelude_call_ic_end;
+    size_t   prelude_math_ic_end;
     void    *mega_stub;
     int      disabled;
 
@@ -619,6 +630,8 @@ struct JitCtx {
     size_t       global_ic_used;
     JitCallIC   *call_ic_slabs[64];
     size_t       call_ic_used;
+    JitMathIC   *math_ics;
+    size_t       math_ic_used;
 
     /* 256-entry direct-mapped (proto, key) -> proto_prop cache for polymorphic DOM/prototype reads */
     int64_t proto_cache_ver;
@@ -896,6 +909,19 @@ static JitGlobalIC *jit_alloc_global_ic(JitCtx *ctx) {
     JitGlobalIC *ic = &ctx->global_ic_slabs[slab][idx & IC_SLAB_MASK];
     ic->ver = -1; ic->world = -1; ic->kind = 0; ic->idx = -1;
     return ic;
+}
+
+#define MAX_MATH_ICS 256
+static JitMathIC *jit_alloc_math_ic(JitCtx *ctx) {
+    if (ctx->math_ic_used >= MAX_MATH_ICS) return NULL;
+    if (!ctx->math_ics) {
+        ctx->math_ics = (JitMathIC *)calloc(MAX_MATH_ICS, sizeof(JitMathIC));
+        if (!ctx->math_ics) return NULL;
+    }
+    JitMathIC *mc = &ctx->math_ics[ctx->math_ic_used++];
+    mc->gic.ver = -1; mc->gic.world = -1; mc->gic.kind = 0; mc->gic.idx = -1;
+    mc->m_idx = -1; mc->idx_bytes = 0; mc->m_idx_bytes = 0; mc->m_obj_pv = 0; mc->m_fn_pv = 0;
+    return mc;
 }
 
 static JitCallIC *jit_alloc_call_ic(JitCtx *ctx) {
@@ -9974,6 +10000,13 @@ typedef struct {
     uint8_t pc_is_obj_arg[256]; /* bitmask/flag for pc-head < 256 if OP_GET_LOCAL is compile-time obj push */
     uint8_t oloop_call_ret_val[ULOOP_MAX_CALLS]; /* 1 if callee returns UK_VAL (obj/bool), 0 if UK_NUM */
     uint8_t oloop_arg_is_val[ULOOP_MAX_CALLS][3]; /* 1 if arg k is UK_VAL, 0 if UK_NUM */
+    uint8_t oloop_num_live_in[12]; /* 1 if num_locs[i] is live-in or used outside loop */
+    uint8_t oloop_val_written[4];  /* 1 if val_locs[i] is written inside loop */
+    /* Pre-header hoist for loop-invariant val_loc properties (e.g. bi.x/y/z/vx/vy/vz/mass in nbody) */
+    int8_t  oloop_hoist_val;       /* val_locs index (0..3) or -1 */
+    int8_t  oloop_nhoist;          /* 0..8 */
+    int32_t oloop_hkeys[8];        /* atom keys */
+    uint8_t oloop_hwritten[8];     /* 1 if written in loop */
 } UnboxedLoopPlan;
 
 /* C pre-header validation helpers (zero code bloat, 100% sound, run once per loop!) */
@@ -10064,8 +10097,9 @@ static int64_t jit_h_uloop_check_global_fn(JitCtx *ctx, JitGlobalIC *ic, int32_t
     return 1;
 }
 
-static int64_t jit_h_uloop_check_math(JitCtx *ctx, JitGlobalIC *ic, int32_t math_atom,
+static int64_t jit_h_uloop_check_math(JitCtx *ctx, JitMathIC *mc, int32_t math_atom,
                                       int32_t m_key, int64_t expected_nid, int32_t site_pc) {
+    JitGlobalIC *ic = mc ? &mc->gic : NULL;
     if ((ctx->world & 255) != 0 || ctx->global_obj < 0) return 0;
     uint64_t v = PV_UNDEF;
     if (ic && ic->ver == ctx->proto_ver && ic->world == ctx->world) {
@@ -10096,7 +10130,17 @@ static int64_t jit_h_uloop_check_math(JitCtx *ctx, JitGlobalIC *ic, int32_t math
     uint64_t fv = ctx->props[mp].v;
     if (fv < PV_TAG || pv_k(fv) != VK_OBJ) return 0;
     const GsObj *fo = &ctx->objs[pv_r(fv)];
-    return (fo->cls == OC_NATIVE && fo->a == expected_nid) ? 1 : 0;
+    if (fo->cls == OC_NATIVE && fo->a == expected_nid) {
+        if (mc && ic->kind == 2 && ic->ver == ctx->proto_ver && ic->world == ctx->world) {
+            mc->m_idx = mp;
+            mc->idx_bytes = ic->idx * (int32_t)sizeof(GsProp);
+            mc->m_idx_bytes = mp * (int32_t)sizeof(GsProp);
+            mc->m_obj_pv = v;
+            mc->m_fn_pv = fv;
+        }
+        return 1;
+    }
+    return 0;
 }
 
 static int64_t jit_h_uloop_closure_env(JitCtx *ctx, uint64_t fn_pv, int64_t expected_tmpl,
@@ -11463,8 +11507,42 @@ static int emit_unboxed_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_bai
             x_test_rr(a, RAX, RAX);
             prefails[npf++] = x_jcc_rel32(a, CC_E);
         } else if (cs->kind == 4) {
-            JitGlobalIC *gic = jit_alloc_global_ic(c->ctx);
+            JitMathIC *gic = jit_alloc_math_ic(c->ctx);
             if (!gic) { free(ulpcs); free(ufix); free(stubs); return 0; }
+            x_mov_ri64(a, R11, (uint64_t)(uintptr_t)gic);
+            x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, proto_ver));
+            x_cmp_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.ver));
+            size_t jm1 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, world));
+            x_cmp_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.world));
+            size_t jm2 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.kind));
+            x_cmp32_ri(a, RAX, 2);
+            size_t jm3 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, m_idx));
+            x_test_rr(a, RAX, RAX);
+            size_t jm4 = x_jcc_rel32(a, CC_S);
+            x_movsxd_rm(a, RDX, R11, (int32_t)offsetof(JitMathIC, idx_bytes));
+            x_movzx8_rm_sib(a, R10, R13, RDX, 0, (int32_t)offsetof(GsProp, flags));
+            x_test32_ri(a, R10, PF_DELETED);
+            size_t jm5 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm_sib(a, R10, R13, RDX, 0, (int32_t)offsetof(GsProp, v));
+            x_cmp_rm(a, R10, R11, (int32_t)offsetof(JitMathIC, m_obj_pv));
+            size_t jm6 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, m_idx_bytes));
+            x_movzx8_rm_sib(a, R10, R13, RAX, 0, (int32_t)offsetof(GsProp, flags));
+            x_test32_ri(a, R10, PF_DELETED);
+            size_t jm7 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm_sib(a, R10, R13, RAX, 0, (int32_t)offsetof(GsProp, v));
+            x_cmp_rm(a, R10, R11, (int32_t)offsetof(JitMathIC, m_fn_pv));
+            size_t jm8 = x_jcc_rel32(a, CC_NE);
+            size_t jm_ok = x_jmp_rel32(a);
+
+            size_t jm_slow = a->len;
+            x_patch_rel32(a, jm1, jm_slow); x_patch_rel32(a, jm2, jm_slow);
+            x_patch_rel32(a, jm3, jm_slow); x_patch_rel32(a, jm4, jm_slow);
+            x_patch_rel32(a, jm5, jm_slow); x_patch_rel32(a, jm6, jm_slow);
+            x_patch_rel32(a, jm7, jm_slow); x_patch_rel32(a, jm8, jm_slow);
             x_mov_rr(a, RDI, RBX);
             x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)gic);
             x_mov_ri64(a, RDX, (uint64_t)(int64_t)cs->name_or_key);
@@ -11475,6 +11553,7 @@ static int emit_unboxed_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_bai
             x_reload_arenas(a);
             x_test_rr(a, RAX, RAX);
             prefails[npf++] = x_jcc_rel32(a, CC_E);
+            x_patch_rel32(a, jm_ok, a->len);
         }
     }
     /* 1b. Alias guard when >= 2 hoisted objects and any prop is written */
@@ -12014,6 +12093,21 @@ static int emit_unboxed_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_bai
  * - Fast interned-string === comparison with 0 C calls
  * - 100% sound start-of-iteration bailout to boxed loop head!
  * ------------------------------------------------------------------------- */
+static void oloop_ic_record(JitPropIC *ic, int32_t count, int32_t off) {
+    if (!ic) return;
+    int32_t bytes = off * (int32_t)sizeof(GsProp);
+    if (ic->single_obj < 0) { ic->single_obj = count; ic->single_prop = bytes; }
+    else if (ic->single_obj != count || ic->single_prop != bytes) { ic->single_obj = 0; }
+    if (count >= 1 && count <= 8 && off >= 0 && off < 127) {
+        ic->off_by_cnt[count - 1] = (int8_t)off;
+    }
+    for (int i = 0; i < 4; i++) if (ic->off[i] == off) return;
+    int slot = ic->off_next & 3;
+    for (int i = 0; i < 4; i++) if (ic->off[i] < 0) { slot = i; break; }
+    ic->off[slot] = off;
+    ic->off_next = (slot + 1) & 3;
+}
+
 static uint64_t jit_h_oloop_prop_miss(JitCtx *ctx, JitPropIC *ic, uint64_t obj_pv, int32_t key) {
     if (obj_pv < PV_TAG || pv_k(obj_pv) != VK_OBJ) return PV_HOLE;
     int32_t oid = pv_r(obj_pv);
@@ -12023,24 +12117,63 @@ static uint64_t jit_h_oloop_prop_miss(JitCtx *ctx, JitPropIC *ic, uint64_t obj_p
     for (int32_t p = o->first; p <= o->last; p++) {
         if (props[p].key == key) {
             if ((props[p].flags & (PF_ACCESSOR | PF_DELETED)) != 0) return PV_HOLE;
-            if (ic) {
-                int32_t off = p - o->first;
-                if (o->count >= 1 && o->count <= 8 && off >= 0 && off < 127) {
-                    ic->off_by_cnt[o->count - 1] = (int8_t)off;
-                }
-                int dup = 0;
-                for (int i = 0; i < 4; i++) if (ic->off[i] == off) { dup = 1; break; }
-                if (!dup) {
-                    int slot = ic->off_next & 3;
-                    for (int i = 0; i < 4; i++) if (ic->off[i] < 0) { slot = i; break; }
-                    ic->off[slot] = off;
-                    ic->off_next = (slot + 1) & 3;
-                }
-            }
+            oloop_ic_record(ic, o->count, p - o->first);
             return props[p].v;
         }
     }
     return PV_HOLE;
+}
+
+static GsProp *jit_h_oloop_prop_rmw_miss(JitCtx *ctx, JitPropIC *ic, uint64_t obj_pv, int32_t key) {
+    if (obj_pv < PV_TAG || pv_k(obj_pv) != VK_OBJ) return NULL;
+    int32_t oid = pv_r(obj_pv);
+    const GsObj *o = &ctx->objs[oid];
+    if (o->cls != OC_PLAIN || o->seed_idx >= 0 || o->first < 0 || o->last - o->first + 1 != o->count) return NULL;
+    GsProp *props = ctx->props;
+    for (int32_t p = o->first; p <= o->last; p++) {
+        if (props[p].key == key) {
+            if ((props[p].flags & (PF_WRITE | PF_ACCESSOR | PF_DELETED)) != PF_WRITE) return NULL;
+            oloop_ic_record(ic, o->count, p - o->first);
+            return &props[p];
+        }
+    }
+    return NULL;
+}
+
+static int64_t jit_h_oloop_prop_set_miss(JitCtx *ctx, JitPropIC *ic, uint64_t obj_pv, int32_t key, uint64_t val_pv) {
+    if (obj_pv < PV_TAG || pv_k(obj_pv) != VK_OBJ) return 0;
+    int32_t oid = pv_r(obj_pv);
+    const GsObj *o = &ctx->objs[oid];
+    if (o->cls != OC_PLAIN || o->seed_idx >= 0 || o->first < 0 || o->last - o->first + 1 != o->count) return 0;
+    GsProp *props = ctx->props;
+    for (int32_t p = o->first; p <= o->last; p++) {
+        if (props[p].key == key) {
+            if ((props[p].flags & (PF_WRITE | PF_ACCESSOR | PF_DELETED)) != PF_WRITE) return 0;
+            oloop_ic_record(ic, o->count, p - o->first);
+            props[p].v = val_pv;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static GsProp *jit_h_oloop_hoist_ptr(JitCtx *ctx, JitPropIC *ic, uint64_t obj_pv, int32_t key, int32_t need_write) {
+    if (obj_pv < PV_TAG || pv_k(obj_pv) != VK_OBJ) return NULL;
+    int32_t oid = pv_r(obj_pv);
+    const GsObj *o = &ctx->objs[oid];
+    if (o->cls != OC_PLAIN || o->seed_idx >= 0 || o->first < 0 || o->last - o->first + 1 != o->count) return NULL;
+    GsProp *props = ctx->props;
+    for (int32_t p = o->first; p <= o->last; p++) {
+        if (props[p].key == key) {
+            uint8_t fl = props[p].flags;
+            if ((fl & (PF_ACCESSOR | PF_DELETED)) != 0) return NULL;
+            if (need_write && (fl & PF_WRITE) == 0) return NULL;
+            if (props[p].v >= PV_TAG) return NULL;
+            oloop_ic_record(ic, o->count, p - o->first);
+            return &props[p];
+        }
+    }
+    return NULL;
 }
 
 static int oloop_find_val_loc(const UnboxedLoopPlan *p, int32_t loc) {
@@ -12187,6 +12320,11 @@ static int oloop_analyze_callee(JitCtx *ctx, int64_t ctmpl, int argc, const uint
     return 1;
 }
 
+static int oloop_has_skipped_call(const uint8_t *cur, int32_t sp) {
+    for (int32_t k = 0; k < sp; k++) if (cur[k] >= 3) return 1;
+    return 0;
+}
+
 static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLoopPlan *plan) {
     if (!c->flat_locals || c->has_try || head < 0 || tail <= head || tail >= c->clen) return 0;
     int32_t span = tail - head + 1;
@@ -12229,8 +12367,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
     plan->is_obj_array_loop = 1;
     plan->arr_loc = -1; plan->int_loc = -1; plan->bound_loc = -1;
 
-    /* Pass 1: discover arr_loc, val_locs (written from array elem or used with OP_GET_LOCAL_PROP),
-     * written_locs, int_loc, bound_loc, and matched global OP_CALLs (supports nested calls like cap(cheaper(...))!) */
+    /* Pass 1: discover arr_loc, val_locs, written_locs, int_loc, bound_loc */
     uint8_t arr_use[256], val_use[256], num_use[256], written_locs[256], int_only[256], int_bad[256];
     memset(arr_use, 0, sizeof(arr_use));
     memset(val_use, 0, sizeof(val_use));
@@ -12241,14 +12378,19 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
     int32_t cand_bound_a = -1, cand_bound_b = -1;
     int saw_prop_or_elem = 0;
 
-    /* First quick pass: identify arr_loc, val_locs (prop receivers), and written_locs */
     for (int32_t pc = head; pc <= tail; ) {
         DecInsn *in = &insns[pc];
         if (!in->reachable) { pc += (in->len ? in->len : 1); continue; }
+        int32_t next = pc + in->len;
         switch (in->op) {
             case OP_GET_LOCAL_ELEM:
                 if (in->a < 0 || in->a >= 256 || in->b < 0 || in->b >= 256) return 0;
                 arr_use[in->a] = 1; num_use[in->b] = 1; saw_prop_or_elem = 1;
+                if (next <= tail && !insns[next].is_target &&
+                    (insns[next].op == OP_SET_LOCAL || insns[next].op == OP_SET_LOCAL_POP) &&
+                    insns[next].a >= 0 && insns[next].a < 256) {
+                    val_use[insns[next].a] = 1;
+                }
                 break;
             case OP_LT_LEN_JF:
                 if (in->a < 0 || in->a >= 256 || in->b < 0 || in->b >= 256) return 0;
@@ -12260,6 +12402,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 else { val_use[in->a] = 1; saw_prop_or_elem = 1; }
                 break;
             case OP_GET_PROP:
+            case OP_SET_PROP_POP:
                 saw_prop_or_elem = 1;
                 break;
             case OP_SET_LOCAL: case OP_SET_LOCAL_POP:
@@ -12306,7 +12449,6 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
     }
     if (!saw_prop_or_elem) return 0;
 
-    /* Identify arr_loc (also check OP_GET_LOCAL followed eventually by OP_GET_ELEM if not yet found) */
     for (int i = 0; i < 256; i++) {
         if (arr_use[i]) {
             if (plan->arr_loc >= 0 || written_locs[i] || val_use[i] || num_use[i]) return 0;
@@ -12314,13 +12456,11 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
         }
     }
     if (plan->arr_loc < 0) {
-        /* Look for OP_GET_LOCAL(arr) + ... + OP_GET_ELEM pattern (e.g. objs[i & 3] where objs.length isn't read!) */
         for (int32_t pc = head; pc <= tail; ) {
             DecInsn *in = &insns[pc];
             if (in->reachable && in->op == OP_GET_LOCAL && in->a >= 0 && in->a < 256 &&
                 !written_locs[in->a] && !val_use[in->a] && !num_use[in->a]) {
                 int32_t arr_sp = in->vsp;
-                /* Scan forward in basic block for OP_GET_ELEM at vsp == arr_sp + 2 */
                 for (int32_t q = pc + in->len; q <= tail; ) {
                     DecInsn *qi = &insns[q];
                     if (!qi->reachable || qi->is_target) break;
@@ -12340,6 +12480,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
     for (int i = 0; i < 256; i++) {
         if (val_use[i]) {
             if (num_use[i] || plan->nval >= 4) return 0;
+            plan->oloop_val_written[plan->nval] = written_locs[i];
             plan->val_locs[plan->nval++] = i;
         }
     }
@@ -12351,7 +12492,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
         plan->bound_loc = cand_bound_b;
     }
 
-    /* Pass 2: Full typed dataflow + call matching + verify NO potentially-bailing op after a num_loc/int_loc write!
+    /* Pass 2: Full typed dataflow + call matching (global JS callees + Math.* intrinsics) + OP_SET_PROP_POP.
      * stk kinds: 0=UK_NUM, 1=UK_VAL, 2=UK_ARR, 3=UK_CALL_FN, 4=UK_CALL_THIS */
     uint8_t stk[256][16];
     int32_t def_pc[256][16];
@@ -12389,6 +12530,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
         memcpy(dcur, def_pc[pi], (size_t)sp * sizeof(int32_t));
         uint8_t mut = mutated_at[pi];
         int32_t next = pc + in->len;
+        int in_call_arg = oloop_has_skipped_call(cur, sp);
 
         switch (in->op) {
             case OP_NOP: O_PROP(next, cur, dcur, sp, mut); break;
@@ -12431,11 +12573,11 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 O_PROP(target, cur, dcur, sp, mut); break;
             }
             case OP_GET_LOCAL_ELEM:
-                if (mut || in->a != plan->arr_loc) return 0;
-                cur[sp] = 1; dcur[sp] = pc; /* array element is UK_VAL object */
+                if ((in_call_arg && mut) || in->a != plan->arr_loc) return 0;
+                cur[sp] = 1; dcur[sp] = pc;
                 O_PROP(next, cur, dcur, sp + 1, mut); break;
             case OP_GET_ELEM:
-                if (mut || sp < 2 || cur[sp - 2] != 2 || cur[sp - 1] != 0) return 0;
+                if ((in_call_arg && mut) || sp < 2 || cur[sp - 2] != 2 || cur[sp - 1] != 0) return 0;
                 cur[sp - 2] = 1; dcur[sp - 2] = pc;
                 O_PROP(next, cur, dcur, sp - 1, mut); break;
             case OP_GET_LOCAL_PROP:
@@ -12443,17 +12585,30 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                     cur[sp] = 0; dcur[sp] = pc;
                     O_PROP(next, cur, dcur, sp + 1, mut);
                 } else if (val_use[in->a]) {
-                    if (mut) return 0;
+                    if (in_call_arg && mut) return 0;
                     cur[sp] = (uint8_t)oloop_prop_wants_val(insns, c->clen, next, val_use);
                     dcur[sp] = pc;
                     O_PROP(next, cur, dcur, sp + 1, mut);
                 } else return 0;
                 break;
             case OP_GET_PROP:
-                if (mut || sp < 1 || cur[sp - 1] != 1) return 0;
+                if ((in_call_arg && mut) || sp < 1 || cur[sp - 1] != 1) return 0;
                 cur[sp - 1] = (uint8_t)oloop_prop_wants_val(insns, c->clen, next, val_use);
                 dcur[sp - 1] = pc;
                 O_PROP(next, cur, dcur, sp, mut); break;
+            case OP_SET_PROP_POP:
+                if (in_call_arg || sp < 2 || cur[sp - 2] != 1 || cur[sp - 1] != 0) return 0;
+                mut = 1;
+                O_PROP(next, cur, dcur, sp - 2, mut); break;
+            case OP_GET_GLOBAL:
+                if (next > tail || insns[next].is_target || insns[next].op != OP_GET_METHOD) return 0;
+                cur[sp] = 3; dcur[sp] = pc;
+                O_PROP(next, cur, dcur, sp + 1, mut); break;
+            case OP_GET_METHOD:
+                if (sp < 1 || cur[sp - 1] != 3 || dcur[sp - 1] < head || insns[dcur[sp - 1]].op != OP_GET_GLOBAL) return 0;
+                cur[sp] = 4; dcur[sp] = dcur[sp - 1]; /* gpc in dcur[sp] */
+                cur[sp - 1] = 3; dcur[sp - 1] = pc;   /* mpc in dcur[sp - 1] */
+                O_PROP(next, cur, dcur, sp + 1, mut); break;
             case OP_GET_GLOBAL_CALL:
                 if (mut) return 0;
                 cur[sp] = 3; dcur[sp] = pc;
@@ -12462,9 +12617,46 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
             case OP_CALL: {
                 int32_t argc = in->a;
                 int32_t fn_sp = sp - argc - 2;
-                if (mut || argc > 3 || fn_sp < 0 || cur[fn_sp] != 3 || cur[fn_sp + 1] != 4) return 0;
+                if (argc > 3 || fn_sp < 0 || cur[fn_sp] != 3 || cur[fn_sp + 1] != 4) return 0;
                 int32_t spc = dcur[fn_sp];
-                if (spc < head || spc >= pc || insns[spc].op != OP_GET_GLOBAL_CALL) return 0;
+                if (spc < head || spc >= pc) return 0;
+                if (insns[spc].op == OP_GET_METHOD) {
+                    /* Math.sqrt / abs / floor / ceil / trunc (kind == 4) */
+                    int32_t gpc = dcur[fn_sp + 1];
+                    if (argc != 1 || cur[fn_sp + 2] != 0 || gpc < head || gpc >= spc ||
+                        insns[gpc].op != OP_GET_GLOBAL ||
+                        (c->ctx->world & 255) != 0 || c->ctx->global_obj < 0) return 0;
+                    int32_t math_atom = insns[gpc].a, m_key = insns[spc].a;
+                    int32_t gp = jit_own_prop_fast(c->ctx, (int32_t)c->ctx->global_obj, math_atom);
+                    if (gp < 0 || (c->ctx->props[gp].flags & (PF_ACCESSOR | PF_DELETED)) != 0) return 0;
+                    uint64_t mv = c->ctx->props[gp].v;
+                    if (mv < PV_TAG || pv_k(mv) != VK_OBJ) return 0;
+                    int32_t mid = pv_r(mv);
+                    if (c->ctx->objs[mid].cls != OC_PLAIN || c->ctx->objs[mid].seed_idx >= 0) return 0;
+                    int32_t mp = jit_own_prop_fast(c->ctx, mid, m_key);
+                    if (mp < 0 || (c->ctx->props[mp].flags & (PF_ACCESSOR | PF_DELETED)) != 0) return 0;
+                    uint64_t fv = c->ctx->props[mp].v;
+                    if (fv < PV_TAG || pv_k(fv) != VK_OBJ) return 0;
+                    const GsObj *fo = &c->ctx->objs[pv_r(fv)];
+                    if (fo->cls != OC_NATIVE) return 0;
+                    int64_t nid = fo->a;
+                    if (nid != 600 && nid != 601 && nid != 602 && nid != 604 && nid != 606) return 0;
+                    int ci_idx = -1;
+                    for (int k = 0; k < plan->ncalls; k++) if (plan->calls[k].call_pc == pc) { ci_idx = k; break; }
+                    if (ci_idx < 0) {
+                        if (plan->ncalls >= ULOOP_MAX_CALLS) return 0;
+                        ci_idx = plan->ncalls++;
+                        ULoopCallSite *cs = &plan->calls[ci_idx];
+                        memset(cs, 0, sizeof(*cs));
+                        cs->call_pc = pc; cs->setup_pc = gpc; cs->skip_end_pc = spc + insns[spc].len;
+                        cs->kind = 4; cs->argc = 1; cs->name_or_key = math_atom; cs->recv_loc = m_key;
+                        cs->ctmpl = nid; cs->env_slot_idx = -1; cs->this_obj_idx = -1;
+                        plan->oloop_call_ret_val[ci_idx] = 0;
+                    }
+                    cur[fn_sp] = 0; dcur[fn_sp] = pc;
+                    O_PROP(next, cur, dcur, fn_sp + 1, mut); break;
+                }
+                if (mut || insns[spc].op != OP_GET_GLOBAL_CALL) return 0;
                 int64_t ctmpl = uloop_resolve_call_tmpl(c, pc, 1, insns[spc].a);
                 if (ctmpl < 0) return 0;
                 uint8_t aiv[3] = {0, 0, 0};
@@ -12475,7 +12667,6 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 }
                 uint8_t ret_val = 0;
                 if (!oloop_analyze_callee(c->ctx, ctmpl, argc, aiv, &ret_val)) return 0;
-                /* Record or verify call site */
                 int ci_idx = -1;
                 for (int k = 0; k < plan->ncalls; k++) if (plan->calls[k].call_pc == pc) { ci_idx = k; break; }
                 if (ci_idx < 0) {
@@ -12497,7 +12688,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 cur[sp - 2] = 0; dcur[sp - 2] = pc;
                 O_PROP(next, cur, dcur, sp - 1, mut); break;
             case OP_MOD: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL: case OP_SAR: case OP_SHR:
-                if (mut || sp < 2 || cur[sp - 2] != 0 || cur[sp - 1] != 0) return 0;
+                if ((in_call_arg && mut) || sp < 2 || cur[sp - 2] != 0 || cur[sp - 1] != 0) return 0;
                 cur[sp - 2] = 0; dcur[sp - 2] = pc;
                 O_PROP(next, cur, dcur, sp - 1, mut); break;
             case OP_NEG: case OP_INC: case OP_DEC: case OP_PLUS: case OP_TO_NUMERIC:
@@ -12520,7 +12711,7 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 break;
             case OP_SEQ: case OP_SNE:
                 if (sp < 2 || cur[sp - 2] != cur[sp - 1]) return 0;
-                if (cur[sp - 1] == 1 && mut) return 0;
+                if (cur[sp - 1] == 1 && in_call_arg && mut) return 0;
                 if (next <= tail && !insns[next].is_target && (insns[next].op == OP_JF || insns[next].op == OP_JT)) {
                     O_PROP(next + insns[next].len, cur, dcur, sp - 2, mut);
                     O_PROP(insns[next].a, cur, dcur, sp - 2, mut);
@@ -12530,11 +12721,11 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
                 }
                 break;
             case OP_JF: case OP_JT:
-                if (mut || sp < 1 || cur[sp - 1] != 1) return 0;
+                if ((in_call_arg && mut) || sp < 1 || cur[sp - 1] != 1) return 0;
                 O_PROP(next, cur, dcur, sp - 1, mut);
                 O_PROP(in->a, cur, dcur, sp - 1, mut); break;
             case OP_JF_KEEP: case OP_JT_KEEP:
-                if (mut || sp < 1 || cur[sp - 1] != 1) return 0;
+                if ((in_call_arg && mut) || sp < 1 || cur[sp - 1] != 1) return 0;
                 O_PROP(next, cur, dcur, sp - 1, mut);
                 O_PROP(in->a, cur, dcur, sp, mut); break;
             case OP_JMP: case OP_REDUCE: case OP_REDUCE_RESULT: case OP_SCAN: case OP_SCAN_RESULT:
@@ -12545,144 +12736,493 @@ static int analyze_obj_array_loop(Comp *c, int32_t head, int32_t tail, UnboxedLo
     }
     #undef O_PROP
 
-    /* Finalize numeric locals (XMM8..XMM13, max 6) */
+    /* Finalize numeric locals (0..5 in XMM8..XMM13, 6..11 in uloop_extra_off) */
     for (int i = 0; i < 256; i++) {
         if (num_use[i] && i != plan->int_loc && i != plan->bound_loc) {
-            if (plan->nnum >= 6) return 0;
+            if (plan->nnum >= 12) return 0;
             plan->num_locs[plan->nnum++] = i;
         }
     }
     plan->total_slots = plan->nnum;
+
+    /* Determine which num_locs are live-in / used outside loop vs strictly loop-local def-before-use */
+    uint8_t used_out[256];
+    memset(used_out, 0, sizeof(used_out));
+    for (int32_t pc = 0; pc < c->clen; ) {
+        DecInsn *in = &insns[pc];
+        int il = in->len ? in->len : 1;
+        if (in->reachable && (pc < head || pc > tail)) {
+            switch (in->op) {
+                case OP_GET_LOCAL: case OP_SET_LOCAL: case OP_SET_LOCAL_POP:
+                case OP_INC_LOCAL: case OP_DEC_LOCAL: case OP_GET_LOCAL_PROP:
+                case OP_GET_LOCAL_METHOD: case OP_ADD_PROP_POP:
+                case OP_LT_IMM_JF: case OP_GT_IMM_JF:
+                    if (in->a >= 0 && in->a < 256) used_out[in->a] = 1;
+                    break;
+                case OP_GET_LOCAL_ELEM: case OP_SET_LOCAL_ELEM_POP:
+                case OP_ADD_LOCAL_LOCAL: case OP_SUB_LOCAL_LOCAL:
+                case OP_LT_LOCAL_JF: case OP_LE_LOCAL_JF: case OP_LT_LEN_JF:
+                    if (in->a >= 0 && in->a < 256) used_out[in->a] = 1;
+                    if (in->b >= 0 && in->b < 256) used_out[in->b] = 1;
+                    break;
+                case OP_GET_VAR: case OP_GET_VAR_CHK: case OP_SET_VAR: case OP_STEP:
+                    if (in->a == 0 && in->b >= 0 && in->b < 256) used_out[in->b] = 1;
+                    break;
+                default: break;
+            }
+        }
+        pc += il;
+    }
+
+    uint16_t def_at[256];
+    uint8_t dseen[256];
+    memset(def_at, 0, (size_t)span * sizeof(uint16_t));
+    memset(dseen, 0, (size_t)span);
+    uint16_t live_in_mask = 0;
+    qh = 0; qt = 0;
+    dseen[0] = 1; def_at[0] = 0; q[qt++] = head;
+    #define D_PROP(tgt_, dm_) do { \
+        int32_t _t = (tgt_); \
+        if (_t >= head && _t <= tail) { \
+            int32_t _ti = _t - head; \
+            if (!dseen[_ti]) { dseen[_ti] = 1; def_at[_ti] = (dm_); q[qt++] = _t; } \
+            else { uint16_t _nm = (uint16_t)(def_at[_ti] & (dm_)); if (_nm != def_at[_ti]) { def_at[_ti] = _nm; q[qt++] = _t; } } \
+        } \
+    } while (0)
+    #define D_READ(loc_) do { int _ni = uloop_find_num(plan, (loc_)); if (_ni >= 0 && !((dm >> _ni) & 1u)) live_in_mask |= (uint16_t)(1u << _ni); } while (0)
+    while (qh < qt) {
+        int32_t pc = q[qh++];
+        DecInsn *in = &insns[pc];
+        if (!in->reachable) continue;
+        uint16_t dm = def_at[pc - head];
+        int32_t next = pc + in->len;
+        switch (in->op) {
+            case OP_GET_LOCAL: D_READ(in->a); D_PROP(next, dm); break;
+            case OP_SET_LOCAL: case OP_SET_LOCAL_POP: {
+                int ni = uloop_find_num(plan, in->a);
+                if (ni >= 0) dm |= (uint16_t)(1u << ni);
+                D_PROP(next, dm); break;
+            }
+            case OP_INC_LOCAL: case OP_DEC_LOCAL: D_READ(in->a); D_PROP(next, dm); break;
+            case OP_ADD_LOCAL_LOCAL: case OP_SUB_LOCAL_LOCAL: D_READ(in->a); D_READ(in->b); D_PROP(next, dm); break;
+            case OP_STEP: D_READ(in->b); D_PROP(next + (in->c >= 0 ? in->c : -in->c), dm); break;
+            case OP_GET_LOCAL_ELEM: D_READ(in->b); D_PROP(next, dm); break;
+            case OP_LT_LEN_JF: case OP_LT_IMM_JF: case OP_GT_IMM_JF: D_READ(in->a); D_PROP(next, dm); D_PROP(in->c, dm); break;
+            case OP_LT_LOCAL_JF: case OP_LE_LOCAL_JF: D_READ(in->a); D_READ(in->b); D_PROP(next, dm); D_PROP(in->c, dm); break;
+            case OP_JF: case OP_JT: case OP_JF_KEEP: case OP_JT_KEEP: D_PROP(next, dm); D_PROP(in->a, dm); break;
+            case OP_JMP: case OP_REDUCE: case OP_REDUCE_RESULT: case OP_SCAN: case OP_SCAN_RESULT:
+                D_PROP(uloop_backedge_target(c->ctx, in), dm); break;
+            default: D_PROP(next, dm); break;
+        }
+    }
+    #undef D_PROP
+    #undef D_READ
+    for (int i = 0; i < plan->nnum; i++) {
+        plan->oloop_num_live_in[i] = (((live_in_mask >> i) & 1u) || used_out[plan->num_locs[i]]) ? 1 : 0;
+    }
+
+    /* Check if a loop-invariant val_loc can have all its numeric properties hoisted across the loop */
+    plan->oloop_hoist_val = -1;
+    plan->oloop_nhoist = 0;
+    int has_js_call = 0;
+    for (int k = 0; k < plan->ncalls; k++) if (plan->calls[k].kind != 4) has_js_call = 1;
+    if (!has_js_call) {
+        for (int v = 0; v < plan->nval; v++) {
+            if (plan->oloop_val_written[v]) continue;
+            int32_t vloc = plan->val_locs[v];
+            int32_t hkeys[8]; uint8_t hwr[8]; int nh = 0; int ok = 1;
+            for (int32_t pc = head; pc <= tail && ok; ) {
+                DecInsn *in = &insns[pc];
+                if (!in->reachable) { pc += (in->len ? in->len : 1); continue; }
+                int32_t next = pc + in->len;
+                if (in->op == OP_GET_LOCAL_PROP && in->a == vloc) {
+                    if (oloop_prop_wants_val(insns, c->clen, next, val_use)) { ok = 0; break; }
+                    int hi = -1;
+                    for (int k = 0; k < nh; k++) if (hkeys[k] == in->b) { hi = k; break; }
+                    if (hi < 0) {
+                        if (nh >= 8) { ok = 0; break; }
+                        hkeys[nh] = in->b; hwr[nh] = 0; nh++;
+                    }
+                } else if (in->op == OP_GET_LOCAL && in->a == vloc) {
+                    /* Allow OP_GET_LOCAL(v) + OP_DUP + OP_GET_PROP(key) ... OP_SET_PROP_POP(key) */
+                    int32_t p1 = next;
+                    int32_t p2 = (p1 <= tail) ? p1 + insns[p1].len : tail + 1;
+                    if (p1 <= tail && !insns[p1].is_target && insns[p1].op == OP_DUP &&
+                        p2 <= tail && !insns[p2].is_target && insns[p2].op == OP_GET_PROP &&
+                        !oloop_prop_wants_val(insns, c->clen, p2 + insns[p2].len, val_use)) {
+                        int32_t key = insns[p2].a;
+                        int32_t tsp = insns[p2].vsp;
+                        int matched = 0;
+                        for (int32_t qpc = p2 + insns[p2].len; qpc <= tail; ) {
+                            DecInsn *qi = &insns[qpc];
+                            if (!qi->reachable || qi->is_target || qi->vsp < tsp) break;
+                            if (qi->op == OP_SET_PROP_POP) {
+                                if (qi->vsp == tsp && qi->a == key) matched = 1;
+                                break;
+                            }
+                            if (qi->op == OP_JMP || qi->op == OP_JF || qi->op == OP_JT ||
+                                qi->op == OP_JF_KEEP || qi->op == OP_JT_KEEP ||
+                                qi->op == OP_LT_LOCAL_JF || qi->op == OP_LE_LOCAL_JF ||
+                                qi->op == OP_LT_LEN_JF || qi->op == OP_LT_IMM_JF || qi->op == OP_GT_IMM_JF ||
+                                qi->op == OP_STEP || qi->op == OP_REDUCE || qi->op == OP_REDUCE_RESULT ||
+                                qi->op == OP_SCAN || qi->op == OP_SCAN_RESULT) break;
+                            int32_t qn = qpc + qi->len;
+                            if (qn <= tail && insns[qn].reachable && insns[qn].vsp < tsp) break;
+                            qpc = qn;
+                        }
+                        if (!matched) { ok = 0; break; }
+                        int hi = -1;
+                        for (int k = 0; k < nh; k++) if (hkeys[k] == key) { hi = k; break; }
+                        if (hi < 0) {
+                            if (nh >= 8) { ok = 0; break; }
+                            hi = nh++; hkeys[hi] = key; hwr[hi] = 0;
+                        }
+                        hwr[hi] = 1;
+                    } else {
+                        ok = 0; break;
+                    }
+                }
+                pc += in->len;
+            }
+            if (ok && nh > 0) {
+                plan->oloop_hoist_val = (int8_t)v;
+                plan->oloop_nhoist = (int8_t)nh;
+                for (int k = 0; k < nh; k++) { plan->oloop_hkeys[k] = hkeys[k]; plan->oloop_hwritten[k] = hwr[k]; }
+                break;
+            }
+        }
+    }
+
     return (plan->int_loc >= 0 || plan->nnum > 0);
 }
 
-/* Helper: emit inline 4-way OC_PLAIN prop read on RDX -> RAX (using 1-entry validated-obj cache & cold C miss!) */
-#define OLOOP_CACHE_PV(c_)    ((c_)->off_uloop_poff - 8)
-#define OLOOP_CACHE_FIRST(c_) ((c_)->off_uloop_poff - 16)
-#define OLOOP_CACHE_LAST(c_)  ((c_)->off_uloop_poff - 24)
-#define OLOOP_BOUND(c_)       ((c_)->off_uloop_poff - 32)
+/* Per-val_loc pre-validated slots + fallback cache + RMW ptr + bound + hoisted-val props + CSE */
+#define OLOOP_VAL_PTR(c_, v_) ((c_)->off_uloop_poff - 8 - 16 * (v_))
+#define OLOOP_VAL_CNT(c_, v_) ((c_)->off_uloop_poff - 16 - 16 * (v_))
+#define OLOOP_C0_PV(c_)       ((c_)->off_uloop_poff - 72)
+#define OLOOP_C0_PTR(c_)      ((c_)->off_uloop_poff - 80)
+#define OLOOP_C0_CNT(c_)      ((c_)->off_uloop_poff - 88)
+#define OLOOP_RMW_PTR(c_)     ((c_)->off_uloop_poff - 96)
+#define OLOOP_BOUND(c_)       ((c_)->off_uloop_poff - 104)
+#define OLOOP_HV_VAL(c_, k_)  ((c_)->off_uloop_poff - 112 - 8 * (k_))  /* k=0..7 -> -112..-168 */
+#define OLOOP_HV_PTR(c_, k_)  ((c_)->off_uloop_poff - 176 - 8 * (k_))  /* k=0..7 -> -176..-232 */
+#define OLOOP_CSE_VAL(c_, k_) ((c_)->off_uloop_poff - 240 - 8 * (k_))  /* k=0..3 -> -240..-264 */
 
-static void oloop_emit_prop_get(Comp *c, int32_t key, int expect_num,
-                                size_t *bail_jumps, size_t *nbail_jumps, size_t max_bails) {
-    AsmBuf *a = c->a;
-    JitPropIC *ic = jit_alloc_prop_ic(c->ctx);
-    #define O_ADD_BAIL(j_) do { if (*nbail_jumps < max_bails) bail_jumps[(*nbail_jumps)++] = (j_); } while (0)
-    if (!ic) { O_ADD_BAIL(x_jmp_rel32(a)); return; }
+typedef struct { size_t patch_at; int32_t target_pc; } OLoopBail;
 
-    /* Check 1-entry validated-object cache first (saves 14 insns on back-to-back props!) */
-    x_cmp_rm(a, RDX, RBP, OLOOP_CACHE_PV(c));
-    size_t j_cache_miss = x_jcc_rel32(a, CC_NE);
-    x_mov_rm(a, R10, RBP, OLOOP_CACHE_FIRST(c));
-    x_mov_rm(a, RCX, RBP, OLOOP_CACHE_LAST(c));
-    size_t j_probe = x_jmp_rel32(a);
+static void oloop_add_bail(OLoopBail *bails, size_t *nbails, size_t max_bails, size_t patch_at, int32_t target_pc) {
+    if (*nbails < max_bails) { bails[*nbails].patch_at = patch_at; bails[*nbails].target_pc = target_pc; (*nbails)++; }
+}
 
-    x_patch_rel32(a, j_cache_miss, a->len);
-    O_ADD_BAIL(x_jnot_obj(a, RDX, R10));
+/* Validate OC_PLAIN contiguous obj in RDX -> R10 = &ctx->props[first], RCX = count (j_fail jumps on failure) */
+static void oloop_emit_validate_obj(AsmBuf *a, OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc,
+                                    size_t *prefails, size_t *npf) {
+    #define OV_FAIL(j_) do { if (prefails) prefails[(*npf)++] = (j_); else oloop_add_bail(bails, nbails, max_bails, (j_), bail_pc); } while (0)
+    OV_FAIL(x_jnot_obj(a, RDX, R10));
     x_mov32_rr(a, R10, RDX);
     x_imul_rri(a, R11, R10, (int32_t)sizeof(GsObj));
     x_movsx8_rm_sib(a, RAX, R12, R11, 0, (int32_t)offsetof(GsObj, cls));
     x_cmp32_ri(a, RAX, OC_PLAIN);
-    O_ADD_BAIL(x_jcc_rel32(a, CC_NE));
+    OV_FAIL(x_jcc_rel32(a, CC_NE));
     x_movsxd_rm_sib(a, RAX, R12, R11, 0, (int32_t)offsetof(GsObj, seed_idx));
     x_test_rr(a, RAX, RAX);
-    O_ADD_BAIL(x_jcc_rel32(a, CC_NS));
+    OV_FAIL(x_jcc_rel32(a, CC_NS));
     x_movsxd_rm_sib(a, R10, R12, R11, 0, (int32_t)offsetof(GsObj, first));
     x_test_rr(a, R10, R10);
-    O_ADD_BAIL(x_jcc_rel32(a, CC_S));
-    x_movsxd_rm_sib(a, RCX, R12, R11, 0, (int32_t)offsetof(GsObj, last));
-    x_mov_rr(a, RAX, RCX);
+    OV_FAIL(x_jcc_rel32(a, CC_S));
+    x_movsxd_rm_sib(a, RAX, R12, R11, 0, (int32_t)offsetof(GsObj, last));
     x_sub_rr(a, RAX, R10);
     x_add_ri(a, RAX, 1);
-    x_movsxd_rm_sib(a, R11, R12, R11, 0, (int32_t)offsetof(GsObj, count));
-    x_cmp32_rr(a, RAX, R11);
-    O_ADD_BAIL(x_jcc_rel32(a, CC_NE));
-    x_mov_mr(a, RBP, OLOOP_CACHE_PV(c), RDX);
-    x_mov_mr(a, RBP, OLOOP_CACHE_FIRST(c), R10);
-    x_mov_mr(a, RBP, OLOOP_CACHE_LAST(c), RCX);
+    x_movsxd_rm_sib(a, RCX, R12, R11, 0, (int32_t)offsetof(GsObj, count));
+    x_cmp32_rr(a, RAX, RCX);
+    OV_FAIL(x_jcc_rel32(a, CC_NE));
+    x_imul_rri(a, R10, R10, (int32_t)sizeof(GsProp));
+    x_add_rr(a, R10, R13); /* R10 = &ctx->props[first] */
+    #undef OV_FAIL
+}
 
-    /* Fast direct-mapped off_by_cnt[last - first] probe (0 branch mispredicts across polymorphic shapes!) */
-    x_patch_rel32(a, j_probe, a->len);
+/* Obtain R10 = &ctx->props[first], RCX = count for obj at [rbp + obj_rbp_off]
+ * known_valid: 0=check VAL_PTR, 1=load VAL_PTR/CNT from frame, 2=R10/RCX ALREADY loaded! */
+static void oloop_emit_obj_lookup(Comp *c, int32_t obj_rbp_off, int val_idx, int known_valid,
+                                  OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc) {
+    AsmBuf *a = c->a;
+    if (val_idx >= 0) {
+        if (known_valid == 2) return;
+        x_mov_rm(a, R10, RBP, OLOOP_VAL_PTR(c, val_idx));
+        if (!known_valid) {
+            x_test_rr(a, R10, R10);
+            size_t j_hit = x_jcc_rel32(a, CC_NE);
+            x_mov_rm(a, RDX, RBP, obj_rbp_off);
+            oloop_emit_validate_obj(a, bails, nbails, max_bails, bail_pc, NULL, NULL);
+            x_mov_mr(a, RBP, OLOOP_VAL_PTR(c, val_idx), R10);
+            x_mov_mr(a, RBP, OLOOP_VAL_CNT(c, val_idx), RCX);
+            size_t j_done = x_jmp_rel32(a);
+            x_patch_rel32(a, j_hit, a->len);
+            x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, val_idx));
+            x_patch_rel32(a, j_done, a->len);
+        } else {
+            x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, val_idx));
+        }
+        return;
+    }
+    x_mov_rm(a, RDX, RBP, obj_rbp_off);
+    x_cmp_rm(a, RDX, RBP, OLOOP_C0_PV(c));
+    size_t j_m0 = x_jcc_rel32(a, CC_NE);
+    x_mov_rm(a, R10, RBP, OLOOP_C0_PTR(c));
+    x_mov_rm(a, RCX, RBP, OLOOP_C0_CNT(c));
+    size_t j_hit0 = x_jmp_rel32(a);
+
+    x_patch_rel32(a, j_m0, a->len);
+    oloop_emit_validate_obj(a, bails, nbails, max_bails, bail_pc, NULL, NULL);
+    x_mov_mr(a, RBP, OLOOP_C0_PV(c), RDX);
+    x_mov_mr(a, RBP, OLOOP_C0_PTR(c), R10);
+    x_mov_mr(a, RBP, OLOOP_C0_CNT(c), RCX);
+    x_patch_rel32(a, j_hit0, a->len);
+}
+
+static void oloop_emit_prop_get(Comp *c, int32_t obj_rbp_off, int val_idx, int known_valid,
+                                int32_t key, int expect_num, int rmw_write,
+                                OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc) {
+    AsmBuf *a = c->a;
+    JitPropIC *ic = jit_alloc_prop_ic(c->ctx);
+    if (!ic) { oloop_add_bail(bails, nbails, max_bails, x_jmp_rel32(a), bail_pc); return; }
+
+    oloop_emit_obj_lookup(c, obj_rbp_off, val_idx, known_valid, bails, nbails, max_bails, bail_pc);
+
+    /* Ultra-fast monomorphic pre-scaled mono_bytes probe (ZERO imul, ZERO bounds check!) */
     x_mov_ri64(a, R11, (uint64_t)(uintptr_t)ic);
-    x_mov_rr(a, RAX, RCX);
-    x_sub_rr(a, RAX, R10); /* RAX = count - 1 */
+    x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_obj));
+    x_cmp32_rr(a, RCX, RAX);
+    size_t j_m1 = x_jcc_rel32(a, CC_NE);
+    x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_prop));
+    x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
+    x_cmp32_ri(a, RDX, key);
+    size_t j_m2 = x_jcc_rel32(a, CC_NE);
+    x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+    size_t j_m3;
+    if (rmw_write) {
+        x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+        x_cmp32_ri(a, RDX, PF_WRITE);
+        j_m3 = x_jcc_rel32(a, CC_NE);
+        x_lea_sib(a, RDX, R10, RAX, 0, 0);
+        x_mov_mr(a, RBP, OLOOP_RMW_PTR(c), RDX);
+    } else {
+        x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
+        j_m3 = x_jcc_rel32(a, CC_NE);
+    }
+    x_mov_rm_sib(a, RAX, R10, RAX, 0, (int32_t)offsetof(GsProp, v));
+    size_t j_m_hit = x_jmp_rel32(a);
+
+    /* Polymorphic direct-mapped off_by_cnt[count - 1] probe */
+    size_t dm_lbl = a->len;
+    x_patch_rel32(a, j_m1, dm_lbl); x_patch_rel32(a, j_m2, dm_lbl); x_patch_rel32(a, j_m3, dm_lbl);
+    x_lea_rm(a, RAX, RCX, -1);
     x_cmp32_ri(a, RAX, 7);
     size_t j_dm1 = x_jcc_rel32(a, CC_A);
     x_movsx8_rm_sib(a, RAX, R11, RAX, 0, (int32_t)offsetof(JitPropIC, off_by_cnt));
-    x_test_rr(a, RAX, RAX);
-    size_t j_dm2 = x_jcc_rel32(a, CC_S);
-    x_add_rr(a, RAX, R10);
     x_cmp32_rr(a, RAX, RCX);
-    size_t j_dm3 = x_jcc_rel32(a, CC_G);
+    size_t j_dm2 = x_jcc_rel32(a, CC_AE);
     x_imul_rri(a, RAX, RAX, (int32_t)sizeof(GsProp));
-    x_movsxd_rm_sib(a, RDX, R13, RAX, 0, (int32_t)offsetof(GsProp, key));
+    x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
     x_cmp32_ri(a, RDX, key);
-    size_t j_dm4 = x_jcc_rel32(a, CC_NE);
-    x_movzx8_rm_sib(a, RDX, R13, RAX, 0, (int32_t)offsetof(GsProp, flags));
-    x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
-    size_t j_dm5 = x_jcc_rel32(a, CC_NE);
-    x_mov_rm_sib(a, RAX, R13, RAX, 0, (int32_t)offsetof(GsProp, v));
+    size_t j_dm3 = x_jcc_rel32(a, CC_NE);
+    x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+    size_t j_dm4;
+    if (rmw_write) {
+        x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+        x_cmp32_ri(a, RDX, PF_WRITE);
+        j_dm4 = x_jcc_rel32(a, CC_NE);
+        x_lea_sib(a, RDX, R10, RAX, 0, 0);
+        x_mov_mr(a, RBP, OLOOP_RMW_PTR(c), RDX);
+    } else {
+        x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
+        j_dm4 = x_jcc_rel32(a, CC_NE);
+    }
+    x_mov_rm_sib(a, RAX, R10, RAX, 0, (int32_t)offsetof(GsProp, v));
     size_t j_dm_hit = x_jmp_rel32(a);
 
-    /* Fallback 4-way polymorphic off[0..3] probe (R11=ic preserved, RDX=scratch!) */
+    /* Fallback 4-way polymorphic off[0..3] probe */
     size_t fb4_lbl = a->len;
     x_patch_rel32(a, j_dm1, fb4_lbl); x_patch_rel32(a, j_dm2, fb4_lbl);
     x_patch_rel32(a, j_dm3, fb4_lbl); x_patch_rel32(a, j_dm4, fb4_lbl);
-    x_patch_rel32(a, j_dm5, fb4_lbl);
     size_t j_dones[4], j_misses[4];
     int nd = 0, nm = 0;
     for (int i = 0; i < 4; i++) {
         x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, off[0]) + i * 4);
         x_test_rr(a, RAX, RAX);
         j_misses[nm++] = x_jcc_rel32(a, CC_S);
-        x_add_rr(a, RAX, R10);
         x_cmp32_rr(a, RAX, RCX);
-        size_t j_n1 = x_jcc_rel32(a, CC_G);
+        size_t j_n1 = x_jcc_rel32(a, CC_AE);
         x_imul_rri(a, RAX, RAX, (int32_t)sizeof(GsProp));
-        x_movsxd_rm_sib(a, RDX, R13, RAX, 0, (int32_t)offsetof(GsProp, key));
+        x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
         x_cmp32_ri(a, RDX, key);
         size_t j_n2 = x_jcc_rel32(a, CC_NE);
-        x_movzx8_rm_sib(a, RDX, R13, RAX, 0, (int32_t)offsetof(GsProp, flags));
-        x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
-        size_t j_n3 = x_jcc_rel32(a, CC_NE);
-        x_mov_rm_sib(a, RAX, R13, RAX, 0, (int32_t)offsetof(GsProp, v));
+        x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+        size_t j_n3;
+        if (rmw_write) {
+            x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+            x_cmp32_ri(a, RDX, PF_WRITE);
+            j_n3 = x_jcc_rel32(a, CC_NE);
+            x_lea_sib(a, RDX, R10, RAX, 0, 0);
+            x_mov_mr(a, RBP, OLOOP_RMW_PTR(c), RDX);
+        } else {
+            x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
+            j_n3 = x_jcc_rel32(a, CC_NE);
+        }
+        x_mov_rm_sib(a, RAX, R10, RAX, 0, (int32_t)offsetof(GsProp, v));
         j_dones[nd++] = x_jmp_rel32(a);
         size_t nl = a->len;
         x_patch_rel32(a, j_n1, nl); x_patch_rel32(a, j_n2, nl); x_patch_rel32(a, j_n3, nl);
     }
 
-    /* Cold IC miss: save live caller-saved loop regs (4 GPRs + 14 XMMs = 144B, 16B-aligned!) & call C helper */
+    /* Cold IC miss */
     size_t miss_lbl = a->len;
     for (int i = 0; i < nm; i++) x_patch_rel32(a, j_misses[i], miss_lbl);
     x_push(a, RSI); x_push(a, RDI); x_push(a, R8); x_push(a, R9);
     x_sub_ri(a, RSP, 112);
     for (int k = 0; k < 6; k++) x_movsd_mx(a, RSP, k * 8, XMM0 + k);
     for (int k = 0; k < 8; k++) x_movsd_mx(a, RSP, 48 + k * 8, XMM8 + k);
-    x_mov_rm(a, RDX, RBP, OLOOP_CACHE_PV(c)); /* obj_pv */
+    x_mov_rm(a, RDX, RBP, obj_rbp_off);
     x_mov_rr(a, RDI, RBX);
     x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)ic);
     x_mov_ri64(a, RCX, (uint64_t)(int64_t)key);
-    x_call_abs(a, (const void *)jit_h_oloop_prop_miss);
+    x_call_abs(a, rmw_write ? (const void *)jit_h_oloop_prop_rmw_miss : (const void *)jit_h_oloop_prop_miss);
     for (int k = 0; k < 6; k++) x_movsd_xm(a, XMM0 + k, RSP, k * 8);
     for (int k = 0; k < 8; k++) x_movsd_xm(a, XMM8 + k, RSP, 48 + k * 8);
     x_add_ri(a, RSP, 112);
     x_pop(a, R9); x_pop(a, R8); x_pop(a, RDI); x_pop(a, RSI);
-    x_mov_ri64(a, R10, PV_HOLE);
-    x_cmp_rr(a, RAX, R10);
-    O_ADD_BAIL(x_jcc_rel32(a, CC_E));
+    if (rmw_write) {
+        x_test_rr(a, RAX, RAX);
+        oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_E), bail_pc);
+        x_mov_mr(a, RBP, OLOOP_RMW_PTR(c), RAX);
+        x_mov_rm(a, RAX, RAX, (int32_t)offsetof(GsProp, v));
+    } else {
+        x_mov_ri64(a, R10, PV_HOLE);
+        x_cmp_rr(a, RAX, R10);
+        oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_E), bail_pc);
+    }
+    if (val_idx >= 0) {
+        x_mov_rm(a, R10, RBP, OLOOP_VAL_PTR(c, val_idx));
+        x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, val_idx));
+    }
 
     size_t done_lbl = a->len;
+    x_patch_rel32(a, j_m_hit, done_lbl);
     x_patch_rel32(a, j_dm_hit, done_lbl);
     for (int i = 0; i < nd; i++) x_patch_rel32(a, j_dones[i], done_lbl);
     if (expect_num) {
         x_cmp_rr(a, RAX, R8); /* < PV_TAG */
-        O_ADD_BAIL(x_jcc_rel32(a, CC_AE));
+        oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_AE), bail_pc);
     }
-    #undef O_ADD_BAIL
+}
+
+static void oloop_emit_prop_set(Comp *c, int32_t obj_rbp_off, int val_idx, int known_valid,
+                                int32_t key, int val_xmm,
+                                OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc) {
+    AsmBuf *a = c->a;
+    JitPropIC *ic = jit_alloc_prop_ic(c->ctx);
+    if (!ic) { oloop_add_bail(bails, nbails, max_bails, x_jmp_rel32(a), bail_pc); return; }
+
+    oloop_emit_obj_lookup(c, obj_rbp_off, val_idx, known_valid, bails, nbails, max_bails, bail_pc);
+
+    /* Ultra-fast monomorphic pre-scaled mono_bytes store */
+    x_mov_ri64(a, R11, (uint64_t)(uintptr_t)ic);
+    x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_obj));
+    x_cmp32_rr(a, RCX, RAX);
+    size_t j_m1 = x_jcc_rel32(a, CC_NE);
+    x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_prop));
+    x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
+    x_cmp32_ri(a, RDX, key);
+    size_t j_m2 = x_jcc_rel32(a, CC_NE);
+    x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+    x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+    x_cmp32_ri(a, RDX, PF_WRITE);
+    size_t j_m3 = x_jcc_rel32(a, CC_NE);
+    x_box_f64_canon(a, RDX, val_xmm);
+    x_mov_mr_sib(a, R10, RAX, 0, (int32_t)offsetof(GsProp, v), RDX);
+    size_t j_m_hit = x_jmp_rel32(a);
+
+    /* Fast direct-mapped off_by_cnt[count - 1] writable data prop store */
+    size_t dm_lbl = a->len;
+    x_patch_rel32(a, j_m1, dm_lbl); x_patch_rel32(a, j_m2, dm_lbl); x_patch_rel32(a, j_m3, dm_lbl);
+    x_lea_rm(a, RAX, RCX, -1);
+    x_cmp32_ri(a, RAX, 7);
+    size_t j_dm1 = x_jcc_rel32(a, CC_A);
+    x_movsx8_rm_sib(a, RAX, R11, RAX, 0, (int32_t)offsetof(JitPropIC, off_by_cnt));
+    x_cmp32_rr(a, RAX, RCX);
+    size_t j_dm2 = x_jcc_rel32(a, CC_AE);
+    x_imul_rri(a, RAX, RAX, (int32_t)sizeof(GsProp));
+    x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
+    x_cmp32_ri(a, RDX, key);
+    size_t j_dm3 = x_jcc_rel32(a, CC_NE);
+    x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+    x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+    x_cmp32_ri(a, RDX, PF_WRITE);
+    size_t j_dm4 = x_jcc_rel32(a, CC_NE);
+    x_box_f64_canon(a, RDX, val_xmm);
+    x_mov_mr_sib(a, R10, RAX, 0, (int32_t)offsetof(GsProp, v), RDX);
+    size_t j_dm_hit = x_jmp_rel32(a);
+
+    /* Fallback 4-way polymorphic off[0..3] store */
+    size_t fb4_lbl = a->len;
+    x_patch_rel32(a, j_dm1, fb4_lbl); x_patch_rel32(a, j_dm2, fb4_lbl);
+    x_patch_rel32(a, j_dm3, fb4_lbl); x_patch_rel32(a, j_dm4, fb4_lbl);
+    size_t j_dones[4], j_misses[4];
+    int nd = 0, nm = 0;
+    for (int i = 0; i < 4; i++) {
+        x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, off[0]) + i * 4);
+        x_test_rr(a, RAX, RAX);
+        j_misses[nm++] = x_jcc_rel32(a, CC_S);
+        x_cmp32_rr(a, RAX, RCX);
+        size_t j_n1 = x_jcc_rel32(a, CC_AE);
+        x_imul_rri(a, RAX, RAX, (int32_t)sizeof(GsProp));
+        x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
+        x_cmp32_ri(a, RDX, key);
+        size_t j_n2 = x_jcc_rel32(a, CC_NE);
+        x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+        x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+        x_cmp32_ri(a, RDX, PF_WRITE);
+        size_t j_n3 = x_jcc_rel32(a, CC_NE);
+        x_box_f64_canon(a, RDX, val_xmm);
+        x_mov_mr_sib(a, R10, RAX, 0, (int32_t)offsetof(GsProp, v), RDX);
+        j_dones[nd++] = x_jmp_rel32(a);
+        size_t nl = a->len;
+        x_patch_rel32(a, j_n1, nl); x_patch_rel32(a, j_n2, nl); x_patch_rel32(a, j_n3, nl);
+    }
+
+    /* Cold IC miss */
+    size_t miss_lbl = a->len;
+    for (int i = 0; i < nm; i++) x_patch_rel32(a, j_misses[i], miss_lbl);
+    x_push(a, RSI); x_push(a, RDI); x_push(a, R8); x_push(a, R9);
+    x_sub_ri(a, RSP, 112);
+    for (int k = 0; k < 6; k++) x_movsd_mx(a, RSP, k * 8, XMM0 + k);
+    for (int k = 0; k < 8; k++) x_movsd_mx(a, RSP, 48 + k * 8, XMM8 + k);
+    x_box_f64_canon(a, R8, val_xmm);
+    x_mov_rm(a, RDX, RBP, obj_rbp_off);
+    x_mov_rr(a, RDI, RBX);
+    x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)ic);
+    x_mov_ri64(a, RCX, (uint64_t)(int64_t)key);
+    x_call_abs(a, (const void *)jit_h_oloop_prop_set_miss);
+    for (int k = 0; k < 6; k++) x_movsd_xm(a, XMM0 + k, RSP, k * 8);
+    for (int k = 0; k < 8; k++) x_movsd_xm(a, XMM8 + k, RSP, 48 + k * 8);
+    x_add_ri(a, RSP, 112);
+    x_pop(a, R9); x_pop(a, R8); x_pop(a, RDI); x_pop(a, RSI);
+    x_test_rr(a, RAX, RAX);
+    oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_E), bail_pc);
+    if (val_idx >= 0) {
+        x_mov_rm(a, R10, RBP, OLOOP_VAL_PTR(c, val_idx));
+        x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, val_idx));
+    }
+
+    size_t done_lbl = a->len;
+    x_patch_rel32(a, j_m_hit, done_lbl);
+    x_patch_rel32(a, j_dm_hit, done_lbl);
+    for (int i = 0; i < nd; i++) x_patch_rel32(a, j_dones[i], done_lbl);
 }
 
 /* Helper: emit truthy branch on boxed UK_VAL in RAX inside object-array loop */
 static void oloop_emit_val_cond(AsmBuf *a, int jump_if_true, size_t *out_jump_patches, int *out_njumps,
-                                size_t *bail_jumps, size_t *nbail_jumps, size_t max_bails) {
+                                OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc) {
     x_mov_rr(a, R10, RAX);
     x_shr_ri(a, R10, 32);
     x_cmp32_ri(a, R10, (int32_t)HI_TAG_BOOL);
@@ -12699,9 +13239,9 @@ static void oloop_emit_val_cond(AsmBuf *a, int jump_if_true, size_t *out_jump_pa
 
     x_patch_rel32(a, j_no, a->len);
     x_cmp32_ri(a, R10, (int32_t)HI_TAG_NULL);
-    if (*nbail_jumps < max_bails) bail_jumps[(*nbail_jumps)++] = x_jcc_rel32(a, CC_A);
+    oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_A), bail_pc);
     x_cmp32_ri(a, R10, (int32_t)HI_TAG_UNDEF);
-    if (*nbail_jumps < max_bails) bail_jumps[(*nbail_jumps)++] = x_jcc_rel32(a, CC_B);
+    oloop_add_bail(bails, nbails, max_bails, x_jcc_rel32(a, CC_B), bail_pc);
     if (!jump_if_true) out_jump_patches[(*out_njumps)++] = x_jmp_rel32(a);
 
     size_t dl = a->len;
@@ -12710,7 +13250,7 @@ static void oloop_emit_val_cond(AsmBuf *a, int jump_if_true, size_t *out_jump_pa
 
 /* Emit read-only callee inside emit_obj_array_loop (supports UK_NUM and UK_VAL args & returns!) */
 static void oloop_emit_callee(Comp *c, const UnboxedLoopPlan *p, int call_idx, int32_t fn_sp,
-                              const int32_t *arg_xsp, size_t *bail_jumps, size_t *nbail_jumps, size_t max_bails) {
+                              const int32_t *arg_xsp, OLoopBail *bails, size_t *nbails, size_t max_bails, int32_t bail_pc) {
     AsmBuf *a = c->a;
     JitCtx *ctx = c->ctx;
     const ULoopCallSite *cs = &p->calls[call_idx];
@@ -12777,8 +13317,6 @@ static void oloop_emit_callee(Comp *c, const UnboxedLoopPlan *p, int call_idx, i
     size_t *cpcs = (size_t *)calloc((size_t)(ci.clen + 1), sizeof(size_t));
     Fixup cfix[64]; size_t ncfix = 0;
     size_t ret_jumps[16]; int nret = 0;
-    /* Callee uses XMM2..XMM5 for its own numeric stack (saving XMM0..XMM1 if caller had live nums below fn_sp!)
-     * Actually count caller live nums below fn_sp: arg_xsp[3] passes caller's live_xsp! */
     int32_t cx_base = arg_xsp[3];
     #define CXMM(pc_, s_) ({ int _x = cx_base; for (int _k = 0; _k < (s_); _k++) if (cstk[(pc_)][_k] == 0) _x++; XMM0 + _x; })
     #define CSTK(s_) (c->off_inline_stk - 8 * ((s_) + 1))
@@ -12814,16 +13352,14 @@ static void oloop_emit_callee(Comp *c, const UnboxedLoopPlan *p, int call_idx, i
             }
             case OP_GET_LOCAL_PROP: {
                 int want_val = oloop_prop_wants_val(ci.insns, ci.clen, next, NULL);
-                x_mov_rm(a, RDX, RBP, c->off_inline_locs - 8 * (in->a + 1));
-                oloop_emit_prop_get(c, in->b, !want_val, bail_jumps, nbail_jumps, max_bails);
+                oloop_emit_prop_get(c, c->off_inline_locs - 8 * (in->a + 1), -1, 0, in->b, !want_val, 0, bails, nbails, max_bails, bail_pc);
                 if (want_val) x_mov_mr(a, RBP, CSTK(sp), RAX);
                 else          x_movq_xr(a, CXMM(pc, sp), RAX);
                 break;
             }
             case OP_GET_PROP: {
                 int want_val = oloop_prop_wants_val(ci.insns, ci.clen, next, NULL);
-                x_mov_rm(a, RDX, RBP, CSTK(sp - 1));
-                oloop_emit_prop_get(c, in->a, !want_val, bail_jumps, nbail_jumps, max_bails);
+                oloop_emit_prop_get(c, CSTK(sp - 1), -1, 0, in->a, !want_val, 0, bails, nbails, max_bails, bail_pc);
                 if (want_val) x_mov_mr(a, RBP, CSTK(sp - 1), RAX);
                 else          x_movq_xr(a, CXMM(pc, sp - 1), RAX);
                 break;
@@ -12874,7 +13410,7 @@ static void oloop_emit_callee(Comp *c, const UnboxedLoopPlan *p, int call_idx, i
             case OP_JF: case OP_JT: case OP_JF_KEEP: case OP_JT_KEEP: {
                 x_mov_rm(a, RAX, RBP, CSTK(sp - 1));
                 size_t jps[4]; int njp = 0;
-                oloop_emit_val_cond(a, (in->op == OP_JT || in->op == OP_JT_KEEP), jps, &njp, bail_jumps, nbail_jumps, max_bails);
+                oloop_emit_val_cond(a, (in->op == OP_JT || in->op == OP_JT_KEEP), jps, &njp, bails, nbails, max_bails, bail_pc);
                 for (int k = 0; k < njp; k++) cfix[ncfix++] = (Fixup){ jps[k], in->a };
                 break;
             }
@@ -12898,27 +13434,47 @@ static void oloop_emit_callee(Comp *c, const UnboxedLoopPlan *p, int call_idx, i
     #undef CSTK
 }
 
+static void oloop_load_num(Comp *c, int dst_xmm, int idx) {
+    if (idx < 6) x_movsd_xx(c->a, dst_xmm, XMM8 + idx);
+    else         x_movsd_xm(c->a, dst_xmm, RBP, uloop_extra_off(c, idx));
+}
+
+static void oloop_store_num(Comp *c, int idx, int src_xmm) {
+    if (idx < 6) x_movsd_xx(c->a, XMM8 + idx, src_xmm);
+    else         x_movsd_mx(c->a, RBP, uloop_extra_off(c, idx), src_xmm);
+}
+
 static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_bail_patches, int32_t **out_bail_pcs, size_t *out_nbails, size_t *out_prefail, size_t *out_nprefail) {
     AsmBuf *a = c->a;
     DecInsn *insns = c->insns;
     int32_t head = p->head, tail = p->tail;
     int32_t span = tail - head + 1;
 
-    /* Recompute exact stk_kind[pc - head][sp] for codegen */
+    /* Recompute exact stk_kind[pc - head][sp] and must_def_mask[pc - head] for codegen & per-PC bailout */
     uint8_t val_use[256]; memset(val_use, 0, sizeof(val_use));
     for (int i = 0; i < p->nval; i++) val_use[p->val_locs[i]] = 1;
     uint8_t stk[256][16]; uint8_t seen[256];
+    uint16_t must_def[256];
     memset(stk, 0, (size_t)span * 16); memset(seen, 0, (size_t)span);
+    memset(must_def, 0, (size_t)span * sizeof(uint16_t));
     int32_t q[256]; int qh = 0, qt = 0;
-    seen[0] = 1; q[qt++] = head;
+    seen[0] = 1; must_def[0] = 0; q[qt++] = head;
     while (qh < qt) {
         int32_t pc = q[qh++];
         DecInsn *in = &insns[pc];
         if (!in->reachable) continue;
         int32_t sp = in->vsp;
         uint8_t cur[16]; memcpy(cur, stk[pc - head], (size_t)sp);
+        uint16_t dm = must_def[pc - head];
         int32_t next = pc + in->len;
-        #define SP(t_, n_) do { int32_t _t = (t_); if (_t >= head && _t <= tail && !seen[_t - head]) { seen[_t - head] = 1; memcpy(stk[_t - head], cur, (size_t)(n_)); q[qt++] = _t; } } while (0)
+        #define SP(t_, n_) do { \
+            int32_t _t = (t_); \
+            if (_t >= head && _t <= tail) { \
+                int32_t _ti = _t - head; \
+                if (!seen[_ti]) { seen[_ti] = 1; memcpy(stk[_ti], cur, (size_t)(n_)); must_def[_ti] = dm; q[qt++] = _t; } \
+                else { uint16_t _nm = (uint16_t)(must_def[_ti] & dm); if (_nm != must_def[_ti]) { must_def[_ti] = _nm; q[qt++] = _t; } } \
+            } \
+        } while (0)
         switch (in->op) {
             case OP_NOP: case OP_INC_LOCAL: case OP_DEC_LOCAL: case OP_ADD_LOCAL_LOCAL: case OP_SUB_LOCAL_LOCAL:
             case OP_NEG: case OP_INC: case OP_DEC: case OP_PLUS: case OP_TO_NUMERIC: SP(next, sp); break;
@@ -12928,8 +13484,16 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
             case OP_CONST: cur[sp] = 0; SP(next, sp + 1); break;
             case OP_STR: case OP_TRUE: case OP_FALSE: case OP_NULL: case OP_UNDEF: cur[sp] = 1; SP(next, sp + 1); break;
             case OP_GET_LOCAL: cur[sp] = (in->a == p->arr_loc) ? 2 : (val_use[in->a] ? 1 : 0); SP(next, sp + 1); break;
-            case OP_SET_LOCAL: SP(next, sp); break;
-            case OP_SET_LOCAL_POP: SP(next, sp - 1); break;
+            case OP_SET_LOCAL: {
+                int ni = uloop_find_num(p, in->a);
+                if (ni >= 0) dm |= (uint16_t)(1u << ni);
+                SP(next, sp); break;
+            }
+            case OP_SET_LOCAL_POP: {
+                int ni = uloop_find_num(p, in->a);
+                if (ni >= 0) dm |= (uint16_t)(1u << ni);
+                SP(next, sp - 1); break;
+            }
             case OP_GET_LOCAL_ELEM: cur[sp] = 1; SP(next, sp + 1); break;
             case OP_GET_ELEM: cur[sp - 2] = 1; SP(next, sp - 1); break;
             case OP_GET_LOCAL_PROP:
@@ -12937,6 +13501,9 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 SP(next, sp + 1); break;
             case OP_GET_PROP:
                 cur[sp - 1] = (uint8_t)oloop_prop_wants_val(insns, c->clen, next, val_use); SP(next, sp); break;
+            case OP_SET_PROP_POP: SP(next, sp - 2); break;
+            case OP_GET_GLOBAL: cur[sp] = 3; SP(next, sp + 1); break;
+            case OP_GET_METHOD: cur[sp - 1] = 3; cur[sp] = 4; SP(next, sp + 1); break;
             case OP_GET_GLOBAL_CALL: cur[sp] = 3; cur[sp + 1] = 4; SP(next, sp + 2); break;
             case OP_CALL: {
                 int32_t fn_sp = sp - in->a - 2;
@@ -12968,33 +13535,12 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
     size_t nufix = 0;
     ULoopStub *stubs = (ULoopStub *)malloc((size_t)(span * 6 + 64) * sizeof(ULoopStub));
     size_t nstubs = 0;
-    size_t bail_jumps[512]; size_t nbail_jumps = 0;
-    size_t prefails[64]; size_t npf = 0;
-    if (!ulpcs || !ufix || !stubs) { free(ulpcs); free(ufix); free(stubs); return 0; }
+    OLoopBail *bails = (OLoopBail *)malloc(1024 * sizeof(OLoopBail));
+    size_t nbails = 0;
+    size_t prefails[128]; size_t npf = 0;
+    if (!ulpcs || !ufix || !stubs || !bails) { free(ulpcs); free(ufix); free(stubs); free(bails); return 0; }
 
-    /* Pre-header Phase 1: validate global call targets */
-    for (int i = 0; i < p->ncalls; i++) {
-        const ULoopCallSite *cs = &p->calls[i];
-        JitGlobalIC *gic = jit_alloc_global_ic(c->ctx);
-        if (!gic) { free(ulpcs); free(ufix); free(stubs); return 0; }
-        x_mov_rr(a, RDI, RBX);
-        x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)gic);
-        x_mov_ri64(a, RDX, (uint64_t)(int64_t)cs->name_or_key);
-        x_mov_ri64(a, RCX, (uint64_t)cs->ctmpl);
-        x_mov_ri64(a, R8, (uint64_t)(int64_t)(c->tm->code_start + cs->setup_pc));
-        x_mov_ri64(a, R9, 0);
-        x_call_abs(a, (const void *)jit_h_uloop_check_global_fn);
-        x_reload_arenas(a);
-        x_test_rr(a, RAX, RAX);
-        prefails[npf++] = x_jcc_rel32(a, CC_E);
-    }
-
-    /* Pre-header Phase 2: guard & load numeric locals, int_loc, bound_loc, dense OC_ARRAY, constants */
-    for (int i = 0; i < p->nnum; i++) {
-        x_mov_rm(a, RAX, RBP, c_loc_off(c, p->num_locs[i]));
-        prefails[npf++] = x_jnot_num(a, RAX, R10);
-        x_movq_xr(a, XMM8 + i, RAX);
-    }
+    /* Pre-header Phase 0: guard int_loc, bound_loc, and early-exit if 0 iterations (j >= n on entry!) */
     if (p->int_loc >= 0) {
         x_mov_rm(a, RAX, RBP, c_loc_off(c, p->int_loc));
         prefails[npf++] = x_jnot_num(a, RAX, R10);
@@ -13021,6 +13567,97 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
         x_test_rr(a, R10, R10);
         prefails[npf++] = x_jcc_rel32(a, CC_S);
         x_mov_mr(a, RBP, OLOOP_BOUND(c), R10);
+        /* Fast 0-iteration exit before hoisting/validating Math or bi (e.g. i = n - 1, j = n!) */
+        if (p->int_loc >= 0 && insns[head].op == OP_LT_LOCAL_JF &&
+            insns[head].a == p->int_loc && insns[head].b == p->bound_loc) {
+            x_cmp_rr(a, R9, R10);
+            c_add_fixup(c, x_jcc_rel32(a, CC_GE), insns[head].c);
+        }
+    }
+
+    /* Pre-header Phase 1: validate global call targets & Math.* intrinsics (inline zero-C-call guard!) */
+    for (int i = 0; i < p->ncalls; i++) {
+        const ULoopCallSite *cs = &p->calls[i];
+        if (cs->kind == 4) {
+            JitMathIC *gic = jit_alloc_math_ic(c->ctx);
+            if (!gic) { free(ulpcs); free(ufix); free(stubs); free(bails); return 0; }
+            x_mov_ri64(a, R11, (uint64_t)(uintptr_t)gic);
+            x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, proto_ver));
+            x_cmp_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.ver));
+            size_t jm1 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, world));
+            x_cmp_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.world));
+            size_t jm2 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, gic.kind));
+            x_cmp32_ri(a, RAX, 2);
+            size_t jm3 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, m_idx));
+            x_test_rr(a, RAX, RAX);
+            size_t jm4 = x_jcc_rel32(a, CC_S);
+            x_movsxd_rm(a, RDX, R11, (int32_t)offsetof(JitMathIC, idx_bytes));
+            x_movzx8_rm_sib(a, R10, R13, RDX, 0, (int32_t)offsetof(GsProp, flags));
+            x_test32_ri(a, R10, PF_DELETED);
+            size_t jm5 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm_sib(a, R10, R13, RDX, 0, (int32_t)offsetof(GsProp, v));
+            x_cmp_rm(a, R10, R11, (int32_t)offsetof(JitMathIC, m_obj_pv));
+            size_t jm6 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitMathIC, m_idx_bytes));
+            x_movzx8_rm_sib(a, R10, R13, RAX, 0, (int32_t)offsetof(GsProp, flags));
+            x_test32_ri(a, R10, PF_DELETED);
+            size_t jm7 = x_jcc_rel32(a, CC_NE);
+            x_mov_rm_sib(a, R10, R13, RAX, 0, (int32_t)offsetof(GsProp, v));
+            x_cmp_rm(a, R10, R11, (int32_t)offsetof(JitMathIC, m_fn_pv));
+            size_t jm8 = x_jcc_rel32(a, CC_NE);
+            size_t jm_ok = x_jmp_rel32(a);
+
+            size_t jm_slow = a->len;
+            x_patch_rel32(a, jm1, jm_slow); x_patch_rel32(a, jm2, jm_slow);
+            x_patch_rel32(a, jm3, jm_slow); x_patch_rel32(a, jm4, jm_slow);
+            x_patch_rel32(a, jm5, jm_slow); x_patch_rel32(a, jm6, jm_slow);
+            x_patch_rel32(a, jm7, jm_slow); x_patch_rel32(a, jm8, jm_slow);
+            x_push(a, R9);
+            x_sub_ri(a, RSP, 8);
+            x_mov_rr(a, RDI, RBX);
+            x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)gic);
+            x_mov_ri64(a, RDX, (uint64_t)(int64_t)cs->name_or_key);
+            x_mov_ri64(a, RCX, (uint64_t)(int64_t)cs->recv_loc);
+            x_mov_ri64(a, R8, (uint64_t)cs->ctmpl);
+            x_mov_ri64(a, R9, (uint64_t)(int64_t)(c->tm->code_start + cs->setup_pc));
+            x_call_abs(a, (const void *)jit_h_uloop_check_math);
+            x_add_ri(a, RSP, 8);
+            x_pop(a, R9);
+            x_reload_arenas(a);
+            x_test_rr(a, RAX, RAX);
+            prefails[npf++] = x_jcc_rel32(a, CC_E);
+            x_patch_rel32(a, jm_ok, a->len);
+        } else {
+            JitGlobalIC *gic = jit_alloc_global_ic(c->ctx);
+            if (!gic) { free(ulpcs); free(ufix); free(stubs); free(bails); return 0; }
+            x_push(a, R9);
+            x_sub_ri(a, RSP, 8);
+            x_mov_rr(a, RDI, RBX);
+            x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)gic);
+            x_mov_ri64(a, RDX, (uint64_t)(int64_t)cs->name_or_key);
+            x_mov_ri64(a, RCX, (uint64_t)cs->ctmpl);
+            x_mov_ri64(a, R8, (uint64_t)(int64_t)(c->tm->code_start + cs->setup_pc));
+            x_mov_ri64(a, R9, 0);
+            x_call_abs(a, (const void *)jit_h_uloop_check_global_fn);
+            x_add_ri(a, RSP, 8);
+            x_pop(a, R9);
+            x_reload_arenas(a);
+            x_test_rr(a, RAX, RAX);
+            prefails[npf++] = x_jcc_rel32(a, CC_E);
+        }
+    }
+
+    /* Pre-header Phase 2: guard & load ONLY live-in numeric locals, dense OC_ARRAY, val_locs, and hoisted val_loc props */
+    x_mov_ri64(a, R8, PV_TAG);
+    for (int i = 0; i < p->nnum; i++) {
+        if (!p->oloop_num_live_in[i]) continue;
+        x_mov_rm(a, RAX, RBP, c_loc_off(c, p->num_locs[i]));
+        prefails[npf++] = x_jnot_num(a, RAX, R10);
+        if (i < 6) x_movq_xr(a, XMM8 + i, RAX);
+        else       x_mov_mr(a, RBP, uloop_extra_off(c, i), RAX);
     }
     /* Dense OC_ARRAY guard -> RSI = &els[el_start], RDI = el_len */
     x_mov_rm(a, RAX, RBP, c_loc_off(c, p->arr_loc));
@@ -13037,12 +13674,175 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
     x_mov32_rm_sib(a, RAX, R12, R11, 0, (int32_t)offsetof(GsObj, el_start));
     x_lea_sib(a, RSI, R14, RAX, 3, 0);
 
-    /* Init 1-entry obj cache PV = 0 (never equals any VK_OBJ!), constants XMM14/15/R8 */
-    x_mov_ri64(a, RAX, 0); x_mov_mr(a, RBP, OLOOP_CACHE_PV(c), RAX);
+    /* Pre-validate loop-invariant val_locs (e.g. bi!) ONCE in pre-header; zero written val_locs */
+    int hv = p->oloop_hoist_val;
+    for (int v = 0; v < p->nval; v++) {
+        if (!p->oloop_val_written[v]) {
+            x_mov_rm(a, RDX, RBP, c_loc_off(c, p->val_locs[v]));
+            oloop_emit_validate_obj(a, NULL, NULL, 0, head, prefails, &npf);
+            x_mov_mr(a, RBP, OLOOP_VAL_PTR(c, v), R10);
+            x_mov_mr(a, RBP, OLOOP_VAL_CNT(c, v), RCX);
+        } else {
+            x_mov_ri64(a, RAX, 0);
+            x_mov_mr(a, RBP, OLOOP_VAL_PTR(c, v), RAX);
+        }
+    }
+    /* Hoist all numeric properties of loop-invariant val_loc hv into stack slots (ZERO probes inside loop!) */
+    if (hv >= 0) {
+        /* Alias check against any other loop-invariant val_loc */
+        for (int v2 = 0; v2 < p->nval; v2++) {
+            if (v2 != hv && !p->oloop_val_written[v2]) {
+                x_mov_rm(a, RAX, RBP, c_loc_off(c, p->val_locs[v2]));
+                x_cmp_rm(a, RAX, RBP, c_loc_off(c, p->val_locs[hv]));
+                prefails[npf++] = x_jcc_rel32(a, CC_E);
+            }
+        }
+        x_mov_rm(a, R10, RBP, OLOOP_VAL_PTR(c, hv));
+        x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, hv));
+        for (int hk = 0; hk < p->oloop_nhoist; hk++) {
+            JitPropIC *hic = jit_alloc_prop_ic(c->ctx);
+            if (!hic) { prefails[npf++] = x_jmp_rel32(a); continue; }
+            int32_t hkey = p->oloop_hkeys[hk];
+            int hwr = p->oloop_hwritten[hk];
+            x_mov_ri64(a, R11, (uint64_t)(uintptr_t)hic);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_obj));
+            x_cmp32_rr(a, RCX, RAX);
+            size_t jh1 = x_jcc_rel32(a, CC_NE);
+            x_movsxd_rm(a, RAX, R11, (int32_t)offsetof(JitPropIC, single_prop));
+            x_movsxd_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, key));
+            x_cmp32_ri(a, RDX, hkey);
+            size_t jh2 = x_jcc_rel32(a, CC_NE);
+            x_movzx8_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, flags));
+            size_t jh3;
+            if (hwr) {
+                x_and_ri(a, RDX, PF_WRITE | PF_ACCESSOR | PF_DELETED);
+                x_cmp32_ri(a, RDX, PF_WRITE);
+                jh3 = x_jcc_rel32(a, CC_NE);
+            } else {
+                x_test32_ri(a, RDX, PF_ACCESSOR | PF_DELETED);
+                jh3 = x_jcc_rel32(a, CC_NE);
+            }
+            x_mov_rm_sib(a, RDX, R10, RAX, 0, (int32_t)offsetof(GsProp, v));
+            x_cmp_rr(a, RDX, R8);
+            prefails[npf++] = x_jcc_rel32(a, CC_AE);
+            x_mov_mr(a, RBP, OLOOP_HV_VAL(c, hk), RDX);
+            if (hwr) {
+                x_lea_sib(a, RDX, R10, RAX, 0, 0);
+                x_mov_mr(a, RBP, OLOOP_HV_PTR(c, hk), RDX);
+            }
+            size_t jh_ok = x_jmp_rel32(a);
+
+            /* Cold hoist fallback (runs ONCE on call #1 to populate mono_cnt/mono_bytes!) */
+            size_t hmiss = a->len;
+            x_patch_rel32(a, jh1, hmiss); x_patch_rel32(a, jh2, hmiss); x_patch_rel32(a, jh3, hmiss);
+            x_push(a, RSI); x_push(a, RDI); x_push(a, R8); x_push(a, R9);
+            x_sub_ri(a, RSP, 48);
+            for (int k = 0; k < 6; k++) x_movsd_mx(a, RSP, k * 8, XMM8 + k);
+            x_mov_rr(a, RDI, RBX);
+            x_mov_ri64(a, RSI, (uint64_t)(uintptr_t)hic);
+            x_mov_rm(a, RDX, RBP, c_loc_off(c, p->val_locs[hv]));
+            x_mov_ri64(a, RCX, (uint64_t)(int64_t)hkey);
+            x_mov_ri64(a, R8, (uint64_t)hwr);
+            x_call_abs(a, (const void *)jit_h_oloop_hoist_ptr);
+            for (int k = 0; k < 6; k++) x_movsd_xm(a, XMM8 + k, RSP, k * 8);
+            x_add_ri(a, RSP, 48);
+            x_pop(a, R9); x_pop(a, R8); x_pop(a, RDI); x_pop(a, RSI);
+            x_test_rr(a, RAX, RAX);
+            prefails[npf++] = x_jcc_rel32(a, CC_E);
+            x_mov_rm(a, RDX, RAX, (int32_t)offsetof(GsProp, v));
+            x_mov_mr(a, RBP, OLOOP_HV_VAL(c, hk), RDX);
+            if (hwr) x_mov_mr(a, RBP, OLOOP_HV_PTR(c, hk), RAX);
+            x_mov_rm(a, R10, RBP, OLOOP_VAL_PTR(c, hv));
+            x_mov_rm(a, RCX, RBP, OLOOP_VAL_CNT(c, hv));
+            x_patch_rel32(a, jh_ok, a->len);
+        }
+    }
+    /* Init fallback 1-entry obj cache PV = 0 (never equals any VK_OBJ!), constants XMM14/15 */
+    x_mov_ri64(a, RAX, 0);
+    x_mov_mr(a, RBP, OLOOP_C0_PV(c), RAX);
     x_mov_ri64(a, RAX, 0x3FF0000000000000ULL); x_movq_xr(a, XMM14, RAX);
     x_mov_ri64(a, RAX, 0xBFF0000000000000ULL); x_movq_xr(a, XMM15, RAX);
-    x_mov_ri64(a, R8, PV_TAG);
     while ((a->len & 15) != 0) e8(a, 0x90);
+
+    /* Detect straight-line read-modify-write pairs: OP_DUP + OP_GET_PROP(key) ... OP_SET_PROP_POP(key) */
+    uint8_t rmw_get[256], rmw_set[256], hv_skip_pc[256];
+    int8_t  rmw_set_hv[256]; /* >=0 if paired OP_SET_PROP_POP writes hoisted hk on hv, else -1 */
+    memset(rmw_get, 0, sizeof(rmw_get));
+    memset(rmw_set, 0, sizeof(rmw_set));
+    memset(hv_skip_pc, 0, sizeof(hv_skip_pc));
+    memset(rmw_set_hv, -1, sizeof(rmw_set_hv));
+    for (int32_t pc0 = head; pc0 <= tail; ) {
+        DecInsn *i0 = &insns[pc0];
+        if (!i0->reachable) { pc0 += (i0->len ? i0->len : 1); continue; }
+        int32_t pc1 = pc0 + i0->len;
+        if (i0->op == OP_DUP && pc1 <= tail && insns[pc1].reachable && !insns[pc1].is_target &&
+            insns[pc1].op == OP_GET_PROP && insns[pc1].vsp >= 2 &&
+            !oloop_prop_wants_val(insns, c->clen, pc1 + insns[pc1].len, val_use)) {
+            int32_t target_sp = insns[pc1].vsp;
+            int32_t key = insns[pc1].a;
+            /* Check if immediately preceded by OP_GET_LOCAL(hv) */
+            int8_t is_hv_hk = -1;
+            int32_t hv_get_pc = -1;
+            if (hv >= 0) {
+                for (int32_t prev = head; prev < pc0; ) {
+                    int32_t pn = prev + (insns[prev].len ? insns[prev].len : 1);
+                    if (pn == pc0 && insns[prev].reachable && !insns[pc0].is_target &&
+                        insns[prev].op == OP_GET_LOCAL && insns[prev].a == p->val_locs[hv]) {
+                        for (int hk = 0; hk < p->oloop_nhoist; hk++) {
+                            if (p->oloop_hkeys[hk] == key) { is_hv_hk = (int8_t)hk; hv_get_pc = prev; break; }
+                        }
+                        break;
+                    }
+                    prev = pn;
+                }
+            }
+            for (int32_t qpc = pc1 + insns[pc1].len; qpc <= tail; ) {
+                DecInsn *qi = &insns[qpc];
+                if (!qi->reachable || qi->is_target || qi->vsp < target_sp) break;
+                if (qi->op == OP_SET_PROP_POP) {
+                    if (qi->vsp == target_sp && qi->a == key) {
+                        rmw_get[pc1 - head] = 1;
+                        rmw_set[qpc - head] = 1;
+                        rmw_set_hv[qpc - head] = is_hv_hk;
+                        if (is_hv_hk >= 0 && hv_get_pc >= head) {
+                            /* Check if any instruction between pc1 and qpc can bail (needs hv on stack!) */
+                            int can_bail_in_rhs = 0;
+                            for (int32_t r = pc1 + insns[pc1].len; r < qpc; r += insns[r].len) {
+                                uint16_t rop = insns[r].op;
+                                if (rop == OP_GET_LOCAL_ELEM || rop == OP_GET_ELEM || rop == OP_GET_PROP ||
+                                    rop == OP_MOD || rop == OP_BAND || rop == OP_BOR || rop == OP_BXOR ||
+                                    rop == OP_SHL || rop == OP_SAR || rop == OP_SHR ||
+                                    (rop == OP_GET_LOCAL_PROP && insns[r].a != p->val_locs[hv] &&
+                                     !(insns[r].a == p->arr_loc && insns[r].b == c->ctx->a_length))) {
+                                    can_bail_in_rhs = 1; break;
+                                }
+                            }
+                            if (!can_bail_in_rhs) {
+                                hv_skip_pc[hv_get_pc - head] = 1;
+                                hv_skip_pc[pc0 - head] = 1;
+                            }
+                        }
+                    }
+                    break;
+                }
+                if (qi->op == OP_JMP || qi->op == OP_JF || qi->op == OP_JT ||
+                    qi->op == OP_JF_KEEP || qi->op == OP_JT_KEEP ||
+                    qi->op == OP_LT_LOCAL_JF || qi->op == OP_LE_LOCAL_JF ||
+                    qi->op == OP_LT_LEN_JF || qi->op == OP_LT_IMM_JF || qi->op == OP_GT_IMM_JF ||
+                    qi->op == OP_STEP || qi->op == OP_REDUCE || qi->op == OP_REDUCE_RESULT ||
+                    qi->op == OP_SCAN || qi->op == OP_SCAN_RESULT) break;
+                if (qi->op == OP_CALL) {
+                    int is_math = 0;
+                    for (int k = 0; k < p->ncalls; k++) if (p->calls[k].call_pc == qpc && p->calls[k].kind == 4) is_math = 1;
+                    if (!is_math) break;
+                }
+                int32_t qn = qpc + qi->len;
+                if (qn <= tail && insns[qn].reachable && insns[qn].vsp < target_sp) break;
+                qpc = qn;
+            }
+        }
+        pc0 += i0->len;
+    }
 
     #define OXMM(pi_, s_) ({ int _x = 0; for (int _k = 0; _k < (s_); _k++) if (stk[(pi_)][_k] == 0) _x++; XMM0 + _x; })
     #define O_BRANCH(cc_, tgt_) do { \
@@ -13050,22 +13850,43 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
         if (_t >= head && _t <= tail) ufix[nufix++] = (Fixup){ _p, _t }; \
         else stubs[nstubs++] = (ULoopStub){ _p, _t, 0, 0 }; \
     } while (0)
-    #define O_BAIL(cc_) do { if (nbail_jumps < 512) bail_jumps[nbail_jumps++] = x_jcc_rel32(a, (cc_)); } while (0)
+    #define O_BAIL(cc_, bpc_) oloop_add_bail(bails, &nbails, 1024, x_jcc_rel32(a, (cc_)), (bpc_))
 
     int32_t str_lit_atom[16];
-    for (int i = 0; i < 16; i++) str_lit_atom[i] = -1;
+    int8_t stk_val_idx[16];
+    uint8_t val_valid_now[4];
+    int8_t cse_vi[4]; int32_t cse_key[4]; int cse_next = 0;
+    int r10_val_idx = -1;
+    for (int i = 0; i < 16; i++) { str_lit_atom[i] = -1; stk_val_idx[i] = -1; }
+    for (int v = 0; v < 4; v++) val_valid_now[v] = (v < p->nval && !p->oloop_val_written[v]) ? 1 : 0;
+    for (int i = 0; i < 4; i++) { cse_vi[i] = -1; cse_key[i] = -1; }
 
     for (int32_t pc = head; pc <= tail; ) {
         int32_t pi = pc - head;
         DecInsn *in = &insns[pc];
         ulpcs[pi] = a->len;
-        if (in->is_target) { for (int i = 0; i < 16; i++) str_lit_atom[i] = -1; }
+        if (in->is_target) {
+            for (int i = 0; i < 16; i++) { str_lit_atom[i] = -1; stk_val_idx[i] = -1; }
+            for (int v = 0; v < p->nval; v++) if (p->oloop_val_written[v]) val_valid_now[v] = 0;
+            for (int i = 0; i < 4; i++) { cse_vi[i] = -1; cse_key[i] = -1; }
+            cse_next = 0;
+            r10_val_idx = -1;
+        }
         if (!in->reachable) { pc += (in->len ? in->len : 1); continue; }
+        if (hv_skip_pc[pi]) {
+            if (in->op == OP_GET_LOCAL && val_use[in->a]) {
+                str_lit_atom[in->vsp] = -1; stk_val_idx[in->vsp] = (int8_t)oloop_find_val_loc(p, in->a);
+            } else if (in->op == OP_DUP) {
+                str_lit_atom[in->vsp] = str_lit_atom[in->vsp - 1]; stk_val_idx[in->vsp] = stk_val_idx[in->vsp - 1];
+            }
+            pc += in->len;
+            continue;
+        }
         int32_t sp = in->vsp;
         int32_t next = pc + in->len;
+        int32_t cur_bpc = oloop_has_skipped_call(stk[pi], sp) ? head : pc;
 
-        /* Fused peephole 1: OP_GET_LOCAL(arr) + OP_GET_LOCAL(int_loc) + OP_GET_LOCAL_PROP(arr, length) + OP_MOD + OP_GET_ELEM!
-         * (mixed: a[i % a.length] -> 6 instructions in GPR!) */
+        /* Fused peephole 1: a[i % a.length] */
         if (in->op == OP_GET_LOCAL && in->a == p->arr_loc && p->int_loc >= 0) {
             int32_t p1 = next;
             if (p1 <= tail && !insns[p1].is_target && insns[p1].op == OP_GET_LOCAL && insns[p1].a == p->int_loc) {
@@ -13076,22 +13897,21 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                     if (p3 <= tail && !insns[p3].is_target && insns[p3].op == OP_MOD) {
                         int32_t p4 = p3 + insns[p3].len;
                         if (p4 <= tail && !insns[p4].is_target && insns[p4].op == OP_GET_ELEM) {
-                            x_test_rr(a, RDI, RDI); O_BAIL(CC_E);
+                            x_test_rr(a, RDI, RDI); O_BAIL(CC_E, cur_bpc);
                             x_mov_rr(a, RAX, R9);
                             x_xor32_rr(a, RDX, RDX);
-                            x_div64_r(a, RDI); /* RDX = R9 % RDI */
+                            x_div64_r(a, RDI);
                             x_mov_rm_sib(a, RAX, RSI, RDX, 3, 0);
                             x_mov_ri64(a, R10, PV_HOLE);
-                            x_cmp_rr(a, RAX, R10); O_BAIL(CC_E);
+                            x_cmp_rr(a, RAX, R10); O_BAIL(CC_E, cur_bpc);
                             x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
-                            str_lit_atom[sp] = -1;
+                            str_lit_atom[sp] = -1; stk_val_idx[sp] = -1; r10_val_idx = -1;
                             pc = p4 + insns[p4].len;
                             continue;
                         }
                     }
                 }
-                /* Fused peephole 2: OP_GET_LOCAL(arr) + OP_GET_LOCAL(int_loc) + OP_CONST(pos_i32) + OP_BAND + OP_GET_ELEM!
-                 * (poly-prop: objs[i & 3] -> 6 instructions in GPR!) */
+                /* Fused peephole 2: objs[i & mask] */
                 if (p2 <= tail && !insns[p2].is_target && insns[p2].op == OP_CONST) {
                     double d = pv_f64(c->ctx->consts[insns[p2].a]);
                     int32_t mask = (int32_t)d;
@@ -13102,12 +13922,12 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                             if (p4 <= tail && !insns[p4].is_target && insns[p4].op == OP_GET_ELEM) {
                                 x_mov_rr(a, RAX, R9);
                                 x_and_ri(a, RAX, mask);
-                                x_cmp_rr(a, RAX, RDI); O_BAIL(CC_AE);
+                                x_cmp_rr(a, RAX, RDI); O_BAIL(CC_AE, cur_bpc);
                                 x_mov_rm_sib(a, RAX, RSI, RAX, 3, 0);
                                 x_mov_ri64(a, R10, PV_HOLE);
-                                x_cmp_rr(a, RAX, R10); O_BAIL(CC_E);
+                                x_cmp_rr(a, RAX, R10); O_BAIL(CC_E, cur_bpc);
                                 x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
-                                str_lit_atom[sp] = -1;
+                                str_lit_atom[sp] = -1; stk_val_idx[sp] = -1; r10_val_idx = -1;
                                 pc = p4 + insns[p4].len;
                                 continue;
                             }
@@ -13118,13 +13938,15 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
         }
 
         switch (in->op) {
-            case OP_NOP: case OP_POP: case OP_PLUS: case OP_TO_NUMERIC: case OP_GET_GLOBAL_CALL: break;
+            case OP_NOP: case OP_POP: case OP_PLUS: case OP_TO_NUMERIC:
+            case OP_GET_GLOBAL_CALL: case OP_GET_GLOBAL: case OP_GET_METHOD: break;
             case OP_DUP:
                 if (stk[pi][sp - 1] == 0) x_movsd_xx(a, OXMM(pi, sp), OXMM(pi, sp - 1));
                 else if (stk[pi][sp - 1] == 1) {
                     x_mov_rm(a, RAX, RBP, c_stk_off(c, sp - 1));
                     x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
                     str_lit_atom[sp] = str_lit_atom[sp - 1];
+                    stk_val_idx[sp] = stk_val_idx[sp - 1];
                 }
                 break;
             case OP_CONST:
@@ -13135,12 +13957,13 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 x_mov_ri64(a, RAX, pv_tag(VK_STR, in->a));
                 x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
                 str_lit_atom[sp] = c->ctx->strs[in->a].atom;
+                stk_val_idx[sp] = -1;
                 break;
             case OP_TRUE: case OP_FALSE: case OP_NULL: case OP_UNDEF: {
                 uint64_t v = (in->op == OP_TRUE) ? PV_TRUE : (in->op == OP_FALSE) ? PV_FALSE :
                              (in->op == OP_NULL) ? PV_NULL : PV_UNDEF;
                 x_mov_ri64(a, RAX, v); x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
-                str_lit_atom[sp] = -1; break;
+                str_lit_atom[sp] = -1; stk_val_idx[sp] = -1; break;
             }
             case OP_GET_LOCAL:
                 if (in->a == p->arr_loc) { /* compile-time UK_ARR */ }
@@ -13148,66 +13971,100 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                     x_mov_rm(a, RAX, RBP, c_loc_off(c, in->a));
                     x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
                     str_lit_atom[sp] = -1;
+                    stk_val_idx[sp] = (int8_t)oloop_find_val_loc(p, in->a);
                 } else if (in->a == p->int_loc) {
                     x_cvtsi2sd64(a, OXMM(pi, sp), R9);
                 } else if (in->a == p->bound_loc) {
                     x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c));
                     x_cvtsi2sd64(a, OXMM(pi, sp), RAX);
                 } else {
-                    x_movsd_xx(a, OXMM(pi, sp), XMM8 + uloop_find_num(p, in->a));
+                    oloop_load_num(c, OXMM(pi, sp), uloop_find_num(p, in->a));
                 }
                 break;
             case OP_SET_LOCAL: case OP_SET_LOCAL_POP:
                 if (val_use[in->a]) {
+                    int vi = oloop_find_val_loc(p, in->a);
                     x_mov_rm(a, RAX, RBP, c_stk_off(c, sp - 1));
                     x_mov_mr(a, RBP, c_loc_off(c, in->a), RAX);
+                    if (vi >= 0) {
+                        x_mov_ri64(a, RAX, 0);
+                        x_mov_mr(a, RBP, OLOOP_VAL_PTR(c, vi), RAX);
+                        val_valid_now[vi] = 0;
+                        if (r10_val_idx == vi) r10_val_idx = -1;
+                        for (int ci = 0; ci < 4; ci++) if (cse_vi[ci] == vi) { cse_vi[ci] = -1; cse_key[ci] = -1; }
+                    }
                 } else {
-                    x_movsd_xx(a, XMM8 + uloop_find_num(p, in->a), OXMM(pi, sp - 1));
+                    oloop_store_num(c, uloop_find_num(p, in->a), OXMM(pi, sp - 1));
                 }
                 break;
             case OP_INC_LOCAL:
                 if (in->a == p->int_loc) x_add_ri(a, R9, 1);
-                else x_addsd(a, XMM8 + uloop_find_num(p, in->a), XMM14);
+                else {
+                    int idx = uloop_find_num(p, in->a);
+                    if (idx < 6) x_addsd(a, XMM8 + idx, XMM14);
+                    else { x_movsd_xm(a, XMM7, RBP, uloop_extra_off(c, idx)); x_addsd(a, XMM7, XMM14); x_movsd_mx(a, RBP, uloop_extra_off(c, idx), XMM7); }
+                }
                 break;
-            case OP_DEC_LOCAL:
-                x_addsd(a, XMM8 + uloop_find_num(p, in->a), XMM15);
+            case OP_DEC_LOCAL: {
+                int idx = uloop_find_num(p, in->a);
+                if (idx < 6) x_addsd(a, XMM8 + idx, XMM15);
+                else { x_movsd_xm(a, XMM7, RBP, uloop_extra_off(c, idx)); x_addsd(a, XMM7, XMM15); x_movsd_mx(a, RBP, uloop_extra_off(c, idx), XMM7); }
                 break;
-            case OP_ADD_LOCAL_LOCAL:
-                if (in->b == p->int_loc) { x_cvtsi2sd64(a, XMM7, R9); x_addsd(a, XMM8 + uloop_find_num(p, in->a), XMM7); }
-                else if (in->b == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM7, RAX); x_addsd(a, XMM8 + uloop_find_num(p, in->a), XMM7); }
-                else x_addsd(a, XMM8 + uloop_find_num(p, in->a), XMM8 + uloop_find_num(p, in->b));
+            }
+            case OP_ADD_LOCAL_LOCAL: {
+                int da = uloop_find_num(p, in->a);
+                if (in->b == p->int_loc) x_cvtsi2sd64(a, XMM7, R9);
+                else if (in->b == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM7, RAX); }
+                else oloop_load_num(c, XMM7, uloop_find_num(p, in->b));
+                if (da < 6) x_addsd(a, XMM8 + da, XMM7);
+                else { x_movsd_xm(a, XMM6, RBP, uloop_extra_off(c, da)); x_addsd(a, XMM6, XMM7); x_movsd_mx(a, RBP, uloop_extra_off(c, da), XMM6); }
                 break;
-            case OP_SUB_LOCAL_LOCAL:
-                if (in->b == p->int_loc) { x_cvtsi2sd64(a, XMM7, R9); x_subsd(a, XMM8 + uloop_find_num(p, in->a), XMM7); }
-                else if (in->b == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM7, RAX); x_subsd(a, XMM8 + uloop_find_num(p, in->a), XMM7); }
-                else x_subsd(a, XMM8 + uloop_find_num(p, in->a), XMM8 + uloop_find_num(p, in->b));
+            }
+            case OP_SUB_LOCAL_LOCAL: {
+                int da = uloop_find_num(p, in->a);
+                if (in->b == p->int_loc) x_cvtsi2sd64(a, XMM7, R9);
+                else if (in->b == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM7, RAX); }
+                else oloop_load_num(c, XMM7, uloop_find_num(p, in->b));
+                if (da < 6) x_subsd(a, XMM8 + da, XMM7);
+                else { x_movsd_xm(a, XMM6, RBP, uloop_extra_off(c, da)); x_subsd(a, XMM6, XMM7); x_movsd_mx(a, RBP, uloop_extra_off(c, da), XMM6); }
                 break;
+            }
             case OP_STEP: {
                 int32_t target = next + (in->c >= 0 ? in->c : -in->c);
                 if (in->b == p->int_loc && in->c > 0) x_add_ri(a, R9, 1);
-                else x_addsd(a, XMM8 + uloop_find_num(p, in->b), in->c > 0 ? XMM14 : XMM15);
+                else {
+                    int idx = uloop_find_num(p, in->b);
+                    int dlt = in->c > 0 ? XMM14 : XMM15;
+                    if (idx < 6) x_addsd(a, XMM8 + idx, dlt);
+                    else { x_movsd_xm(a, XMM7, RBP, uloop_extra_off(c, idx)); x_addsd(a, XMM7, dlt); x_movsd_mx(a, RBP, uloop_extra_off(c, idx), XMM7); }
+                }
                 pc = target; continue;
             }
             case OP_GET_LOCAL_ELEM: {
                 if (in->b == p->int_loc) {
-                    x_cmp_rr(a, R9, RDI); O_BAIL(CC_AE);
+                    x_cmp_rr(a, R9, RDI); O_BAIL(CC_AE, cur_bpc);
                     x_mov_rm_sib(a, RAX, RSI, R9, 3, 0);
                 } else {
                     int ix = (in->b == p->bound_loc) ? -1 : uloop_find_num(p, in->b);
                     if (ix < 0) {
                         x_mov_rm(a, R10, RBP, OLOOP_BOUND(c));
                     } else {
-                        x_cvttsd2si64(a, R10, XMM8 + ix);
+                        oloop_load_num(c, XMM6, ix);
+                        x_cvttsd2si64(a, R10, XMM6);
                         x_cvtsi2sd64(a, XMM7, R10);
-                        x_ucomisd(a, XMM8 + ix, XMM7);
-                        O_BAIL(CC_NE); O_BAIL(CC_P);
+                        x_ucomisd(a, XMM6, XMM7);
+                        O_BAIL(CC_NE, cur_bpc); O_BAIL(CC_P, cur_bpc);
                     }
-                    x_cmp_rr(a, R10, RDI); O_BAIL(CC_AE);
+                    x_cmp_rr(a, R10, RDI); O_BAIL(CC_AE, cur_bpc);
                     x_mov_rm_sib(a, RAX, RSI, R10, 3, 0);
                 }
-                x_mov_ri64(a, R10, PV_HOLE); x_cmp_rr(a, RAX, R10); O_BAIL(CC_E);
+                x_mov_ri64(a, R10, PV_HOLE); x_cmp_rr(a, RAX, R10); O_BAIL(CC_E, cur_bpc);
+                if (hv >= 0) {
+                    x_cmp_rm(a, RAX, RBP, c_loc_off(c, p->val_locs[hv]));
+                    O_BAIL(CC_E, cur_bpc);
+                }
                 x_mov_mr(a, RBP, c_stk_off(c, sp), RAX);
-                str_lit_atom[sp] = -1;
+                str_lit_atom[sp] = -1; stk_val_idx[sp] = -1; r10_val_idx = -1;
                 break;
             }
             case OP_GET_ELEM: {
@@ -13215,12 +14072,16 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 x_cvttsd2si64(a, R10, ix);
                 x_cvtsi2sd64(a, XMM7, R10);
                 x_ucomisd(a, ix, XMM7);
-                O_BAIL(CC_NE); O_BAIL(CC_P);
-                x_cmp_rr(a, R10, RDI); O_BAIL(CC_AE);
+                O_BAIL(CC_NE, cur_bpc); O_BAIL(CC_P, cur_bpc);
+                x_cmp_rr(a, R10, RDI); O_BAIL(CC_AE, cur_bpc);
                 x_mov_rm_sib(a, RAX, RSI, R10, 3, 0);
-                x_mov_ri64(a, R10, PV_HOLE); x_cmp_rr(a, RAX, R10); O_BAIL(CC_E);
+                x_mov_ri64(a, R10, PV_HOLE); x_cmp_rr(a, RAX, R10); O_BAIL(CC_E, cur_bpc);
+                if (hv >= 0) {
+                    x_cmp_rm(a, RAX, RBP, c_loc_off(c, p->val_locs[hv]));
+                    O_BAIL(CC_E, cur_bpc);
+                }
                 x_mov_mr(a, RBP, c_stk_off(c, sp - 2), RAX);
-                str_lit_atom[sp - 2] = -1;
+                str_lit_atom[sp - 2] = -1; stk_val_idx[sp - 2] = -1; r10_val_idx = -1;
                 break;
             }
             case OP_GET_LOCAL_PROP:
@@ -13228,18 +14089,67 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                     x_cvtsi2sd64(a, OXMM(pi, sp), RDI);
                 } else {
                     int want_val = oloop_prop_wants_val(insns, c->clen, next, val_use);
-                    x_mov_rm(a, RDX, RBP, c_loc_off(c, in->a));
-                    oloop_emit_prop_get(c, in->b, !want_val, bail_jumps, &nbail_jumps, 512);
-                    if (want_val) { x_mov_mr(a, RBP, c_stk_off(c, sp), RAX); str_lit_atom[sp] = -1; }
-                    else          x_movq_xr(a, OXMM(pi, sp), RAX);
+                    int vi = oloop_find_val_loc(p, in->a);
+                    if (hv >= 0 && vi == hv && !want_val) {
+                        int hk = -1;
+                        for (int k = 0; k < p->oloop_nhoist; k++) if (p->oloop_hkeys[k] == in->b) { hk = k; break; }
+                        x_movsd_xm(a, OXMM(pi, sp), RBP, OLOOP_HV_VAL(c, hk));
+                    } else if (!want_val && vi >= 0) {
+                        int hit = -1;
+                        for (int ci = 0; ci < 4; ci++) if (cse_vi[ci] == vi && cse_key[ci] == in->b) { hit = ci; break; }
+                        if (hit >= 0) {
+                            x_movsd_xm(a, OXMM(pi, sp), RBP, OLOOP_CSE_VAL(c, hit));
+                        } else {
+                            int kv = (r10_val_idx == vi && val_valid_now[vi]) ? 2 : (val_valid_now[vi] ? 1 : 0);
+                            oloop_emit_prop_get(c, c_loc_off(c, in->a), vi, kv, in->b, 1, 0, bails, &nbails, 1024, cur_bpc);
+                            val_valid_now[vi] = 1; r10_val_idx = vi;
+                            x_movq_xr(a, OXMM(pi, sp), RAX);
+                            int slot = cse_next & 3; cse_next++;
+                            cse_vi[slot] = (int8_t)vi; cse_key[slot] = in->b;
+                            x_mov_mr(a, RBP, OLOOP_CSE_VAL(c, slot), RAX);
+                        }
+                    } else {
+                        int kv = (vi >= 0 && r10_val_idx == vi && val_valid_now[vi]) ? 2 : ((vi >= 0 && val_valid_now[vi]) ? 1 : 0);
+                        oloop_emit_prop_get(c, c_loc_off(c, in->a), vi, kv, in->b, !want_val, 0, bails, &nbails, 1024, cur_bpc);
+                        if (vi >= 0) { val_valid_now[vi] = 1; r10_val_idx = vi; } else r10_val_idx = -1;
+                        if (want_val) { x_mov_mr(a, RBP, c_stk_off(c, sp), RAX); str_lit_atom[sp] = -1; stk_val_idx[sp] = -1; }
+                        else          x_movq_xr(a, OXMM(pi, sp), RAX);
+                    }
                 }
                 break;
             case OP_GET_PROP: {
                 int want_val = oloop_prop_wants_val(insns, c->clen, next, val_use);
-                x_mov_rm(a, RDX, RBP, c_stk_off(c, sp - 1));
-                oloop_emit_prop_get(c, in->a, !want_val, bail_jumps, &nbail_jumps, 512);
-                if (want_val) { x_mov_mr(a, RBP, c_stk_off(c, sp - 1), RAX); str_lit_atom[sp - 1] = -1; }
-                else          x_movq_xr(a, OXMM(pi, sp - 1), RAX);
+                int vi = stk_val_idx[sp - 1];
+                int is_rmw = rmw_get[pi] ? 1 : 0;
+                if (hv >= 0 && vi == hv && !want_val && is_rmw) {
+                    int hk = -1;
+                    for (int k = 0; k < p->oloop_nhoist; k++) if (p->oloop_hkeys[k] == in->a) { hk = k; break; }
+                    x_movsd_xm(a, OXMM(pi, sp - 1), RBP, OLOOP_HV_VAL(c, hk));
+                } else {
+                    int kv = (vi >= 0 && r10_val_idx == vi && val_valid_now[vi]) ? 2 : ((vi >= 0 && val_valid_now[vi]) ? 1 : 0);
+                    oloop_emit_prop_get(c, c_stk_off(c, sp - 1), vi, kv, in->a, !want_val, is_rmw, bails, &nbails, 1024, cur_bpc);
+                    if (vi >= 0) { val_valid_now[vi] = 1; r10_val_idx = vi; } else r10_val_idx = -1;
+                    if (want_val) { x_mov_mr(a, RBP, c_stk_off(c, sp - 1), RAX); str_lit_atom[sp - 1] = -1; stk_val_idx[sp - 1] = -1; }
+                    else          x_movq_xr(a, OXMM(pi, sp - 1), RAX);
+                }
+                break;
+            }
+            case OP_SET_PROP_POP: {
+                for (int ci = 0; ci < 4; ci++) if (cse_key[ci] == in->a) { cse_vi[ci] = -1; cse_key[ci] = -1; }
+                if (rmw_set[pi]) {
+                    if (rmw_set_hv[pi] >= 0) {
+                        x_movsd_mx(a, RBP, OLOOP_HV_VAL(c, rmw_set_hv[pi]), OXMM(pi, sp - 1));
+                    } else {
+                        x_mov_rm(a, R11, RBP, OLOOP_RMW_PTR(c));
+                        x_box_f64_canon(a, RDX, OXMM(pi, sp - 1));
+                        x_mov_mr(a, R11, (int32_t)offsetof(GsProp, v), RDX);
+                    }
+                } else {
+                    int vi = stk_val_idx[sp - 2];
+                    int kv = (vi >= 0 && r10_val_idx == vi && val_valid_now[vi]) ? 2 : ((vi >= 0 && val_valid_now[vi]) ? 1 : 0);
+                    oloop_emit_prop_set(c, c_stk_off(c, sp - 2), vi, kv, in->a, OXMM(pi, sp - 1), bails, &nbails, 1024, pc);
+                    if (vi >= 0) { val_valid_now[vi] = 1; r10_val_idx = vi; } else r10_val_idx = -1;
+                }
                 break;
             }
             case OP_CALL: {
@@ -13247,16 +14157,27 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 for (int k = 0; k < p->ncalls; k++) if (p->calls[k].call_pc == pc) { ci_idx = k; break; }
                 int32_t argc = in->a;
                 int32_t fn_sp = sp - argc - 2;
-                int32_t arg_xsp[4] = {0, 0, 0, 0};
-                int live_x = 0;
-                for (int k = 0; k < fn_sp; k++) if (stk[pi][k] == 0) live_x++;
-                arg_xsp[3] = live_x;
-                int cur_ax = live_x;
-                for (int k = 0; k < argc; k++) {
-                    if (stk[pi][fn_sp + 2 + k] == 0) arg_xsp[k] = cur_ax++;
+                if (p->calls[ci_idx].kind == 4) {
+                    int rx = OXMM(pi, fn_sp);
+                    int64_t nid = p->calls[ci_idx].ctmpl;
+                    if (nid == 606)      x_sqrtsd(a, rx, rx);
+                    else if (nid == 601) x_roundsd(a, rx, rx, 0x09);
+                    else if (nid == 602) x_roundsd(a, rx, rx, 0x0A);
+                    else if (nid == 604) x_roundsd(a, rx, rx, 0x0B);
+                    else if (nid == 600) { x_movq_rx(a, RAX, rx); x_btr64_ri(a, RAX, 63); x_movq_xr(a, rx, RAX); }
+                } else {
+                    int32_t arg_xsp[4] = {0, 0, 0, 0};
+                    int live_x = 0;
+                    for (int k = 0; k < fn_sp; k++) if (stk[pi][k] == 0) live_x++;
+                    arg_xsp[3] = live_x;
+                    int cur_ax = live_x;
+                    for (int k = 0; k < argc; k++) {
+                        if (stk[pi][fn_sp + 2 + k] == 0) arg_xsp[k] = cur_ax++;
+                    }
+                    oloop_emit_callee(c, p, ci_idx, fn_sp, arg_xsp, bails, &nbails, 1024, head);
+                    r10_val_idx = -1;
                 }
-                oloop_emit_callee(c, p, ci_idx, fn_sp, arg_xsp, bail_jumps, &nbail_jumps, 512);
-                str_lit_atom[fn_sp] = -1;
+                str_lit_atom[fn_sp] = -1; stk_val_idx[fn_sp] = -1;
                 break;
             }
             case OP_ADD: x_addsd(a, OXMM(pi, sp - 2), OXMM(pi, sp - 1)); break;
@@ -13271,20 +14192,21 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
             case OP_MOD: {
                 int sa = OXMM(pi, sp - 2), sb = OXMM(pi, sp - 1);
                 x_cvttsd2si64(a, RAX, sa); x_cvtsi2sd64(a, XMM7, RAX);
-                x_ucomisd(a, sa, XMM7); O_BAIL(CC_NE); O_BAIL(CC_P);
-                x_mov_ri64(a, R11, 0x7FFFFFFFULL); x_cmp_rr(a, RAX, R11); O_BAIL(CC_A);
+                x_ucomisd(a, sa, XMM7); O_BAIL(CC_NE, cur_bpc); O_BAIL(CC_P, cur_bpc);
+                x_mov_ri64(a, R11, 0x7FFFFFFFULL); x_cmp_rr(a, RAX, R11); O_BAIL(CC_A, cur_bpc);
                 x_cvttsd2si64(a, RCX, sb); x_cvtsi2sd64(a, XMM7, RCX);
-                x_ucomisd(a, sb, XMM7); O_BAIL(CC_NE); O_BAIL(CC_P);
-                x_test_rr(a, RCX, RCX); O_BAIL(CC_LE);
-                x_cmp_rr(a, RCX, R11); O_BAIL(CC_A);
+                x_ucomisd(a, sb, XMM7); O_BAIL(CC_NE, cur_bpc); O_BAIL(CC_P, cur_bpc);
+                x_test_rr(a, RCX, RCX); O_BAIL(CC_LE, cur_bpc);
+                x_cmp_rr(a, RCX, R11); O_BAIL(CC_A, cur_bpc);
                 x_cdq(a); x_idiv32(a, RCX); x_cvtsi2sd32(a, sa, RDX);
+                r10_val_idx = -1;
                 break;
             }
             case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL: case OP_SAR: case OP_SHR: {
                 int sa = OXMM(pi, sp - 2), sb = OXMM(pi, sp - 1);
                 x_cvttsd2si64(a, RAX, sa); x_mov_ri64(a, R11, 0x8000000000000000ULL);
-                x_cmp_rr(a, RAX, R11); O_BAIL(CC_E);
-                x_cvttsd2si64(a, RCX, sb); x_cmp_rr(a, RCX, R11); O_BAIL(CC_E);
+                x_cmp_rr(a, RAX, R11); O_BAIL(CC_E, cur_bpc);
+                x_cvttsd2si64(a, RCX, sb); x_cmp_rr(a, RCX, R11); O_BAIL(CC_E, cur_bpc);
                 if (in->op == OP_BAND)      { x_and32_rr(a, RAX, RCX); x_movsxd_rr(a, RAX, RAX); }
                 else if (in->op == OP_BOR)  { x_or32_rr(a, RAX, RCX);  x_movsxd_rr(a, RAX, RAX); }
                 else if (in->op == OP_BXOR) { x_xor32_rr(a, RAX, RCX); x_movsxd_rr(a, RAX, RAX); }
@@ -13292,11 +14214,12 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 else if (in->op == OP_SAR)  { x_sar32_cl(a, RAX);      x_movsxd_rr(a, RAX, RAX); }
                 else                        { x_shr32_cl(a, RAX); }
                 x_cvtsi2sd64(a, sa, RAX);
+                r10_val_idx = -1;
                 break;
             }
             case OP_LT_LEN_JF:
                 if (in->a == p->int_loc) { x_cmp_rr(a, R9, RDI); O_BRANCH(CC_AE, in->c); }
-                else { x_cvtsi2sd64(a, XMM7, RDI); x_ucomisd(a, XMM7, XMM8 + uloop_find_num(p, in->a)); O_BRANCH(CC_BE, in->c); }
+                else { x_cvtsi2sd64(a, XMM7, RDI); oloop_load_num(c, XMM6, uloop_find_num(p, in->a)); x_ucomisd(a, XMM7, XMM6); O_BRANCH(CC_BE, in->c); }
                 break;
             case OP_LT_LOCAL_JF: case OP_LE_LOCAL_JF:
                 if (in->a == p->int_loc && in->b == p->bound_loc) {
@@ -13305,10 +14228,10 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 } else {
                     if (in->a == p->int_loc) x_cvtsi2sd64(a, XMM6, R9);
                     else if (in->a == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM6, RAX); }
-                    else x_movsd_xx(a, XMM6, XMM8 + uloop_find_num(p, in->a));
+                    else oloop_load_num(c, XMM6, uloop_find_num(p, in->a));
                     if (in->b == p->int_loc) x_cvtsi2sd64(a, XMM7, R9);
                     else if (in->b == p->bound_loc) { x_mov_rm(a, RAX, RBP, OLOOP_BOUND(c)); x_cvtsi2sd64(a, XMM7, RAX); }
-                    else x_movsd_xx(a, XMM7, XMM8 + uloop_find_num(p, in->b));
+                    else oloop_load_num(c, XMM7, uloop_find_num(p, in->b));
                     x_ucomisd(a, XMM7, XMM6);
                     O_BRANCH(in->op == OP_LT_LOCAL_JF ? CC_BE : CC_B, in->c);
                 }
@@ -13316,12 +14239,13 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
             case OP_LT_IMM_JF:
                 if (in->a == p->int_loc) { x_cmp_ri(a, R9, in->b); O_BRANCH(CC_GE, in->c); }
                 else { x_mov_ri64(a, RAX, pv_from_f64((double)in->b)); x_movq_xr(a, XMM7, RAX);
-                       x_ucomisd(a, XMM7, XMM8 + uloop_find_num(p, in->a)); O_BRANCH(CC_BE, in->c); }
+                       oloop_load_num(c, XMM6, uloop_find_num(p, in->a));
+                       x_ucomisd(a, XMM7, XMM6); O_BRANCH(CC_BE, in->c); }
                 break;
             case OP_GT_IMM_JF:
                 x_mov_ri64(a, RAX, pv_from_f64((double)in->b)); x_movq_xr(a, XMM7, RAX);
                 if (in->a == p->int_loc) x_cvtsi2sd64(a, XMM6, R9);
-                else x_movsd_xx(a, XMM6, XMM8 + uloop_find_num(p, in->a));
+                else oloop_load_num(c, XMM6, uloop_find_num(p, in->a));
                 x_ucomisd(a, XMM6, XMM7); O_BRANCH(CC_BE, in->c);
                 break;
             case OP_LT: case OP_LE: case OP_GT: case OP_GE: {
@@ -13365,7 +14289,7 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                         x_mov_mr(a, RBP, c_stk_off(c, sp - 2), RAX);
                     }
                 } else {
-                    /* Boxed UK_VAL === UK_VAL (with fast 0-C-call interned string compare!) */
+                    r10_val_idx = -1;
                     x_mov_rm(a, RAX, RBP, c_stk_off(c, sp - 2));
                     x_mov_rm(a, RDX, RBP, c_stk_off(c, sp - 1));
                     int32_t lat = str_lit_atom[sp - 1];
@@ -13381,17 +14305,16 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                         x_mov_rm(a, R11, RBX, (int32_t)offsetof(JitCtx, strs));
                         x_movsxd_rm_sib(a, R10, R11, R10, 0, (int32_t)offsetof(GsStr, atom));
                         x_test_rr(a, R10, R10);
-                        O_BAIL(CC_S); /* dynamic non-interned string -> bail */
+                        O_BAIL(CC_S, cur_bpc);
                         x_cmp32_ri(a, R10, lat);
                         j_eq2 = x_jcc_rel32(a, CC_E);
                         j_neq2 = x_jmp_rel32(a);
                     } else {
-                        /* General non-equal: if either is num/str/big bail, else definitely not equal */
-                        x_cmp_rr(a, RAX, R8); O_BAIL(CC_B);
-                        x_cmp_rr(a, RDX, R8); O_BAIL(CC_B);
+                        x_cmp_rr(a, RAX, R8); O_BAIL(CC_B, cur_bpc);
+                        x_cmp_rr(a, RDX, R8); O_BAIL(CC_B, cur_bpc);
                         x_mov_rr(a, R10, RAX); x_shr_ri(a, R10, 32);
-                        x_cmp32_ri(a, R10, (int32_t)HI_TAG_STR); O_BAIL(CC_E);
-                        x_cmp32_ri(a, R10, (int32_t)HI_TAG_BIG); O_BAIL(CC_E);
+                        x_cmp32_ri(a, R10, (int32_t)HI_TAG_STR); O_BAIL(CC_E, cur_bpc);
+                        x_cmp32_ri(a, R10, (int32_t)HI_TAG_BIG); O_BAIL(CC_E, cur_bpc);
                         j_neq1 = x_jmp_rel32(a);
                     }
                     size_t eq_lbl = a->len;
@@ -13429,9 +14352,10 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
                 break;
             }
             case OP_JF: case OP_JT: case OP_JF_KEEP: case OP_JT_KEEP: {
+                r10_val_idx = -1;
                 x_mov_rm(a, RAX, RBP, c_stk_off(c, sp - 1));
                 size_t jps[4]; int njp = 0;
-                oloop_emit_val_cond(a, (in->op == OP_JT || in->op == OP_JT_KEEP), jps, &njp, bail_jumps, &nbail_jumps, 512);
+                oloop_emit_val_cond(a, (in->op == OP_JT || in->op == OP_JT_KEEP), jps, &njp, bails, &nbails, 1024, cur_bpc);
                 for (int k = 0; k < njp; k++) {
                     if (in->a >= head && in->a <= tail) ufix[nufix++] = (Fixup){ jps[k], in->a };
                     else stubs[nstubs++] = (ULoopStub){ jps[k], in->a, 0, 0 };
@@ -13453,22 +14377,89 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
 
     for (size_t i = 0; i < nufix; i++) x_patch_rel32(a, ufix[i].patch_at, ulpcs[ufix[i].target_pc - head]);
 
-    /* Shared start-of-iteration bailout stub (spills num_locs + int_loc -> jumps to boxed_pc_off[head]!) */
-    size_t *bpatches = (size_t *)malloc(4 * sizeof(size_t));
-    int32_t *bpcs = (int32_t *)malloc(4 * sizeof(int32_t));
+    /* Per-PC exact bailout stubs (grouped by target_pc so each bailing PC gets 1 compact stub!) */
+    int32_t uniq_pcs[256];
+    size_t nuniq = 0;
+    for (size_t i = 0; i < nbails; i++) {
+        int32_t tpc = bails[i].target_pc;
+        int found = 0;
+        for (size_t j = 0; j < nuniq; j++) if (uniq_pcs[j] == tpc) { found = 1; break; }
+        if (!found && nuniq < 256) uniq_pcs[nuniq++] = tpc;
+    }
+    size_t *bpatches = (size_t *)malloc((nuniq + 1) * sizeof(size_t));
+    int32_t *bpcs = (int32_t *)malloc((nuniq + 1) * sizeof(int32_t));
     size_t nb = 0;
-    if (nbail_jumps > 0) {
+    for (size_t u = 0; u < nuniq; u++) {
+        int32_t tpc = uniq_pcs[u];
+        int32_t tpi = tpc - head;
         size_t blbl = a->len;
-        for (size_t i = 0; i < nbail_jumps; i++) x_patch_rel32(a, bail_jumps[i], blbl);
-        uloop_emit_spill(c, p, 0);
+        for (size_t i = 0; i < nbails; i++) {
+            if (bails[i].target_pc == tpc) x_patch_rel32(a, bails[i].patch_at, blbl);
+        }
+        /* Spill live-in or already-defined numeric locals */
+        uint16_t dm = must_def[tpi];
+        for (int i = 0; i < p->nnum; i++) {
+            if (!p->oloop_num_live_in[i] && !((dm >> i) & 1u)) continue;
+            if (i < 6) x_box_f64_canon(a, RAX, XMM8 + i);
+            else { x_movsd_xm(a, XMM7, RBP, uloop_extra_off(c, i)); x_box_f64_canon(a, RAX, XMM7); }
+            x_mov_mr(a, RBP, c_loc_off(c, p->num_locs[i]), RAX);
+        }
+        if (p->int_loc >= 0) {
+            x_cvtsi2sd64(a, XMM7, R9);
+            x_movq_rx(a, RAX, XMM7);
+            x_mov_mr(a, RBP, c_loc_off(c, p->int_loc), RAX);
+        }
+        /* Write back hoisted val_loc written props before bailing */
+        if (hv >= 0) {
+            for (int hk = 0; hk < p->oloop_nhoist; hk++) {
+                if (!p->oloop_hwritten[hk]) continue;
+                x_mov_rm(a, R10, RBP, OLOOP_HV_PTR(c, hk));
+                x_movsd_xm(a, XMM7, RBP, OLOOP_HV_VAL(c, hk));
+                x_box_f64_canon(a, RAX, XMM7);
+                x_mov_mr(a, R10, (int32_t)offsetof(GsProp, v), RAX);
+            }
+        }
+        /* Spill operand stack [0..sp) according to stk[tpi] */
+        int32_t tsp = insns[tpc].vsp;
+        int xk = 0;
+        for (int32_t s = 0; s < tsp; s++) {
+            uint8_t k = stk[tpi][s];
+            if (k == 0) {
+                x_box_f64_canon(a, RAX, XMM0 + xk);
+                x_mov_mr(a, RBP, c_stk_off(c, s), RAX);
+                xk++;
+            } else if (k == 2) {
+                x_mov_rm(a, RAX, RBP, c_loc_off(c, p->arr_loc));
+                x_mov_mr(a, RBP, c_stk_off(c, s), RAX);
+            }
+        }
         bpatches[nb] = x_jmp_rel32(a);
-        bpcs[nb] = head;
+        bpcs[nb] = tpc;
         nb++;
     }
-    /* Normal loop exits */
+    /* Normal loop exits: write back hoisted val_loc props + spill ONLY live-in/used-outside num_locs + int_loc */
     for (size_t i = 0; i < nstubs; i++) {
         x_patch_rel32(a, stubs[i].patch_at, a->len);
-        uloop_emit_spill(c, p, 0);
+        if (hv >= 0) {
+            for (int hk = 0; hk < p->oloop_nhoist; hk++) {
+                if (!p->oloop_hwritten[hk]) continue;
+                x_mov_rm(a, R10, RBP, OLOOP_HV_PTR(c, hk));
+                x_movsd_xm(a, XMM7, RBP, OLOOP_HV_VAL(c, hk));
+                x_box_f64_canon(a, RAX, XMM7);
+                x_mov_mr(a, R10, (int32_t)offsetof(GsProp, v), RAX);
+            }
+        }
+        for (int k = 0; k < p->nnum; k++) {
+            if (!p->oloop_num_live_in[k]) continue;
+            if (k < 6) x_box_f64_canon(a, RAX, XMM8 + k);
+            else { x_movsd_xm(a, XMM7, RBP, uloop_extra_off(c, k)); x_box_f64_canon(a, RAX, XMM7); }
+            x_mov_mr(a, RBP, c_loc_off(c, p->num_locs[k]), RAX);
+        }
+        if (p->int_loc >= 0) {
+            x_cvtsi2sd64(a, XMM7, R9);
+            x_movq_rx(a, RAX, XMM7);
+            x_mov_mr(a, RBP, c_loc_off(c, p->int_loc), RAX);
+        }
         c_add_fixup(c, x_jmp_rel32(a), stubs[i].target_pc);
     }
 
@@ -13478,7 +14469,7 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
     for (size_t i = 0; i < npf; i++) out_prefail[i] = prefails[i];
     *out_nprefail = npf;
 
-    free(ulpcs); free(ufix); free(stubs);
+    free(ulpcs); free(ufix); free(stubs); free(bails);
     return 1;
 }
 
@@ -13793,7 +14784,7 @@ static int jit_compile_template_ex(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         comp.off_uloop_extra = off;
         off -= (ULOOP_MAX_SLOTS - 6) * 8;
         comp.off_uloop_poff = off;
-        off -= 4 * 8;
+        off -= 34 * 8;
     }
     comp.loc_base_off = comp.off_locals;
     comp.stk_base_off = comp.off_vstack;
@@ -14096,7 +15087,7 @@ static int jit_compile_template_ex(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         }
         if (started_ul >= 0) {
             comp.pc_off[pc] = a->len;
-            size_t prefails[64];
+            size_t prefails[128];
             size_t npf = 0;
             if (emit_unboxed_loop(&comp, &uloops[started_ul], &active_bpatches, &active_bpcs, &active_nbails, prefails, &npf)) {
                 active_ul = started_ul;
@@ -16600,6 +17591,7 @@ int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
             ctx->prelude_prop_ic_end = ctx->prop_ic_used;
             ctx->prelude_global_ic_end = ctx->global_ic_used;
             ctx->prelude_call_ic_end = ctx->call_ic_used;
+            ctx->prelude_math_ic_end = ctx->math_ic_used;
             return JIT_DONE_OK;
         }
         if (!ctx->tmpls || tmpl < 0 || tmpl >= ctx->quiet_tmpls || tmpl >= ctx->tmpls_len) return JIT_DONE_BAIL;
@@ -16718,6 +17710,11 @@ void es_jit_invalidate(int64_t kind) {
             ic->ver = -1; ic->world = -1; ic->kind = 0; ic->idx = -1;
         }
     }
+    for (size_t i = 0; i < ctx->math_ic_used; i++) {
+        JitMathIC *mc = &ctx->math_ics[i];
+        mc->gic.ver = -1; mc->gic.world = -1; mc->gic.kind = 0; mc->gic.idx = -1;
+        mc->m_idx = -1; mc->m_obj_pv = 0; mc->m_fn_pv = 0;
+    }
     for (size_t i = 0; i < ctx->call_ic_used; i++) {
         JitCallIC *ic = &ctx->call_ic_slabs[i >> IC_SLAB_SHIFT][i & IC_SLAB_MASK];
         if (ic->entry != NULL || ic->native_id != -1 || ic->fobj >= 0) {
@@ -16749,6 +17746,7 @@ void es_jit_invalidate(int64_t kind) {
         ctx->prop_ic_used = ctx->prelude_prop_ic_end;
         ctx->global_ic_used = ctx->prelude_global_ic_end;
         ctx->call_ic_used = ctx->prelude_call_ic_end;
+        ctx->math_ic_used = ctx->prelude_math_ic_end;
         if (ctx->funcs) {
             uint8_t *pre_end = ctx->code_base + ctx->prelude_code_end;
             int64_t keep = (ctx->prelude_code_end > 0 && ctx->quiet_tmpls > 0) ? ctx->quiet_tmpls : 0;
