@@ -381,10 +381,12 @@
   };
 
   // -- ISO 8601 / RFC 9557 strings
-  const ANNOTATIONS = String.raw`((?:\[[^\[\]]*\])*)`;
-  const TIME = String.raw`(\d{2})(?:(?<sep>:?)(\d{2})(?:\k<sep>(\d{2})(?:[.,](\d{1,9}))?)?)?`;
-  const OFFSET = String.raw`([Zz]|[+-]\d{2}(?:(?::?\d{2}){1,2}(?:[.,]\d{1,9})?)?)?`;
-  const DATE = String.raw`([+-]\d{6}|\d{4})(?<dsep>-?)(\d{2})\k<dsep>(\d{2})`;
+  // Regular expressions, not String.raw: a tagged template that runs at startup
+  // keeps the build from embedding the precompiled built-ins (ks_prelude.goose).
+  const ANNOTATIONS = /((?:\[[^\[\]]*\])*)/.source;
+  const TIME = /(\d{2})(?:(?<sep>:?)(\d{2})(?:\k<sep>(\d{2})(?:[.,](\d{1,9}))?)?)?/.source;
+  const OFFSET = /([Zz]|[+-]\d{2}(?:(?::?\d{2}){1,2}(?:[.,]\d{1,9})?)?)?/.source;
+  const DATE = /([+-]\d{6}|\d{4})(?<dsep>-?)(\d{2})\k<dsep>(\d{2})/.source;
   const DATE_TIME = new RegExp(`^${DATE}(?:[Tt ]${TIME}${OFFSET})?${ANNOTATIONS}$`);
   const TIME_ONLY = new RegExp(`^([Tt]?)${TIME}${OFFSET}${ANNOTATIONS}$`);
   const YEAR_MONTH = new RegExp(`^([+-]\\d{6}|\\d{4})-?(\\d{2})${ANNOTATIONS}$`);
