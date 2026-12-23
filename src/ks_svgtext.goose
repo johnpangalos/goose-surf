@@ -1,6 +1,7 @@
 // Text in drawings: every letter has a place of its own.
 import ks_svg;
 import ks_letters;
+import ks_textcase;
 
 fn svg_is_text(es: Es&, n: i64) -> bool { return svg_is(es, n, "text") || svg_is(es, n, "tspan") || svg_is(es, n, "textPath"); }
 // The <text> an element is in, or -1.
@@ -68,9 +69,16 @@ recursive fn svg_chars(es: Es&, n: i64, path: i64, keep0: bool) {
                 i += 1;
                 if u == 9 || u == 10 || u == 13 { u = 32; }
                 if u == 32 && !keep { if es.svg_sp { continue; } es.svg_sp = true; } else { es.svg_sp = false; }
-                if u < 0x10000 {
-                    if tt == W_UPPERCASE || tt == W_CAPITALIZE && (es.schars.len == 0 || es.schars[es.schars.len - 1].u == 32) { u = upper_unit(u); }
-                    else if tt == W_LOWERCASE { u = lower_unit(u); }
+                // A mapping to several characters gives the rest no text of their own.
+                var more: i64 = -1;
+                if tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE {
+                    var p1: i64 = -1;
+                    var p2: i64 = -1;
+                    if off > 0 { p1, p2 = case_before(es, s.start, off); }
+                    else if es.schars.len > 0 { p1 = es.schars[es.schars.len - 1].u; }
+                    let _took = text_case(es, tt, case_lang(es, n), s.start, s.len, off, p1, p2);
+                    if es.case_out.len == 1 { u = es.case_out[0] as i64; }
+                    else if u < 0x10000 && es.case_out.len > 1 { u = es.case_out[0] as i64; more = 1; }
                 }
                 var own: i64 = st;
                 if caps > 0 {
@@ -79,6 +87,9 @@ recursive fn svg_chars(es: Es&, n: i64, path: i64, keep0: bool) {
                     if small && u < 0x10000 { u = upper_unit(u); }
                 }
                 es.schars.push(SChar { u: u, node: c, off: off, units: i - off, el: n, st: own, path: path, keep: keep });
+                if more > 0 {
+                    for k in more..es.case_out.len { es.schars.push(SChar { u: es.case_out[k] as i64, node: c, off: off, units: 0, el: n, st: own, path: path, keep: keep }); }
+                }
             }
         }
         c = es.nodes[c].next;

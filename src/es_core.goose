@@ -1573,7 +1573,7 @@ root struct Es {
     chan: Chan = Chan { on: false, k: 0, a: 0.0, b: 0.0, c: 0.0, al: 0.0 }, col_cur: i64 = 255, col_night: bool = false, col_any: bool = false,
     col_names: i64[>..] = [], col_light: dictionary<i64, i64> = dictionary<i64, i64> {}, col_dark: dictionary<i64, i64> = dictionary<i64, i64> {},
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
-    pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
+    pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [], case_out: u16[>..] = [], case_l: i64[>..] = [], case_n: i64[>..] = [], case_m: i64[>..] = [], case_ci: i64[>..] = [], case_cased: i64[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     falls: dictionary<i64, i64> = dictionary<i64, i64> {}, falls_asked: dictionary<i64, i64> = dictionary<i64, i64> {}, fall_list: FileFace[>..] = [], file_faces: FileFace[>..] = [], emojis: Emoji[>..] = [], emoji_at: dictionary<i64, i64> = dictionary<i64, i64> {}, feats_used: bool = false,

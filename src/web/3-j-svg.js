@@ -10,8 +10,23 @@ const svg_finite = (v, what) => { v = +v; if (!Number.isFinite(v)) throw new Typ
 // ---------------------------------------------------------------- numbers
 const LENGTH_UNITS = ['', '', '%', 'em', 'ex', 'px', 'cm', 'mm', 'in', 'pt', 'pc'];
 const LENGTH = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%|[a-z]+)?\s*$/i;
-const viewportOf = n => { for (let p = $.parent(n); p && $.kind(p) === 1; p = $.parent(p)) if ($.name(p) === 'svg' && $.ns(p) === 1) { const v = viewBoxOf(p); return v ? [v[2], v[3]] : [svgSize(p, 'width'), svgSize(p, 'height')]; } return [svgSize(n, 'width'), svgSize(n, 'height')]; };
-const svgSize = (n, k) => { const m = $.metrics(n); return (m && m[k === 'width' ? 0 : 1]) || (k === 'width' ? 300 : 150); };
+// An svg element's own viewport: an inner one is its width and height, and
+// the outermost one is the content box CSS gives it.
+const ownViewport = n => isViewport(n) && isInnerViewport(n)
+  ? [n.width.baseVal.value, n.height.baseVal.value]
+  : [svgViewSize(n, 'width'), svgViewSize(n, 'height')];
+// The size percentages in an element are of: that of the nearest svg
+// ancestor, in its viewBox's units if it has one.
+const viewportOf = n => {
+  for (let p = $.parent(n); p && $.kind(p) === 1; p = $.parent(p)) if (isViewport(p)) { const v = viewBoxOf(p); return v ? [v[2], v[3]] : ownViewport(p); }
+  return ownViewport(n);
+};
+const svgViewSize = (n, k) => {
+  const m = $.metrics(n), x = k === 'width';
+  if (!m || !(m[0] || m[1])) return x ? 300 : 150;
+  const pad = side => parseFloat($.style(n, 'padding-' + side)) || 0;
+  return Math.max(0, x ? m[0] - pad('left') - pad('right') : m[1] - pad('top') - pad('bottom'));
+};
 // What 100% is, along x, y or neither.
 const percentOf = (n, way) => { const [w, h] = viewportOf(n); return way === 'x' ? w : way === 'y' ? h : Math.sqrt((w * w + h * h) / 2); };
 const svgLengthUnit = u => u === '' || u === '%' || CSSV.UNITS[u]?.[0] === 'length';
@@ -37,17 +52,19 @@ const svgNumberText = v => {
   if (Math.abs(rounded) >= 1e-4 && Math.abs(rounded) < 1e6) return String(rounded);
   return rounded.toExponential().replace(/e([+-])(\d)$/, (_, sign, digit) => 'e' + sign + '0' + digit);
 };
+// Pixels in a unit that large: nothing is some per cent of an empty viewport.
+const toUnit = (px, size) => size ? px / size : 0;
 class SVGLength {
   constructor() { illegal(); }
   get unitType() { const i = LENGTH_UNITS.indexOf(lc(svgOf(this).get()[1] || ''), 1); return i < 0 ? 0 : i; }
   get value() { const s = svgOf(this), [v, u] = s.get(); return Math.fround(v * unitSize(s.n, lc(u || ''), s.way)); }
-  set value(v) { const s = svgOf(this), u = s.get()[1]; s.put([svg_finite(v, 'SVGLength.value') / unitSize(s.n, lc(u || ''), s.way), u]); }
+  set value(v) { const s = svgOf(this), u = s.get()[1]; s.put([toUnit(svg_finite(v, 'SVGLength.value'), unitSize(s.n, lc(u || ''), s.way)), u]); }
   get valueInSpecifiedUnits() { return Math.fround(svgOf(this).get()[0]); }
   set valueInSpecifiedUnits(v) { const s = svgOf(this); s.put([svg_finite(v, 'SVGLength.valueInSpecifiedUnits'), s.get()[1]]); }
   get valueAsString() { const [v, u] = svgOf(this).get(); return svgNumberText(v) + (u || ''); }
   set valueAsString(t) { const s = svgOf(this), m = LENGTH.exec(str(t)); if (!m || !svgLengthUnit(lc(m[2] || ''))) fail('SyntaxError', `The value provided ('${t}') is invalid.`); s.put([+m[1], lc(m[2] || '')]); }
   newValueSpecifiedUnits(u, v) { need(2, arguments, "newValueSpecifiedUnits"); const s = svgOf(this); u = toUShort(u); v = svg_finite(v, 'newValueSpecifiedUnits'); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot set value with unknown or invalid units.'); s.put([v, LENGTH_UNITS[u]]); }
-  convertToSpecifiedUnits(u) { need(1, arguments, "convertToSpecifiedUnits"); const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot convert to unknown or invalid units.'); const px = this.value; s.put([px / unitSize(s.n, LENGTH_UNITS[u], s.way), LENGTH_UNITS[u]]); }
+  convertToSpecifiedUnits(u) { need(1, arguments, "convertToSpecifiedUnits"); const s = svgOf(this); if (!(u >= 1 && u <= 10)) fail('NotSupportedError', 'Cannot convert to unknown or invalid units.'); const px = this.value; s.put([toUnit(px, unitSize(s.n, LENGTH_UNITS[u], s.way)), LENGTH_UNITS[u]]); }
 }
 const constants = (C, names) => names.forEach((n, i) => { for (const o of [C, C.prototype]) Object.defineProperty(o, n, { value: i, enumerable: true }); });
 constants(SVGLength, ['SVG_LENGTHTYPE_UNKNOWN', 'SVG_LENGTHTYPE_NUMBER', 'SVG_LENGTHTYPE_PERCENTAGE', 'SVG_LENGTHTYPE_EMS', 'SVG_LENGTHTYPE_EXS', 'SVG_LENGTHTYPE_PX', 'SVG_LENGTHTYPE_CM', 'SVG_LENGTHTYPE_MM', 'SVG_LENGTHTYPE_IN', 'SVG_LENGTHTYPE_PT', 'SVG_LENGTHTYPE_PC']);
@@ -357,7 +374,7 @@ const ownTransform = n => {
 const isViewport = n => $.ns(n) === 1 && $.name(n) === 'svg';
 // From the inside of an svg element to its own box.
 const viewportMatrix = n => {
-  const m = new DOMMatrix(), outer = !isInnerViewport(n), w = outer ? svgSize(n, 'width') : n.width.baseVal.value, h = outer ? svgSize(n, 'height') : n.height.baseVal.value;
+  const outer = !isInnerViewport(n), m = outer ? new DOMMatrix() : ownTransform(n), [w, h] = ownViewport(n);
   if (!outer) m.translateSelf(n.x.baseVal.value, n.y.baseVal.value);
   else {
     const {translate, scale} = svgClock(n);

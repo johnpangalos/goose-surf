@@ -1153,7 +1153,7 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         let context = es.svg_context;
         es.svg_context = es.svg_contexts.len;
         es.svg_contexts.push(SvgContext { parent: context, owner: n, resource: t, matrix: es.pm, bounds: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } });
-        svg_borrow(es, t, st, depth);
+        svg_lend(es, t, st, depth);
         if viewport {
             let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
             svg_view(es, t, w, h, depth + 1);
@@ -1713,8 +1713,9 @@ recursive fn svg_mask_cover(es: Es&, m: i64, box: Rect, w: i64, h: i64, depth: i
 
 // ---------------------------------------------------------------- pictures
 // Styles for the elements of an SVG image, which the page's sheets don't reach.
-fn svg_style(es: Es&, root: i64) {
-    if es.nodes[root].style >= 0 { return; }
+// Put the sheets of the tree a node is in where the page's rules are, which
+// svg_sheets_close puts back.
+fn svg_sheets_open(es: Es&, root: i64) -> i64 {
     let top = node_root(es, root);
     let n = es.act.len;
     es.act_held.clear();
@@ -1723,12 +1724,32 @@ fn svg_style(es: Es&, root: i64) {
     es.rule_stale = true;
     css_activate(es, es.ua_sheet, 0, -1);
     css_collect(es, top);
+    return top;
+}
+fn svg_sheets_close(es: Es&) {
+    es.act.clear();
+    es.rule_stale = true;
+    for i in es.act_held.len { let a = es.act_held[i]; es.act.push(a); }
+}
+fn svg_style(es: Es&, root: i64) {
+    if es.nodes[root].style >= 0 { return; }
+    let top = svg_sheets_open(es, root);
     let fs = es.root_fs;
     style_tree(es, top);
     es.root_fs = fs;
-    es.act.clear();
-    es.rule_stale = true;
-    for i in n { let a = es.act_held[i]; es.act.push(a); }
+    svg_sheets_close(es);
+}
+// Style what <use> shows. In an SVG image the rules are the image's own,
+// not those of the page it's drawn on.
+fn svg_lend(es: Es&, t: i64, st: i64, depth: i64) {
+    if es.svg_images.len == 0 { svg_borrow(es, t, st, depth); return; }
+    let root = es.svg_images[es.svg_images.len - 1];
+    let _top = svg_sheets_open(es, root);
+    let fs = es.root_fs;
+    if es.nodes[root].style >= 0 { es.root_fs = s_fs(es, es.nodes[root].style); }
+    svg_borrow(es, t, st, depth);
+    es.root_fs = fs;
+    svg_sheets_close(es);
 }
 // Paints an svg element over device pixels, from (x, y); k device pixels make
 // one of its own.
@@ -1767,7 +1788,9 @@ fn svg_tile(es: Es&, node: i64, w: i64, h: i64, tw: f64, th: f64, zoom: f64) {
     // what rounding to whole pixels took from its shape stretches it
     if r > 0.0 { let whole = th / sy * r; if abs_f(tw / sx - whole) < 1.0 && whole > 0.0 { sx = tw / whole; } }
     es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
+    es.svg_images.push(node);
     svg_view(es, node, tw / sx, th / sy, 0);
+    es.svg_images.resize(es.svg_images.len - 1);
     es.svg_image_zoom = old_zoom;
     layer_back(es, v);
 }

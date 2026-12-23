@@ -16,6 +16,7 @@ import ks_pages;
 import ks_table;
 import ks_ruby;
 import ks_letters;
+import ks_textcase;
 import ks_fallback;
 import ks_hyphen;
 import ks_fieldset;
@@ -4231,6 +4232,28 @@ fn text_word_head(es: const Es&, b: i64, pos: i64, start: i64, mark: i64) -> boo
     }
     return true;
 }
+// The last two characters of the line's text so far, for a text box that
+// starts in the middle of a word.
+fn item_text_before(es: Es&, mark: i64) -> i64, i64 {
+    if es.il_ws { return -1, -1; }
+    var j = es.items.len;
+    while j > mark {
+        j -= 1;
+        let prior = es.items[j];
+        if trim_boundary(prior) || prior.k == IT_WBR || prior.hyphen { continue; }
+        if prior.k != IT_WORD || prior.n <= 0 { break; }
+        var p1: i64 = -1;
+        var at = prior.s + prior.n;
+        while at > prior.s {
+            at -= 1;
+            let c = es.ltext[at] as i64;
+            if case_skipped(es, c) { continue; }
+            if p1 < 0 { p1 = c; } else { return p1, c; }
+        }
+        return p1, -1;
+    }
+    return -1, -1;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     let st = es.boxes[b].st;
@@ -4396,7 +4419,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         let st0 = i;
         let at = es.ltext.len;
         let word_head = text_word_head(es, b, i, s.start, mark);
-        var cap = tt == W_CAPITALIZE && word_head;
+        let cased = tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE;
+        let lang = if cased { case_lang(es, es.boxes[b].node) } else { 0 };
         var brk = false;
         var any_arab = false;
         var shy = false;
@@ -4428,15 +4452,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     break;
                 }
             }
-            var o = u;
-            if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
-            if cap { o = upper_unit(u); cap = false; }
-            if o >= 0x590 {
-                if o >= 0x620 && o < 0x6E0 { any_arab = true; }
-                if unit_is_bidi(o) { il_has_bidi = true; }
+            if cased {
+                var p1: i64 = -1;
+                var p2: i64 = -1;
+                if i > 0 { p1, p2 = case_before(es, s.start, i); }
+                else { p1, p2 = item_text_before(es, mark); }
+                let took = text_case(es, tt, lang, s.start, s.len, i, p1, p2);
+                for k in es.case_out.len {
+                    let o = es.case_out[k] as i64;
+                    if o >= 0x590 {
+                        if o >= 0x620 && o < 0x6E0 { any_arab = true; }
+                        if unit_is_bidi(o) { il_has_bidi = true; }
+                    }
+                    es.ltext.push(o as! u16);
+                }
+                i += took;
+            } else {
+                if u >= 0x590 {
+                    if u >= 0x620 && u < 0x6E0 { any_arab = true; }
+                    if unit_is_bidi(u) { il_has_bidi = true; }
+                }
+                es.ltext.push(u as! u16);
+                i += 1;
             }
-            es.ltext.push(o as u16);
-            i += 1;
             if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
             if u == 0x2007 || u == 0x202F { break; }
             // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
@@ -4458,23 +4496,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // word. Keep one DOM offset for each soft hyphen, even if the
         // string shown at the selected break has a different length.
         var start = 0;
+        // Where in the node's text each part starts: a case mapping can
+        // make the shown text longer or shorter than that.
+        var from = st0;
         if shy && wrap && s_kw(es, st, X_HYPHENS) != W_NONE {
             for j in n {
                 if es.ltext[at + j] != 0xAD { continue; }
+                var soft = from;
+                while soft < i - 1 && es.units[s.start + soft] != 0xAD { soft += 1; }
                 if j > start {
-                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
+                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: from, dn: soft - from,
                         w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0,
                         word_head: word_head && start == 0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
-                hyphen_item(es, b, at + j, st0 + j, 1);
+                hyphen_item(es, b, at + j, soft, 1);
                 start = j + 1;
+                from = soft + 1;
             }
         }
         if start < n {
             let len = n - start;
-            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
+            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: from, dn: i - from,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
                 brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
@@ -4512,7 +4556,9 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         if break_all && k + m < it.n {
             brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
         }
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
+        let d = min(k, it.dn);
+        let dn = if k + m == it.n { it.dn - d } else { min(m, it.dn - d) };
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + d, dn: dn, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
         k += m;
     }
 }
