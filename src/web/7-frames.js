@@ -903,7 +903,7 @@ K.enterWorker = o => {
     'DragEvent', 'DataTransfer', 'UIEvent', 'CompositionEvent', 'ClipboardEvent', 'AnimationEvent',
     'TransitionEvent', 'HashChangeEvent', 'PageTransitionEvent', 'PopStateEvent', 'StorageEvent',
     'BeforeUnloadEvent', 'InstallResultEvent', 'oninstallresult', 'SubmitEvent', 'FormDataEvent', 'ToggleEvent', 'InterestEvent', 'CommandEvent',
-    'ContentVisibilityAutoStateChangeEvent', 'DataTransferItem', 'DataTransferItemList', 'ValidityState',
+    'ContentVisibilityAutoStateChangeEvent', 'CloseWatcher', 'DataTransferItem', 'DataTransferItemList', 'ValidityState',
     'CanvasRenderingContext2D', 'Location', 'History', 'Storage', 'Navigation', 'NavigationTransition',
     'NavigationHistoryEntry', 'NavigationActivation', 'NavigateEvent', 'NavigationPrecommitController',
     'NavigationDestination', 'NavigationCurrentEntryChangeEvent', 'PageSwapEvent', 'PageRevealEvent',

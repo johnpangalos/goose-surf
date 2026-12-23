@@ -230,7 +230,8 @@ class Geolocation {
 tag(Geolocation, 'Geolocation');
 
 const activationState = () => treeState.activation ??= { ever: false, at: 0 };
-K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
+// `n` counts activations; `used` is the one history-action activation was last taken from.
+K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); a.n = (a.n || 0) + 1; };
 K.consumeActivation = () => {
   const a = activationState();
   if (!a.ever || !a.at || Date.now() - a.at >= 5000) return false;

@@ -2200,7 +2200,13 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
     if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
-        let view = object_view(es, x.st, html_dimension(es, n, A_WIDTH, 300), html_dimension(es, n, A_HEIGHT, 150));
+        var w = html_dimension(es, n, A_WIDTH, 300);
+        var h = html_dimension(es, n, A_HEIGHT, 150);
+        // The bitmap's own size, which a transferred one need not share
+        // with the attributes.
+        let img = es.node_img.get(n);
+        if img && es.imgs[img].w > 0 && es.imgs[img].h > 0 { w = es.imgs[img].w as f64; h = es.imgs[img].h as f64; }
+        let view = object_view(es, x.st, w, h);
         return view.w, view.h;
     }
     if es.nodes[n].ns == 0 && (es.nodes[n].name == A_EMBED || es.nodes[n].name == A_VIDEO) {

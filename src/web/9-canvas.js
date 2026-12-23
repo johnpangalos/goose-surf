@@ -1,7 +1,7 @@
 // -------------------------------------------------------------- canvas
 // The drawing itself is the engine's ($.draw, $.strokePath, ...). Paths are
 // lists of numbers (see ks_canvas.goose), matrices [a, b, c, d, e, f].
-const CV = $.symbol('canvas'), PEN = $.symbol('path'), PAINT = $.symbol('paint'), PIXELS = $.symbol('pixels'), BITMAP = $.symbol('bitmap'), OFFSCREEN = $.symbol('offscreen');
+const CV = $.symbol('canvas'), PEN = $.symbol('path'), PAINT = $.symbol('paint'), PIXELS = $.symbol('pixels'), BITMAP = $.symbol('bitmap'), OFFSCREEN = $.symbol('offscreen'), RENDERER = $.symbol('bitmap renderer');
 const ops = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in', 'destination-out', 'destination-atop', 'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'clear'];
 const times = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 const undo = m => { const d = m[0] * m[3] - m[1] * m[2]; if (!d || !Number.isFinite(d)) return null; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
@@ -541,26 +541,49 @@ tag(TextMetrics, 'TextMetrics');
 
 // The pixels behind a canvas: {id, w, h, clean, context}.
 const ROOM = 100e6;
+// Points a canvas element at its bitmap. A change of the bitmap's size is a
+// change of the element's natural size, so it is laid out again.
+const showBitmap = (c, w, h) => {
+  if (!c.el) return;
+  const size = w + 'x' + h;
+  if (c.shown !== undefined && c.shown !== size) $.showImage(c.el, -1);
+  c.shown = size;
+  $.showImage(c.el, c.id);
+};
 const sizedCanvas = (c, w, h) => {
-  c.w = w; c.h = h; c.clean = true; c.hdr = null;
+  c.w = w; c.h = h;
+  // A bitmap taken from an ImageBitmap stays as it is; a blank one is the canvas's size.
+  if (c.renderer?.held) return;
+  c.clean = true; c.hdr = null;
   c.pixels = {};
   c.id = w > 0 && h > 0 && w <= 32767 && h <= 32767 && w * h <= ROOM ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined, c.pixels) : -1;
-  if (c.el) $.showImage(c.el, c.id);
-  if (c.gl2) K.resetGL2(c);
+  showBitmap(c, w, h);
+  if (c.renderer) { if (!c.renderer.alpha && c.id >= 0) blacken(c.id, w, h); }
+  else if (c.gl2) K.resetGL2(c);
   else if (c.gl) K.resetGL(c);
   else if (c.context) resetContext(c.context);
 };
 const canvasNumber = (el, k, d) => { const n = countIn($.attr(el, k)); return n === null || n < 0 ? d : n; };
 const canvasOf = el => el[CV] || hide(el, CV, { id: -1, w: canvasNumber(el, 'width', 300), h: canvasNumber(el, 'height', 150), clean: true, context: null, el });
-K.canvasSized = el => { const c = el[CV]; if (c && c.context) sizedCanvas(c, canvasNumber(el, 'width', 300), canvasNumber(el, 'height', 150)); else if (c) { c.w = canvasNumber(el, 'width', 300); c.h = canvasNumber(el, 'height', 150); } };
-for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
+K.canvasSized = el => { const c = el[CV]; if (c?.placeholder) return; if (c && c.context) sizedCanvas(c, canvasNumber(el, 'width', 300), canvasNumber(el, 'height', 150)); else if (c) { c.w = canvasNumber(el, 'width', 300); c.h = canvasNumber(el, 'height', 150); } };
+for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); if (this[CV]?.placeholder) fail('InvalidStateError', `Failed to set the '${k}' property on 'HTMLCanvasElement': Cannot resize a canvas after call to transferControlToOffscreen().`); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
 const contextOf = (owner, c, kind, options) => {
   kind = str(kind);
   const gl = kind === 'webgl' || kind === 'experimental-webgl';
-  if (!gl && kind !== '2d' && kind !== 'webgl2') return null;
+  const renderer = kind === 'bitmaprenderer';
+  if (!gl && !renderer && kind !== '2d' && kind !== 'webgl2') return null;
   if (c.context) {
+    if (c.renderer) return renderer ? c.context : null;
     if (c.gl) return gl ? c.context : null;
     return kind === (c.gl2 ? 'webgl2' : '2d') ? c.context : null;
+  }
+  if (renderer) {
+    const x = Object.create(ImageBitmapRenderingContext.prototype);
+    hide(x, RENDERER, { canvas: c, owner });
+    c.context = x;
+    c.renderer = { alpha: !(options && options.alpha !== undefined && !options.alpha), held: false, w: 0, h: 0 };
+    sizedCanvas(c, c.w, c.h);
+    return x;
   }
   if (kind === 'webgl2') {
     c.context = K.createGL2(owner, c, options);
@@ -587,11 +610,23 @@ const encoded = (c, type, quality, base64 = false) => {
   const q = typeof quality === 'number' && quality >= 0 && quality <= 1 ? quality : 0.92;
   return [['image/png', 'image/jpeg', 'image/webp'][kind], $.encodeImage(id, kind, Math.round(q * 100), base64)];
 };
+const mustHaveControl = (c, what) => { if (c.placeholder) fail('InvalidStateError', `Failed to execute ${what}: Cannot use a canvas after its control was transferred to an OffscreenCanvas.`); };
 const mustBeClean = (c, what) => { if (!c.clean) fail('SecurityError', `Failed to execute ${what}: Tainted canvases may not be exported.`); };
 mixIn(G.HTMLCanvasElement, {
-  getContext(contextId, options) { need(1, arguments, "'getContext' on 'HTMLCanvasElement'"); return contextOf(this, canvasOf(this), contextId, options); },
+  getContext(contextId, options) { need(1, arguments, "'getContext' on 'HTMLCanvasElement'"); const c = canvasOf(this); mustHaveControl(c, "'getContext' on 'HTMLCanvasElement'"); return contextOf(this, c, contextId, options); },
+  transferControlToOffscreen() {
+    if (!$.isNode(this) || $.kind(this) !== 1 || $.ns(this) !== 0 || $.name(this) !== 'canvas') throw new TypeError('Illegal invocation');
+    const c = canvasOf(this);
+    if (c.context || c.placeholder) fail('InvalidStateError', `Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': ${c.context ? 'Cannot transfer control from a canvas that has a rendering context.' : 'Cannot transfer control from a canvas for more than one time.'}`);
+    c.placeholder = true;
+    const off = new OffscreenCanvas(c.w, c.h);
+    off[CV].link = { el: this, port: null };
+    linked.add(off);
+    return off;
+  },
   toDataURL(type, quality) {
     const c = canvasOf(this);
+    mustHaveControl(c, "'toDataURL' on 'HTMLCanvasElement'");
     mustBeClean(c, "'toDataURL' on 'HTMLCanvasElement'");
     if (!c.w || !c.h || c.w * c.h > ROOM) return 'data:,';
     const [t, d] = encoded(c, lc(type === undefined ? '' : type), quality, true);
@@ -600,6 +635,7 @@ mixIn(G.HTMLCanvasElement, {
   toBlob(callback, type, quality) {
     if (typeof callback !== 'function') throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
     const c = canvasOf(this);
+    mustHaveControl(c, "'toBlob' on 'HTMLCanvasElement'");
     mustBeClean(c, "'toBlob' on 'HTMLCanvasElement'");
     const r = c.w && c.h ? encoded(c, lc(type === undefined ? '' : type), quality) : null;
     setTimeout(() => callback(r && makeBlob(r[1], r[0])), 0);
@@ -617,10 +653,90 @@ class OffscreenCanvas extends EventTarget {
     const [t, d] = encoded(c, lc(o.type === undefined ? '' : o.type), o.quality);
     return Promise.resolve(makeBlob(d, t));
   }
-  transferToImageBitmap() { const c = this[CV]; if (!c.context) fail('InvalidStateError', 'Cannot transfer an ImageBitmap from an OffscreenCanvas with no context'); if (c.gl2) K.syncGL(c.gl2); const b = newBitmap(c.id, c.w, c.h, c.pixels); c.id = -1; sizedCanvas(c, c.w, c.h); return b; }
+  transferToImageBitmap() { const c = this[CV]; if (!c.context) fail('InvalidStateError', 'Cannot transfer an ImageBitmap from an OffscreenCanvas with no context'); if (c.gl2) K.syncGL(c.gl2); const [w, h] = bitmapSize(c), b = newBitmap(c.id, w, h, c.pixels, c.renderer ? c.hdr : null); b[CV].clean = c.clean; if (c.renderer) c.renderer.held = false; c.id = -1; sizedCanvas(c, c.w, c.h); return b; }
 }
 onHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
 tag(OffscreenCanvas, 'OffscreenCanvas');
+
+// The size of the bitmap a canvas holds, which bitmaprenderer can make its own.
+const bitmapSize = c => (c.renderer?.held ? [c.renderer.w, c.renderer.h] : [c.w, c.h]);
+const blacken = (id, w, h) => $.draw(id, [0, 0, 0, 1, w, 0, 1, w, h, 1, 0, h, 4], [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], [], []);
+const rendererOf = x => { const r = x && x[RENDERER]; if (!r) throw new TypeError('Illegal invocation'); return r; };
+class ImageBitmapRenderingContext {
+  constructor() { illegal(); }
+  get canvas() { return rendererOf(this).owner; }
+  transferFromImageBitmap(bitmap) {
+    const c = rendererOf(this).canvas, what = "'transferFromImageBitmap' on 'ImageBitmapRenderingContext'";
+    need(1, arguments, what);
+    if (bitmap === null || bitmap === undefined) {
+      c.renderer.held = false;
+      sizedCanvas(c, c.w, c.h);
+      return;
+    }
+    if (!bitmap[BITMAP]) throw new TypeError(`Failed to execute ${what}: parameter 1 is not of type 'ImageBitmap'.`);
+    const b = bitmap[CV];
+    if (b.id < 0) fail('InvalidStateError', `Failed to execute ${what}: The input ImageBitmap has been detached.`);
+    Object.assign(c.renderer, { held: true, w: b.w, h: b.h });
+    Object.assign(c, { id: b.id, pixels: b.pixels, clean: b.clean, hdr: b.hdr });
+    bitmap.close();
+    // Without alpha the bitmap shows as if over black.
+    if (!c.renderer.alpha) {
+      const { w, h } = c.renderer, buf = $.buffer(w * h * 4, ArrayBuffer.prototype), px = new Uint8Array(buf);
+      $.getPixels(c.id, buf, w, [0, 0, 0, 0, w, h]);
+      for (let i = 0; i < px.length; i += 4) { const a = px[i + 3] / 255; px[i] = Math.round(px[i] * a); px[i + 1] = Math.round(px[i + 1] * a); px[i + 2] = Math.round(px[i + 2] * a); px[i + 3] = 255; }
+      $.putPixels(c.id, buf, w, [0, 0, 0, 0, w, h]);
+      c.hdr = null;
+    }
+    showBitmap(c, c.renderer.w, c.renderer.h);
+  }
+}
+tag(ImageBitmapRenderingContext, 'ImageBitmapRenderingContext');
+
+// -- control transferred to an OffscreenCanvas
+// An OffscreenCanvas that draws for a canvas element sends it what it holds
+// after each turn that changed it: to the element itself while both are here,
+// else through a message port that went along with the OffscreenCanvas.
+const linked = new Set();
+const placeFrame = (el, w, h, buf, clean) => {
+  const c = el[CV];
+  c.pixels = {};
+  c.id = buf ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined, c.pixels) : -1;
+  if (buf) $.putPixels(c.id, buf, w, [0, 0, 0, 0, w, h]);
+  c.w = w; c.h = h; c.clean = clean;
+  showBitmap(c, w, h);
+};
+const commit = off => {
+  const c = off[CV];
+  if (!c.context) return;
+  if (c.gl2) K.syncGL(c.gl2);
+  const mark = c.id < 0 ? 'none' : c.id + ':' + $.written(c.id);
+  if (mark === c.sent) return;
+  c.sent = mark;
+  const [w, h] = bitmapSize(c);
+  let buf = null;
+  if (c.id >= 0) { buf = $.buffer(w * h * 4, ArrayBuffer.prototype); $.getPixels(c.id, buf, w, [0, 0, 0, 0, w, h]); }
+  if (c.link.el) placeFrame(c.link.el, w, h, buf, c.clean);
+  else c.link.port.postMessage([w, h, buf, c.clean], buf ? [buf] : []);
+};
+// For a transfer of the OffscreenCanvas: the port its new owner sends through.
+K.unlinkOffscreen = off => {
+  const c = off[CV], link = c.link;
+  if (!link) return null;
+  if (link.el) {
+    const [here, there] = newPorts(), el = link.el;
+    here.onmessage = e => placeFrame(el, ...e.data);
+    link.port = there;
+  }
+  c.link = null;
+  linked.delete(off);
+  return link.port;
+};
+K.linkOffscreen = (off, port) => { off[CV].link = { el: null, port }; linked.add(off); };
+const settledBeforeCanvas = K.settled;
+K.settled = () => {
+  settledBeforeCanvas();
+  for (const off of linked) commit(off);
+};
 
 const rasterSource = (canvas, id, pixels, w, h, clean) => {
   const o = pixels?.[3];
@@ -648,6 +764,7 @@ const sourceOf = (image, what, canvas) => {
   }
   if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || image instanceof OffscreenCanvas) {
     const c = image instanceof OffscreenCanvas ? image[CV] : canvasOf(image);
+    if (c.renderer?.held) return { id: c.id, w: c.renderer.w, h: c.renderer.h, clean: c.clean, pixels: c.pixels, hdr: c.hdr };
     if (!c.w || !c.h) fail('InvalidStateError', `${what}: The image argument is a canvas element with a width or height of 0.`);
     if (c.gl2) K.syncGL(c.gl2);
     if (c.id < 0) c.id = $.bitmap(c.w, c.h, undefined, c.pixels = {});
