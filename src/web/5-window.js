@@ -644,16 +644,45 @@ expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', ma
 hide(Storage.prototype, STORE_LOCAL, '');
 let cookies = new Map();
 K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
-K.cookiesNow = list => { cookies = new Map(list); };
+// The host's list after a change made elsewhere: what differs is reported.
+K.cookiesNow = list => {
+  const before = cookies, changed = [], deleted = [];
+  cookies = new Map(list);
+  for (const [name, value] of cookies) if (before.get(name) !== value) changed.push({ name, value });
+  for (const name of before.keys()) if (!cookies.has(name)) deleted.push({ name });
+  K.cookiesDiffer(changed, deleted);
+};
+// Whether this document can see a cookie written with these attributes, as the jar decides it.
+const cookieShows = (domain, path, secure) => {
+  let url;
+  try { url = new URL(K.siteURL()); } catch { return true; }
+  if (!/^https?:$/.test(url.protocol)) return true;
+  if (secure && url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return false;
+  const d = domain.replace(/^\./, '').toLowerCase();
+  if (d && d !== url.hostname && !(d.includes('.') && url.hostname.endsWith('.' + d))) return false;
+  return !path.startsWith('/') || url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/'));
+};
 K.cookies = () => cookies;
 K.cookieSet = s => {
   if (/[\0-\x08\x0a-\x1f\x7f]/.test(s)) return;
   const [pair, ...attrs] = s.split(';');
   const i = pair.indexOf('='), k = (i < 0 ? '' : pair.slice(0, i)).trim(), v = (i < 0 ? pair : pair.slice(i + 1)).trim();
-  let gone = false;
-  for (const a of attrs) { const [n, x = ''] = a.split('='); const an = lc(n.trim()); if (an === 'max-age' && +x <= 0) gone = true; if (an === 'expires' && Date.parse(x) < Date.now()) gone = true; if (an === 'httponly') return; }
+  let expires = null, maxAge = null, domain = '', path = '', secure = false;
+  for (const a of attrs) {
+    const j = a.indexOf('='), an = lc((j < 0 ? a : a.slice(0, j)).trim()), x = j < 0 ? '' : a.slice(j + 1).trim();
+    if (an === 'httponly') return;
+    if (an === 'max-age' && /^-?\d+$/.test(x)) maxAge = +x;
+    else if (an === 'expires' && !Number.isNaN(Date.parse(x))) expires = Date.parse(x);
+    else if (an === 'domain') domain = x;
+    else if (an === 'path') path = x;
+    else if (an === 'secure') secure = true;
+  }
+  const gone = maxAge !== null ? maxAge <= 0 : expires !== null && expires < Date.now();
   if (!k && !v && !gone) return;
-  if (gone) cookies.delete(k); else cookies.set(k, v);
+  if (cookieShows(domain, path, secure)) {
+    if (gone) { if (cookies.delete(k)) K.cookiesDiffer([], [{ name: k }]); }
+    else if (cookies.get(k) !== v) { cookies.set(k, v); K.cookiesDiffer([{ name: k, value: v }], []); }
+  }
   $.post('cookie', JSON.stringify({ url: K.url, cookie: s }));
 };
 

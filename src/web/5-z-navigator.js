@@ -108,7 +108,7 @@ class StorageManager {
   estimate() { navOwn(this, StorageManager); return Promise.resolve({ quota: 299977904946, usage: 0, usageDetails: {} }); }
   persisted() { navOwn(this, StorageManager); return Promise.resolve(false); }
   persist() { navOwn(this, StorageManager); return Promise.resolve(false); }
-  getDirectory() { navOwn(this, StorageManager); return Promise.reject(new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'SecurityError')); }
+  getDirectory() { navOwn(this, StorageManager); return K.privateDirectory(); }
 }
 tag(StorageManager, 'StorageManager');
 
@@ -760,6 +760,11 @@ class CookieStore extends EventTarget {
 tag(CookieStore, 'CookieStore');
 onHandlers(CookieStore.prototype, ['change']);
 const cookieStore_ = navMade(CookieStore, {}, Object.setPrototypeOf(new EventTarget(), CookieStore.prototype));
+// A change to the cookies this document sees is told of later, in a task.
+K.cookiesDiffer = (changed, deleted) => {
+  if (!changed.length && !deleted.length) return;
+  queueTask(() => fire(cookieStore_, new CookieChangeEvent('change', { changed, deleted })));
+};
 Object.defineProperty(G, 'cookieStore', Object.getOwnPropertyDescriptor({ get cookieStore() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return cookieStore_; } }, 'cookieStore'));
 
 // -- trusted types: policies make the strings they say they make
@@ -865,7 +870,7 @@ expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
 // What only a secure context has.
 const navInsecure = () => {
   for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
-  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream']) delete G[k];
 };
 
 // WorkerNavigator omits Window-only navigator members such as vendor, productSub and geolocation.

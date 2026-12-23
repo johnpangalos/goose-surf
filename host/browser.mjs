@@ -448,7 +448,7 @@ export class Browser {
       if (seen) page.emit('DOMStorage', 'DOMStorage.' + suffix, {storageId, ...fields});
     }
   }
-  cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
+  cookiesChanged(context, from) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(from); }
   #importStores({browserContextId,storageState}) {
     if (browserContextId !== undefined && typeof browserContextId !== 'string')
       throw Error('Expected browserContextId to be a string');

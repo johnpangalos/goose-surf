@@ -775,6 +775,35 @@
   for (const [k, C] of Object.entries({ Duration, Instant, PlainDate, PlainTime, PlainDateTime, PlainYearMonth, PlainMonthDay, ZonedDateTime })) {
     Object.defineProperty(Temporal, k, { value: C, writable: true, configurable: true, enumerable: false });
   }
+
+  // Temporal.Now: the current instant, in the system time zone unless one is given.
+  const DateTimeFormat = G.Intl.DateTimeFormat, resolvedOptions = DateTimeFormat.prototype.resolvedOptions, dateNow = G.Date.now;
+  const systemZone = () => Reflect.apply(resolvedOptions, new DateTimeFormat(), []).timeZone;
+  // ToTemporalTimeZoneIdentifier: an identifier, or an ISO string that names a zone.
+  const zoneArgument = v => {
+    if (v === undefined) return systemZone();
+    if (v !== null && typeof v === 'object' && v[TEMPORAL]?.kind === 'ZonedDateTime') return v[TEMPORAL].timeZone;
+    if (typeof v !== 'string' || /^[+-]\d\d(:?\d\d)?$/.test(v) || !/^([+-]\d\d)?\d{4}-?\d\d/.test(v)) return checkZone(v);
+    const p = parseISO(v);
+    if (!p) return checkZone(v);
+    if (p.tz !== null) return checkZone(p.tz);
+    if (p.offStr === 'Z' || p.offStr === 'z') return 'UTC';
+    if (p.offStr && /^[+-]\d\d(:?\d\d)?$/.test(p.offStr)) return checkZone(p.offStr);
+    throw new RangeError('Invalid time zone: ' + v);
+  };
+  const nowNs = () => BigInt(dateNow()) * 1000000n;
+  const zonedNow = zone => { const tz = zoneArgument(zone); return new ZonedDateTime(nowNs(), tz); };
+  const Now = Object.create(Object.prototype);
+  extend(Now, {
+    timeZoneId() { return systemZone(); },
+    instant() { return new Instant(nowNs()); },
+    zonedDateTimeISO(zone = undefined) { return zonedNow(zone); },
+    plainDateTimeISO(zone = undefined) { return zonedNow(zone).toPlainDateTime(); },
+    plainDateISO(zone = undefined) { return zonedNow(zone).toPlainDate(); },
+    plainTimeISO(zone = undefined) { return zonedNow(zone).toPlainTime(); },
+  });
+  Object.defineProperty(Now, Symbol.toStringTag, { value: 'Temporal.Now', configurable: true });
+  Object.defineProperty(Temporal, 'Now', { value: Now, writable: true, configurable: true, enumerable: false });
   expose('Temporal', Temporal);
 
   // Hooks used by Intl.DateTimeFormat and Intl.DurationFormat in 1-z-lang.js.
