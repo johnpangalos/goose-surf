@@ -801,6 +801,23 @@ const rotateAxis = args => {
   const kind = args.length === 4 ? 'rotate3d' : args.length === 2 ? 'rotate' + args[0] : 'rotate';
   return axisAngle({kind, args});
 };
+// A computed position is a pair; its keywords do not mix with one.
+const offsetPosition = k => k === 'offset-position' || k === 'offset-anchor';
+const positionPlan = (from, to, add) => {
+  const a = CSSP.splitTop(from), b = CSSP.splitTop(to);
+  if (a.length !== 2 || b.length !== 2) return null;
+  const x = coordinatePlan(a[0], b[0], false, add), y = coordinatePlan(a[1], b[1], false, add);
+  return x && y && (t => x(t) + ' ' + y(t));
+};
+const addOffsetTurn = (base, extra) => {
+  const parts = text => {
+    const m = /^(?:(auto|reverse) ?)?(?:(-?[\d.e+-]+)deg)?$/.exec(text);
+    return m && {follows: !!m[1], angle: +(m[2] || 0) + (m[1] === 'reverse' ? 180 : 0)};
+  };
+  const a = parts(base), b = parts(extra);
+  if (!a || !b || a.follows !== b.follows) return extra;
+  return (a.follows ? 'auto ' : '') + round(a.angle + b.angle, 6) + 'deg';
+};
 const individualPlan = (k, from, to, add = false) => {
   if (from === 'none' && to === 'none') return () => 'none';
   const a = from === 'none' ? [] : CSSP.splitTop(from);
@@ -948,7 +965,7 @@ const pathPlan = (from, to, add = false) => {
       const [cmd, args] = samples[i], x = a.segments[i][1], y = b.segments[i][1];
       for (let j = 0; j < args.length; j++) {
         const value = add ? x[j] + y[j] : lerp(x[j], y[j], t);
-        args[j] = cmd === 'A' && (j === 3 || j === 4) ? +(value >= 0.5) : value;
+        args[j] = cmd === 'A' && (j === 3 || j === 4) ? +(value > 0) : value;
       }
     }
     return CSSP.pathValue({segments:samples, fill:a.fill, box:a.box});
@@ -1163,7 +1180,11 @@ const mixRule = (prop, a, b, p, add = false) => {
   return [head, `repeat(auto, ${auto})`, tail].filter(Boolean).join(', ');
 };
 const mix = (prop, a, b, p) => {
-  if (/^(?:column|row)-rule-inset-/.test(prop)) {
+  if (offsetPosition(prop)) {
+    const plan = positionPlan(a, b, false);
+    return plan && plan(p);
+  }
+  if (prop === 'offset-distance' || /^(?:column|row)-rule-inset-/.test(prop)) {
     const plan = coordinatePlan(a, b, false, false);
     return plan ? plan(p) : null;
   }
@@ -1951,6 +1972,11 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
   if (ruleProperty.test(k)) return mixRule(k, base, extra, 1, true) ?? extra;
   if (individual(k)) {
     const plan = individualPlan(k, base, extra, true);
+    return plan ? plan(1) : extra;
+  }
+  if (k === 'offset-rotate') return addOffsetTurn(base, extra);
+  if (offsetPosition(k)) {
+    const plan = positionPlan(base, extra, true);
     return plan ? plan(1) : extra;
   }
   if (k === 'text-decoration-inset') {

@@ -2051,6 +2051,7 @@ fn basic_contour(es: Es&, t: VTok, r: Rect, fs: f64, mark: i64, end: i64) -> Sha
         let at = tok_find(es, mark, end, "at");
         var x = r.w / 2.0; var y = r.h / 2.0;
         if at + 1 < end { let px, py = place_at(es, at + 1, end, fs, r.w, r.h); x = px; y = py; }
+        else if es.shape_from { x = es.shape_x; y = es.shape_y; }
         var rx = min(abs_f(x), abs_f(r.w - x)); var ry = min(abs_f(y), abs_f(r.h - y));
         if str_eq_ascii(es, t.s, "circle") {
             var d = min(min(abs_f(x), abs_f(r.w - x)), min(abs_f(y), abs_f(r.h - y)));

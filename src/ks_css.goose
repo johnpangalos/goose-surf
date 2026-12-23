@@ -8,6 +8,7 @@ import ks_html;
 import es_math;
 
 const KEEP_FONT_FEATURE: i64 = 8;
+const KEEP_MOTION: i64 = 13;
 
 // Value kinds CV_* are defined in es_core.goose.
 
@@ -196,6 +197,7 @@ fn css_init(es: Es&) {
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     W_FONT_PROP = atom(es, "font");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    for w in [W_OFFSET, W_OFFSET_PATH] { es.keep_bits.insert(w, KEEP_MOTION); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font"] {
@@ -1421,6 +1423,16 @@ fn css_transform_args(es: Es&, name: i64, mark: i64) -> bool {
     }
     return true;
 }
+// Two words of transform-origin must be for different axes, and a length
+// takes the place it is written in.
+fn css_origin_ok(es: const Es&, m: i64, n: i64) -> bool {
+    if n > 3 { return false; }
+    let a = es.vt[m]; let b = es.vt[m + 1];
+    let ax = a.t == VT_IDENT && (a.s == W_LEFT || a.s == W_RIGHT); let ay = a.t == VT_IDENT && (a.s == W_TOP || a.s == W_BOTTOM);
+    let bx = b.t == VT_IDENT && (b.s == W_LEFT || b.s == W_RIGHT); let by = b.t == VT_IDENT && (b.s == W_TOP || b.s == W_BOTTOM);
+    if ax && bx || ay && by { return false; }
+    return !(ay && b.t != VT_IDENT) && !(bx && a.t != VT_IDENT);
+}
 fn css_transform_ok(es: Es&, m: i64, n: i64) -> bool {
     if n == 1 && es.vt[m].t == VT_IDENT && es.vt[m].s == W_NONE { return true; }
     let mark = es.vt.len;
@@ -1597,6 +1609,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if ty == 's' {
         if id == X_HYPHENATE_CHARACTER && !(n == 1 && (t.t == VT_STR || t.t == VT_IDENT && t.s == W_AUTO)) { return; }
         if id == X_TRANSFORM && !css_transform_ok(es, m, n) { return; }
+        if id == X_TRANSFORM_ORIGIN && n > 1 && !css_origin_ok(es, m, n) { return; }
         if id == X_BACKGROUND_POSITION {
             var convert = false;
             for i in m..(m+n) {
@@ -9242,6 +9255,10 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
         }
         if bits == 12 {
             if text >= 0 && !str_eq_ascii(es, text, "auto") { es.styles[st].cols = true; }
+            return;
+        }
+        if bits == KEEP_MOTION {
+            if text >= 0 && !str_eq_ascii(es, text, "none") { es.styles[st].parts = true; }
             return;
         }
         if bits == 11 { es.has_gap_rules = true; return; }

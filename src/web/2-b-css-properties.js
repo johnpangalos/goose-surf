@@ -1936,7 +1936,7 @@ short('offset', ['offset-position', 'offset-path', 'offset-distance', 'offset-ro
   if (pos !== 'normal') parts.push(pos);
   // A non-default distance or rotation needs a path in the shorthand,
   // even when offset-path itself is none.
-  const turn = rotate !== 'auto' && rotate !== 'auto 0deg';
+  const turn = !/^auto(?: 0(?:deg|grad|rad|turn))?$/.test(rotate);
   if (computed || path !== 'none' || distance !== '0px' || turn) {
     parts.push(path);
     if (computed || distance !== '0px') parts.push(distance);
