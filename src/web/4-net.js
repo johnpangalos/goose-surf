@@ -968,6 +968,7 @@ const loadURL = (o, cb) => {
       cb(x);
     });
   }
+  if (o.kind === 'module' && o.integrity && r.body !== undefined && !K.integrityMatches(o.integrity, r.body)) r = { error: 'net::ERR_FAILED' };
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet' || (o.kind === 'module' && mimeOf({ list: lowerHeaders(r.headers || []) })?.essence !== 'application/wasm'))) r.body = unbom(r.body);
   const id = ++fetchSeq;
   inflight.set(id, cb);

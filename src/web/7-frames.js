@@ -942,6 +942,7 @@ K.enterWorker = o => {
     for (const k of ['CookieStore', 'cookieStore', 'CookieStoreManager', 'CookieChangeEvent']) delete G[k];
     if (G.ServiceWorkerRegistration) delete G.ServiceWorkerRegistration.prototype.cookies;
     Object.defineProperty(G, 'FileReaderSync', { value: K.FileReaderSync, writable: true, configurable: true });
+    if (!o.worker.shared && G.isSecureContext) K.exposeSyncAccess();
   }
   const workerNav = K.setupWorkerNavigator(o.worker.service ? true : G.isSecureContext);
   delete G.navigator;

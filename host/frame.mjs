@@ -226,6 +226,7 @@ export class Frame {
     engine.onexit = () => {
       this.page.context.indexedDB.release(engine);
       this.page.context.cacheStorage.release(engine);
+      this.page.context.opfs.release(engine);
       if (this.#closed || engine !== this.engine) return;
       this.engine = null;
       this.page.crashed(this);
@@ -279,6 +280,7 @@ export class Frame {
       this.page.context.ports.release(this.engine);
       this.page.context.indexedDB.release(this.engine);
       this.page.context.cacheStorage.release(this.engine);
+      this.page.context.opfs.release(this.engine);
       this.page.context.releaseURLs(this.engine);
     }
     this.page.network.cancel(this, except);
@@ -526,7 +528,8 @@ export class Frame {
       engine?.answerDialog(true, JSON.stringify(value));
       return;
     }
-    const r = await answer(this.page.network, this, o);
+    const r = o.what === 'opfs' ? this.page.context.opfs.ask(engine, this.origin, this.page.context.storageSite(this.page), o)
+      : await answer(this.page.network, this, o);
     if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {

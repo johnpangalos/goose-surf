@@ -1252,7 +1252,7 @@ K.link = (n, parsed) => {
     }, 'fetch');
     // Only a script-like destination can be preloaded as a module.
     if (!/^(|script|audioworklet|paintworklet|serviceworker|sharedworker|worker)$/.test(as)) { done(false); return; }
-    const m = fetchModule(url, undefined, $.attr(n, 'integrity') || '');
+    const m = fetchModule(url, undefined, $.attr(n, 'integrity') ?? undefined);
     // A module that does not parse was still fetched.
     Promise.resolve(m.loaded).then(() => done(!m.failure?.fetch));
     return;
@@ -1867,7 +1867,7 @@ const moduleScript = (n, run, text = $.text(n)) => {
   (async () => {
     let go = () => {};
     try {
-      const m = src === null ? inlineModule(text, n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href);
+      const m = src === null ? inlineModule(text, n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href, undefined, $.attr(n, 'integrity') ?? undefined);
       await loadGraph(m);
       go = () => {
         const done = () => { if (src !== null) fireSimple(n, 'load'); };

@@ -173,7 +173,9 @@ export class Worker {
     }
     const load = () => answer(this.#frame.page.network, this.#frame, o);
     const r = this.#service && o.what === 'load' && o.kind === 'worker'
-      ? await this.#service.importScript(o.url,load) : await load();
+      ? await this.#service.importScript(o.url,load)
+      : o.what === 'opfs' ? this.context.opfs.ask(this.#engine, this.#origin, this.storageSite, o)
+      : await load();
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
@@ -204,6 +206,7 @@ export class Worker {
     this.context.ports.release(this.#engine);
     this.context.indexedDB.release(this.#engine);
     this.context.cacheStorage.release(this.#engine);
+    this.context.opfs.release(this.#engine);
     this.context.releaseURLs(this.#engine);
     for (const entry of this.#streams.values()) if (!entry.keepalive) entry.control.abort();
     this.#sockets.drop();

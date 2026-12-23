@@ -48,10 +48,34 @@
     get waiting() { return this[REG].waiting; }
     get active() { return this[REG].active; }
     get updateViaCache() { return this[REG].updateViaCache; }
+    get navigationPreload() { const r = this[REG]; if (!r) throw new TypeError('Illegal invocation'); return r.preload ||= new NavigationPreloadManager(REG,this); }
     get cookies() { const r = this[REG]; if (!r) throw new TypeError('Illegal invocation'); return r.cookies ||= K.makeCookieStoreManager(); }
     unregister() { return host({action:'unregister',scope:this.scope,registrationId:this[REG].id}); }
     async update() { return remember(await host({action:'update',scope:this.scope,registrationId:this[REG].id})); }
   }
+  const PRELOAD = $.symbol('navigation preload');
+  const preload = (manager,set) => {
+    const reg = manager?.[PRELOAD];
+    if (!reg) throw new TypeError('Illegal invocation');
+    return host({action:'preload',scope:reg.scope,registrationId:reg[REG].id,set});
+  };
+  class NavigationPreloadManager {
+    constructor(key,reg) {
+      if (key !== REG) throw new TypeError('Illegal constructor');
+      hide(this,PRELOAD,reg);
+    }
+    async enable() { await preload(this,{enabled:true}); }
+    async disable() { await preload(this,{enabled:false}); }
+    async setHeaderValue(value) {
+      if (!this?.[PRELOAD]) throw new TypeError('Illegal invocation');
+      need(1,arguments,"'setHeaderValue' on 'NavigationPreloadManager'");
+      const headerValue = byteString(value);
+      if (/^[\t ]|[\t ]$|[\0\r\n]/.test(headerValue)) throw new TypeError('The value is not a valid header value.');
+      await preload(this,{headerValue});
+    }
+    async getState() { return await preload(this); }
+  }
+  tag(NavigationPreloadManager,'NavigationPreloadManager');
   onHandlers(ServiceWorkerRegistration.prototype,['updatefound']);
   tag(ServiceWorkerRegistration,'ServiceWorkerRegistration');
   const workerFor = (reg, info) => {
@@ -139,7 +163,7 @@
   K.serviceClient = info => {
     if (!G.isSecureContext) {
       delete Navigator.prototype.serviceWorker;
-      for (const name of ['ServiceWorker','ServiceWorkerContainer','ServiceWorkerRegistration']) delete G[name];
+      for (const name of ['ServiceWorker','ServiceWorkerContainer','ServiceWorkerRegistration','NavigationPreloadManager']) delete G[name];
     }
     if (info) controlled = remember(info).active;
   };
@@ -202,7 +226,7 @@
         this.request = init.request;
         this.clientId = init.clientId || '';
         this.resultingClientId = init.resultingClientId || '';
-        this.preloadResponse = Promise.resolve(undefined);
+        this.preloadResponse = Promise.resolve(init.preloadResponse);
         hide(this,'_handled',pledge());
         this.handled = this._handled.promise;
         this.handled.catch(()=>{});
@@ -300,7 +324,24 @@
       if (state.offset >= state.bytes.length) state.bytes = null;
       return {chunk};
     };
+    // Navigation preloads that the host has yet to answer.
+    const preloads = new Map();
+    const preloaded = (url,r) => {
+      url = url.split('#')[0];
+      // As fetch() shows a redirect that it doesn't follow; respondWith()
+      // hands the real one back to the navigation.
+      if ([301,302,303,307,308].includes(r.status)) return newResponse({type:'opaqueredirect',status:0,url,redirect:{status:r.status,statusText:r.statusText,headers:r.headers}},'immutable');
+      return newResponse({type:'basic',url,status:r.status,statusText:r.statusText,headers:lowerHeaders(r.headers),
+        body:NULL_BODY.includes(r.status) ? null : {bytes:r.body,stream:null,used:false}},'immutable');
+    };
     const respond = async m => {
+      let preloadResponse;
+      if (m.preload) {
+        const waiter = pledge();
+        preloads.set(m.id,{waiter,url:m.url});
+        preloadResponse = waiter.promise;
+        preloadResponse.catch(()=>{});
+      }
       const init = {method:m.method,headers:m.headers};
       if (m.body != null && !['GET','HEAD'].includes(m.method)) init.body = unpack(m.body);
       const request = new Request(m.url,init);
@@ -310,7 +351,7 @@
         raw.mode = 'navigate';
         raw.navigation = m.navigation;
       }
-      const ev = new FetchEvent('fetch',{request,clientId:m.clientId,resultingClientId:m.resultingClientId,cancelable:true});
+      const ev = new FetchEvent('fetch',{request,clientId:m.clientId,resultingClientId:m.resultingClientId,preloadResponse,cancelable:true});
       dispatchWork(ev).catch(report);
       if (!ev._responded && !ev.defaultPrevented) { ev._handled.resolve(); return null; }
       let response;
@@ -320,6 +361,7 @@
         return {error:true};
       }
       ev._handled.resolve();
+      if (response[BODY].redirect) return {...response[BODY].redirect,body:''};
       const body = response[BODY].body;
       const result = {status:response.status,statusText:response.statusText,headers:[...response.headers]};
       if (body?.stream) {
@@ -333,6 +375,11 @@
         let response;
         try { response = await respond(m); } catch { response = {error:true}; }
         post({type:'response',id:m.id,response});
+      } else if (m.type === 'preload') {
+        const p = preloads.get(m.id);
+        preloads.delete(m.id);
+        if (m.response) p?.waiter.resolve(preloaded(p.url,m.response));
+        else p?.waiter.reject(new TypeError('Failed to fetch'));
       } else if (m.type === 'pull') {
         let response;
         try { response = await pull(m.id); }
