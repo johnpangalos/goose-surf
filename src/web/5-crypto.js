@@ -100,7 +100,8 @@ const hostSupportsCrypto = (host, op, name) => {
   if (!host.native) return !!host.methods?.includes(op);
   if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
   if (!host.keys) return false;
-  if (name === 'HKDF') return true;
+  if (name === 'HKDF' || name === 'PBKDF2') return true;
+  if (['ECDSA', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
   return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
 };
 class SubtleCrypto {
@@ -238,6 +239,8 @@ class SubtleCrypto {
           if (!obj) return false;
           const ml = Number(obj.modulusLength);
           if (!Number.isInteger(ml) || ml < 4 || !parseHash(obj.hash) || !checkRsaExp(obj.publicExponent, ml)) return false;
+          // The native host makes only the usual sizes and exponents.
+          if (host.native && (ml < 512 || ml > 16384 || ml % 8 || !['\x03', '\x01\x00\x01'].includes(bytesOf(obj.publicExponent).replace(/^\0+/, '')))) return false;
         } else if (name === 'ECDSA' || name === 'ECDH') {
           if (!obj || !CURVE_BITS[str(obj.namedCurve ?? '')]) return false;
         } else if (isAes) {

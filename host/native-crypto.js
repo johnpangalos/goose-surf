@@ -10,19 +10,180 @@ function nativeKeyOperation(context, {method, args}) {
   const jwkAlgorithm = alg => alg.name === 'HMAC' ? 'HS' + alg.hash.name.slice(4) :
     'A' + alg.length + alg.name.slice(4);
   const keys = context.keys ??= new Map();
+  const hashOf = alg => {
+    if (alg?.hash === undefined) return {error:fail('TypeError','Missing hash')};
+    const hash = nameOf(alg.hash);
+    return /^SHA-(1|256|384|512)$/.test(hash) ? {hash} : {error:unsupported};
+  };
+  const signatureNames = {ECDSA:'ECDSA', 'RSASSA-PKCS1-V1_5':'RSASSA-PKCS1-v1_5', 'RSA-PSS':'RSA-PSS'};
+  const curves = {'P-256':32, 'P-384':48, 'P-521':66};
+  const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
+  const typeOf = algorithm => algorithm.name === 'ECDSA' ? 'EC' : 'RSA';
+  const asymmetric = params => {
+    const result = run({method:'asymmetric', ...params});
+    return result && result[0] === '+' ? atob(result.slice(1)) : result;
+  };
+  const toUrl = encoded => encoded.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const fromUrl = text => {
+    if (typeof text !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
+    const base = text.replace(/-/g,'+').replace(/_/g,'/');
+    return atob(base + '='.repeat((4-base.length%4)%4));
+  };
+  const addKey = (bytes, type, algorithm, usages, extractable) => {
+    const k = keys.size + 1;
+    keys.set(k, {bytes, type, usages, algorithm, extractable});
+    return {k, type, algorithm, usages, extractable};
+  };
+  const rsaAlgorithm = (name, hash, info) =>
+    ({name, modulusLength:info.bits, publicExponent:{b:atob(info.e)}, hash:{name:hash}});
+  const rsaJwkName = (name, hash) => (name === 'RSA-PSS' ? 'PS' : 'RS') + hash.slice(4);
+
+  function generatePair(alg, name, extractable, usages) {
+    const params = {op:'generate'};
+    let hash;
+    if (name === 'ECDSA') {
+      if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
+    } else {
+      if (alg.modulusLength === undefined || typeof alg.publicExponent?.b !== 'string')
+        return fail('TypeError','RSA needs modulusLength and publicExponent');
+      const checked = hashOf(alg);
+      if (checked.error) return checked.error;
+      hash = checked.hash;
+    }
+    if (usages.some(u => u !== 'sign' && u !== 'verify')) return fail('SyntaxError','Invalid key usages');
+    if (name === 'ECDSA') {
+      const curve = String(alg.namedCurve);
+      if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
+      params.type = 'EC';
+      params.curve = curve;
+    } else {
+      const bits = Math.trunc(Number(alg.modulusLength));
+      if (!(bits >= 0 && bits <= 4294967295)) return fail('TypeError','Invalid modulusLength');
+      const e = alg.publicExponent.b.replace(/^\0+/,'');
+      if (bits < 512 || bits > 16384 || bits % 8 || (e !== '\x03' && e !== '\x01\x00\x01')) return operation;
+      Object.assign(params, {type:'RSA', bits, e:btoa(e)});
+    }
+    if (!usages.includes('sign')) return fail('SyntaxError','A private key needs a usage');
+    const made = asymmetric(params);
+    if (!made) return operation;
+    const info = JSON.parse(made);
+    const algorithm = () => name === 'ECDSA' ? {name, namedCurve:params.curve} : rsaAlgorithm(name, hash, info);
+    const only = use => usages.includes(use) ? [use] : [];
+    return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('verify'), true),
+      privateKey:addKey(info.private, 'private', algorithm(), only('sign'), extractable)}};
+  }
+
+  function importAsymmetric(format, data, alg, name, extractable, usages) {
+    const ec = name === 'ECDSA';
+    let hash, curve;
+    if (ec) {
+      if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
+      curve = String(alg.namedCurve);
+      if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
+    } else {
+      const checked = hashOf(alg);
+      if (checked.error) return checked.error;
+      hash = checked.hash;
+    }
+    const raw = format === 'raw' || format === 'raw-public';
+    if (!['spki','pkcs8','jwk'].includes(format) && !(ec && raw)) return unsupported;
+    const jwk = format === 'jwk' ? data.j : null;
+    const secret = format === 'pkcs8' || (!!jwk && jwk.d !== undefined);
+    if (usages.some(u => u !== (secret ? 'sign' : 'verify'))) return fail('SyntaxError','Invalid key usages');
+    const invalid = fail('DataError','Invalid key data');
+    const params = {op:'import', type:ec ? 'EC' : 'RSA', private:secret};
+    if (jwk) {
+      const ops = jwk.key_ops;
+      if (jwk.kty !== params.type || (jwk.ext === false && extractable) ||
+          (usages.length && jwk.use !== undefined && jwk.use !== 'sig') ||
+          (ops !== undefined && (!Array.isArray(ops) || new Set(ops).size !== ops.length ||
+            usages.some(u => !ops.includes(u)) ||
+            (jwk.use === 'sig' && ops.some(u => u !== 'sign' && u !== 'verify'))))) return invalid;
+      params.format = 'parts';
+      if (ec) {
+        if (jwk.crv !== curve || (jwk.alg !== undefined &&
+            jwk.alg !== {'P-256':'ES256','P-384':'ES384','P-521':'ES512'}[curve])) return invalid;
+        const x = fromUrl(jwk.x), y = fromUrl(jwk.y), d = secret ? fromUrl(jwk.d) : '';
+        if ([x, y, ...(secret ? [d] : [])].some(v => v?.length !== curves[curve])) return invalid;
+        Object.assign(params, {curve, point:btoa('\x04' + x + y), d:btoa(d)});
+      } else {
+        if ((jwk.alg !== undefined && jwk.alg !== rsaJwkName(name, hash)) || jwk.oth !== undefined) return invalid;
+        for (const part of rsaParts.slice(0, secret ? 8 : 2)) {
+          const value = fromUrl(jwk[part]);
+          if (value === null) return invalid;
+          params[part] = btoa(value);
+        }
+      }
+    } else if (raw) {
+      Object.assign(params, {format:'parts', curve, point:btoa(data.b)});
+    } else Object.assign(params, {format, key:btoa(data.b)});
+    const read = asymmetric(params);
+    if (!read) return invalid;
+    const info = JSON.parse(read);
+    if (ec && info.curve !== curve) return invalid;
+    if (secret && !usages.length) return fail('SyntaxError','A private key needs a usage');
+    const algorithm = ec ? {name, namedCurve:curve} : rsaAlgorithm(name, hash, info);
+    return {value:addKey(info.key, secret ? 'private' : 'public', algorithm, usages, extractable)};
+  }
+
+  function exportAsymmetric(format, key) {
+    const ec = key.algorithm.name === 'ECDSA';
+    const raw = format === 'raw' || format === 'raw-public';
+    if (!['spki','pkcs8','jwk'].includes(format) && !(ec && raw)) return unsupported;
+    if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
+    const secret = key.type === 'private';
+    if (format === 'spki' || format === 'pkcs8') {
+      if (secret !== (format === 'pkcs8')) return fail('InvalidAccessError','Wrong key type for this format');
+      return {value:{b:atob(key.bytes)}};
+    }
+    if (raw && secret) return fail('InvalidAccessError','Wrong key type for this format');
+    const made = asymmetric({op:'export', type:typeOf(key.algorithm), private:secret, key:key.bytes});
+    if (!made) return operation;
+    const parts = JSON.parse(made);
+    if (raw) return {value:{b:'\x04' + atob(parts.x) + atob(parts.y)}};
+    const jwk = ec ? {kty:'EC', crv:key.algorithm.namedCurve} :
+      {kty:'RSA', alg:rsaJwkName(key.algorithm.name, key.algorithm.hash.name)};
+    for (const part in parts) jwk[part] = toUrl(parts[part]);
+    return {value:{j:{...jwk, key_ops:key.usages, ext:key.extractable}}};
+  }
+
+  function signOrVerify(alg, key, data, message) {
+    const params = {op:method, type:typeOf(key.algorithm), private:key.type === 'private', key:key.bytes};
+    if (key.algorithm.name === 'ECDSA') {
+      const checked = hashOf(alg);
+      if (checked.error) return checked.error;
+      params.bits = Number(checked.hash.slice(4));
+    } else {
+      params.bits = Number(key.algorithm.hash.name.slice(4));
+      if (key.algorithm.name === 'RSA-PSS') {
+        const salt = Math.trunc(Number(alg.saltLength));
+        if (!(salt >= 0 && salt <= 4294967295)) return fail('TypeError','Missing or invalid saltLength');
+        params.salt = salt;
+      }
+    }
+    params.input = btoa((method === 'verify' ? message : data).b);
+    if (method === 'verify') params.sig = btoa(data.b);
+    const result = run({method:'asymmetric', ...params});
+    if (method === 'verify') return result === 'yes' || result === 'no' ? {value:result === 'yes'} : operation;
+    return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
+  }
+
   if (method === 'generateKey' || method === 'importKey') {
     const importing = method === 'importKey';
-    if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
     const [alg, extractable, usages] = importing ? args.slice(2) : args;
     const name = nameOf(alg);
-    if (importing && name === 'HKDF') {
-      if (args[0] !== 'raw') return unsupported;
-      if (extractable || !usages.length || usages.some(u => !['deriveBits','deriveKey'].includes(u)))
-        return fail('SyntaxError','HKDF requires a non-extractable derivation key');
-      const k = keys.size + 1, algorithm = {name};
-      keys.set(k, {bytes:btoa(args[1].b), usages, algorithm, extractable});
-      return {value:{k, type:'secret', algorithm, usages, extractable}};
+    if (Object.hasOwn(signatureNames, name)) {
+      const canonical = signatureNames[name], uses = [...new Set(usages)];
+      return importing ? importAsymmetric(args[0], args[1], alg, canonical, extractable, uses) :
+        generatePair(alg, canonical, extractable, uses);
     }
+    if (importing && (name === 'HKDF' || name === 'PBKDF2')) {
+      if (args[0] !== 'raw' && args[0] !== 'raw-secret') return unsupported;
+      if (extractable || !usages.length || usages.some(u => !['deriveBits','deriveKey'].includes(u)))
+        return fail('SyntaxError', name + ' requires a non-extractable derivation key');
+      return {value:addKey(btoa(args[1].b), 'secret', {name}, [...new Set(usages)], false)};
+    }
+    if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(name)) return unsupported;
     const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt'];
     if (!usages.length || usages.some(u => !allowed.includes(u))) return fail('SyntaxError','Invalid key usages');
@@ -66,6 +227,7 @@ function nativeKeyOperation(context, {method, args}) {
   const key = keys.get(handle.k);
   if (!key) return fail('InvalidStateError','Unknown key');
   if (method === 'exportKey') {
+    if (key.type === 'public' || key.type === 'private') return exportAsymmetric(alg, key);
     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
     if (alg === 'jwk') {
       const k = key.bytes.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -74,32 +236,52 @@ function nativeKeyOperation(context, {method, args}) {
     if (alg !== 'raw') return unsupported;
     return {value:{b:atob(key.bytes)}};
   }
-  if (nameOf(alg) !== key.algorithm.name || !key.usages.includes(method))
+  if (nameOf(alg) !== nameOf(key.algorithm) || !key.usages.includes(method))
     return fail('InvalidAccessError','Key does not permit this operation');
   if (method === 'deriveBits' || method === 'deriveKey') {
-    if (key.algorithm.name !== 'HKDF') return unsupported;
-    if (!alg.hash || typeof alg.info?.b !== 'string' || typeof alg.salt?.b !== 'string')
-      return fail('TypeError','HKDF requires hash, info and salt');
-    const hash = nameOf(alg.hash);
-    if (!/^SHA-(1|256|384|512)$/.test(hash)) return unsupported;
+    const kdf = key.algorithm.name;
+    if (kdf !== 'HKDF' && kdf !== 'PBKDF2') return unsupported;
+    if (alg.hash === undefined || typeof alg.salt?.b !== 'string' ||
+        (kdf === 'HKDF' ? typeof alg.info?.b !== 'string' : alg.iterations === undefined))
+      return fail('TypeError', kdf === 'HKDF' ? 'HKDF requires hash, info and salt' :
+        'PBKDF2 requires hash, salt and iterations');
+    const {hash, error} = hashOf(alg);
+    if (error) return error;
     const bits = Number(hash.slice(4));
+    const iterations = kdf === 'PBKDF2' ? Math.trunc(Number(alg.iterations)) : 0;
+    if (kdf === 'PBKDF2' && !(iterations >= 0 && iterations <= 4294967295))
+      return fail('TypeError','Invalid iterations');
     let length = data;
     if (method === 'deriveKey') {
       const target = nameOf(data);
+      if (kdf === 'PBKDF2' && (target === 'HKDF' || target === 'PBKDF2')) return operation;
       if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return unsupported;
       if (target === 'HMAC' && !data.hash) return fail('TypeError','Missing hash');
+      if (target !== 'HMAC' && data.length === undefined) return fail('TypeError','Missing length');
       length = target === 'HMAC' && data.length === undefined ?
         (['SHA-384','SHA-512'].includes(nameOf(data.hash)) ? 1024 : 512) : Number(data.length);
+      if (typeof data === 'string' && target !== 'HMAC') return fail('TypeError','Missing length');
       if (target !== 'HMAC' && ![128,192,256].includes(length)) return operation;
     }
-    if (!Number.isInteger(length) || length <= 0 || length % 8 || length > 255 * (bits === 1 ? 160 : bits))
-      return operation;
-    const encoded = run({key:key.bytes, bits, bytes:length/8, salt:btoa(alg.salt.b), info:btoa(alg.info.b)});
+    const derive = {key:key.bytes, bits, salt:btoa(alg.salt.b)};
+    if (kdf === 'HKDF') {
+      if (!Number.isInteger(length) || length <= 0 || length % 8 || length > 255 * (bits === 1 ? 160 : bits))
+        return operation;
+      derive.info = btoa(alg.info.b);
+    } else {
+      // The host holds the whole result, so a length has a practical limit.
+      if (!Number.isInteger(length) || length < 0 || length % 8 || length > 1 << 27 ||
+          !iterations || iterations > 2147483647) return operation;
+      derive.iterations = iterations;
+    }
+    derive.bytes = length / 8;
+    const encoded = run(derive);
     if (!encoded || encoded[0] !== '+') return operation;
     const raw = {b:atob(encoded.slice(1))};
     if (method === 'deriveBits') return {value:raw};
     return nativeKeyOperation(context, {method:'importKey', args:['raw', raw, data, args[3], args[4]]});
   }
+  if (key.type === 'public' || key.type === 'private') return signOrVerify(alg, key, data, message);
   const params = {key:key.bytes, input:btoa((method === 'verify' ? message : data).b)};
   if (key.algorithm.name === 'HMAC') {
     params.bits = Number(key.algorithm.hash.name.slice(4));
