@@ -3881,7 +3881,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         let y = q.ay + f.y;
         let dy0 = dev_y(es, y);
         let dy1 = dev_y(es, y + f.h);
-        if dy0 > es.ph as f64 || dy1 < 0.0 { return; }
+        if dy0 > (es.ph as f64) + es.band_reach || dy1 < -es.band_reach { return; }
         if es.cx1 <= es.cx0 || es.cy1 <= es.cy0 { return; }
         if !q.vertical_stack && !es.record_spans && (f.k == 2 || (sv(es, q.st, X_TEXT_SHADOW).k != CV_STR && !es.has_emphasis)) {
             let cmarg = max(32.0, f.h * es.p_s);
@@ -7227,6 +7227,9 @@ fn span_rows(es: Es&, start: i64, end: i64, stride: i64) {
     }
 }
 
+// How far a fragment's ink may leave its box and still paint in a strip.
+// paint_single_item drops text 32 pixels outside its clip.
+let BAND_REACH = 31.0;
 inline fn bh_mix(h: u64, v: u64) -> u64 {
     return (h ^ v) * 0x100000001b3;
 }
@@ -7283,6 +7286,37 @@ fn band_hash_cval(es: const Es&, h_in: u64, v: CVal) -> u64 {
     }
     return h;
 }
+// How far decoration lines on a box's text can reach from its baseline: zero
+// without lines, negative when the strips can't place them.
+fn band_line_reach(es: Es&, box: i64) -> f64 {
+    var lines = false;
+    var size = 0.0;
+    var extra = 0.0;
+    var b = box;
+    while b >= 0 {
+        let q = es.boxes[b];
+        if q.st >= 0 && sv(es, q.st, X_TEXT_DECORATION_LINE).a > 0.0 { lines = true; }
+        b = q.parent;
+    }
+    if !lines { return 0.0; }
+    b = box;
+    while b >= 0 {
+        let q = es.boxes[b];
+        if q.st >= 0 {
+            if q.kind == BX_INLINE && inl_shift(es, b) != 0.0 { return -1.0; }
+            let fs = s_fs(es, q.st);
+            size = max(size, fs);
+            if sv(es, q.st, X_TEXT_DECORATION_LINE).a > 0.0 {
+                let th = deco_length(es, q.st, X_TEXT_DECORATION_THICKNESS, fs, max(1.0, fs / 5.0), true);
+                let style = s_kw(es, q.st, X_TEXT_DECORATION_STYLE);
+                let rows = if style == W_DOUBLE { 3.0 } else if style == atom(es, "wavy") { 7.0 } else { 1.0 };
+                extra = max(extra, abs_f(deco_length(es, q.st, X_TEXT_UNDERLINE_OFFSET, fs, 0.0, false)) + rows * (th + 1.0));
+            }
+        }
+        b = q.parent;
+    }
+    return size * 1.2 + extra;
+}
 // Band-strip painter for non-span, non-layer pages (e.g. rounded shadowed cards).
 // Computes per-band content signatures from the display list so unchanged bands
 // reuse cached PNG bytes with zero framebuffer allocation and dirty bands paint
@@ -7325,7 +7359,6 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
                 sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR ||
                 sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR ||
                 sv(es, st, X_BORDER_SHAPE).k == CV_STR ||
-                sv(es, st, X_TEXT_DECORATION_LINE).a > 0.0 ||
                 s_kw(es, st, X_OUTLINE_STYLE) != W_NONE ||
                 native_look(es, d.box) || legend_of(es, d.box) >= 0 {
                 es.band_ranges.clear(); return false;
@@ -7409,21 +7442,23 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
                 sv(es, st, X_TEXT_SHADOW).k == CV_STR {
                 es.band_ranges.clear(); return false;
             }
-            var dp = f.box;
-            while dp >= 0 {
-                let dst = es.boxes[dp].st;
-                if dst >= 0 && sv(es, dst, X_TEXT_DECORATION_LINE).a > 0.0 {
-                    es.band_ranges.clear(); return false;
-                }
-                dp = es.boxes[dp].parent;
-            }
+            let line_reach = band_line_reach(es, f.box);
             let clip_id = if q.kind == BX_BLOCK { q.iclip } else { q.clip };
             if es.clips[max(clip_id, 0)].r >= 0 { es.band_ranges.clear(); return false; }
             let fs = s_fs(es, st);
             let fx = q.ax + f.x;
             let fy = q.ay + f.y;
-            let y_top = min(fy, fy + f.base - fs * 1.5) - 4.0;
-            let y_bot = max(fy + f.h, fy + f.base + fs * 0.8) + 4.0;
+            var y_top = min(fy, fy + f.base - fs * 1.5) - 4.0;
+            var y_bot = max(fy + f.h, fy + f.base + fs * 0.8) + 4.0;
+            if line_reach != 0.0 {
+                y_top = min(y_top, q.ay + f.base - line_reach);
+                y_bot = max(y_bot, q.ay + f.base + line_reach);
+                if line_reach < 0.0 || y_top < fy - BAND_REACH || y_bot > fy + f.h + BAND_REACH {
+                    es.band_ranges.clear(); return false;
+                }
+            }
+            // The full framebuffer painter drops these whole fragments.
+            if fy - es.p_y > es.ph as f64 || fy + f.h < es.p_y { continue; }
             let iy0 = floor(y_top - es.p_y) as! i64;
             let iy1 = ceil_f(y_bot - es.p_y) as! i64;
             if iy1 <= 0 || iy0 >= es.ph { continue; }
@@ -7433,6 +7468,9 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
             let i32_cur = i as! i32;
             let i32_next = (i + 1) as! i32;
             var h: u64 = 0x2545f4914f6cdd1d;
+            // A line depends on its ancestors and on the rest of its run.
+            // Repaint those bands rather than hash all of that.
+            if line_reach != 0.0 { es.band_line_serial += 1; h = bh_mix(h, es.band_line_serial as! u64); }
             h = bh_f64(bh_f64(bh_f64(bh_f64(bh_f64(h, fx), fy), f.w), f.h), f.base);
             h = bh_f64(h, f.hang as f64);
             if f.rev { h = bh_mix(h, 1); }
@@ -7485,6 +7523,7 @@ fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
     fb_fill(es, bg, total_bytes);
     es.p_y = orig_py + (start as f64);
     es.ph = bh;
+    es.band_reach = BAND_REACH;
     es.cm_for = -1;
     let lo = es.band_dl_lo[band_idx] as i64;
     let hi = es.band_dl_hi[band_idx] as i64;
@@ -7498,6 +7537,7 @@ fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
     }
     es.p_y = orig_py;
     es.ph = orig_ph;
+    es.band_reach = 0.0;
     es.cm_for = -1;
 }
 

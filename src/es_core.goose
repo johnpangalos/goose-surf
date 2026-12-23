@@ -1584,6 +1584,7 @@ root struct Es {
     png_bands: PngBand[>..] = [], png_saved: u8[>..] = [],
     png_b64: u8[>..] = [], png_b64_ok: bool = false,
     band_ready: bool = false, band_allow: bool = false, band_has_prev: bool = false, band_prev_ok: bool = false,
+    band_reach: f64 = 0.0, band_line_serial: i64 = 0,
     band_w: i64 = 0, band_h: i64 = 0, band_bg: i64 = 0, band_count: i64 = 0,
     band_px: f64 = 0.0, band_py: f64 = 0.0,
     band_sig: u64[128] = [0; 128], band_prev_sig: u64[128] = [0; 128], band_dirty: bool[128] = [false; 128],
