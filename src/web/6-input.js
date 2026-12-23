@@ -754,7 +754,7 @@ K.submitForm = (form, btn, user = false) => {
   // The HTML submission algorithm reads these after firing formdata.
   const method = lc(at('method', 'get'));
   if (method === 'dialog') { const d = $.closest(form, 'dialog'); if (d && $.attr(d, 'open') !== null) closeDialog(d, btn ? (btn[CLICKED] && btn.type === 'image' ? btn[CLICKED].join() : $.attr(btn, 'value')) : null, null); return; }
-  const u = resolveURL(at('action', '') || K.url);
+  let u = resolveURL(at('action', '') || K.url);
   if (!u) return;
   const target = at('target', '') || '', go = o => {
     const to = lc(target), url = hrefOf(u), source = btn || form;
@@ -772,7 +772,15 @@ K.submitForm = (form, btn, user = false) => {
     });
   };
   if (u.scheme === 'javascript') { goTo(hrefOf(u)); return; }
-  if (method !== 'post') { if (u.scheme !== 'mailto' && u.scheme !== 'data') { u.query = urlencoded(list, encoding); } go({}); return; }
+  if (method !== 'post') {
+    if (u.scheme !== 'mailto' && u.scheme !== 'data') {
+      // The action may be shared or already have a serialized href.
+      u = cloneURL(u);
+      u.query = urlencoded(list, encoding);
+    }
+    go({});
+    return;
+  }
   const enc = lc(at('enctype', ''));
   if (enc === 'multipart/form-data') { const [b, type] = multipart(list, encoding); go({ method: 'POST', body: b, contentType: type }); }
   else if (enc === 'text/plain') go({ method: 'POST', body: encodedText(list.map(([k, v]) => `${crlf(k)}=${crlf(isWebBlob(v) ? v.name : v)}\r\n`).join(''), encoding), contentType: 'text/plain' });
