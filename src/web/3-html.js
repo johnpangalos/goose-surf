@@ -396,6 +396,12 @@ const writtenText = (a, sink) => {
   const made = a.map(x => trustedData(x, 'TrustedHTML'));
   return made.every(x => x !== undefined) ? made.join('') : trustedString('TrustedHTML', a.map((x, i) => made[i] ?? str(x)).join(''), sink);
 };
+// The position in the tree nearest a point of the viewport.
+const caretAtPoint = (x, y) => {
+  K.motionCheck();
+  const hit = K.hitTest(x, y);
+  return hit ? $.caretAt(x, y, hit) || [hit, 0] : null;
+};
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
@@ -409,10 +415,9 @@ class Document extends Node {
     const visible = new Set(roots === undefined ? [] : roots);
     for (const root of visible) if (!$.isNode(root) || !isRoot(root)) throw new TypeError('Expected a ShadowRoot');
     if (!this.defaultView) return null;
-    K.motionCheck();
-    const hit = K.hitTest(x,y);
-    if (!hit) return null;
-    let [node,offset] = $.caretAt(x,y,hit) || [hit,0];
+    const found = caretAtPoint(x, y);
+    if (!found) return null;
+    let [node,offset] = found;
     // An unrequested shadow tree is represented by the boundary immediately
     // before its host. Stop once we reach a shadow tree the caller requested.
     for (let root = $.root(node); isRoot(root);) {
@@ -426,6 +431,30 @@ class Document extends Node {
     const result = Object.create(CaretPosition.prototype);
     hide(result,CARET_POSITION,[node,offset]);
     return result;
+  }
+  caretRangeFromPoint(x = 0, y = 0) {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
+    x = toLong(x); y = toLong(y);
+    const view = this.defaultView;
+    if (!view || x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return null;
+    const found = caretAtPoint(x, y);
+    if (!found) return null;
+    let [node,offset] = found;
+    // A range never points into a shadow tree or a text control: move out
+    // to the boundary before the host or the control.
+    for (;;) {
+      let inside = node;
+      while (inside && !($.kind(inside) === 1 && /^(input|textarea)$/.test($.name(inside)))) inside = $.parent(inside);
+      const root = $.root(node), outer = inside || (isRoot(root) ? $.hostOf(root) : null);
+      if (!outer) break;
+      node = $.parent(outer);
+      if (!node) return null;
+      offset = indexOf(outer);
+    }
+    const range = this.createRange();
+    range.setStart(node, offset);
+    range.collapse(true);
+    return range;
   }
   get timeline() { if (!$.isNode(this) || $.kind(this) !== 9) illegal(); return timeline; }
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }

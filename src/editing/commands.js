@@ -6145,6 +6145,97 @@ function listFromBlocks(nodes, tagName) {
     return true;
 }
 
+// Taking items out of a list that is in no other list leaves their content
+// bare between the parts of the split list, as Chromium does, with breaks
+// only where two lines would otherwise run together. Returns false for any
+// other selection, which the general algorithm handles.
+function unlistItems(range, tagName) {
+    function itemAt(node, offset) {
+        if (isHtmlElement(node, ["ol", "ul"])) node = node.childNodes[offset] || node.lastChild;
+        while (node && !isHtmlElement(node, "li")) node = node.parentNode;
+        return node;
+    }
+    var first = itemAt(range.startContainer, range.startOffset);
+    var last = range.collapsed ? first : itemAt(range.endContainer, Math.max(0, range.endOffset - (isHtmlElement(range.endContainer, ["ol", "ul"]) ? 1 : 0)));
+    var list = first && first.parentNode;
+    if (!last || last.parentNode != list || !isHtmlElement(list, tagName || ["ol", "ul"])
+    || !isEditable(list) || !isEditable(first) || !isEditable(last)) return false;
+    var parent = list.parentNode;
+    for (var up = parent; up && isEditable(up); up = up.parentNode) {
+        if (isHtmlElement(up, ["li", "ol", "ul"])) return false;
+    }
+    function blank(node) {
+        return node.nodeType == Node.COMMENT_NODE || (node.nodeType == Node.TEXT_NODE && !/[^ \t\n\f\r]/.test(node.data));
+    }
+    function seen(node, step) {
+        while (node && blank(node)) node = node[step];
+        return node;
+    }
+    var items = [];
+    for (var node = first; node; node = node.nextSibling) {
+        if (isHtmlElement(node, "li")) items.push(node);
+        else if (!blank(node)) return false;
+        if (node == last) break;
+    }
+    if (items[items.length - 1] != last) return false;
+
+    // Earlier items go to a list of their own, so that content only ever
+    // moves forward of what is still in the list and a selection keeps both ends.
+    if (seen(first.previousSibling, "previousSibling")) {
+        var head = list.cloneNode(false);
+        if (seen(last.nextSibling, "nextSibling")) head.removeAttribute("id");
+        parent.insertBefore(head, list);
+        while (first.previousSibling) movePreservingRanges(first.previousSibling, head, 0);
+    }
+    var ref = list;
+    function at() { return getNodeIndex(ref); }
+    function br() { parent.insertBefore(document.createElement("br"), ref); }
+    function isBr(node) { return isHtmlElement(node, "br"); }
+    function endsLine(node) { return isBr(node) || (node && !isInlineNode(node)); }
+
+    var before = seen(list.previousSibling, "previousSibling");
+    if (before && isInlineNode(before) && !isBr(before)) br();
+    var moved = null;
+    items.forEach(function(item) {
+        if (moved && !endsLine(moved)) br();
+        // A block that is all the item holds goes with the item.
+        var only = seen(item.firstChild, "nextSibling");
+        if (isHtmlElement(only, ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6"]) && !seen(only.nextSibling, "nextSibling")) {
+            while (only.firstChild) movePreservingRanges(only.firstChild, item, getNodeIndex(only));
+            item.removeChild(only);
+        }
+        if (isBr(item.lastChild) && isBr(item.lastChild.previousSibling)) item.removeChild(item.lastChild);
+        // Styles of the list and the item stay with the text.
+        var css = [list.getAttribute("style"), item.getAttribute("style")].filter(Boolean).join("; ");
+        if (css && item.firstChild) {
+            var span = document.createElement("span");
+            span.setAttribute("style", css);
+            item.appendChild(span);
+            while (item.firstChild != span) movePreservingRanges(item.firstChild, span, -1);
+        }
+        // A caret after the placeholder break belongs on its line.
+        if (range.collapsed && range.startContainer == item && isBr(item.lastChild)
+        && range.startOffset == item.childNodes.length) range.setStart(item, range.startOffset - 1), range.collapse(true);
+        var start = at();
+        moved = item.lastChild;
+        while (item.firstChild) movePreservingRanges(item.firstChild, parent, at());
+        if (range.startContainer == item) range.setStart(parent, start);
+        if (range.endContainer == item) range.setEnd(parent, start);
+        if (!moved) {
+            br();
+            moved = ref.previousSibling;
+        }
+        list.removeChild(item);
+    });
+    var after = list;
+    if (!seen(list.firstChild, "nextSibling")) {
+        after = seen(list.nextSibling, "nextSibling");
+        parent.removeChild(list);
+    }
+    if (after && !endsLine(moved)) parent.insertBefore(document.createElement("br"), after);
+    return true;
+}
+
 function toggleLists(tagName) {
     // "Let mode be "disable" if the selection's list state is tag name, and
     // "enable" otherwise."
@@ -6335,6 +6426,9 @@ function toggleLists(tagName) {
                 return;
             }
         }
+        var owner = listItemAt(range.startContainer);
+        if (!(owner && isHtmlElement(owner.parentNode.parentNode, ["td", "th"]))
+        && unlistItems(range, tagName.toLowerCase())) return;
         // A cell is a separate line container even if adjacent cells
         // were selected. Restore its inline children in place.
         nodeList = nodeList.filter(function(node) {
@@ -7949,6 +8043,21 @@ commands.indent = {
             }
         }
 
+        // Block extension takes in a whole list when the selection covers
+        // all of its text. It is the items that are indented, not the list.
+        for (var i = 0; i < nodeList.length;) {
+            var list = nodeList[i];
+            if (isHtmlElement(list, ["ol", "ul"]) && (getActiveRange().startContainer == list
+            || isDescendant(getActiveRange().startContainer, list)
+            || isDescendant(getActiveRange().endContainer, list))) {
+                nodeList.splice.apply(nodeList, [i, 1].concat([].filter.call(list.childNodes, function(child) {
+                    return isHtmlElement(child, ["li", "ol", "ul"]) && isEditable(child);
+                })));
+            } else {
+                i++;
+            }
+        }
+
         // "While node list is not empty:"
         while (nodeList.length) {
             // "Let sublist be a list of nodes, initially empty."
@@ -9468,6 +9577,8 @@ commands.justifyright = {
 commands.outdent = {
     preservesOverrides: true,
     action: function() {
+        if (unlistItems(getActiveRange())) return true;
+
         // "Let items be a list of all lis that are ancestor containers of the
         // range's start and/or end node."
         //

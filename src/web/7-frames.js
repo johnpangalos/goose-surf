@@ -937,6 +937,7 @@ K.enterWorker = o => {
       delete CLONES[type];
     }
   }
+  for (const k of K.audioInterfaces) delete G[k]; // Web Audio is for windows
   if (o.worker.service) delete G.Worker;
   else {
     for (const k of ['CookieStore', 'cookieStore', 'CookieStoreManager', 'CookieChangeEvent']) delete G[k];
