@@ -7818,6 +7818,8 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.band_has_prev = false;
     es.band_ranges.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
+    // Nothing of this frame is kept for the next one.
+    if es.strip_allow && !es.frame_ready && paint_and_encode_strips(es, x, y, w, h) { es.strip_done = true; return; }
     fb_fill(es, bg, w * h * 3);
     es.cm_for = -1;
     es.fb_clean_bg = if !es.in_layer && (bg & 255) == 255 { bg } else { -1 };
@@ -8092,11 +8094,11 @@ recursive fn strip_mark_range(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_r
     return true, min_s, max_s;
 }
 
-const FIRST_STRIP_ROWS = 192;
+const SMALL_STRIP_ROWS = 192;
 const STRIP_REACH = 65536.0;
 fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
     let large = h >= 1024 && w * h > 1398101;
-    if es.print || w <= 0 || h <= 0 || w > 8192 || w * h * 3 < 524288 || (!large && es.captured) ||
+    if es.print || w <= 0 || h <= 0 || w > 8192 || w * h * 3 < 524288 ||
        x != floor(x) || y != floor(y) || es.sel_lo.len > 0 || es.hi_spans.len > 0 {
         return false;
     }
@@ -8128,9 +8130,8 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
     let stride = 3 * w;
     let row_stride = stride + 1;
     let rows = band_rows(stride);
-    // A first capture is often the only one, so it can use strips small
-    // enough for the CPU cache instead of filling a frame nobody reads again.
-    let strip_bands = max(1, min(22, (if large { 528 } else { FIRST_STRIP_ROWS }) / rows));
+    // Strips of a common viewport stay small enough for the CPU cache.
+    let strip_bands = max(1, min(22, (if large { 528 } else { SMALL_STRIP_ROWS }) / rows));
     let strip_rows = rows * strip_bands;
     let n_strips = (h + strip_rows - 1) / strip_rows;
     if n_strips < 2 || n_strips > 256 { return false; }
@@ -8214,6 +8215,9 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
                 encode_band_fast(es, band_src, es.zhash_base, row_stride, is_last);
                 es.zhash_base += n + 1;
             }
+            // The same bytes as png_bands writes for a frame it keeps, so that
+            // a later screenshot of an unchanged page is the same file.
+            if !large && !is_last { pad_band(es); }
             let band_crc = crc_of(es.zout[at..]);
             idat_crc = crc_combine(idat_crc, band_crc, es.zout.len - at);
             sum = png_sum(sum, local, n);
@@ -9590,6 +9594,18 @@ fn png_bands_strip(es: Es&) {
     }
 }
 
+// Pad non-final bands with 0..2 empty stored blocks so every band
+// ends at zout.len % 3 == 1, keeping per-band base64 byte-invariant.
+fn pad_band(es: Es&) {
+    let rem = (es.zout.len - 1) % 3;
+    if rem == 1 {
+        let pad5: u8[5] = [0, 0, 0, 255, 255];
+        es.zout.append(pad5[..]);
+    } else if rem == 2 {
+        let pad10: u8[10] = [0, 0, 0, 255, 255, 0, 0, 0, 255, 255];
+        es.zout.append(pad10[..]);
+    }
+}
 fn png_bands(es: Es&) {
     let stride = 3 * es.pw;
     let row_stride = stride + 1;
@@ -9689,18 +9705,7 @@ fn png_bands(es: Es&) {
                 encode_band_fast(es, band_src, es.zhash_base, row_stride, end == es.ph);
                 es.zhash_base += n + 1;
             }
-            // Pad non-final bands with 0..2 empty stored blocks so every band
-            // ends at zout.len % 3 == 1, keeping per-band base64 byte-invariant.
-            if align_bands && i + 1 < count {
-                let rem = (es.zout.len - 1) % 3;
-                if rem == 1 {
-                    let pad5: u8[5] = [0, 0, 0, 255, 255];
-                    es.zout.append(pad5[..]);
-                } else if rem == 2 {
-                    let pad10: u8[10] = [0, 0, 0, 255, 255, 0, 0, 0, 255, 255];
-                    es.zout.append(pad10[..]);
-                }
-            }
+            if align_bands && i + 1 < count { pad_band(es); }
             band_crc = crc_of(es.zout[at..]);
         }
         idat_crc = crc_combine(idat_crc, band_crc, es.zout.len - at);
@@ -10271,9 +10276,9 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
     if !transparent && !jpeg && !webp && !has_overlay && caret.k != VK_OBJ &&
        ticket < 0 && stream.k != VK_OBJ && s == 1.0 &&
        es.sel_lo.len == 0 && es.hi_spans.len == 0 {
-        strip_done = paint_and_encode_strips(es, x, y, pw_i, ph_i);
+        es.strip_allow = true;
+        if ph_i >= 1024 && pw_i * ph_i > 1398101 { strip_done = paint_and_encode_strips(es, x, y, pw_i, ph_i); }
     }
-    es.captured = true;
     if !strip_done && transparent && !jpeg {
         // what differs between a black and a white canvas is transparent
         es.under = 0;
@@ -10308,7 +10313,13 @@ recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
             }
         }
         es.itmp.clear();
-    } else if !strip_done { paint(es, x, y, s, pw_i, ph_i); paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
+    } else if !strip_done {
+        es.strip_done = false;
+        paint(es, x, y, s, pw_i, ph_i);
+        strip_done = es.strip_done;
+        if !strip_done { paint_caret(es, caret); paint_overlay(es, overlay); paint_overlay_quads(es, overlay_q); }
+    }
+    es.strip_allow = false;
     if has_overlay { es.frame_ready = false; es.raster_ver = -1; }
     es.profile_canvas_paint = false;
     let painted = if profile { page_ticks(es) } else { 0 };
