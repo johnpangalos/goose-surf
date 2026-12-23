@@ -1,6 +1,5 @@
 # Sourced by the build and compile-only probe. Use a separate cache for
 # each release so switching branches never reuses a different archive.
-# v2026.6-14 leaves a macro defined in native C and breaks ks-serve.
 goose_version=v2026.6-18
 goose=goose-to-wasm-$goose_version-linux-x64
 wtime_version=0.18.39

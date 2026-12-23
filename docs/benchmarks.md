@@ -123,6 +123,28 @@ Goose led these [four comparisons](rotating-4b41635.tsv) on time and
 memory. The other 20 tasks still use saved reference timings. The
 one-minute load before each fresh comparison ranged from 28.7 to 29.7.
 
+### Many tabs at once
+
+`tools/bench-parallel.mjs` keeps 16 tabs busy. Each visit opens a tab,
+loads a local page at 1280 x 800, captures a PNG and closes the tab. Both
+browsers get the same CDP calls from one client. These are pages per
+second on a shared 4-CPU Xeon at 2.1 GHz on December 23, 2026, as the
+range of two interleaved 4-second runs. The Clang engine kept its frame
+pointers for profiling.
+
+| Page | Chromium 159.0.8154.6 | Goose, wtime-aot | Goose, Clang |
+|---|---:|---:|---:|
+| Article with a grid, cards and links | 14.8-16.5 | 122.7-126.2 | 161.9-188.2 |
+| Table with 500 rows | 26.3-28.2 | 89.5-98.0 | 154.9-175.5 |
+| The same table built by a script | 27.3-27.9 | 78.1-84.2 | 139.3-158.5 |
+
+Peak process-tree PSS was 111-154 MiB for Goose and 497-607 MiB for Chromium.
+
+```sh
+KS_HOST=out/ks-serve node tools/bench-parallel.mjs goose article 16
+CHROMIUM=/path/to/chrome-headless-shell node tools/bench-parallel.mjs chromium article 16
+```
+
 ### Repeating the same build at different loads
 
 We ran the same `6080d40` binary twice on December 16, 2026. We repeated
