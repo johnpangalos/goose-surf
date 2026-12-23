@@ -396,6 +396,8 @@ async function escapedIdentifiers(page) {
   const cases = [
     ['f😀oo','f😀oo'], ['f\\1f600 oo','f😀oo'], ['f\\éoo','féoo'],
     ['f\\😀oo','f😀oo'], ['\\𐍈tail','𐍈tail'], ['end\\😀','end😀'],
+    ['\u1680tea','\u1680tea'], ['tea\ufeff','tea\ufeff'],
+    ['\\feff tea','\ufefftea'], ['tea\\1680 ','tea\u1680'],
   ];
   const rows = await page.evaluate(inputs => {
     const rows = [], p = 'animation-name';
@@ -428,6 +430,27 @@ async function escapedIdentifiers(page) {
       assert.deepEqual(rows.shift(),[id,input,values,values,values,'TypeError',values]);
     }
   }
+  const parsed = await page.evaluate(() => {
+    const list = (p, s) => CSSStyleValue.parseAll(p, s).map(String);
+    const rejected = (p, s) => {
+      try { CSSStyleValue.parseAll(p, s); } catch (e) { return e.name; }
+    };
+    const names = '\t tea\u1680 ,\n \ufefftea  ';
+    return [
+      String(CSSStyleValue.parse('animation-name', names)),
+      list('animation-name', names),
+      list('animation-duration', '1s, 2s'),
+      CSSStyleValue.parseAll('animation-iteration-count', '2, infinite, 3').map(v => v.value),
+      list('animation-timing-function', 'steps(3, start)'),
+      list('font-feature-settings', '"a,bx"'),
+      rejected('animation-name', 'tea\u1680, two words'),
+      rejected('animation-iteration-count', '1, 2 3'),
+    ];
+  });
+  assert.deepEqual(parsed, [
+    'tea\u1680', ['tea\u1680','\ufefftea'], ['1s','2s'], [2,'infinite',3],
+    ['steps(3, start)'], ['"a,bx"'], 'TypeError', 'TypeError',
+  ]);
 }
 
 // Sample the endpoints and midpoint of each CSS Syntax identifier range,
