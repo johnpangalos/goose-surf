@@ -15,6 +15,7 @@ const SHOW_ALL: i64 = 0;
 const SHOW_AROUND: i64 = 1;
 const SHOW_BETWEEN: i64 = 2;
 const SHOW_NORMAL: i64 = 3;
+const MANY_LINES: i64 = 20000;
 // What a grid's cell holds.
 const CELL_USED: u8 = 1;   // an item
 const CELL_RIGHT: u8 = 2;  // one that goes on into the next column
@@ -333,10 +334,12 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
     let main = r.cols == (g.kind == GAP_ROW);
     let size = if g.kind == GAP_ROW { g.w } else { g.h };
     var starts: i64[>..] = [];
+    var firsts: i64[>..] = []; // how many gaps the lines before have
     var total: i64 = 0;
     var at = g.at;
     for l in g.nr {
         starts.push(at);
+        firsts.push(total);
         let n = es.gap_edges[at + 2] as! i64;
         total += max(0, n - 1);
         at += 3 + n * 2;
@@ -375,7 +378,8 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
     for l in g.nr - 1 {
         let one = if g.up { l + 1 } else { l };
         let two = if g.up { l } else { l + 1 };
-        // where the gaps on either side meet this one, from its start
+        // where the gaps on either side meet this one, from its start, and how
+        // wide their own lines are
         var cuts: f64[>..] = [];
         for k in [one, two] {
             let e = starts[k] + 3;
@@ -383,12 +387,12 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
                 let a = if g.back { es.gap_edges[e + i * 2 + 3] } else { es.gap_edges[e + i * 2 + 1] };
                 let b = if g.back { es.gap_edges[e + i * 2] } else { es.gap_edges[e + i * 2 + 2] };
                 var j = cuts.len;
-                cuts.push(a); cuts.push(b);
-                while j > 0 && cuts[j - 2] > a { cuts[j] = cuts[j - 2]; cuts[j + 1] = cuts[j - 1]; j -= 2; }
+                cuts.push(a); cuts.push(b); cuts.push(0.0);
+                while j > 0 && cuts[j - 3] > a { for n in 3 { cuts[j + n] = cuts[j + n - 3]; } j -= 3; }
                 cuts[j] = a; cuts[j + 1] = b;
+                cuts[j + 2] = gap_width(o, vals, firsts[k] + i, total, es.p_s);
             }
         }
-        let rule = gap_width(o, vals, 0, max(1, total), es.p_s);
         // Pieces that reach for each other across a gap on one side make one line.
         let whole = r.insets[2].join && r.insets[3].join;
         let from = parts.len;
@@ -397,8 +401,9 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
         while i < cuts.len {
             let a = cuts[i];
             var b = cuts[i + 1];
-            i += 2;
-            while i < cuts.len && cuts[i] <= b { b = max(b, cuts[i + 1]); i += 2; }
+            var rule = cuts[i + 2];
+            i += 3;
+            while i < cuts.len && cuts[i] <= b { b = max(b, cuts[i + 1]); rule = max(rule, cuts[i + 2]); i += 3; }
             parts.push(GapPart { b0: b0, b1: a, shown: true, through: whole, joined: true, rule: rule });
             b0 = b;
         }
@@ -461,9 +466,13 @@ fn column_lines(rows: const ColRun[:], total: i64, r: const GapRules&, o: const 
     let pitch = abs_f(rows[0].pitch);
     let w = rows[0].w;
     var gaps: i64 = 0;
-    for x in rows { if x.gap >= 0.0 { gaps += 1; } }
+    var many: i64 = 0;
+    for x in rows { many = max(many, x.n); if x.gap >= 0.0 { gaps += 1; } }
+    // A page may ask for any number of columns. Past some there are no lines
+    // next to those that hold nothing.
+    many = min(total, max(many, MANY_LINES / rows.len));
     if r.cols {
-        for k in 1..total {
+        for k in 1..many {
             var row: i64 = 0;
             lines.push(GapLine { cols: true, a0: ((k - 1) as f64) * pitch + w, a1: (k as f64) * pitch, index: k - 1, count: total - 1, at: parts.len, n: rows.len });
             for i in rows.len {
@@ -489,12 +498,12 @@ fn column_lines(rows: const ColRun[:], total: i64, r: const GapRules&, o: const 
     for i in rows.len {
         let x = rows[i];
         if x.gap < 0.0 || i == 0 { continue; }
-        lines.push(GapLine { cols: false, a0: x.y - x.gap, a1: x.y, index: row, count: gaps, at: parts.len, n: total });
+        lines.push(GapLine { cols: false, a0: x.y - x.gap, a1: x.y, index: row, count: gaps, at: parts.len, n: many });
         row += 1;
         let up = rows[i - 1].n;
-        for k in total {
+        for k in many {
             var p = GapPart { b0: (k as f64) * pitch, b1: (k as f64) * pitch + w, shown: gap_shown(r, false, k < up, k < x.n) };
-            if k + 1 < total {
+            if k + 1 < many {
                 p.joined = gap_shown(o, false, k < up, k + 1 < up) || gap_shown(o, false, k < x.n, k + 1 < x.n);
                 p.rule = gap_width(o, vals, k, total - 1, scale);
             }
@@ -539,7 +548,7 @@ fn draw_rules(es: Es&, b: i64) {
     let nested = pieces > 0 && es.slices[lb_sl(es, q)].columns >= 0;
     if q.iclip != q.clip { set_clip(es, q.iclip); }
     for part in if nested { pieces } else { 1 } {
-        var own = runs[..];
+        var one = [runs[0]];
         var g = GapBox { kind: GAP_GRID, x: runs[0].x, y: 0.0, w: runs[0].w, h: 0.0, turn: turn, rtl: runs[0].pitch < 0.0, at: 0, cells: 0 };
         if nested {
             let piece = es.slices[lb_sl(es, q) + part];
@@ -550,11 +559,9 @@ fn draw_rules(es: Es&, b: i64) {
             x.h = piece.h - (y - piece.y);
             x.y = y;
             if piece.off + piece.h >= piece.all - 0.01 { x.h -= lb_pb(es, q) + lb_bb(es, q); }
-            runs.clear();
-            runs.push(x);
-            own = runs[..];
+            one[0] = x;
         }
-        draw_all_gaps(es, g, b, cols, rows, vals[..], own, max(total, own[0].n), ax, ay);
+        draw_all_gaps(es, g, b, cols, rows, vals[..], if nested { one[..] } else { runs[..] }, max(total, one[0].n), ax, ay);
     }
     if q.iclip != q.clip { set_clip(es, q.clip); }
 }

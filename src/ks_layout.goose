@@ -401,6 +401,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.slices.clear();
     es.items.clear();
     es.floats.clear();
+    es.shape_edges.clear();
     es.clips.clear();
     es.tforms.clear();
     es.form3.clear();
@@ -480,6 +481,7 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.items.clear();
         es.opens.clear();
         es.floats.clear();
+        es.shape_edges.clear();
         es.zl.clear();
         let _trimmed = trim_memory();
     }

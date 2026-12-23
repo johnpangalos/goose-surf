@@ -24,6 +24,10 @@ for (const direction of ['ltr', 'rtl']) {
       main > :nth-child(4) { width: 160px }`, items(7))]);
   }
 }
+for (const side of ['start', 'end']) {
+  cases.push([`grid joined ${side}`, page(`main { display: grid; grid-template-columns: repeat(3, 90px); gap: 20px; ${rules}
+    column-rule-width: 10px, 2px; row-rule-break: intersection; row-rule-inset-junction-${side}: overlap-join }`, items(9))]);
+}
 for (const flow of ['row-reverse', 'column', 'column-reverse']) {
   cases.push([`flex ${flow}`, page(`main { display: flex; flex-flow: ${flow} wrap; gap: 20px;
     height: 160px; ${rules} } main > * { width: 90px }`, items(7))]);

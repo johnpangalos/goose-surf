@@ -685,7 +685,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
             if c < 32 || c >= 127 { break; }
             if i + 1 < end {
                 let nx = es.ltext[i + 1] as i64;
-                if nx >= 0x300 && (nx <= 0x36F || hosted && (nx == 0xFE0F || nx == 0x20E3)) { break; }
+                if nx >= 0x300 && (nx <= 0x36F || spacing != 0.0 && wrap_mark(nx) || hosted && (nx == 0xFE0F || nx == 0x20E3)) { break; }
             }
             w += ascii_chars[base + c].adv * size + spacing;
             if !nokern && pc >= 0 {

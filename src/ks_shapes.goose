@@ -116,7 +116,6 @@ fn float_shape(es: Es&, c: i64, cw: f64, f: FloatB&) {
     if st < 0 || es.boxes[c].anon { return; }
     let v = style_kept_value(es, st, atom(es, "shape-outside"));
     if v.k != CV_STR { return; }
-    if es.floats.len == 0 { es.shape_edges.clear(); }
     let mark = es.vt.len;
     let text = es.strs[v.s];
     css_tokens(es, text.start, text.start + text.len);
