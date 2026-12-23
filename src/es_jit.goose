@@ -115,7 +115,7 @@ fn jit_precompile_prelude(es: Es&) {
     let n = es.objs[arr].el_len;
     if n <= 0 { return; }
     var req: i64[16] = [0; 16];
-    var lens: i64[24] = [0; 24];
+    var lens: i64[26] = [0; 26];
     var args_pv: u64[64] = [PV_UNDEF; 64];
     jit_sync_arenas(es, 0, lens[..]);
     let s0 = es.objs[arr].el_start;
@@ -197,6 +197,8 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
     lens[10] = mapents_len(es);
     lens[11] = es.map_live;
     lens[13] = 0;
+    lens[24] = accessors_len(es);
+    lens[25] = if es.hosted { es.start_ticks } else { -1 };
     if init_mask != 0 {
         if (init_mask & 1) != 0 && es.objs.len <= lens[0] { es.objs.resize(lens[0] + 256, Obj { cls: -1 }); es.jit_live_objs = lens[0]; }
         if (init_mask & 2) != 0 && es.props.len <= lens[1] { es.props.resize(lens[1] + 1024, Prop { key: -1, v: PV_UNDEF }); es.jit_live_props = lens[1]; }
@@ -393,6 +395,8 @@ fn jit_sync_light(es: Es&, lens: i64[:], hot_mask: i64) {
     lens[10] = mapents_len(es);
     lens[11] = es.map_live;
     lens[13] = 0;
+    lens[24] = accessors_len(es);
+    lens[25] = if es.hosted { es.start_ticks } else { -1 };
     if hot_mask != 0 {
         if (hot_mask & 1) != 0 && es.objs.len <= lens[0] { es.objs.resize(lens[0] + 256, Obj { cls: -1 }); es.jit_live_objs = lens[0]; }
         if (hot_mask & 2) != 0 && es.props.len <= lens[1] { es.props.resize(lens[1] + 1024, Prop { key: -1, v: PV_UNDEF }); es.jit_live_props = lens[1]; }
@@ -419,6 +423,7 @@ fn jit_trim_arenas(es: Es&, lens: i64[:]) {
     es.jit_live_envs = if lens[3] < es.envs.len { lens[3] } else { -1 };
     es.jit_live_env_vals = if lens[4] < es.env_vals.len { lens[4] } else { -1 };
     es.jit_live_mapents = if lens[10] < es.mapents.len { lens[10] } else { -1 };
+    es.jit_live_accessors = if lens[24] < es.accessors.len { lens[24] } else { -1 };
     let m = lens[13];
     if m != 0 {
         if (m & 32) != 0 && lens[5] < es.strs.len { es.strs.resize(lens[5]); }
@@ -436,8 +441,16 @@ fn jit_refill_arena(es: Es&, kind: i64, need: i64, scale: i64, lens: i64[:]) -> 
     let n = max(need, 1);
     let q_obj = min(2048, 256 * scale);
     let q_big = min(4096, 1024 * scale);
-    let q_small = min(256, 16 * scale);
-    let q_large = min(1024, 64 * scale);
+    let q_small = min(256, 32 * scale);
+    let q_large = min(4096, 256 * scale);
+    if kind == 10 {
+        let cur = lens[24];
+        let add = max(n, min(1024, 256 * scale));
+        es.accessors.resize(cur + add, Accessor {});
+        es.jit_live_accessors = cur;
+        es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
+        return 0;
+    }
     if kind == 8 {
         let cur = lens[14];
         let add = max(n, min(256, 16 * scale));
@@ -560,7 +573,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
     if es.depth > 380 || argc > 64 { return false, true; }
 
     var req: i64[16] = [0; 16];
-    var lens: i64[24] = [0; 24];
+    var lens: i64[26] = [0; 26];
     var args_pv: u64[64] = [PV_UNDEF; 64];
 
     // Zero-sync fast probe: reject unsupported or cold templates BEFORE jit_sync_arenas!
@@ -921,6 +934,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                     es.jit_live_envs = if lens[3] < es.envs.len { lens[3] } else { -1 };
                     es.jit_live_env_vals = if lens[4] < es.env_vals.len { lens[4] } else { -1 };
                     es.jit_live_mapents = if lens[10] < es.mapents.len { lens[10] } else { -1 };
+                    es.jit_live_accessors = if lens[24] < es.accessors.len { lens[24] } else { -1 };
                     es.map_live = lens[11];
                     lens[13] = 0;
                     jit_sync_arenas(es, req[15], lens[..]);
@@ -1012,6 +1026,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
             es.jit_live_objs = if lens[0] < es.objs.len { lens[0] } else { -1 };
             es.jit_live_props = if lens[1] < es.props.len { lens[1] } else { -1 };
             es.jit_live_els = if lens[2] < es.els.len { lens[2] } else { -1 };
+            es.jit_live_accessors = if lens[24] < es.accessors.len { lens[24] } else { -1 };
             es.gc_free = lens[8];
             let fobj = req[1];
             let n = req[2];
@@ -1035,10 +1050,30 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
             lens[1] = props_len(es);
             lens[2] = els_len(es);
             lens[8] = es.gc_free;
+            lens[24] = accessors_len(es);
             if es.objs.len != old_cap0 || es.props.len != old_cap1 || es.els.len != old_cap2 || es.accessors.len != old_acc {
                 es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
             }
             req[0] = pv_tag(VK_OBJ, a as i32) as! i64;
+            req[1] = 1;
+            status = es_jit_run(1, req[..], args_pv[..], lens[..]);
+            continue;
+        } else if status == JIT_REQ_PMAP_ADD {
+            let old_cap1 = es.props.len;
+            let old_pm = es.pmap_slots.len;
+            es.jit_live_props = if lens[1] < es.props.len { lens[1] } else { -1 };
+            es.jit_live_accessors = if lens[24] < es.accessors.len { lens[24] } else { -1 };
+            es.proto_ver = lens[7];
+            let p = add_prop(es, req[1], req[2], val_unpack(req[3] as! u64), req[4]);
+            lens[1] = props_len(es);
+            lens[7] = es.proto_ver;
+            if es.props.len != old_cap1 {
+                es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
+            }
+            if es.pmap_slots.len != old_pm {
+                es_jit_set_arenas_d(es.tmpl_tier[..], es.proto_bits[..], es.pmap_slots[..], es.base_pmap[..], es.nodes[..], es.attrs[..]);
+            }
+            req[0] = p;
             req[1] = 1;
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
             continue;

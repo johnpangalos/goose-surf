@@ -247,7 +247,7 @@ fn heap_slots(es: const Es&) -> i64 {
         es.seed_envs.len * 12 + es.seed_entries.len * 16 + es.seed_proto_map.count * 16 +
         (es.seed_dirs.len + es.seed_chunks.len) * 4 +
         (es.seed_refs.len + es.seed_pins.len + es.script_literals.len + es.sel_names.len) * 8 +
-        objs_len(es) * 85 + props_len(es) * 17 + es.accessors.len * 8 +
+        objs_len(es) * 85 + props_len(es) * 17 + accessors_len(es) * 8 +
         (els_len(es) + env_vals_len(es) + es.consts.len) * 8 + envs_len(es) * 12 +
         es.maptabs.len * 12 + mapents_len(es) * 29 + es.strs.len * 30 +
         es.units.len * 2 + es.bytes.len + es.src.len + es.code.len * 2 + (es.wide_code.len + es.wide_base.len + es.script_refs.len) * 4;

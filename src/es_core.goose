@@ -1281,6 +1281,7 @@ root struct Es {
     jit_meta_floor: i64 = -1, jit_meta_dmg: i64 = -1, jit_meta_auto: i64 = -1, jit_meta_node_mut: bool = false,
     jit_live_objs: i64 = -1, jit_live_props: i64 = -1, jit_live_els: i64 = -1,
     jit_live_envs: i64 = -1, jit_live_env_vals: i64 = -1, jit_live_mapents: i64 = -1,
+    jit_live_accessors: i64 = -1,
     svg_motion: dictionary<i64, i64> = dictionary<i64, i64> {}, // node -> sampled x, y, dx, dy, startOffset, class, motion matrix, points, gradient transform, viewBox and filter values
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
     pseudo_motion: bool = false,
@@ -2829,6 +2830,7 @@ inline fn els_len(es: const Es&) -> i64 { return if es.jit_live_els >= 0 { es.ji
 inline fn envs_len(es: const Es&) -> i64 { return if es.jit_live_envs >= 0 { es.jit_live_envs } else { es.envs.len }; }
 inline fn env_vals_len(es: const Es&) -> i64 { return if es.jit_live_env_vals >= 0 { es.jit_live_env_vals } else { es.env_vals.len }; }
 inline fn mapents_len(es: const Es&) -> i64 { return if es.jit_live_mapents >= 0 { es.jit_live_mapents } else { es.mapents.len }; }
+inline fn accessors_len(es: const Es&) -> i64 { return if es.jit_live_accessors >= 0 { es.jit_live_accessors } else { es.accessors.len }; }
 
 fn jit_flush_spares(es: Es&) {
     if es.jit_live_objs >= 0 { if es.jit_live_objs < es.objs.len { es.objs.resize(es.jit_live_objs); } es.jit_live_objs = -1; }
@@ -2837,6 +2839,7 @@ fn jit_flush_spares(es: Es&) {
     if es.jit_live_envs >= 0 { if es.jit_live_envs < es.envs.len { es.envs.resize(es.jit_live_envs); } es.jit_live_envs = -1; }
     if es.jit_live_env_vals >= 0 { if es.jit_live_env_vals < es.env_vals.len { es.env_vals.resize(es.jit_live_env_vals); } es.jit_live_env_vals = -1; }
     if es.jit_live_mapents >= 0 { if es.jit_live_mapents < es.mapents.len { es.mapents.resize(es.jit_live_mapents); } es.jit_live_mapents = -1; }
+    if es.jit_live_accessors >= 0 { if es.jit_live_accessors < es.accessors.len { es.accessors.resize(es.jit_live_accessors); } es.jit_live_accessors = -1; }
 }
 
 fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {
@@ -3476,8 +3479,17 @@ fn seed_materialize_all_props(es: Es&, obj: i64) {
                 let sref = (((sp.v >> 32) as! u32) as! i32) as i64;
                 let g = seed_obj_for(es, r, gref);
                 let s = seed_obj_for(es, r, sref);
-                let acc = es.accessors.len as i32;
-                es.accessors.push(Accessor { getter: g as i32, setter: s as i32 });
+                var acc: i32 = 0;
+                if es.jit_live_accessors >= 0 && es.jit_live_accessors < es.accessors.len {
+                    let aid = es.jit_live_accessors;
+                    es.jit_live_accessors = aid + 1;
+                    acc = aid as i32;
+                    es.accessors[aid] = Accessor { getter: g as i32, setter: s as i32 };
+                } else {
+                    if es.jit_live_accessors >= 0 { es.jit_live_accessors = -1; }
+                    acc = es.accessors.len as i32;
+                    es.accessors.push(Accessor { getter: g as i32, setter: s as i32 });
+                }
                 v = pv_tag(VK_UNDEF, acc);
                 added += 2;
             } else {
@@ -3710,7 +3722,13 @@ fn set_access(es: Es&, p: i64, getter: i64, setter: i64) {
     let a = prop_access(es.props[p]);
     let pair = Accessor { getter: getter as i32, setter: setter as i32 };
     if a != 0 { es.accessors[a] = pair; }
-    else {
+    else if es.jit_live_accessors >= 0 && es.jit_live_accessors < es.accessors.len {
+        let aid = es.jit_live_accessors;
+        es.jit_live_accessors = aid + 1;
+        es.props[p].v = pv_tag(VK_UNDEF, aid as i32);
+        es.accessors[aid] = pair;
+    } else {
+        if es.jit_live_accessors >= 0 { es.jit_live_accessors = -1; }
         es.props[p].v = pv_tag(VK_UNDEF, es.accessors.len as i32);
         es.accessors.push(pair);
     }

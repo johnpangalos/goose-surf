@@ -1001,7 +1001,8 @@ for (const k of Object.getOwnPropertyNames(Location.prototype)) {
 Object.defineProperty(location, 'valueOf', { value: G.Object.prototype.valueOf, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(location, Symbol.toPrimitive, { value: undefined, writable: false, enumerable: false, configurable: false });
 Object.defineProperty(G, 'location', { get() { checkGlobal(this); return location; }, set(v) { checkGlobal(this); goTo(v); }, configurable: true, enumerable: true });
-if (K._prejit) K._prejit.push(Object.getOwnPropertyDescriptor(G, 'location').get);
+if (K._prejit) K._prejit.push(Object.getOwnPropertyDescriptor(G, 'location').get,
+  Object.getOwnPropertyDescriptor(G, 'window').get, K.now);
 const hist = [{ url: K.url, state: null, restoration: 'auto', x: 0, y: 0 }];
 let histAt = 0, historyHead = 0;
 K.historyGroup = {length:1, at:0};

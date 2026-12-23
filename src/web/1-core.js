@@ -926,6 +926,7 @@ const record = (type, target, x) => {
   if (observers.length === 0) return;
   notify({ type, target, addedNodes: x.added || nodeList([]), removedNodes: x.removed || nodeList([]), previousSibling: x.prev || null, nextSibling: x.next || null, attributeName: x.name || null, attributeNamespace: x.ns === undefined ? null : x.ns, oldValue: x.old === undefined ? null : x.old });
 };
+if (K._prejit) K._prejit.push(record);
 // A removed subtree is still watched until the observers have been told.
 const watchRemoved = (node, parent) => {
   for (const o of observers) {
