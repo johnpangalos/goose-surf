@@ -1918,8 +1918,9 @@ K.stopLoading = () => {
 // What the parser's new elements need done.
 const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
-    if (!$.connected(n)) continue;
     const name = $.name(n);
+    if (name === 'track') K.hasTracks = true;
+    if (!$.connected(n)) continue;
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if ($.attr(n,'nonce')) K.hideNonce(n);
     if ((name === 'animate' || name === 'animateMotion' || name === 'animateTransform' || name === 'set') && $.ns(n) === 1) svgMount(n);
@@ -1929,7 +1930,10 @@ const settleParsed = () => {
     else if (name === 'audio' || name === 'video') {
       K.media(n);
       if (name === 'video' && $.attr(n, 'poster')) K.image(n);
+      if ($.first(n)) K.syncTextTracks(n);
     }
+    // A script inside a media element runs before the rest of its tracks.
+    else if (name === 'track') { const media = $.parent(n); if (media instanceof HTMLMediaElement) K.syncTextTracks(media); }
     else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {

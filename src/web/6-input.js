@@ -863,7 +863,28 @@ const implicitSubmit = n => {
 
 // ----------------------------------------------------------- text editing
 const editRange = n => { const len = rawValue(n).length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
-const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = lc($.attr(n, 'contenteditable') ?? 'inherit'); if (v === 'false') break; if (v === '' || v === 'true' || v === 'plaintext-only') h = n; } return h; };
+// In design mode the whole document is editable, and the body (or else the
+// root element) hosts whatever no contenteditable="false" keeps out of it.
+const richHost = n => {
+  let h = null, body = null, top = null;
+  for (; n && $.kind(n) === 1; n = $.parent(n)) {
+    const v = lc($.attr(n, 'contenteditable') ?? 'inherit');
+    if (v === 'false') return h;
+    if (v === '' || v === 'true' || v === 'plaintext-only') h = n;
+    if ($.name(n) === 'body') body = n;
+    top = n;
+  }
+  // A plain text editor inside the document stays one.
+  return n && $.kind(n) === 9 && n.designMode === 'on' && !(h && plainHost(h)) ? body || top : h;
+};
+// Keys reach a design mode document even while no element has focus.
+// They go where the selection is: with neither, there is nothing to type into.
+const typingFocus = () => {
+  const on = $.focus();
+  if (on || document.designMode !== 'on') return on;
+  const r = selRange0();
+  return r && (K.richHost(r.startContainer) || document.body || document.documentElement);
+};
 K.richHost = n => richHost($.kind(n) === 1 ? n : $.parent(n));
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
 // Follow the moving end of a keyboard selection. Re-read the caret
@@ -1547,6 +1568,8 @@ const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data, targetRanges = null, fromExec = false) => {
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
+  // Nothing is typed into a part of the host that is not editable.
+  if (!K.richHost(r.startContainer)) return;
   const ranges = targetRanges ?? editTargets(r);
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType, targetRanges: ranges }))) return;
   const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
@@ -1557,7 +1580,7 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
   if (!r) return;
   const target = K.richHost(r.startContainer);
   if (!target || target !== K.richHost(r.endContainer) || !$.connected(target) || docOf(target) !== document) return;
-  if (target !== host && (target !== richHost($.focus()) || $.root(target) !== $.root(host) ||
+  if (target !== host && (target !== richHost(typingFocus()) || $.root(target) !== $.root(host) ||
       plainHost(target) !== plainHost(host))) return;
   host = target;
   const result = recordEdit(host, inputType, () => act(r, host));
@@ -1571,7 +1594,7 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
 // Take one sample for the whole capture, including transparent backgrounds.
 // The client can hide the caret through the ordinary CSS cascade.
 K.captureCaret = () => {
-  const host = $.focus(), r = selRange0();
+  const host = typingFocus(), r = selRange0();
   if (!host || !r || !r.collapsed || !richHost(host) || !$.contains(host, r.startContainer)) return;
   const css = getComputedStyle(host);
   if (css.visibility !== 'visible' || +css.opacity === 0) return;
@@ -1588,8 +1611,32 @@ const insertRich = (r, text) => {
   let c = r.startContainer, o = r.startOffset;
   if ($.kind(c) !== 3) { const k = $.kids(c, false), prev = k[o - 1]; if (prev && $.kind(prev) === 3) { c = prev; o = $.data(prev).length; } else { const t = document.createTextNode(''); insertNode(c, t, k[o] || null); c = t; o = 0; } }
   c.insertData(o, text);
+  dropPlaceholderNewline(c, o, o + text.length);
   const nr = new Range(); nr.setStart(c, o + text.length); nr.setEnd(c, o + text.length);
   selected(theSelection, nr);
+};
+// The newline that holds open a plain editor's final empty line goes once
+// text is typed there.
+const dropPlaceholderNewline = (c, start, end) => {
+  const rest = c.data.slice(end);
+  if ((rest && rest !== '\n') || c.data[end - 1] === '\n') return;
+  const host = richHost($.parent(c));
+  if (!host || !plainHost(host)) return;
+  const before = new Range(); before.setStart(host, 0); before.setEnd(c, start);
+  const after = new Range(); after.setStart(c, end); after.setEnd(host, $.kids(host, false).length);
+  if (!before.toString().endsWith('\n') || after.toString() !== '\n') return;
+  // The newline may be left in a text node of its own.
+  let t = c, at = end;
+  while ($.kind(t) !== 3 || at >= $.data(t).length) {
+    if ($.first(t) && t !== c) t = $.first(t);
+    else {
+      while (t !== host && !$.next(t)) t = $.parent(t);
+      if (t === host) return;
+      t = $.next(t);
+    }
+    at = 0;
+  }
+  t.deleteData(at, 1);
 };
 // A composition replaces the previous provisional range even if the IME
 // has selected only part of it. Selection offsets are relative to the text.
@@ -1616,7 +1663,7 @@ const composeRich = (n, host, p, commit) => {
     else if (run.text.length) return false;
   }
   const valid = () => {
-    if (r && $.focus() === n && $.connected(host) && docOf(host) === document &&
+    if (r && typingFocus() === n && $.connected(host) && docOf(host) === document &&
         K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host) return true;
     if (composing?.n === n) endComposition();
     return false;
@@ -1667,7 +1714,7 @@ const composeRich = (n, host, p, commit) => {
   return true;
 };
 K.composition = (p,commit = false) => {
-  const n = $.focus();
+  const n = typingFocus();
   if (!n) return false;
   if (composing && composing.n !== n) endComposition();
   if (!isEditable(n)) {
@@ -1686,7 +1733,7 @@ K.composition = (p,commit = false) => {
   caret(n,start,end);
   if (initial) {
     compositionEvent(n,'compositionstart',rawValue(n).slice(start,end));
-    if ($.focus() !== n) return false;
+    if (typingFocus() !== n) return false;
   }
   const c = composing = {n,start,end:start+text.length,text};
   compositionEvent(n,'compositionupdate',text);
@@ -1705,8 +1752,8 @@ K.composition = (p,commit = false) => {
   return true;
 };
 K.insertText = text => {
-  if (composing && composing.n === $.focus()) { K.composition({text},true); return; }
-  const n = $.focus();
+  if (composing && composing.n === typingFocus()) { K.composition({text},true); return; }
+  const n = typingFocus();
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }
   const h = richHost(n);
@@ -1738,6 +1785,16 @@ const deleteText = (n, back, word, fromExec = false) => {
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
+    // At the edge of its text node, the character is in a neighbour.
+    while (back ? !o : o === $.data(c).length) {
+      let k = c;
+      while (k !== host && !(back ? $.prev(k) : $.next(k))) k = $.parent(k);
+      if (k === host) return;
+      k = back ? $.prev(k) : $.next(k);
+      while ($.first(k)) k = back ? $.last(k) : $.first(k);
+      if ($.kind(k) !== 3) { removeNode(k); return; }
+      c = k; o = back ? $.data(k).length : 0;
+    }
     const edge = characterEdge($.data(c), o, !back, true);
     if (edge !== o) {
       const start = Math.min(o, edge);
@@ -1774,7 +1831,7 @@ const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectal
 // A question about a command: an unknown one, or one that fails, answers `or`.
 K.editing = (ask, c, or) => {
   if (ask === 'Supported' && CONTROL_EXTRA.has(c)) return true;
-  const n = $.focus();
+  const n = typingFocus();
   if (ask === 'Enabled' && n && isEditable(n)) {
     const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
     const r = editRange(n);
@@ -1797,10 +1854,10 @@ K.editing = (ask, c, or) => {
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
-const editCommand = (c, v, byKey = false) => { try { return commands().execCommand(c, false, v, undefined, byKey); } catch { return false; } };
+const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
-  const n = $.focus();
+  const n = typingFocus();
   if (c === 'copy' || c === 'cut' || c === 'paste') return !executing && (c === 'paste' ? pasteClipboard(true) : copySelection(c, true));
   if (n && isEditable(n)) {
     if (c === 'selectall') { selectAll(n); return true; }
@@ -1880,7 +1937,7 @@ const copySelection = (type, fromExec) => {
       if (data.length || dt._cleared) { const board = K.clipboard(); board.data = data; board.items = []; }
       return true;
     }
-    const n = $.focus();
+    const n = typingFocus();
     if (n && isEditable(n)) {
       const r = editRange(n), text = n.type === 'password' ? '' : rawValue(n).slice(r.start, r.end);
       if (!text) return true;
@@ -1906,7 +1963,7 @@ const pasteClipboard = fromExec => {
     for (const [type, v] of K.clipboard().data) dt.setData(type, v);
     hide(dt, '_external', true);
     if (!clipEvent('paste', dt)[0]) return true;
-    const n = $.focus();
+    const n = typingFocus();
     let text = K.clip;
     if (n && isEditable(n)) {
       if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
@@ -2047,7 +2104,7 @@ const charKey = (p, text) => {
   const t = keyTarget();
   const code = text.charCodeAt(0);
   if (!fire(t, new KeyboardEvent('keypress', { ...keyInit(p), keyCode: code, charCode: code, which: code }))) return;
-  const n = $.focus();
+  const n = typingFocus();
   if (!n) { if (text === ' ') defaultKey(p); return; }
   if (text === '\r' || text === '\n') {
     if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); }
@@ -2055,7 +2112,7 @@ const charKey = (p, text) => {
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
@@ -2065,7 +2122,7 @@ const charKey = (p, text) => {
   K.insertText(text);
 };
 const defaultKey = p => {
-  const n = $.focus(), k = p.key, mod = p.modifiers & 6;
+  const n = typingFocus(), k = p.key, mod = p.modifiers & 6;
   if (mod && lc(k) === 'a') { selectAll(n); return; }
   if (mod && lc(k) === 'z' && n) { runHistory(n, !!(p.modifiers & 8)); return; }
   if (mod && lc(k) === 'y' && n) { runHistory(n, true); return; }
@@ -2079,7 +2136,7 @@ const defaultKey = p => {
   if (mod && lc(k) === 'v') { pasteClipboard(false); return; }
   if (n && dated(n) && fieldKey(n, k, p)) return;
   if (k === 'Tab') {
-    K.advanceTab(n, !!(p.modifiers & 8));
+    K.advanceTab($.focus(), !!(p.modifiers & 8));
     // Going backwards arrives at a date or time control's last field.
     const to = $.focus();
     if (p.modifiers & 8 && to && to !== n && dated(to)) { const st = fieldsOf(to); st.i = st.order.length - 1; }
@@ -2150,8 +2207,8 @@ const defaultKey = p => {
     revealCaret(n, to);
     return;
   }
-  if (n && (isEditable(n) || richHost(n))) return;
-  const on = n || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
+  if ($.focus() && (isEditable(n) || richHost(n))) return;
+  const on = $.focus() || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
   const page = (box ? $.metrics(box)[1] : G.innerHeight) * 0.875;
   const dy = { PageDown: page, PageUp: -page, ' ': p.modifiers & 8 ? -page : page, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k], dx = { ArrowLeft: -40, ArrowRight: 40 }[k];
   if (dx || dy) scrollFrom(on, dx || 0, dy || 0);

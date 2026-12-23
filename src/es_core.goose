@@ -437,6 +437,7 @@ const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
 const NS_FORM_ASSOC: i64 = 64;
+const NS_DESIGN_MODE: i64 = 128; // a document whose designMode is on
 const NS_DOM_IMAGE: i64 = 16384; // SVG image loaded by the DOM rather than the CSS image cache
 const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML document
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.

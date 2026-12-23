@@ -396,7 +396,7 @@ fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
     var dash = false;
     if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
     if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
-       permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) || attr_has(es, n, es.hp_nonce) { es.hp_seen.push(n); }
+       permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || c == HT_TRACK || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) || attr_has(es, n, es.hp_nonce) { es.hp_seen.push(n); }
 }
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);

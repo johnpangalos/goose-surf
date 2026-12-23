@@ -1478,7 +1478,7 @@ fn sel_writable(es: Es&, n: i64) -> bool {
         if v >= 0 { return !str_eq_ascii(es, v, "false"); }
         c = es.nodes[c].parent;
     }
-    return false;
+    return c >= 0 && es.nodes[c].kind == NK_DOCUMENT && (es.nodes[c].state & (NS_DESIGN_MODE as u16)) != 0;
 }
 fn sel_editing_host(es: Es&, n: i64) -> bool {
     if n < 0 || es.nodes[n].kind != NK_ELEMENT { return false; }

@@ -133,34 +133,52 @@ const parseWebVTT = (text, track) => {
   }
   return true;
 };
-const loadTrackElement = el => {
-  const src = $.attr(el, 'src');
-  const st = el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: null, generation: 0 });
-  if (st.loadedSrc === src && st.readyState >= 1) return;
-  const generation = ++st.generation;
-  if (st.loadedSrc !== null) {
-    const cues = el.track[TRACK].all;
-    for (const cue of cues) cue[TRACK].track = null;
-    cues.length = 0;
-    updateActiveCues(el.track);
-  }
-  st.loadedSrc = src;
-  if (!src || el.track.mode === 'disabled') { st.readyState = 0; return; }
-  st.readyState = 1;
-  const url = resolved(src);
-  if (!url) { st.readyState = 3; setTimeout(() => { if (st.generation === generation) fireSimple(el, 'error'); }, 0); return; }
-  G.fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(txt => {
-    if (st.generation !== generation) return;
-    const tr = el.track;
-    if (parseWebVTT(txt, tr)) { st.readyState = 2; fireSimple(el, 'load'); }
-    else { st.readyState = 3; fireSimple(el, 'error'); }
-  }).catch(() => {
-    if (st.generation !== generation) return;
-    st.readyState = 3;
-    fireSimple(el, 'error');
-  });
-};
+// The track processing model. A load starts in a later task, and only for a
+// track of a media element whose mode is not disabled.
 const TRACK_STATE = $.symbol('track state');
+const trackState = el => el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: undefined, generation: 0, queued: false });
+const scheduleTrack = el => {
+  const st = trackState(el);
+  if (st.queued) return;
+  st.queued = true;
+  queueTask(() => { st.queued = false; loadTrackElement(el); });
+};
+const dropCues = track => {
+  const cues = track[TRACK].all;
+  for (const cue of cues) cue[TRACK].track = null;
+  cues.length = 0;
+  updateActiveCues(track);
+};
+// A new URL discards what the old one gave, even while the track is disabled.
+const trackSrcChanged = el => {
+  const st = trackState(el);
+  if (st.loadedSrc !== undefined) dropCues(el.track);
+  st.generation++;
+  st.loadedSrc = undefined;
+  st.readyState = 0;
+  scheduleTrack(el);
+};
+const loadTrackElement = el => {
+  const media = $.parent(el);
+  if (!media || docOf(el) !== document || !(media instanceof G.HTMLMediaElement) || el.track.mode === 'disabled') return;
+  const src = $.attr(el, 'src'), st = trackState(el);
+  if (st.loadedSrc === src) return;
+  const generation = ++st.generation;
+  st.loadedSrc = src;
+  st.readyState = 1;
+  const done = ok => {
+    if (st.generation !== generation) return;
+    st.readyState = ok ? 2 : 3;
+    fireSimple(el, ok ? 'load' : 'error');
+  };
+  const url = src && resolved(src);
+  if (!url) { queueTask(() => done(false)); return; }
+  const cors = $.attr(media, 'crossorigin');
+  const options = { mode: cors === null ? 'same-origin' : 'cors', credentials: lc(cors || '') === 'use-credentials' ? 'include' : 'same-origin' };
+  G.fetch(url, options).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(text => {
+    if (st.generation === generation) done(parseWebVTT(text, el.track));
+  }).catch(() => done(false));
+};
 class TextTrack extends EventTarget {
   constructor() { illegal(); }
   get cues() { const t = this[TRACK]; return t.mode === 'disabled' ? null : t.cues; }
@@ -172,7 +190,7 @@ class TextTrack extends EventTarget {
     if (!['disabled', 'hidden', 'showing'].includes(v) || v === t.mode) return;
     t.mode = v;
     updateActiveCues(this);
-    if (t.of && v !== 'disabled') loadTrackElement(t.of);
+    if (t.of && v !== 'disabled') scheduleTrack(t.of);
     const l = t.media && t.media[TRACK];
     if (l) setTimeout(() => fireSimple(l, 'change'), 0);
   }
@@ -193,6 +211,7 @@ K.syncTextTracks = media => {
   const view = textTracksOf(media), target = media[TRACK], list = target[TRACK];
   const elements = $.kids(media,true).filter(c => $.name(c) === 'track' && $.ns(c) === 0).map(c => c.track);
   const added = elements.filter(t => !list.includes(t));
+  if (elements.length) K.hasTracks = true;
   const emit = (type, track) => queueTask(() => fire(target, new G.TrackEvent(type, {track})));
   for (const t of list) if (t[TRACK].of && !elements.includes(t)) {
     t[TRACK].media = null;
@@ -205,6 +224,7 @@ K.syncTextTracks = media => {
   for (const t of added) {
     t[TRACK].media = media;
     emit('addtrack',t);
+    if (t.mode !== 'disabled') scheduleTrack(t[TRACK].of);
     if (t[TRACK].of.default) queueTask(() => {
       if (t[TRACK].media !== media || !t[TRACK].of.default || t.mode !== 'disabled') return;
       const group = k => k === 'captions' ? 'subtitles' : k;
@@ -213,6 +233,11 @@ K.syncTextTracks = media => {
     });
   }
   return view;
+};
+// Media elements that arrived whole, with their track children already in them.
+K.syncTracksIn = root => {
+  if ($.kind(root) === 1 && ($.name(root) === 'video' || $.name(root) === 'audio')) K.syncTextTracks(root);
+  for (const media of $.query(root, 'video,audio', true)) if (media instanceof G.HTMLMediaElement) K.syncTextTracks(media);
 };
 Object.defineProperties(G.HTMLMediaElement.prototype, {
   textTracks: { get() { return K.syncTextTracks(this); }, enumerable: true, configurable: true },

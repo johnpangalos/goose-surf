@@ -272,7 +272,7 @@ const nowIn = (el, n) => {
     else if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
     else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
-    else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
+    else if (n === 'audio' || n === 'video') { K.media(el); if ($.first(el)) K.syncTextTracks(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
 };
@@ -429,6 +429,7 @@ const cloneNode = (n, deep, d) => {
   const c = own2($.clone(n, deep),d);
   if (treeState.prefixes || treeState.cloneShadows || treeState.nonces) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
+  if (deep && K.hasTracks && d === G.document) K.syncTracksIn(c);
   return c;
 };
 // The native clone copied the light tree. Shadow roots opt into cloning
@@ -802,6 +803,7 @@ const fragmentFrom = (ctxEl, html) => {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
   }
+  if (d === G.document && /<track/i.test(html)) K.syncTracksIn(f);
   return f;
 };
 
@@ -1252,7 +1254,7 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
-    else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
+    else if (t === 'track' && n === 'src' && old !== v) trackSrcChanged(el);
     // Setting src starts loading afresh; removing it does nothing by itself.
     else if ((t === 'audio' || t === 'video') && n === 'src') { if (v !== null && $.ns(el) === 0) K.media(el,true); }
     else if ((t === 'audio' || t === 'video') && n === 'muted') K.mutedAttribute(el, old);
@@ -1735,7 +1737,7 @@ class HTMLElement extends Element {
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
   set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
-  get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
+  get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!e && $.kind(e) === 9 && e.designMode === 'on'; }
   get draggable() { return K.draggable(this); }
   set draggable(v) { this.setAttribute('draggable', !!v); }
   get offsetWidth() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, true, true)); }

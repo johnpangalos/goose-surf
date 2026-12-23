@@ -601,7 +601,13 @@ class Document extends Node {
   close() { noXML(this); K.close(this); }
   execCommand(c, ui = false, v = '') { c = lc(c); v = c === 'inserthtml' ? trustedString('TrustedHTML', v, 'Document execCommand') : str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); }
   get designMode() { return this[DESIGN] || 'off'; }
-  set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
+  set designMode(v) {
+    v = lc(v);
+    if (v !== 'on' && v !== 'off') return;
+    hide(this, DESIGN, v);
+    const state = $.state(this), next = v === 'on' ? state | DESIGN_STATE : state & ~DESIGN_STATE;
+    if (state !== next) $.setState(this, next);
+  }
   get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
   get fgColor() { return bodyAttr(this, 'text'); } set fgColor(v) { bodyAttr(this, 'text', nullStr(v)); }
   get linkColor() { return bodyAttr(this, 'link'); } set linkColor(v) { bodyAttr(this, 'link', nullStr(v)); }
@@ -610,6 +616,7 @@ class Document extends Node {
   clear() {} captureEvents() {} releaseEvents() {}
 }
 const DESIGN = $.symbol('design mode');
+const DESIGN_STATE = 128; // NS_DESIGN_MODE, on the document node, for :read-write.
 const bodyAttr = (d, n, v) => { const b = d.body; if (!b || $.name(b) !== 'body') return ''; if (v === undefined) return $.attr(b, n) || ''; b.setAttribute(n, nullStr(v)); };
 const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? K.editing(ask, c, or) : or; };
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
