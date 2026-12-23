@@ -1321,6 +1321,7 @@ jobs:
           timeout 100s node test-engine-inline-continuations.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-motion-paths.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-math.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-vertical-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
       - &paper
         name: Compare column breaks, page fragments and both PDF transfer modes

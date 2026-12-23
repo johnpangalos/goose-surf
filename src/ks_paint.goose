@@ -10,6 +10,7 @@ import ks_draw;
 import ks_border;
 import ks_shapes;
 import ks_gaps;
+import ks_math;
 import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
@@ -4069,6 +4070,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     else { draw_decor(es, d.box, q.ax, q.ay + top, q.w, q.h - top - bottom, false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
     if lb_gaps(es, q) >= 0 { draw_gaps(es, d.box, lb_gaps(es, q)); }
+    if lb_marks(es, q) > 0 { draw_math(es, d.box, q.ax, q.ay); }
     if q.kind == BX_REPL {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {

@@ -4,11 +4,13 @@ import ks_container;
 import ks_color;
 import ks_counter;
 import ks_css_tables;
+import ks_math;
 import ks_html;
 import es_math;
 
 const KEEP_FONT_FEATURE: i64 = 8;
 const KEEP_MOTION: i64 = 13;
+const KEEP_MATH: i64 = 14;
 
 // Value kinds CV_* are defined in es_core.goose.
 
@@ -172,7 +174,6 @@ fn ua_css(b: u8[>..]&) {
     b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
-    b.append("math|math{display:inline;math-style:compact;math-depth:0}math|math[display=block i]{display:block;math-style:normal}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
@@ -197,6 +198,7 @@ fn css_init(es: Es&) {
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     W_FONT_PROP = atom(es, "font");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    for w in [W_MATH_STYLE, W_MATH_DEPTH, W_MATH_SHIFT] { es.keep_bits.insert(w, KEEP_MATH); }
     for w in [W_OFFSET, W_OFFSET_PATH] { es.keep_bits.insert(w, KEEP_MOTION); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
@@ -317,6 +319,11 @@ fn css_init(es: Es&) {
     ua_css(ub);
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
+    var mb: u8[>..] = [];
+    ua_math_css(mb);
+    math_tags(es);
+    let math = str_new(es, mb[..]);
+    es.ua_math = css_sheet(es, math, 0);
     var qb: u8[>..] = [];
     qb.append("@namespace url(http://www.w3.org/1999/xhtml);\n");
     qb.append("li{list-style-position:inside}\n");
@@ -329,6 +336,23 @@ fn css_init(es: Es&) {
     es.ua_conts = es.conts.len;
     es.ua_scopes = es.scopes.len;
     es.css_motion = false;
+}
+// Rules for MathML. They only join the cascade once a document has some,
+// since several of them would otherwise be tried on every element.
+fn ua_math_css(b: u8[>..]&) {
+    b.append("@namespace url(http://www.w3.org/1998/Math/MathML);\n");
+    b.append("math{direction:ltr;text-indent:0;letter-spacing:normal;line-height:normal;word-spacing:normal;font-family:math;font-size:inherit;font-style:normal;font-weight:normal;display:math;math-shift:normal;math-style:compact;math-depth:0}\n");
+    b.append("math[display=block i]{display:block math;math-style:normal}math[display=inline i]{display:math;math-style:compact}\n");
+    b.append("semantics>:not(:first-child),maction>:not(:first-child){display:none}\n");
+    b.append("merror{border:1px solid red;background-color:#ffffe0}mphantom{visibility:hidden}\n");
+    b.append("mi{text-transform:math-auto}mi[mathvariant=normal i]{text-transform:none}\n");
+    b.append("mtable{display:inline-table;math-style:compact}mtr{display:table-row}mtd{display:table-cell;text-align:center;padding:.5ex .4em}\n");
+    b.append("mfrac{padding-inline:1px}mfrac>*{math-depth:auto-add;math-style:compact}mfrac>:nth-child(2){math-shift:compact}\n");
+    b.append("mroot>:not(:first-child){math-depth:add(2);math-style:compact}mroot,msqrt{math-shift:compact}\n");
+    b.append(":is(msub,msup,msubsup,mmultiscripts,munder,mover,munderover)>:not(:first-child){math-depth:add(1);math-style:compact}\n");
+    b.append("munder[accentunder=true i]>:nth-child(2),mover[accent=true i]>:nth-child(2),munderover[accentunder=true i]>:nth-child(2),munderover[accent=true i]>:nth-child(3){font-size:inherit}\n");
+    b.append("msub>:nth-child(2),msubsup>:nth-child(2),mmultiscripts>:nth-child(even),mmultiscripts>mprescripts~:nth-child(odd),mover[accent=true i]>:first-child,munderover[accent=true i]>:first-child{math-shift:compact}\n");
+    b.append("mmultiscripts>mprescripts~:nth-child(even){math-shift:inherit}\n");
 }
 fn css_word_end(t: const u8[:], i: i64) -> i64 {
     var k = i;
@@ -781,7 +805,10 @@ const SCROLL_SIDES: i64[4] = [X_SCROLL_MARGIN_TOP, X_SCROLL_MARGIN_RIGHT, X_SCRO
 const FLOW_GROUPS: i64[6] = [X_MARGIN_TOP, X_PADDING_TOP, X_TOP, X_BORDER_TOP_WIDTH, X_BORDER_TOP_STYLE, X_BORDER_TOP_COLOR];
 // A longhand by its place when text goes right and down, as it is.
 fn flow_prop(es: const Es&, st: i64, p: i64) -> i64 {
-    return flow_prop_for(p, s_kw(es, st, X_WRITING_MODE), s_kw(es, st, X_DIRECTION) == W_RTL);
+    // Formulas are always horizontal, whatever writing-mode says.
+    let node = es.styles[st].node as i64;
+    let mode = if es.has_math && node >= 0 && es.nodes[node].ns == 2 { W_HORIZONTAL_TB } else { s_kw(es, st, X_WRITING_MODE) };
+    return flow_prop_for(p, mode, s_kw(es, st, X_DIRECTION) == W_RTL);
 }
 fn flow_prop_for(p: i64, mode: i64, rtl: bool) -> i64 {
     let across = mode == W_HORIZONTAL_TB;
@@ -1726,7 +1753,6 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-flex") { css_push(es, id, cv_kw(W_FLEX), imp); return; }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-inline-flex") { css_push(es, id, cv_kw(W_INLINE_FLEX), imp); return; }
-        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_INLINE), imp); return; }
         if n > 1 || !css_display_ok(es, t) { return; }
         css_push(es, id, cv_kw(t.s), imp);
         return;
@@ -1774,7 +1800,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         if t.t != VT_IDENT { return -1; }
         if (t.s == W_BLOCK || t.s == W_INLINE) && out < 0 { out = t.s; }
         else if t.s == W_LIST_ITEM && !item { item = true; }
-        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_GRID_LANES || t.s == W_TABLE || t.s == W_RUBY || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || str_eq_ascii(es, t.s, "math")) && ins < 0 { ins = t.s; }
+        else if (t.s == W_FLEX || t.s == W_GRID || t.s == W_GRID_LANES || t.s == W_TABLE || t.s == W_RUBY || t.s == W_FLOW_ROOT || str_eq_ascii(es, t.s, "flow") || t.s == W_MATH) && ins < 0 { ins = t.s; }
         else { return -1; }
     }
     if item {
@@ -1783,6 +1809,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         return if ins == W_FLOW_ROOT { W_ROOT_LIST } else { W_LIST_ITEM };
     }
     if ins == W_RUBY { return if out == W_BLOCK { W_BLOCK_RUBY } else { W_RUBY }; }
+    if ins == W_MATH { return if out == W_BLOCK { W_BLOCK_MATH } else { W_MATH }; }
     if out == W_INLINE {
         if ins == W_FLEX { return W_INLINE_FLEX; }
         if ins == W_GRID { return W_INLINE_GRID; }
@@ -1836,7 +1863,7 @@ fn grid_fixed_repeat(es: Es&, t: VTok) -> bool {
 fn css_display_ok(es: const Es&, t: VTok) -> bool {
     if t.t != VT_IDENT { return false; }
     let s = t.s;
-    return s == W_NONE || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_GRID_LANES || s == W_INLINE_GRID_LANES || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX || s == W_RUBY_BASE || s == W_RUBY_BASE_CONTAINER || s == W_RUBY_TEXT_CONTAINER || str_eq_ascii(es, s, "run-in");
+    return s == W_NONE || s == W_MATH || s == W_RUBY || s == W_RUBY_TEXT || s == W_BLOCK || s == W_INLINE || s == W_INLINE_BLOCK || s == W_FLEX || s == W_INLINE_FLEX || s == W_GRID || s == W_INLINE_GRID || s == W_GRID_LANES || s == W_INLINE_GRID_LANES || s == W_TABLE || s == W_INLINE_TABLE || s == W_TABLE_ROW || s == W_TABLE_CELL || s == W_TABLE_ROW_GROUP || s == W_TABLE_HEADER_GROUP || s == W_TABLE_FOOTER_GROUP || s == W_TABLE_CAPTION || s == W_TABLE_COLUMN || s == W_TABLE_COLUMN_GROUP || s == W_LIST_ITEM || s == W_CONTENTS || s == W_FLOW_ROOT || s == W_WEBKIT_BOX || s == W_INLINE_WEBKIT_BOX || s == W_RUBY_BASE || s == W_RUBY_BASE_CONTAINER || s == W_RUBY_TEXT_CONTAINER || str_eq_ascii(es, s, "run-in");
 }
 // CSS keeps the authored spelling in the declaration but computes both
 // flex-* and flow-* to flow-relative alignment, including reversed axes.
@@ -4584,6 +4611,7 @@ fn style_update(es: Es&) {
         es.sheet_units > es.sheet_unit_limit || es.sel.len > es.selector_limit);
     if recycle { discard_author_sheets(es); }
     css_activate(es, es.ua_sheet, 0, -1);
+    if es.has_math { css_activate(es, es.ua_math, 0, -1); }
     if es.doc_quirks && es.ua_quirks >= 0 { css_activate(es, es.ua_quirks, 0, -1); }
     css_collect(es, es.doc);
     if es.adopted >= 0 { let sh = css_sheet(es, es.adopted, es.doc); css_activate(es, sh, 1, es.doc); }
@@ -6076,8 +6104,9 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
             fast_done = style_motion_fast(es, c);
         }
         if fast_done {
-            es.nodes[c].sdirty = 3;
-            recurse_forced = false;
+            // Children can have a value that only just stopped moving.
+            recurse_forced = !styles_anim_self_only(es, old, es.nodes[c].style);
+            es.nodes[c].sdirty = if recurse_forced { 2 } else { 3 };
         } else {
             if es.css_motion {
                 if old >= 0 && es.starting_rules.count > 0 && !style_displayed(es, old) {
@@ -6428,6 +6457,14 @@ fn style_reset_vals(es: Es&, st: i64, parent: i64, at: i64) {
     }
     // Reapplying the cascade for animation starts from the same
     // inherited scale. style_zoom applies the element's own zoom once.
+    if es.has_math {
+        es.styles[st].math_depth = if parent >= 0 { es.styles[parent].math_depth } else { 0 };
+        es.styles[st].math_flags = if parent >= 0 { es.styles[parent].math_flags } else { 0 };
+        let n = es.styles[st].node;
+        // Every MathML element is a box of its own. ::before and the like,
+        // whose parent is the style of the same node, are not.
+        if n >= 0 && es.nodes[n].ns == 2 && (parent < 0 || es.styles[parent].node != n) { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK_MATH); }
+    }
     st_set_zoom(es, st, 1.0);
     if parent >= 0 {
         let z = st_zoom(es, parent);
@@ -8471,6 +8508,7 @@ fn style_hints(es: Es&, n: i64) {
         return;
     }
     if ns == 2 {
+        if math_node(es, n) == MG_SPACE { math_hint(es, n, "width", X_WIDTH); }
         let sl = attr_get(es, n, atom(es, "scriptlevel"));
         if sl >= 0 {
             let s = es.strs[sl];
@@ -8503,12 +8541,26 @@ fn style_hints(es: Es&, n: i64) {
                 }
             }
         }
+        let way = attr_get(es, n, atom(es, "dir"));
+        if way >= 0 {
+            let q = es.strs[way];
+            if units_eq_ci(es, q.start, q.start + q.len, "ltr") { style_hint(es, X_DIRECTION, cv_kw(W_LTR)); }
+            if units_eq_ci(es, q.start, q.start + q.len, "rtl") { style_hint(es, X_DIRECTION, cv_kw(W_RTL)); }
+        }
+        let ds = attr_get(es, n, atom(es, "displaystyle"));
+        if ds >= 0 {
+            for w in ["true", "false"] {
+                let q = es.strs[ds];
+                if !units_eq_ci(es, q.start, q.start + q.len, w) { continue; }
+                es.hints.push(CssHint { prop: -4, v: CVal { k: CV_STR, s: atom(es, if w.len == 4 { "normal" } else { "compact" }) as i32 }, name: W_MATH_STYLE });
+            }
+        }
         let ms = attr_get(es, n, atom(es, "mathsize"));
         if ms >= 0 {
             let s = es.strs[ms];
             let m = es.decls.len;
             css_decl(es, atom(es, "font-size"), s.start, s.start + s.len, false);
-            for j in m..es.decls.len { let d = es.decls[j]; if d.prop == X_FONT_SIZE { style_hint(es, X_FONT_SIZE, d.v); } }
+            for j in m..es.decls.len { let d = es.decls[j]; if d.prop == X_FONT_SIZE && d.v.k != CV_STR && d.v.k != CV_KW { style_hint(es, X_FONT_SIZE, d.v); } }
             es.decls.resize(m);
         }
         let mc = attr_get(es, n, atom(es, "mathcolor"));
@@ -8914,7 +8966,10 @@ fn style_outside(es: Es&) {
 fn style_hinted(es: Es&, st: i64, pass: i64) {
     for i in es.hints.len {
         let h = es.hints[i];
-        if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s, h.v.source); } }
+        if h.prop == -4 {
+            if pass == 4 { style_keep(es, st, h.name, h.v.s, h.v.source); }
+            else if pass == 1 && math_property(h.name) { style_math(es, st, h.name, h.v.s); }
+        }
         else if h.prop == -3 {
             if pass == 0 { continue; }
             if !substitution_pass(es, h.name, pass) { continue; }
@@ -8930,6 +8985,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
                 if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
+                if e.prop == -4 && pass == 1 && math_property(e.name) { style_math(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
         }
@@ -9015,6 +9071,7 @@ fn substitution_pass(es: const Es&, name: i64, pass: i64) -> bool {
     if pid >= 0 { return style_pass(pid) == pass; }
     let code = dict_or(es.css_short, name, 0);
     if code == SH_OVERFLOW { return style_pass(X_OVERFLOW_X) == pass; }
+    if pass == 1 && math_property(name) { return true; }
     return pass == 4 || code == SH_FONT || code == SH_ALL;
 }
 fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM { return 1; } if p == X_FONT_SIZE || p == X_OVERFLOW_X || p == X_OVERFLOW_Y { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
@@ -9033,6 +9090,9 @@ fn style_font_base(es: Es&, st: i64) {
     if m && !pm && !ab { fs = fs * 13.0 / 16.0; }
     if !m && pm && !ab { fs = fs * 16.0 / 13.0; }
     es.fs_base = fs;
+    // The font size of a MathML element follows its script level.
+    let n = es.styles[st].node;
+    if es.has_math && parent >= 0 && es.styles[st].math_depth != es.styles[parent].math_depth && n >= 0 && es.nodes[n].ns == 2 { let k = math_scale(es, st); fs *= k; }
     es.cvals[es.styles[st].values + X_FONT_SIZE] = cv_px(fs);
 }
 fn css_has_url_fn(es: const Es&, s: i64) -> bool {
@@ -9185,6 +9245,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if pass == 0 { continue; }
         if d.prop == -4 {
             if pass == 4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
+            else if pass == 1 && math_property(d.name) { style_math(es, st, d.name, d.v.s); }
             continue;
         }
         if d.prop == -3 {
@@ -9209,6 +9270,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_longhand(es, st, d0, e); }
                 if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
+                if e.prop == -4 && pass == 1 && math_property(e.name) { style_math(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
             continue;
@@ -10675,6 +10737,7 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
         if w == W_INITIAL || w == W_UNSET { es.cvals[at] = es.css_init[p]; if es.cvals[at].k == CV_LEN { es.cvals[at].a *= st_zoom(es, st); } return; }
         if css_reverts(w) { style_revert(es, st, p, w); return; }
         if p == X_ZOOM { es.cvals[at] = CVal { k: CV_NUM as u8, a: 1.0 }; return; }
+        if p == X_FONT_SIZE && w == W_MATH { let k = math_scale(es, st); es.cvals[at] = cv_px(es.fs_base * k); return; }
         if p == X_FONT_SIZE { var x = style_font_kw(es, w); if w != W_LARGER && w != W_SMALLER { x *= st_zoom(es, st); } es.cvals[at] = cv_px(x); return; }
         if p == X_FONT_WEIGHT {
             var pw = 400.0;
@@ -10914,6 +10977,69 @@ fn style_font_kw(es: const Es&, w: i64) -> f64 {
     if w == W_LARGER { return fs * 1.2; }
     return 16.0;
 }
+fn math_property(name: i64) -> bool { return name == W_MATH_STYLE || name == W_MATH_DEPTH || name == W_MATH_SHIFT; }
+// math-style, math-depth and math-shift, which the font size and the layout
+// of formulas depend on. All three are inherited.
+fn style_math(es: Es&, st: i64, name: i64, text: i64) {
+    if text < 0 { return; }
+    let parent = es.styles[st].parent;
+    let up_flags: i64 = if parent >= 0 { es.styles[parent].math_flags as i64 } else { 0 };
+    let up_depth: i64 = if parent >= 0 { es.styles[parent].math_depth as i64 } else { 0 };
+    let up = str_eq_ascii(es, text, "inherit") || str_eq_ascii(es, text, "unset") || str_eq_ascii(es, text, "revert") || str_eq_ascii(es, text, "revert-layer");
+    if name != W_MATH_DEPTH {
+        let bit: i64 = if name == W_MATH_STYLE { MATH_COMPACT } else { MATH_LOW };
+        let on = if up { (up_flags & bit) != 0 } else { str_eq_ascii(es, text, "compact") };
+        let was = es.styles[st].math_flags as i64;
+        es.styles[st].math_flags = (if on { was | bit } else { was & ~bit }) as! u8;
+        return;
+    }
+    var depth: i64 = 0;
+    if up { depth = up_depth; }
+    else if str_eq_ascii(es, text, "auto-add") { depth = up_depth + (if (up_flags & MATH_COMPACT) != 0 { 1 } else { 0 }); }
+    else {
+        let q = es.strs[text];
+        let mark = es.vt.len;
+        css_tokens(es, q.start, q.start + q.len);
+        if es.vt.len > mark {
+            var t = es.vt[mark];
+            if t.t == VT_FUNC && str_eq_ascii(es, t.s, "add") {
+                depth = up_depth;
+                let inner = es.vt.len;
+                css_tokens(es, t.lo, t.hi);
+                if es.vt.len > inner { t = es.vt[inner]; }
+            }
+            if t.t == VT_NUM { depth += min(30000.0, max(-30000.0, t.a)) as! i64; }
+            else if t.t == VT_FUNC && css_is_math(es, t.s) {
+                es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+                depth += min(30000.0, max(-30000.0, r0(css_calc_tok(es, t, 1.0, 1.0)))) as! i64;
+            }
+        }
+        es.vt.resize(mark);
+    }
+    es.styles[st].math_depth = min(30000, max(-30000, depth)) as! i16;
+}
+// How much smaller text is at a style's script level than at its parent's.
+fn math_scale(es: Es&, st: i64) -> f64 {
+    let parent = es.styles[st].parent;
+    if parent < 0 { return 1.0; }
+    let face = style_face(es, parent);
+    var from = es.styles[parent].math_depth as i64;
+    var to = es.styles[st].math_depth as i64;
+    if from == to { return 1.0; }
+    let up = to < from;
+    if up { let k = from; from = to; to = k; }
+    var left = to - from;
+    var one = math_constant(es, face, 0);
+    var two = math_constant(es, face, 1);
+    one = if one > 0.0 { one / 100.0 } else { 0.71 };
+    two = if two > 0.0 { two / 100.0 } else { 0.5041 };
+    var k = 1.0;
+    if from <= 0 && to >= 2 { k = two; left -= 2; }
+    else if from == 1 { k = two / one; left -= 1; }
+    else if to == 1 { k = one; left -= 1; }
+    k *= m_pow(0.71, left as f64);
+    return if up { 1.0 / k } else { k };
+}
 // Adjustments after the cascade.
 // What text-wrap-mode and white-space-collapse make of white-space.
 fn style_spaces(es: Es&, st: i64) {
@@ -11013,6 +11139,16 @@ fn resolve_parent_alignment(es: Es&, st: i64, prop: i64) {
 fn style_fix(es: Es&, st: i64, n: i64) {
     if es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) { permission_style(es, st); }
     let at = es.styles[st].values;
+    let shown = es.cvals[at + X_DISPLAY].s;
+    if shown == W_MATH || shown == W_BLOCK_MATH {
+        // Math layout is only for MathML elements.
+        let up = es.styles[st].parent;
+        if es.nodes[n].ns != 2 || up >= 0 && es.styles[up].node == n { es.cvals[at + X_DISPLAY] = cv_kw(if shown == W_MATH { W_INLINE } else { W_BLOCK }); }
+    }
+    if es.has_math && es.nodes[n].ns == 2 {
+        es.cvals[at + X_WRITING_MODE] = cv_kw(W_HORIZONTAL_TB);
+        if shown == W_CONTENTS { es.cvals[at + X_DISPLAY] = cv_kw(W_NONE); }
+    }
     // Only the two-keyword legacy value propagates through the initial
     // justify-items value. Ordinary alignment stays non-inherited.
     if s_kw(es, st, X_JUSTIFY_ITEMS) == W_LEGACY {
@@ -11066,7 +11202,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     if pos == W_ABSOLUTE || pos == W_FIXED {
         es.cvals[at + X_FLOAT] = cv_kw(W_NONE);
         let was = s_kw(es, st, X_DISPLAY);
-        es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_LIST || was == W_INLINE_ROOT_LIST || was == W_RUBY || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
+        es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_LIST || was == W_INLINE_ROOT_LIST || was == W_RUBY || was == W_MATH || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
@@ -11079,7 +11215,8 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         var up = es.styles[st].parent;
         while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
         let pd = s_kw(es, up, X_DISPLAY);
-        if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID || pd == W_GRID_LANES || pd == W_INLINE_GRID_LANES { style_blockify(es, st); }
+        if pd == W_MATH || pd == W_BLOCK_MATH { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); }
+        if pd == W_MATH || pd == W_BLOCK_MATH || pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID || pd == W_GRID_LANES || pd == W_INLINE_GRID_LANES { style_blockify(es, st); }
         // An inline that changes writing mode establishes a formatting
         // context of its own. Its contents cannot share the parent's line.
         else if es.cvals[at + X_DISPLAY].s == W_INLINE &&
@@ -11151,6 +11288,7 @@ fn inline_display(d: i64) -> i64 {
     if d == W_GRID_LANES { return W_INLINE_GRID_LANES; }
     if d == W_TABLE { return W_INLINE_TABLE; }
     if d == W_BLOCK_RUBY { return W_RUBY; }
+    if d == W_BLOCK_MATH { return W_MATH; }
     if d == W_LIST_ITEM { return W_INLINE_LIST; }
     if d == W_ROOT_LIST { return W_INLINE_ROOT_LIST; }
     return d;
@@ -11160,6 +11298,7 @@ fn style_blockify(es: Es&, st: i64) {
     var to = d;
     if d == W_INLINE || d == W_RUBY_BASE || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
     else if d == W_RUBY { to = W_BLOCK_RUBY; }
+    else if d == W_MATH { to = W_BLOCK_MATH; }
     else if d == W_INLINE_LIST { to = W_LIST_ITEM; }
     else if d == W_INLINE_ROOT_LIST { to = W_ROOT_LIST; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }

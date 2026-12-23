@@ -101,7 +101,7 @@ fn source_is(es: Es&, url: Val, line: Val) {
 }
 fn fonts_changed(es: Es&) {
     es.raster_ver = -1; es.face_of.clear(); font_cache_gen += 1; es.layout_ver = -1; es.dl_ver = -1; es.layout_struct_dirty = true;
-    if es.font_unit_used { es.style_ver = -1; for i in es.realms.len { es.realms[i].styled_ver = -1; } }
+    if es.font_unit_used || es.has_math { es.style_ver = -1; for i in es.realms.len { es.realms[i].styled_ver = -1; } }
 }
 fn realm_has_pending_font(es: const Es&, r: i64) -> bool {
     for i in es.web_fonts.len {
@@ -154,6 +154,7 @@ fn font_scan_wanted(es: Es&, r: i64) {
                 n = node_skip(es, n, root);
                 continue;
             }
+            if q.ns == 2 { math_want(es, style_face(es, st)); }
             if !need_fallback {
                 if q.ns == 0 && (q.name == A_INPUT_TAG || q.name == A_TEXTAREA || q.name == A_SELECT || q.name == A_OPTGROUP || q.name == A_OPTION) {
                     if face_has_pending_font(es, style_face(es, st), r) { need_fallback = true; }
@@ -2740,7 +2741,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             }
             return v_undef(), true;
         }
-        if id == 1483 { es.nodes[n].ns = a1.n as! i32; return v_undef(), true; }
+        if id == 1483 { es.nodes[n].ns = a1.n as! i32; if es.nodes[n].ns == 2 { math_seen(es); } return v_undef(), true; }
         // doctype(n, public id, system id)
         if a1.k == VK_STR { es.nodes[n].data = a1.r as i32; nd_set_value(es, n, a2.r); }
         let l = array_new(es);
@@ -2786,7 +2787,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if kind == NK_DOCUMENT { name = atom(es, "#document"); }
         else { name = atom(es, "#document-fragment"); }
         let n = node_new(es, kind, name);
-        if a2.k == VK_NUM { es.nodes[n].ns = a2.n as! i32; }
+        if a2.k == VK_NUM { es.nodes[n].ns = a2.n as! i32; if es.nodes[n].ns == 2 { math_seen(es); } }
         if kind == NK_TEXT || kind == NK_COMMENT || kind == 4 || kind == 7 { es.nodes[n].data = A_EMPTY as i32; }
         return v_node(es, n), true;
     }

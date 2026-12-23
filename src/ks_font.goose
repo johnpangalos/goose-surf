@@ -130,6 +130,7 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         else if tag == 0x61766172 { f.avar = off; }
         else if tag == 0x67766172 { f.gvar = off; }
         else if tag == 0x48564152 { f.hvar = off; }
+        else if tag == 0x4d415448 && fu32(es, e + 12) >= 10 { f.math = off; }
         else if tag == 0x47504f53 { f.gpos = off; }
         else if tag == 0x47535542 { f.gsub = off; }
         else if tag == 0x42415345 {  // BASE

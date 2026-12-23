@@ -578,7 +578,10 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
 struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
-struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false, dressed: i32 = 0 }
+// Bits of Style.math_flags: math-style: compact, and math-shift: compact.
+const MATH_COMPACT: i64 = 1;
+const MATH_LOW: i64 = 2;
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false, dressed: i32 = 0, math_depth: i16 = 0, math_flags: u8 = 0 }
 struct MotionBase { style: i32 = -1, parent: i32 = -1, rule_gen: i32 = -1, imp_mask: u8 = 0, moving: bool = false, easing: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, parent_feat: i32 = -1, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -602,6 +605,7 @@ struct Face {
     chain: i64 = -1, chain_n: i64 = 0,      // a list of faces: es.links from here
     vhal_at: i64 = 0, vhal_n: i64 = 0,
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
+    math: i64 = 0,                    // the MATH table
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
     wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
     intrinsic_bold: bool = false,
@@ -671,6 +675,8 @@ struct BoxExt {
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
+    marks: i32 = -1, marks_n: i32 = 0, marks_room: i32 = 0, // the glyphs and lines of a formula, on es.math_marks
+    math_slant: f32 = 0.0,            // the italic correction of a shaped operator
     gaps: i32 = -1,                   // of es.gap_boxes, for a grid or flex container with lines in its gaps
     sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
     flex_offset: f32 = 0.0,          // item border relative to its distributed row start
@@ -853,6 +859,14 @@ struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, 
 const GAP_GRID: i64 = 0;
 const GAP_ROW: i64 = 1;    // a flex container, by the direction of its lines
 const GAP_COLUMN: i64 = 2;
+// What math layout draws beside its children: a glyph with its origin at (x, y),
+// or, without a face, a line w wide and `size` thick.
+struct MathMark { face: i32 = -1, g: i32 = 0, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, size: f64 = 0.0 }
+// What an operator is to be stretched to: 1 this far up and down, 2 this wide.
+struct MathFit { on: i64 = 0, up: f64 = 0.0, down: f64 = 0.0 }
+struct MathOp { flags: i64 = 0, before: f64 = 0.0, after: f64 = 0.0, c: i64 = -1 }
+// A child being placed: its margin box, the space around it, and where it goes.
+struct MathKid { box: i64, w: f64 = 0.0, up: f64 = 0.0, down: f64 = 0.0, before: f64 = 0.0, after: f64 = 0.0, x: f64 = 0.0, rise: f64 = 0.0 }
 struct GapBox { kind: i64, x: f64, y: f64, w: f64, h: f64, turn: i64, rtl: bool, back: bool = false, up: bool = false, nc: i64 = 0, nr: i64 = 0, at: i64, cells: i64 }
 struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
@@ -1414,7 +1428,8 @@ root struct Es {
     cur_imp: bool = false,
     cur_at: i64 = 0, cur_key: i64 = 0, cur_root: i32 = -1, cur_host: i32 = -1,   // the place in mlist of the rule being applied, its key, tree root and ::part host
     ilist: i64[>..] = [], ikeys: i64[>..] = [],     // places in mlist, in order for !important
-    ua_sheet: i64 = -1, ua_quirks: i64 = -1,
+    ua_sheet: i64 = -1, ua_quirks: i64 = -1, ua_math: i64 = -1,
+    has_math: bool = false,      // some element is MathML
     ua_selectors: i64 = 0, ua_layers: i64 = 0, ua_conts: i64 = 0, ua_scopes: i64 = 0,
     sheet_limit: i64 = 256, selector_limit: i64 = 65536,
     sheet_units: i64 = 0, sheet_unit_limit: i64 = 524288,
@@ -1523,6 +1538,11 @@ root struct Es {
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     has_text_trim: bool = false, has_gap_rules: bool = false,
+    math_names: dictionary<i64, i64> = dictionary<i64, i64> {}, math_fit: MathFit = MathFit {}, math_fits: dictionary<i64, MathFit> = dictionary<i64, MathFit> {}, // box -> how it was last stretched
+    math_cores: dictionary<i64, i64> = dictionary<i64, i64> {}, math_ops: dictionary<i64, MathOp> = dictionary<i64, MathOp> {}, // box -> what math_core and math_op said
+    math_dom: i64 = -1, math_style: i64 = -1, // the versions those are of
+   
+    math_kids: MathKid[>..] = [], math_marks: MathMark[>..] = [], math_tmp: MathMark[>..] = [],
     gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
@@ -4291,7 +4311,8 @@ fn bx_cspan(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { 
 fn bx_marker(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].marker; }
 fn lb_gaps(es: const Es&, q: const LBox&) -> i64 { return if q.ext < 0 { -1 } else { es.b_ext[q.ext].gaps }; }
 // Are lines drawn between its columns or items?
-fn lb_ruled(es: const Es&, q: const LBox&) -> bool { return lb_cr_n(es, q) > 0 || lb_gaps(es, q) >= 0; }
+fn lb_ruled(es: const Es&, q: const LBox&) -> bool { return lb_cr_n(es, q) > 0 || lb_gaps(es, q) >= 0 || lb_marks(es, q) > 0; }
+fn lb_marks(es: const Es&, q: const LBox&) -> i64 { return if q.ext < 0 { 0 } else { es.b_ext[q.ext].marks_n }; }
 fn bx_grid(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].grid; }
 fn bx_tf(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].tf; }
 fn bx_ln_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].ln_n; }

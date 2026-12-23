@@ -53,6 +53,8 @@ def profile():
         'envs': 3, 'env_vals': 6, 'gc_env': 3,
         'units': 8, 'jout': 4, 'out': 2,
         'nodes': 2, 'bytes': 5, 'fdata': 3,
+        # A row of all the properties for every distinct style.
+        'cvals': 16, 'styles': 2,
     }
     for name, weight in weights.items():
         print(GLOBAL_REGIONS + 1 + owners.index(name), weight)

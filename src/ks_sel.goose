@@ -2094,6 +2094,14 @@ recursive fn sel_complex(es: Es&, n: i64, c: i64, i: i64, scope: i64) -> bool {
                 if !ok { return false; }
             } else if sk == SK_ID || sk == SK_ATTR || sk == SK_NS || sk == SK_UNIV || sk == SK_CLASS {
                 if !sel_simple(es, n, sat, scope) { return false; }
+            } else if sk == SK_IS && !es.sh_impure_hit {
+                // Mostly a list of tags. Trying it first keeps a chain of
+                // these from searching the ancestors of every ancestor.
+                let hit = sel_simple(es, n, sat, scope);
+                let impure = es.sh_impure_hit;
+                es.sh_impure_hit = false;
+                if !hit && !impure { return false; }
+                if impure { deferred_impure = true; }
             } else {
                 deferred_impure = true;
             }

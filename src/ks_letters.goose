@@ -376,7 +376,7 @@ fn first_letter(es: Es&, b: i64) {
     let y = es.boxes[b];
     if y.anon || y.node < 0 || y.st < 0 || es.nodes[y.node].style != y.st { return; }
     let d = s_kw(es, y.st, X_DISPLAY);
-    if d == W_INLINE || d == W_CONTENTS || d == W_RUBY || d == W_RUBY_TEXT { return; }
+    if d == W_INLINE || d == W_CONTENTS || d == W_MATH || d == W_BLOCK_MATH || d == W_RUBY || d == W_RUBY_TEXT { return; }
     let t = letter_text(es, b);
     if t < 0 { return; }
     let p = es.boxes[t].parent;
