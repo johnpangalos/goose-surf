@@ -1,0 +1,61 @@
+[
+ {
+  "id": "dom-editable-newlines",
+  "title": "Enter and insertParagraph make the same markup as Chromium",
+  "goal": "Editing is left mostly to browsers (HTML contenteditable, the execCommand editing draft), so follow Chromium. Two things are wrong today. (1) document.execCommand('insertParagraph') in a contenteditable host whose text is not in any block wraps the first line in a <div> (<div>a</div><div>b</div>); Chromium leaves the first line bare: a<div>b</div>, and at the end of 'ab' followed by typing 'c' gives ab<div>c</div>. The Enter key already does this, so command and key should agree. Text already inside a block still splits that block (<div>ab</div> becomes <div>a</div><div>b</div>). (2) In contenteditable=\"plaintext-only\", Enter and Shift+Enter insert <br>; Chromium inserts a newline character into the text and no element: 'ab' with the caret after 'a' becomes the text 'a\\nb'. At the very end, the newline must still give a visible empty line where the caret sits (Chromium adds a second '\\n' as a placeholder), and text typed next goes on the second line, leaving textContent 'ab\\nc'. One input event per key press. Code: the rich editing commands in src/web/6-input.js (plainHost, editRich, COMMAND_INPUT).",
+  "tests": [
+   "contenteditable",
+   "editableAndUndo",
+   "editingListCommandValues"
+  ]
+ },
+ {
+  "id": "dom-design-mode",
+  "title": "document.designMode = \"on\" lets the user type and edit",
+  "goal": "HTML: when a document's design mode is on, the document is an editing host, as if the root were contenteditable. Today document.designMode='on' makes isContentEditable true and execCommand works, but keys do nothing: typing, Backspace, Delete and Enter leave the document unchanged and no beforeinput/input fires. Rich text editors that use a design mode iframe are unusable. In the end, keyboard editing works in a design mode document (top level or in a same-origin iframe that has focus) exactly as in a contenteditable element: typed keys insert at the caret or replace the selection, Backspace/Delete delete, Enter splits a paragraph (<p>ab</p> becomes <p>a</p><p>b</p>), beforeinput (cancelable, preventDefault stops the edit) and input fire with the usual inputType and data. Elements in it match :read-write (today body and p do not). Setting designMode back to 'off' stops all of this. Code: designMode in src/web/3-html.js, key handling and richHost in src/web/6-input.js.",
+  "tests": [
+   "contenteditable",
+   "editableAndUndo",
+   "keyboard"
+  ]
+ },
+ {
+  "id": "dom-track-loading",
+  "title": "<track> elements load from markup and fire load and error",
+  "goal": "HTML 'text track model' and 'start the track processing model'. A <track> child of a video or audio element, whether it was written by the HTML parser, innerHTML or DOM calls, must have its mode set by the automatic selection rules (a default subtitles/captions track becomes showing, only the first of that group; a default metadata track becomes hidden) and, once its mode is not disabled, must load without script ever reading media.textTracks. Today <video><track default src=...></video> set with innerHTML stays readyState 0 and mode disabled. On success readyState is 2 (LOADED) and a load event fires at the track element; on a failed fetch, an empty src, or a file without the WEBVTT signature it is 3 (ERROR) and error fires. Changing src on a track that is not disabled loads the new file, replacing the old cues, and fires load or error again. A disabled track does not load until its mode changes. data: URLs work. Chromium behaves like this. Code: src/web/3-l-tracks.js (K.syncTextTracks) and its callers in src/web/2-dom.js.",
+  "tests": [
+   "mediaTrackLifecycle",
+   "mediaData"
+  ]
+ },
+ {
+  "id": "dom-vtt-cue-parsing",
+  "title": "WebVTT cue settings and getCueAsHTML()",
+  "goal": "WebVTT standard. (1) Parsing a .vtt file ignores cue settings today: every cue has line 'auto', position 'auto', align 'center', size 100, vertical ''. The settings after the timings (vertical:rl|lr, line:N or N% with optional ,alignment, position:N% with optional ,alignment, size:N%, align:start|center|end|left|right) must set the VTTCue: a number line has snapToLines true and may be negative, a percentage line has snapToLines false and line as the number; invalid or out-of-range values are ignored, leaving the default. Regions need not be supported. (2) VTTCue.getCueAsHTML() strips tags and leaves character references undecoded today. It must follow 'WebVTT cue text parsing rules' and 'DOM construction rules': c -> span, i, b, u, ruby, rt -> the same HTML element, v -> span with title = the annotation, lang -> span with lang = the annotation; classes written .a.b become class=\"a b\"; a timestamp tag becomes a ProcessingInstruction with target 'timestamp' and data like 00:00:01.000; unknown tags are dropped but their text kept; unmatched end tags are ignored; unclosed tags close at the end; '<' always starts a tag, as the tokenizer says; &amp; &lt; &gt; &nbsp; &lrm; &rlm; are decoded. Code: src/web/3-l-tracks.js. The cue tests load the file with <track src> and track.mode='hidden', which works today.",
+  "tests": [
+   "mediaTrackLifecycle",
+   "mediaData"
+  ]
+ },
+ {
+  "id": "dom-popup-close-name",
+  "title": "window.close() on a new popup, and popup window names",
+  "goal": "HTML window.open(), close() and name. Today, for a window made by window.open: (1) calling w.close() right after open() (blank or still loading) does nothing, w.closed stays false; it must be true at once, stay true, and the popup must not come back when its load finishes. (2) w.name is '' in the opener and in the popup's own scripts; a popup opened with a target name has that name on both sides ('_blank' or no target gives ''), and a script setting w.name changes what window.open(url, newName) finds. (3) window.open with the name of an open popup returns the same WindowProxy; after that popup is closed, the same name opens a new, open window (also named). A popup's own script calling window.close() keeps working, and w.closed becomes true for the opener. Same-origin popups are what matters. Code: the popup handling in src/web/5-window.js (K.open, named, popupPlaces).",
+  "tests": [
+   "popups",
+   "popupOrigin",
+   "popupAdoption"
+  ]
+ },
+ {
+  "id": "dom-range-indeterminate-selectors",
+  "title": ":in-range, :out-of-range and :indeterminate match form controls",
+  "goal": "HTML 'Pseudo-classes' and Selectors 4. :in-range and :out-of-range apply to number, range, date, month, week, time and datetime-local inputs that have a valid min or max (range always has them) and are candidates for constraint validation: one of the two matches according to range underflow/overflow (an empty value is in range); inputs without range limits match neither. A time input whose min is later than max has a reversed range that wraps midnight. Today date, month, week, time and datetime-local never match either (validity.rangeUnderflow is already right for some), and range inputs, whose value is clamped, can be reported out of range. :indeterminate matches a checkbox with indeterminate set, a progress element with no value attribute (today it does not), and every radio button whose radio button group (same name, same form owner, same tree; a radio without name is its own group) has none checked (today never). querySelector, matches and stylesheet styles must all follow later changes to value, checkedness and attributes. Code: search src for out-of-range and indeterminate (selector matching is in the engine and src/web).",
+  "tests": [
+   "forms",
+   "userValidity",
+   "requiredRadioValidity",
+   "radioValidityBrowserComparison"
+  ]
+ }
+]

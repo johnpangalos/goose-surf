@@ -122,3 +122,86 @@ export class CacheStore {
     return {value:cache.rows.filter(hit).map(row => op === 'keys' ? row.request : row.response)};
   }
 }
+
+// The origin private file systems of one browser context, a tree per origin
+// and storage site. A standalone document uses the same operations locally.
+// File contents are binary strings. An open writable stream shares its file's
+// lock; a synchronous access handle holds it alone.
+export class OpfsStore {
+  #partitions = new Map();
+  #locks = new Map();
+  #serial = 0;
+
+  release(owner) {
+    for (const [id, lock] of this.#locks) if (lock.owner === owner) this.#unlock(id);
+  }
+  clear(origin) {
+    for (const [key, partition] of this.#partitions) {
+      if (origin === '*' || partition.origin === origin) this.#partitions.delete(key);
+    }
+  }
+  #unlock(id) {
+    const lock = this.#locks.get(id);
+    if (!lock) return;
+    this.#locks.delete(id);
+    if (lock.mode === 'sync') lock.node.exclusive = false;
+    else lock.node.writers--;
+  }
+
+  ask(owner, origin, site, data) {
+    if (!origin || origin === 'null') return {error:'SecurityError'};
+    const {op, path, name, kind, id} = data;
+    const key = JSON.stringify([site, origin]);
+    let partition = this.#partitions.get(key);
+    if (!partition) this.#partitions.set(key, partition = {origin, root:{kind:'directory', children:new Map()}});
+    const find = (parts, wanted) => {
+      let node = partition.root;
+      for (const part of parts) node = node?.children?.get(part);
+      return node?.kind === wanted ? node : null;
+    };
+    const busy = node => node.kind === 'file' ? node.exclusive || node.writers > 0 : [...node.children.values()].some(busy);
+    if (op === 'unlock') { this.#unlock(id); return {}; }
+    if (op === 'commit' || op === 'patch') {
+      const lock = this.#locks.get(id);
+      if (!lock) return {error:'InvalidStateError'};
+      const {node} = lock;
+      if (op === 'commit') {
+        node.data = data.data;
+        this.#unlock(id);
+      } else {
+        const {at, size} = data;
+        const head = node.data.length >= at ? node.data.slice(0, at) : node.data + '\0'.repeat(at - node.data.length);
+        node.data = (head + data.data + node.data.slice(at + data.data.length)).slice(0, size);
+      }
+      node.modified = Date.now();
+      return {};
+    }
+    if (op === 'read' || op === 'open') {
+      const node = find(path, 'file');
+      if (!node) return {error:'NotFoundError'};
+      if (op === 'read') return {value:{data:node.data, modified:node.modified}};
+      const sync = data.mode === 'sync';
+      if (node.exclusive || (sync && node.writers)) return {error:'NoModificationAllowedError'};
+      if (sync) node.exclusive = true;
+      else node.writers++;
+      this.#locks.set(++this.#serial, {node, owner, mode:data.mode});
+      return {value:{id:this.#serial, data:data.keep ? node.data : ''}};
+    }
+    const dir = find(path, 'directory');
+    if (!dir) return {error:'NotFoundError'};
+    if (op === 'list') return {value:[...dir.children].map(([k, node]) => [k, node.kind])};
+    let node = dir.children.get(name);
+    if (op === 'child') {
+      if (!node) {
+        if (!data.create) return {error:'NotFoundError'};
+        dir.children.set(name, node = kind === 'file' ? {kind, data:'', modified:Date.now(), writers:0, exclusive:false} : {kind, children:new Map()});
+      }
+      return node.kind === kind ? {} : {error:'TypeMismatchError'};
+    }
+    if (!node) return {error:'NotFoundError'};
+    if (node.kind === 'directory' && node.children.size && !data.recursive) return {error:'InvalidModificationError'};
+    if (busy(node)) return {error:'NoModificationAllowedError'};
+    dir.children.delete(name);
+    return {};
+  }
+}

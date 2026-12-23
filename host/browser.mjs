@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { sceneAsset } from './encoding.mjs';
 import { requestFilter } from './url-filter.mjs';
 import { fixtureStores } from './storage-state.mjs';
-import { CacheStore } from './cache-store.mjs';
+import { CacheStore, OpfsStore } from './cache-store.mjs';
 import { IndexedDatabases } from './indexeddb.mjs';
 import { CookieJar, site } from './cookies.mjs';
 import { HttpCache } from './network.mjs';
@@ -76,6 +76,7 @@ class Context {
   cookies = new CookieJar();
   indexedDB = new IndexedDatabases();
   cacheStorage = new CacheStore();
+  opfs = new OpfsStore();
   storageSite(page, url = page.main.site) { return new URL(url).protocol + site(url); }
   httpCache = new HttpCache();
   localStorage = new Map(); // origin -> items
@@ -352,10 +353,10 @@ export class Browser {
     return page;
   }
   page(id) { return this.#pages.get(id); }
-  openPopup(frame, { url, noopener, place }, sandboxFlags = null) {
+  openPopup(frame, { url, noopener, place, name }, sandboxFlags = null) {
     const {page} = frame;
     const opening = {tabs:page.tabs, opener:page.id, openerNumber:frame.number, openerFrameId:frame.id,
-      openerReachable:!noopener, sandboxFlags};
+      openerReachable:!noopener, sandboxFlags, windowName:name};
     if (!noopener) {
       opening.clusterGroup = page.clusterGroup ?? page.id;
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));
@@ -448,7 +449,7 @@ export class Browser {
       if (seen) page.emit('DOMStorage', 'DOMStorage.' + suffix, {storageId, ...fields});
     }
   }
-  cookiesChanged(context) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(); }
+  cookiesChanged(context, from) { for (const p of this.#pages.values()) if (p.context === context) p.cookiesChanged(from); }
   #importStores({browserContextId,storageState}) {
     if (browserContextId !== undefined && typeof browserContextId !== 'string')
       throw Error('Expected browserContextId to be a string');
@@ -825,6 +826,7 @@ export class Browser {
         if (types.includes('all') || types.includes('indexeddb')) context.indexedDB.clear(origin);
         if (types.includes('all') || types.includes('service_workers')) context.services?.clear(origin);
         if (types.includes('all') || types.includes('cache_storage')) context.cacheStorage.clear(origin);
+        if (types.includes('all') || types.includes('file_systems')) context.opfs.clear(origin);
         if (types.includes('all')) {
           if (origin === '*') context.httpCache.clear();
           else context.httpCache.clearOrigin(origin);

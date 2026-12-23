@@ -46,7 +46,7 @@ el('HTMLDataElement', 'data', 'value');
 el('HTMLPictureElement', 'picture');
 el('HTMLSourceElement', 'source', 'src:u srcset:v sizes media type');
 el('HTMLTrackElement', 'track', 'src:u kind label srclang');
-el('HTMLMapElement', 'map', 'name');
+el('HTMLMapElement', 'map', 'name', { get areas() { return liveOf(this, 'areas', () => $.query(this, 'area', true).filter(a => $.ns(a) === 0)); } });
 el('HTMLAreaElement', 'area', 'alt href:u target');
 el('HTMLObjectElement', 'object', 'data:u type', {
   get contentDocument() { return K.frameDocument(this); },
@@ -64,11 +64,32 @@ el('HTMLEmbedElement', 'embed', 'src:u type', {
 });
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
-const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', {
+const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b preload', {
   play() { return K.playMedia(this); },
   pause() { K.pauseMedia(this); },
-  load() { K.media(this,true); },
-  canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return videoCanPlay(str(type)); },
+  load() { K.media(mediaElement(this, 'load'),true); },
+  get networkState() { return mediaElement(this, 'networkState')[MOVIE]?.network || 0; },
+  get volume() { return mediaElement(this, 'volume')[VOLUME] ?? 1; },
+  set volume(v) {
+    const n = mediaElement(this, 'volume'), volume = asDouble(v, "Failed to set the 'volume' property on 'HTMLMediaElement'");
+    if (volume < 0 || volume > 1) fail('IndexSizeError', `Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (${volume}) is outside the range [0, 1].`);
+    setMediaSetting(n, VOLUME, volume, 1, 'volumechange');
+  },
+  get muted() { return isMuted(mediaElement(this, 'muted')); },
+  set muted(v) {
+    const n = mediaElement(this, 'muted');
+    setMediaSetting(n, MUTED, !!v, isMuted(n), 'volumechange');
+  },
+  get playbackRate() { return mediaElement(this, 'playbackRate')[RATE] ?? 1; },
+  set playbackRate(v) {
+    const n = mediaElement(this, 'playbackRate'), rate = asDouble(v, "Failed to set the 'playbackRate' property on 'HTMLMediaElement'");
+    // The same range as Chromium's: stopped, or from a sixteenth to sixteen.
+    if (rate !== 0 && !(rate >= 0.0625 && rate <= 16)) fail('NotSupportedError', `Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (${rate}) is not in the supported playback range.`);
+    setPlaybackRate(n, rate);
+  },
+  get preservesPitch() { return mediaElement(this, 'preservesPitch')[PITCH] ?? true; },
+  set preservesPitch(v) { hide(mediaElement(this, 'preservesPitch'), PITCH, !!v); },
+  canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return mediaCanPlay(str(type)); },
   get paused() { return !this[MOVIE]?.playing; },
   get currentTime() { return mediaTime(this[MOVIE]); },
   set currentTime(t) { seekMedia(this,asDouble(t,'HTMLMediaElement')); },
@@ -78,8 +99,22 @@ const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b
   get ended() { return !!this[MOVIE]?.ended; },
   get seeking() { return !!this[MOVIE]?.seeking; },
   get error() { return this[MOVIE]?.error || null; },
+  // The whole resource is read before its timeline is known, so all of it is
+  // both buffered and seekable from then on.
+  get buffered() { return timeRanges(wholeMovie(mediaElement(this, 'buffered'))); },
+  get seekable() { return timeRanges(wholeMovie(mediaElement(this, 'seekable'))); },
+  get played() { return timeRanges(playedRanges(mediaElement(this, 'played')[MOVIE])); },
+  get defaultPlaybackRate() { return mediaElement(this, 'defaultPlaybackRate')[DEFAULT_RATE] ?? 1; },
+  set defaultPlaybackRate(v) {
+    const n = mediaElement(this, 'defaultPlaybackRate'), rate = asDouble(v, "Failed to set the 'defaultPlaybackRate' property on 'HTMLMediaElement'");
+    if (rate === (n[DEFAULT_RATE] ?? 1)) return;
+    hide(n, DEFAULT_RATE, rate);
+    queueTask(() => fireSimple(n, 'ratechange'));
+  },
 });
 for (const [v,k] of ['HAVE_NOTHING','HAVE_METADATA','HAVE_CURRENT_DATA','HAVE_FUTURE_DATA','HAVE_ENOUGH_DATA'].entries())
+  for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
+for (const [v,k] of ['NETWORK_EMPTY','NETWORK_IDLE','NETWORK_LOADING','NETWORK_NO_SOURCE'].entries())
   for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', {
   requestVideoFrameCallback(callback) {
@@ -199,6 +234,26 @@ el('HTMLIFrameElement', 'iframe', 'src:u srcdoc name width height allow loading'
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { const s = sheetOf(this); return !!s && s.disabled; }, set disabled(v) { const s = sheetOf(this); if (s) s.disabled = v; } });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { if (!v && this.hasAttribute('disabled')) hide(this, K.ENABLED, true); this.toggleAttribute('disabled', !!v); } });
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
+// The sinks of scripts and frames: each takes what a policy made.
+{
+  const attribute = (C, name, type, content) => Object.defineProperty(C.prototype, name, { configurable: true, enumerable: true,
+    get: Object.getOwnPropertyDescriptor(C.prototype, name).get,
+    set(v) { setStringAttribute(this, content, trustedString(type, v, `${C.name} ${name}`)); } });
+  attribute(G.HTMLScriptElement, 'src', 'TrustedScriptURL', 'src');
+  attribute(G.HTMLIFrameElement, 'srcdoc', 'TrustedHTML', 'srcdoc');
+  const setText = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set;
+  for (const [name, under] of [['text', Node], ['textContent', Node], ['innerText', HTMLElement]]) {
+    const was = Object.getOwnPropertyDescriptor(under.prototype, name === 'text' ? 'textContent' : name);
+    const get = name === 'text' ? Object.getOwnPropertyDescriptor(G.HTMLScriptElement.prototype, 'text').get : was.get;
+    Object.defineProperty(G.HTMLScriptElement.prototype, name, { configurable: true, enumerable: true, get,
+      set(v) {
+        if (!(this instanceof G.HTMLScriptElement)) throw new TypeError('Illegal invocation');
+        const s = trustedString('TrustedScript', v === null && name !== 'text' ? '' : v, `HTMLScriptElement ${name}`);
+        hide(this, SCRIPT_TEXT, s);
+        (name === 'innerText' ? was.set : setText).call(this, s);
+      } });
+  }
+}
 const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
 const imgBoxDim = (el, horiz) => {
@@ -235,7 +290,7 @@ el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOri
     });
   },
 });
-tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
+tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-storage-access-by-user-activation', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
 tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon', 'manifest', 'modulepreload', 'preconnect', 'prefetch', 'preload', 'stylesheet']);
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
 const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping:v', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
@@ -323,6 +378,30 @@ const implementationDocument = impl => {
   if (!doc) throw new TypeError('Illegal invocation');
   return doc;
 };
+// The Storage Access API. There is one cookie store for all sites, so every
+// document that may have cookies at all already has access to them.
+const storageAccess = (doc, method) => new Promise((resolve, reject) => {
+  checkDocumentReceiver(doc);
+  const w = peerRealm(doc);
+  if (w) { w.Document.prototype[method].call(doc).then(resolve, reject); return; }
+  const what = `Failed to execute '${method}' on 'Document': `;
+  if (docInfo(doc) || K.left) fail('InvalidStateError', what + 'The document is not fully active.');
+  const opaque = !K.may('same-origin') || (K.originHere() === 'null' && !/^file:/.test(K.siteURL()));
+  if (method === 'hasStorageAccess') { resolve(!opaque && G.isSecureContext); return; }
+  if (!G.isSecureContext || opaque || !K.storageAccessAllowed || (K.inFrame && !K.may('storage-access-by-user-activation'))) fail('NotAllowedError', what + 'Permission denied.');
+  resolve();
+});
+// What write() was given: only all TrustedHTML goes past the policy unasked.
+const writtenText = (a, sink) => {
+  const made = a.map(x => trustedData(x, 'TrustedHTML'));
+  return made.every(x => x !== undefined) ? made.join('') : trustedString('TrustedHTML', a.map((x, i) => made[i] ?? str(x)).join(''), sink);
+};
+// The position in the tree nearest a point of the viewport.
+const caretAtPoint = (x, y) => {
+  K.motionCheck();
+  const hit = K.hitTest(x, y);
+  return hit ? $.caretAt(x, y, hit) || [hit, 0] : null;
+};
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
@@ -336,10 +415,9 @@ class Document extends Node {
     const visible = new Set(roots === undefined ? [] : roots);
     for (const root of visible) if (!$.isNode(root) || !isRoot(root)) throw new TypeError('Expected a ShadowRoot');
     if (!this.defaultView) return null;
-    K.motionCheck();
-    const hit = K.hitTest(x,y);
-    if (!hit) return null;
-    let [node,offset] = $.caretAt(x,y,hit) || [hit,0];
+    const found = caretAtPoint(x, y);
+    if (!found) return null;
+    let [node,offset] = found;
     // An unrequested shadow tree is represented by the boundary immediately
     // before its host. Stop once we reach a shadow tree the caller requested.
     for (let root = $.root(node); isRoot(root);) {
@@ -353,6 +431,30 @@ class Document extends Node {
     const result = Object.create(CaretPosition.prototype);
     hide(result,CARET_POSITION,[node,offset]);
     return result;
+  }
+  caretRangeFromPoint(x = 0, y = 0) {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
+    x = toLong(x); y = toLong(y);
+    const view = this.defaultView;
+    if (!view || x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return null;
+    const found = caretAtPoint(x, y);
+    if (!found) return null;
+    let [node,offset] = found;
+    // A range never points into a shadow tree or a text control: move out
+    // to the boundary before the host or the control.
+    for (;;) {
+      let inside = node;
+      while (inside && !($.kind(inside) === 1 && /^(input|textarea)$/.test($.name(inside)))) inside = $.parent(inside);
+      const root = $.root(node), outer = inside || (isRoot(root) ? $.hostOf(root) : null);
+      if (!outer) break;
+      node = $.parent(outer);
+      if (!node) return null;
+      offset = indexOf(outer);
+    }
+    const range = this.createRange();
+    range.setStart(node, offset);
+    range.collapse(true);
+    return range;
   }
   get timeline() { if (!$.isNode(this) || $.kind(this) !== 9) illegal(); return timeline; }
   constructor() { const d = newDocument(new.target.prototype, { xml: true, type: 'application/xml', url: 'about:blank' }); return d; }
@@ -519,14 +621,22 @@ class Document extends Node {
   }
   get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
+  hasStorageAccess() { return storageAccess(this, 'hasStorageAccess'); }
+  requestStorageAccess() { return storageAccess(this, 'requestStorageAccess'); }
   getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
-  write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
-  writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
+  write(...a) { noXML(this); K.write(this, writtenText(a, 'Document write')); }
+  writeln(...a) { noXML(this); K.write(this, writtenText(a, 'Document writeln') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }
   close() { noXML(this); K.close(this); }
-  execCommand(c, ui = false, v = '') { c = lc(c); v = str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); } startViewTransition(cb) { const p = Promise.resolve().then(cb); return { finished: p, ready: p, updateCallbackDone: p, skipTransition() {} }; }
+  execCommand(c, ui = false, v = '') { c = lc(c); v = c === 'inserthtml' ? trustedString('TrustedHTML', v, 'Document execCommand') : str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); }
   get designMode() { return this[DESIGN] || 'off'; }
-  set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
+  set designMode(v) {
+    v = lc(v);
+    if (v !== 'on' && v !== 'off') return;
+    hide(this, DESIGN, v);
+    const state = $.state(this), next = v === 'on' ? state | DESIGN_STATE : state & ~DESIGN_STATE;
+    if (state !== next) $.setState(this, next);
+  }
   get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
   get fgColor() { return bodyAttr(this, 'text'); } set fgColor(v) { bodyAttr(this, 'text', nullStr(v)); }
   get linkColor() { return bodyAttr(this, 'link'); } set linkColor(v) { bodyAttr(this, 'link', nullStr(v)); }
@@ -535,6 +645,7 @@ class Document extends Node {
   clear() {} captureEvents() {} releaseEvents() {}
 }
 const DESIGN = $.symbol('design mode');
+const DESIGN_STATE = 128; // NS_DESIGN_MODE, on the document node, for :read-write.
 const bodyAttr = (d, n, v) => { const b = d.body; if (!b || $.name(b) !== 'body') return ''; if (v === undefined) return $.attr(b, n) || ''; b.setAttribute(n, nullStr(v)); };
 const edits = (d, ask, c, or) => { c = lc(c); noXML(d); return d === document ? K.editing(ask, c, or) : or; };
 const noXML = d => { if (isXML(d)) fail('InvalidStateError', 'Only HTML documents support dynamic markup insertion.'); };
@@ -546,6 +657,24 @@ Object.defineProperty(Document.prototype, 'ariaNotify', {
     K.runAriaNotify(this, 'Document', 9, arguments);
   },
 });
+// A new HTML document from a string, with its declarative shadow roots. Its
+// scripts don't run, and only a sanitizer that is asked for removes anything.
+Object.defineProperty(Document, 'parseHTMLUnsafe', {
+  configurable: true, enumerable: true, writable: true,
+  value: { parseHTMLUnsafe(html, options = undefined) {
+    need(1, arguments, "'parseHTMLUnsafe' on 'Document'");
+    html = str(html);
+    if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': The provided value is not of type 'SetHTMLUnsafeOptions'.");
+    const given = options?.sanitizer;
+    let cfg = null;
+    if (given !== undefined && given !== 'default') cfg = given instanceof Sanitizer ? given._cfg : { ...normalizeSanitizer(given), comments: given?.comments === undefined || !!given.comments };
+    else if (given === 'default') cfg = normalizeSanitizer();
+    const d = htmlDocument(html, 'about:blank');
+    declareShadows(d);
+    if (cfg) sanitizeNode(d, cfg, given !== 'default');
+    return d;
+  } }.parseHTMLUnsafe,
+});
 tag(Document, 'Document');
 unscopable(Document, ...PARENT, 'fullscreen');
 class HTMLDocument extends Document { constructor() { illegal(); } }
@@ -554,6 +683,12 @@ class XMLDocument extends Document { constructor() { illegal(); } }
 tag(XMLDocument, 'XMLDocument');
 onHandlers(Document.prototype, [...ON, 'readystatechange', 'visibilitychange', 'fullscreenchange', 'fullscreenerror', 'pointerlockchange', 'pointerlockerror']);
 $.proto(-19, HTMLDocument.prototype);
+Object.defineProperty(Document, 'parseHTMLUnsafe', { writable: true, enumerable: true, configurable: true, value: { parseHTMLUnsafe(html) {
+  need(1, arguments, "'parseHTMLUnsafe' on 'Document'");
+  const d = htmlDocument(trustedString('TrustedHTML', html, 'Document parseHTMLUnsafe'), 'about:blank');
+  declareShadows(d);
+  return d;
+} }.parseHTMLUnsafe });
 const htmlDocument = (html, url) => {
   const was = $.quirks(), d = newDocument(HTMLDocument.prototype, { xml: false, type: 'text/html', url: url || K.url, quirks: false });
   if (html !== null) { const q = $.parse(d, null, html, 0, false); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
@@ -953,12 +1088,8 @@ class Range extends AbstractRange {
   toString() { return rangeTexts(this).map(([n, s, e]) => $.data(n).slice(s, e)).join(''); }
   createContextualFragment(h) {
     need(1, arguments, "'createContextualFragment' on 'Range'");
-    let c = this[R].sc;
-    if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
-    if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(this[R].sc));
-    const f = fragmentFrom(c, str(h));
-    for (const s of $.query(f, 'script', true)) $.setState(s, $.state(s) & ~16);
-    return f;
+    const c = fragmentContext(this);
+    return contextFragment(c, trustedString('TrustedHTML', h, 'Range createContextualFragment'));
   }
   getClientRects() { return rectList(rangeRects(this)); }
   getBoundingClientRect() {
@@ -967,6 +1098,18 @@ class Range extends AbstractRange {
     return rangeBounds(l);
   }
 }
+const fragmentContext = range => {
+  let c = range[R].sc;
+  if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
+  if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(range[R].sc));
+  return c;
+};
+// Its scripts run when inserted, and are the parser's own.
+const contextFragment = (context, html) => {
+  const f = fragmentFrom(context, html);
+  for (const s of $.query(f, 'script', true)) { $.setState(s, $.state(s) & ~16); hide(s, SCRIPT_TEXT, $.text(s)); }
+  return f;
+};
 const rangeBounds = rects => {
   const l = rects.map(r => new DOMRect(r[0], r[1], r[2], r[3]));
   if (!l.length) return new DOMRect();
@@ -1187,7 +1330,7 @@ const textRun = (root = document, visible = false, editing = false) => {
     const atom = editing && isAtomicEditChild(n);
     if (!atom && UNSEEN.includes($.name(n))) return;
     const d = $.style(n, 'display');
-    if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
+    if (d === 'none' || visible && ($.style(n, 'content-visibility') === 'hidden' || K.shutContent(n))) return;
     starts.set(n, text.length);
     if (atom) {
       list.push({ n, at: text.length, len: 1, text: false, atom: true });

@@ -401,6 +401,11 @@ static void emit_response_head(Request *r, gboolean no_body) {
     SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
     json_object_object_add(response, "headerBytes", json_object_new_int64(
         soup_message_metrics_get_response_header_bytes_received(metrics)));
+    const gint64 times[6] = {
+        soup_message_metrics_get_dns_start(metrics), soup_message_metrics_get_dns_end(metrics),
+        soup_message_metrics_get_connect_start(metrics), soup_message_metrics_get_tls_start(metrics),
+        soup_message_metrics_get_connect_end(metrics), soup_message_metrics_get_request_start(metrics) };
+    add_times(response, times);
     json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
     // libsoup synthesizes a reason phrase from the status code on HTTP/2.
     gboolean h2 = soup_message_get_http_version(r->msg) == SOUP_HTTP_2_0;
@@ -433,7 +438,9 @@ static void finish_request(Request *r, gboolean ok) {
         // knows the encoded body length, including HTTP chunk framing.
         guint64 wire = r->plain ? http1_received(r->plain) :
             soup_message_metrics_get_response_body_bytes_received(soup_message_get_metrics(r->msg));
-        char *length = g_strdup_printf("%" G_GUINT64_FORMAT, wire);
+        guint64 payload = r->plain ? http1_payload(r->plain) :
+            soup_message_metrics_get_response_body_size(soup_message_get_metrics(r->msg));
+        char *length = g_strdup_printf("%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT, wire, payload);
         post(15, r->id, g_bytes_new_take(length, strlen(length)));
     } else {
         const char *code = r->error_code;

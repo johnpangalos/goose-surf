@@ -421,6 +421,7 @@ const fromButton = () => ({ get source() { const s = this[DATA].source; return s
 subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton());
 subEvent('CommandEvent', Event, { command: '', source: null }, fromButton());
 subEvent('InterestEvent', Event, { source: null }, fromButton());
+const ContentVisibilityAutoStateChangeEvent = subEvent('ContentVisibilityAutoStateChangeEvent', Event, { skipped: false });
 subEvent('GamepadEvent', Event, { gamepad: null });
 subEvent('FormDataEvent', Event, { formData: null });
 subEvent('MediaQueryListEvent', Event, { media: '', matches: false });
@@ -445,7 +446,7 @@ class TextEvent extends UIEvent {
 Object.defineProperty(TextEvent, 'length', { value: 0, configurable: true });
 tag(TextEvent, 'TextEvent');
 K.newTextEvent = (type, init) => new TextEvent(TEXT_EVENT_KEY, type, init);
-subEvent('SecurityPolicyViolationEvent', Event, {});
+subEvent('SecurityPolicyViolationEvent', Event, { documentURI: '', referrer: '', blockedURI: '', violatedDirective: '', effectiveDirective: '', originalPolicy: '', sourceFile: '', sample: '', disposition: 'enforce', statusCode: 0, lineNumber: 0, columnNumber: 0 });
 // document.createEvent's names for them.
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
@@ -485,9 +486,14 @@ const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const timing = (type === 'beginEvent' || type === 'repeatEvent' || type === 'endEvent') && $.ns(node) === 1;
   const src = $.attr(node, 'on' + (timing ? type.slice(0,-5) : lc(type)));
-  if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
+  if (src === null || docInfo(node.ownerDocument)) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;
+  if (!K.inlineAllowed()) {
+    // Reported once for each source.
+    if (K.may('scripts') && cache['!' + key] !== src) { cache['!' + key] = src; K.inlineAllowed(node, src); }
+    return null;
+  }
   if (!cache[key] || cache[key].src !== src) {
     let fn = null;
     try { fn = inlineFunction(node, type, src); } catch (e) { report(e); }
@@ -497,7 +503,7 @@ const inlineHandler = (node, type) => {
 };
 const inlineFunction = (node, type, src) => {
   const body = type === 'error' && (node === G || /^(body|frameset)$/.test($.name(node)));
-  const f = (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`);
+  const f = ownCompile(() => (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`));
   const form = node === G ? null : formOf(node);
   return f(document, form || {}, node === G ? {} : node);
 };
@@ -720,7 +726,7 @@ const isClosedRoot = n => $.isNode(n) && isShadow(n) && n.mode === 'closed';
 const isClosed = n => !!K.shadows && isClosedRoot(n);
 K.PARENT = $.symbol('event parent');
 // Dispatch a browser-generated event.
-const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
+const fire = (target, ev) => { ev[EV].trusted = true; return K.timedDispatch ? K.timedDispatch(target, ev) : dispatch(target, ev); };
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
 
 const listOf = (t, key) => {
@@ -795,10 +801,12 @@ const onAbort = (signal, f) => { signal[ALGOS].add(f); };
 tag(EventTarget, 'EventTarget');
 Object.setPrototypeOf(Event.prototype, Object.prototype);
 const ON_TOUCH = ['touchcancel', 'touchend', 'touchmove', 'touchstart'];
-const ON = ['abort', 'installresult', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'mousewheel', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
+const ON = ['abort', 'installresult', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contentvisibilityautostatechange', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'mousewheel', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'search', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
 const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' };
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
+// The content attributes that are event handlers.
+const EVENT_ATTRIBUTES = new Set([...ON, ...ON_TOUCH].map(n => 'on' + n));
 const onHandlers = (proto, names, types = handlerTypes) => {
   const isGlobalProto = proto === G || (K.WorkerGlobalScope && proto === K.WorkerGlobalScope.prototype);
   const isNodeProto = !isGlobalProto && !!G.Node && G.Node.prototype.isPrototypeOf(proto);
@@ -841,6 +849,7 @@ const watches = K.watches = embedder?.watches || {
 };
 const {observers, pending:pendingObservers, slots:slotsSignalled} = watches;
 const ownObservers = new Set();
+const MUTATION = $.symbol('mutation record');
 // Records are exposed in the callback realm, or in the method's realm
 // when the caller takes them before the microtask checkpoint.
 const mutationList = queue => {
@@ -848,7 +857,9 @@ const mutationList = queue => {
   for (const r of queue) {
     if (Object.getPrototypeOf(r.addedNodes) !== NodeList.prototype) r.addedNodes = nodeList([...r.addedNodes]);
     if (Object.getPrototypeOf(r.removedNodes) !== NodeList.prototype) r.removedNodes = nodeList([...r.removedNodes]);
-    list.push(Object.setPrototypeOf(r, MutationRecord.prototype));
+    const record = Object.create(MutationRecord.prototype);
+    hide(record, MUTATION, r);
+    list.push(record);
   }
   return list;
 };
@@ -954,6 +965,8 @@ class MutationObserver {
 }
 tag(MutationObserver, 'MutationObserver');
 class MutationRecord { constructor() { illegal(); } }
+for (const k of ['type', 'target', 'addedNodes', 'removedNodes', 'previousSibling', 'nextSibling', 'attributeName', 'attributeNamespace', 'oldValue'])
+  Object.defineProperty(MutationRecord.prototype, k, { get: { [k]() { if (!this?.[MUTATION]) throw new TypeError('Illegal invocation'); return this[MUTATION][k]; } }[k], enumerable: true, configurable: true });
 tag(MutationRecord, 'MutationRecord');
 
 // ------------------------------------------------------------- node lists

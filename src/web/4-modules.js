@@ -1,7 +1,7 @@
 // ------------------------------------------------------------ ES modules
 // $.module(text) compiles one; see compile_module_source for what it returns.
 const moduleMap = new Map(); // type and URL -> module
-const importMap = { imports: [], scopes: [] };
+const importMap = { imports: [], scopes: [], integrity: new Map() };
 // Mappings of an earlier map stand; the longest comes first.
 const addMappings = (list, more) => { for (const m of more) if (!list.some(([k]) => k === m[0])) list.push(m); list.sort((a, b) => b[0].length - a[0].length); };
 K.importMap = text => {
@@ -9,6 +9,7 @@ K.importMap = text => {
   const entries = o => Object.entries(o || {}).map(([k, v]) => [/^(\/|\.\.?\/)/.test(k) ? new URL(k, base).href : k, new URL(v, base).href]);
   try {
     const m = JSON.parse(text);
+    if (m.integrity !== undefined && (m.integrity === null || typeof m.integrity !== 'object' || Array.isArray(m.integrity))) throw new TypeError('The "integrity" member of an import map must be a JSON object.');
     addMappings(importMap.imports, entries(m.imports));
     for (const [k, v] of Object.entries(m.scopes || {})) {
       const prefix = new URL(k, base).href;
@@ -17,6 +18,12 @@ K.importMap = text => {
       addMappings(scope[1], entries(v));
     }
     importMap.scopes.sort(([a], [b]) => (a < b ? 1 : -1));
+    // Keys are URLs only; what an earlier map said of one stands.
+    for (const [k, v] of Object.entries(m.integrity || {})) {
+      let url;
+      try { url = new URL(k, /^(\/|\.\.?\/)/.test(k) ? base : undefined).href; } catch { continue; }
+      if (typeof v === 'string' && !importMap.integrity.has(url)) importMap.integrity.set(url, v);
+    }
   } catch (e) { report(e); }
 };
 const mapped = (list, key) => {
@@ -34,6 +41,20 @@ const resolveModule = (spec, base) => {
   return hit;
 };
 K.resolveImport = resolveModule;
+// Subresource Integrity for bytes that don't come through the host's loader,
+// which checks its own: data: and blob: URLs.
+K.integrityMatches = (metadata, bytes) => {
+  const list = [];
+  for (const token of metadata.split(/[\t\n\f\r ]+/)) {
+    const hit = /^sha(256|384|512)-([^?]+)/i.exec(token);
+    if (hit) list.push([Number(hit[1]), hit[2]]);
+  }
+  if (!list.length || !K.hostCache) return true;
+  const bits = Math.max(...list.map(x => x[0]));
+  const plain = s => s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  const actual = plain(K.ask('hash', { bits, text: bytes, latin1: true }).hash || '');
+  return list.some(([b, digest]) => b === bits && plain(digest) === actual);
+};
 // A late debugger attachment can inspect recent scripts without
 // streaming page sources to the host during normal execution.
 let watchingScripts = false, sourceUnits = 0, scriptSerial = 0;
@@ -121,7 +142,8 @@ const fillModule = (m, text, type, essence = '') => {
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };
-const fetchModule = (url, type) => {
+// Without integrity metadata of its own, a fetch takes the import map's.
+const fetchModule = (url, type, integrity = importMap.integrity.get(url) ?? '') => {
   type = type ?? undefined;
   if (type !== undefined && type !== '%source' && type !== 'json' && type !== 'text' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
@@ -129,7 +151,7 @@ const fetchModule = (url, type) => {
   if (m) return m;
   if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
   moduleMap.set(key, m = newModule(url));
-  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null }, r => {
+  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null, integrity }, r => {
     const essence = mimeEssence(r.headers);
     if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type, essence);
     done();

@@ -209,10 +209,13 @@ K.leave = (destroy = false) => {
     if (f.inner) f.inner.leave(destroy);
     if (f.place) $.realmGone(f.place, true);
   }
-  if (!destroy) {
-    if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
-    if (hasWinListener('unload')) fire(G, new Event('unload'));
+  // A document that is removed or replaced is unloaded: pagehide, then hidden.
+  if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
+  if (!K.hidden) {
+    K.hidden = true;
+    fireSimple(document, 'visibilitychange', true);
   }
+  if (!destroy && hasWinListener('unload')) fire(G, new Event('unload'));
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
   // Release the outgoing document's observers without removing a parent
@@ -293,6 +296,8 @@ const loadFrame = (n, url, html, o, quiet) => {
   if (!o?.fromInitial && f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
   f.size = size;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
+  // A frame the policy refuses gets an empty page of an opaque origin.
+  if (html === null && !/^(about|javascript):/.test(url) && ($.name(n) === 'iframe' || $.name(n) === 'frame') && !requestAllowed('frame', url)) url = 'data:text/html,';
   // the empty document a frame starts with is there at once
   const blank = first && !o?.object && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
@@ -319,7 +324,7 @@ K.frameDue = n => {
 };
 const runJSFrame = (n, code, forceLoad = false) => {
   const initial = !K.frameKey(n);
-  const blocked = !K.inlineAllowed();
+  const blocked = !K.inlineAllowed(n, code, 'script-src-elem');
   if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
   if (blocked) return;
   const f = frameOf(n);
@@ -413,7 +418,7 @@ const objectImage = (n, url) => {
       $.showImage(n, r.image[0]);
       fireSimple(n, 'load');
     } finally { K.settle(); }
-  });
+  }, undefined, true);
 };
 // Coalesce changes to type and data. A document being replaced stays
 // live until the task runs, including when display changes in between.
@@ -834,13 +839,14 @@ let workerSeq = 0;
 class Worker extends EventTarget {
   constructor(u, o = {}) {
     super();
-    const url = new URL(str(u), K.baseURL()), id = ++workerSeq;
+    const url = new URL(trustedString('TrustedScriptURL', u, 'Worker constructor'), K.baseURL()), id = ++workerSeq;
     if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError', `Script at '${url.href}' cannot be accessed.`);
     if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin) fail('SecurityError', `Failed to construct 'Worker': Script at '${url.href}' cannot be accessed from origin '${G.location.origin}'.`);
     hide(this, '_id', id);
+    if (!requestAllowed('worker', url.href)) { queueTask(() => fireSimple(this, 'error')); return; }
     workers.set(id, this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
-    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module' }));
+    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module', csp: K.policyTexts(), cspReport: K.reportPolicyTexts() }));
   }
   postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = workerRecord(message, options); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
@@ -851,7 +857,7 @@ class SharedWorker extends EventTarget {
   constructor(input, options = {}) {
     super();
     need(1,arguments,"'SharedWorker'");
-    const url = new URL(str(input),K.baseURL());
+    const url = new URL(trustedString('TrustedScriptURL', input, 'SharedWorker constructor'),K.baseURL());
     if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError','Shared worker script is unavailable');
     if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin)
       fail('SecurityError','Shared worker script must be same-origin');
@@ -861,10 +867,11 @@ class SharedWorker extends EventTarget {
     const channel = new MessageChannel(), id = ++workerSeq;
     const port = wire(serialize(null,[channel.port2],"'SharedWorker'"));
     hide(this,'_port',channel.port1);
+    if (!requestAllowed('worker', url.href)) { queueTask(() => fireSimple(this, 'error')); return; }
     workers.set(id,this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
     const text = data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null;
-    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port}));
+    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port,csp:K.policyTexts(),cspReport:K.reportPolicyTexts()}));
   }
   get port() { return this._port; }
 }
@@ -881,6 +888,11 @@ K.workerEvent = m => {
 K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
+  delete G.PerformancePaintTiming;
+  delete G.LargestContentfulPaint;
+  delete G.PerformanceEventTiming;
+  delete G.EventCounts;
+  delete G.Performance.prototype.eventCounts;
   // Workers share the window prelude. Remove window-only interfaces
   // before worker code can observe the global, keeping CSS Typed OM values.
   for (const k of [
@@ -896,17 +908,19 @@ K.enterWorker = o => {
     'MutationRecord', 'XMLDocument', 'CharacterData', 'DOMImplementation', 'RadioNodeList',
     'ProcessingInstruction', 'CDATASection', 'DocumentType', 'NamedNodeMap', 'DOMTokenList', 'DOMStringMap',
     'TreeWalker', 'NodeIterator', 'NodeFilter', 'StaticRange', 'AbstractRange', 'CustomElementRegistry',
-    'ElementInternals', 'VTTCue', 'VTTRegion', 'TrackEvent', 'XPathResult', 'XPathEvaluator',
+    'ElementInternals', 'CustomStateSet', 'ViewTransition', 'ViewTransitionTypeSet', 'VTTCue', 'VTTRegion', 'TrackEvent', 'XPathResult', 'XPathEvaluator',
     'XPathExpression', 'XSLTProcessor', 'MediaList', 'StyleSheet', 'StyleSheetList', 'ResizeObserver',
     'IntersectionObserver', 'IntersectionObserverEntry', 'ResizeObserverEntry', 'ResizeObserverSize',
     'InputEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'WheelEvent', 'TouchEvent', 'FocusEvent',
     'DragEvent', 'DataTransfer', 'UIEvent', 'CompositionEvent', 'ClipboardEvent', 'AnimationEvent',
     'TransitionEvent', 'HashChangeEvent', 'PageTransitionEvent', 'PopStateEvent', 'StorageEvent',
     'BeforeUnloadEvent', 'InstallResultEvent', 'oninstallresult', 'SubmitEvent', 'FormDataEvent', 'ToggleEvent', 'InterestEvent', 'CommandEvent',
-    'ContentVisibilityAutoStateChangeEvent', 'DataTransferItem', 'DataTransferItemList', 'ValidityState',
+    'ContentVisibilityAutoStateChangeEvent', 'CloseWatcher', 'DataTransferItem', 'DataTransferItemList', 'ValidityState',
     'CanvasRenderingContext2D', 'Location', 'History', 'Storage', 'Navigation', 'NavigationTransition',
     'NavigationHistoryEntry', 'NavigationActivation', 'NavigateEvent', 'NavigationPrecommitController',
     'NavigationDestination', 'NavigationCurrentEntryChangeEvent', 'PageSwapEvent', 'PageRevealEvent',
+    'BaseAudioContext', 'AudioContext', 'AudioNode', 'AudioParam', 'AudioDestinationNode', 'AudioScheduledSourceNode',
+    'GainNode', 'OscillatorNode', 'AudioBufferSourceNode', 'AudioBuffer',
   ]) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   if (G.XMLHttpRequest) delete G.XMLHttpRequest.prototype.responseXML;
@@ -914,7 +928,7 @@ K.enterWorker = o => {
   delete G.DOMRectList; delete G.WebKitCSSMatrix; if (G.DOMMatrix) delete G.DOMMatrix.prototype.setMatrixValue;
   for (const k of Object.getOwnPropertyNames(G)) {
     if (k === 'CSSStyleValue') continue;
-    if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection)$/.test(k)) delete G[k];
+    if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection|TimeRanges|MediaError)$/.test(k)) delete G[k];
   }
   if (o.worker.service || o.worker.shared) {
     delete G.VideoColorSpace;
@@ -923,11 +937,13 @@ K.enterWorker = o => {
       delete CLONES[type];
     }
   }
+  for (const k of K.audioInterfaces) delete G[k]; // Web Audio is for windows
   if (o.worker.service) delete G.Worker;
   else {
     for (const k of ['CookieStore', 'cookieStore', 'CookieStoreManager', 'CookieChangeEvent']) delete G[k];
     if (G.ServiceWorkerRegistration) delete G.ServiceWorkerRegistration.prototype.cookies;
     Object.defineProperty(G, 'FileReaderSync', { value: K.FileReaderSync, writable: true, configurable: true });
+    if (!o.worker.shared && G.isSecureContext) K.exposeSyncAccess();
   }
   const workerNav = K.setupWorkerNavigator(o.worker.service ? true : G.isSecureContext);
   delete G.navigator;
@@ -983,7 +999,7 @@ K.enterWorker = o => {
     expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
   }
   expose('importScripts', (...list) => {
-    const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
+    const urls = list.map(u => trustedString('TrustedScriptURL', u, 'WorkerGlobalScope importScripts')).map(u => { try { return new URL(u, K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
       const bad = () => fail('NetworkError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`);
       const startTime = K.now();
@@ -1008,7 +1024,10 @@ K.workerMessage = data => {
   }
 };
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
-K.workerRun = async ({ text, module, url }) => {
+K.workerRun = async ({ text, module, url, csp, cspReport }) => {
+  policies = [];
+  for (const c of csp || []) addPolicy(c);
+  for (const c of cspReport || []) addPolicy(c, true);
   if (url && url !== K.url) { K.url = url; K.setWorkerLocation?.(url); }
   let ran = false;
   try {

@@ -1933,9 +1933,15 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             return fresh_text_result(es, str_new_units(es, out[..])), true;
         },
         718 => {
-            if a0.k != VK_STR { return a0, true; }
+            var code = a0;
+            if code.k == VK_STR || code.k == VK_OBJ {
+                let answer, may = codegen_hook(es, pv_r(es.objs[f].pv), "eval", code, es.codegen_exempt > 0);
+                if !may { return v_undef(), false; }
+                code = answer;
+            }
+            if code.k != VK_STR { return code, true; }
             let start = es.src.len;
-            append_str_utf8_src(es, a0.r);
+            append_str_utf8_src(es, code.r);
             // Indirect eval runs in the world that supplied the builtin,
             // even if the caller borrowed it from another window.
             let file = es.srcs.len;

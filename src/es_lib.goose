@@ -1509,13 +1509,37 @@ fn function_source(es: Es&, f: i64) -> i64 {
     return str_new(es, es.buf[..]);
 }
 
+// What the prelude says to compile in its own world (Trusted Types). Its
+// answer to "trusted" is a TrustedScript's data; to "eval" and "Function",
+// the source, or an exception. An isolated world is not held to the page's
+// policy.
+recursive fn codegen_hook(es: Es&, world: i64, kind: const u8[:], value: Val, skip: bool) -> Val, bool {
+    let hooks = es.realms[world_realm(world)].hooks;
+    if hooks < 0 || world_off(world) != 0 { return value, true; }
+    let hook, ok = get(es, v_obj(hooks), atom(es, "codegen"));
+    if !ok { return v_undef(), false; }
+    if !is_callable(es, hook) { return value, true; }
+    let answer, ok2 = call3(es, hook, v_undef(), v_str(atom(es, kind)), value, v_bool(skip));
+    return answer, ok2;
+}
+
 recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {
     match id {
         200, 208, 209, 210 => {
             // Dynamic function bodies execute against the constructor's global.
             let mark = es.ktmp.len;
+            let world_of = pv_r(es.objs[f].pv);
+            var all_trusted = true;
             for i in argc {
-                let s, ok = to_string(es, arg(es, ab, argc, i));
+                var a = arg(es, ab, argc, i);
+                if a.k == VK_OBJ {
+                    let data, found = codegen_hook(es, world_of, "trusted", a, false);
+                    if !found { es.ktmp.resize(mark); return v_undef(), false; }
+                    if data.k == VK_STR { a = data; } else { all_trusted = false; }
+                } else {
+                    all_trusted = false;
+                }
+                let s, ok = to_string(es, a);
                 if !ok { es.ktmp.resize(mark); return v_undef(), false; }
                 es.ktmp.push(s);
             }
@@ -1534,8 +1558,16 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if argc > 0 { let s = es.ktmp[mark + argc - 1]; append_str_utf8_src(es, s); }
             es.src.append("\n})");
             es.ktmp.resize(mark);
+            // The source without its parentheses is what a policy is shown.
+            let source = v_str(str_new(es, es.src[start + 1..es.src.len - 1]));
+            let base = es.sp;
+            push(es, source);
+            let end = es.src.len;
+            let _checked, may = codegen_hook(es, world_of, "Function", source, all_trusted || es.codegen_exempt > 0);
+            es.sp = base;
+            if !may { return v_undef(), false; }
             let file = es.srcs.len;
-            let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            let script, world = compile_global_in(es, start, end, world_of);
             if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {
                 host_script_event(es, file, world, script < 0);
             }

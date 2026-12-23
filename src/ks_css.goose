@@ -66,7 +66,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\n@namespace math url(http://www.w3.org/1998/Math/MathML);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,dir,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
-    b.append("[hidden]{display:none}\n");
+    b.append("[hidden]:where(:not([hidden=until-found i])),embed[hidden]{display:none}[hidden=until-found i]:where(:not(embed)){content-visibility:hidden}\n");
     b.append("frame{display:block!important;position:static!important;overflow:clip}frameset{display:block!important;position:static!important;width:auto!important;height:100vh!important}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
     b.append("address,blockquote,center,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,summary,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
@@ -126,6 +126,8 @@ fn ua_css(b: u8[>..]&) {
     b.append("input[type=search i]{box-sizing:border-box}input:is([type=date i],[type=time i],[type=month i],[type=week i],[type=datetime-local i]){font-family:monospace;padding:0;padding-inline-start:1px}\n");
     b.append("textarea{white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;padding:2px;border:1px solid #767676;resize:both}\n");
     b.append("textarea[wrap=off i]{white-space:pre;overflow-wrap:normal}\n");
+    // The newlines typed into a plain text editor are its line breaks.
+    b.append("[contenteditable=plaintext-only i]{white-space:pre-wrap!important;overflow-wrap:break-word}\n");
     b.append("select{overflow-inline:hidden;overflow-block:scroll;box-sizing:border-box;border:1px solid #767676;background-color:buttonface;border-radius:0;white-space:pre}option,optgroup{white-space:nowrap}option{font-weight:normal;padding-inline:2px;padding-block-end:1px;min-block-size:1.2em}\n");
     b.append("select:disabled{border-color:rgba(118,118,118,.3)}option:disabled,optgroup:disabled{color:graytext}optgroup{font-weight:bolder}optgroup option{padding-left:20px}select hr{margin:.5em 0 0;border:0}\n");
     b.append("select:is([size],[multiple]) option{line-height:normal}\n");
@@ -148,16 +150,21 @@ fn ua_css(b: u8[>..]&) {
     b.append("input:not([type=range i],[type=checkbox i],[type=radio i]){overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
     b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
-    b.append("*|marker,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
+    b.append("*|marker,*|symbol,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;inline-size:10em;block-size:1em;vertical-align:-.2em}meter{inline-size:5em}\n");
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-inline-size:min-content}\n");
-    b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
+    b.append("details::details-content{display:block;content-visibility:hidden}details[open]::details-content{content-visibility:visible}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");
     b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
     b.append("::backdrop{display:block;position:fixed;inset:0}\n");
+    b.append(":root{view-transition-name:root}\n");
+    b.append(":active-view-transition::view-transition-group(*){animation-name:-ua-view-transition-group-anim;animation-duration:0.25s;animation-fill-mode:both}\n");
+    b.append(":active-view-transition::view-transition-image-pair(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
+    b.append(":active-view-transition::view-transition-old(*){animation-name:-ua-view-transition-fade-out;animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
+    b.append(":active-view-transition::view-transition-new(*){animation-name:-ua-view-transition-fade-in;animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
     b.append("dialog::backdrop{background-color:rgba(0,0,0,.1)}\n");
     b.append("[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:.25em;overflow:auto;color:canvastext;background-color:canvas}\n");
     b.append("[popover]:not(:popover-open):not(dialog[open]){display:none}\n");
@@ -169,7 +176,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
-    b.append("math|math{display:inline;math-style:compact;math-depth:0}math|math[display=block i]{display:block;math-style:normal}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
+    b.append("math|*{display:block math;writing-mode:horizontal-tb!important}math|math{display:inline math;math-style:compact;math-depth:0;direction:ltr;text-indent:0;letter-spacing:normal;word-spacing:normal;line-height:normal;font-family:math;font-style:normal;font-weight:normal}math|math[display=block i]{display:block math;math-style:normal}math|mtable{display:inline-table;math-style:compact}math|mtr{display:table-row}math|mtd{display:table-cell;text-align:center;padding:0.5ex 0.4em}math|msub>math|*:not(:first-child),math|msup>math|*:not(:first-child),math|msubsup>math|*:not(:first-child),math|mmultiscripts>math|*:not(:first-child),math|munder>math|*:not(:first-child),math|mover>math|*:not(:first-child),math|munderover>math|*:not(:first-child),math|mroot>math|*:not(:first-child),math|math:not([display=block i]) math|mfrac>math|*{font-size:71%}math|semantics>math|*:not(:first-child),math|maction>math|*:not(:first-child){display:none}math|mphantom{visibility:hidden}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
@@ -180,6 +187,7 @@ fn css_init(es: Es&) {
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    es.keep_bits.insert(atom(es, "offset-path"), 8);
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
@@ -1414,6 +1422,11 @@ fn css_view_box_ok(es: Es&, t: VTok) -> bool {
     return ok && count > 0 && (part > 0 || count == 4 || t.s == W_INSET);
 }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
+    // SVG takes this length without a unit, in any mode.
+    if id == X_STROKE_DASHOFFSET && n == 1 && es.vt[m].t == VT_NUM {
+        es.vt[m].t = VT_DIM;
+        es.vt[m].s = U_PX;
+    }
     let t = es.vt[m];
     if id == X_MARGIN_TRIM && n == 2 {
         let u = es.vt[m + 1];
@@ -1649,13 +1662,13 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-flex") { css_push(es, id, cv_kw(W_FLEX), imp); return; }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-inline-flex") { css_push(es, id, cv_kw(W_INLINE_FLEX), imp); return; }
-        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_INLINE), imp); return; }
+        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_MATH), imp); return; }
         if n > 1 || !css_display_ok(es, t) { return; }
         css_push(es, id, cv_kw(t.s), imp);
         return;
     }
     if id == X_FONT_WEIGHT && n != 1 { return; }
-    if ty == 'l' && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
+    if ty == 'l' && id != X_STROKE_DASHOFFSET && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
     if id == X_FONT_STYLE && n > 1 {
@@ -1706,6 +1719,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         return if ins == W_FLOW_ROOT { W_ROOT_LIST } else { W_LIST_ITEM };
     }
     if ins == W_RUBY { return if out == W_BLOCK { W_BLOCK_RUBY } else { W_RUBY }; }
+    if ins == W_MATH { return if out == W_BLOCK { W_BLOCK_MATH } else { W_MATH }; }
     if out == W_INLINE {
         if ins == W_FLEX { return W_INLINE_FLEX; }
         if ins == W_GRID { return W_INLINE_GRID; }
@@ -5168,7 +5182,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             if c == qbody {}
             else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
                 let nm = es.nodes[c].name;
-                let pe_ok = (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
+                let pe_ok = nm != A_DETAILS && (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
                     (pe_after_mask == 0 || (pe_after_tag >= 0 && nm != pe_after_tag));
                 if pe_ok && !is_disableable(es, c) && !rf_tag_impure(rgen, nm) {
                     var ok_attr = false;
@@ -5251,7 +5265,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             let f = es.nodes[c].first;
             if f >= 0 && (es.nodes[f].kind == NK_ELEMENT || es.nodes[f].next >= 0) {
                 var csig: i64 = 0;
-                if el_sh_active && csh < 0 {
+                if el_sh_active && csh < 0 && !(es.nodes[c].ns == 0 && es.nodes[c].name == A_DETAILS) {
                     if hit_csig >= 0 { csig = hit_csig; }
                     else {
                         let base_sig = if parent_sig > 0 { parent_sig } else if es.nodes[n].kind == NK_DOCUMENT { 1 } else { 0 };
@@ -5517,7 +5531,7 @@ recursive fn sel_simple_pure(es: const Es&, at: i64, is_anc: bool) -> bool {
         let ps = es.sel[at + 1];
         if ps == PS_ROOT || ps == PS_FOCUS || ps == PS_FOCUS_VISIBLE || ps == PS_FOCUS_WITHIN || ps == PS_HOVER ||
             ps == PS_OPEN || ps == PS_LINK || ps == PS_POPOVER || ps == PS_MODAL || ps == PS_NEVER ||
-            ps == PS_ALWAYS || ps == PS_INDETERMINATE || ps == PS_TOOL || ps == PS_REQUIRED || ps == PS_OPTIONAL { return true; }
+            ps == PS_ALWAYS || ps == PS_TOOL || ps == PS_REQUIRED || ps == PS_OPTIONAL { return true; }
         if is_anc && (ps == PS_DISABLED || ps == PS_ENABLED) { return true; }
         return false;
     }
@@ -5569,6 +5583,7 @@ fn css_index(es: Es&) {
     es.rule_first.clear();
     es.rule_next.clear();
     es.rule_pes.clear();
+    es.vt_pes.clear();
     es.rule_next.resize(es.act.len, -1);
     rule_idx_gen += 1;
     let rgen = rule_idx_gen as! i32;
@@ -5650,6 +5665,7 @@ fn css_index(es: Es&) {
             bit = bit | (1 << (8 + what));
         }
         let prev = dict_or(es.rule_pes, r.pe, 0);
+        if prev == 0 && r.pe >= 0 && pe_starts(es, r.pe, "view-transition-") { es.vt_pes.push(r.pe); }
         let mask = prev | bit;
         es.rule_pes.insert(r.pe, mask);
         if r.pe < 0 {
@@ -5778,12 +5794,11 @@ recursive fn css_scope_match(es: Es&, n: i64, scope_id: i64, ar_root: i64) -> i6
     }
     return -1;
 }
-fn css_match_collect(es: Es&, n: i64, pe: i64) {
-    if es.rule_stale { css_index(es); }
+// The rules filed under pseudo-element pe that may match n, onto es.rule_cand.
+fn css_gather(es: Es&, n: i64, pe: i64) {
     let mask = if pe < 0 { pe_el_mask } else if pe == W_BEFORE { pe_before_mask } else if pe == W_AFTER { pe_after_mask } else { dict_or(es.rule_pes, pe, 0) };
     if mask == 0 { return; }
     let rgen = rule_idx_gen as! i32;
-    es.rule_cand.clear();
     if (mask & 1) != 0 { css_candidates(es, css_rule_key(pe, 0, 0)); }
     if (mask & 2) != 0 {
         let nm = es.nodes[n].name;
@@ -5861,7 +5876,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_candidates(es, css_rule_key(pe, 5, PS_ROOT)); }
         }
         let has_fp = es.forced_pseudo.count > 0;
-        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
+        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || focus_hosted(es, n) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
         if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_VISIBLE)); }
         if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_WITHIN)); }
         if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_HOVER)); }
@@ -5886,6 +5901,14 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             }
         }
     }
+}
+fn css_match_collect(es: Es&, n: i64, pe: i64) {
+    if es.rule_stale { css_index(es); }
+    es.rule_cand.clear();
+    if es.vt_pes.len > 0 && pe >= 0 && pe_starts(es, pe, "view-transition-") {
+        let doc = es.nodes[n].parent as i64;
+        for i in es.vt_pes.len { let r = es.vt_pes[i]; if vt_pe_takes(es, doc, r, pe) { css_gather(es, n, r); } }
+    } else { css_gather(es, n, pe); }
     if es.rule_cand.len == 0 { return; }
     let root = if cur_style_root >= 0 { cur_style_root } else { node_root(es, n) };
     let host = nd_shadow(es, n);
@@ -5914,7 +5937,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             }
             else if ar.root != root && ar.root != host { continue; }
         }
-        if r.pe != pe { continue; }
+        if r.pe != pe && !(es.vt_pes.len > 0 && r.pe >= 0 && pe >= 0 && pe_starts(es, pe, "view-transition-") && vt_pe_takes(es, es.nodes[n].parent as i64, r.pe, pe)) { continue; }
         var sc_root: i64 = -1;
         if r.scope >= 0 {
             sc_root = css_scope_match(es, n, r.scope, ar.root);
@@ -5972,8 +5995,20 @@ fn style_element(es: Es&, n: i64) {
     var pn = style_parent(es, n);
     if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
     var parent: i64 = -1;
-    if pn >= 0 { parent = es.nodes[pn].style; }
+    if pn >= 0 {
+        parent = es.nodes[pn].style;
+        // A details element's content inherits from ::details-content.
+        if parent >= 0 && es.nodes[n].parent == pn && es.nodes[pn].ns == 0 && es.nodes[pn].name == A_DETAILS && n != details_summary(es, pn) {
+            let cs = st_details_content(es, parent);
+            if cs >= 0 { parent = cs; }
+        }
+    }
     style_under(es, n, parent);
+}
+fn details_summary(es: const Es&, n: i64) -> i64 {
+    var c = es.nodes[n].first;
+    while c >= 0 && !(es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY) { c = es.nodes[c].next; }
+    return c;
 }
 // The parent row identifies the entire inherited cascade, including variables.
 // Hash only to find candidates. Validate the ordered rules, their cascade
@@ -6120,6 +6155,15 @@ fn style_under(es: Es&, n: i64, parent: i64) {
     if es.ua_sheet >= 0 && es.act.len > 0 {
         if es.rule_stale { css_index(es); }
         let nm = es.nodes[n].name;
+        if nm == A_DETAILS && es.nodes[n].ns == 0 {
+            let cs = style_pseudo(es, st, n, atom(es, "details-content"), true);
+            let x = st_ext_at(es, st);
+            es.style_ext[x].details_content = cs as! i32;
+            let cb = style_pseudo(es, cs, n, atom(es, "details-content::before"), false);
+            st_set_before(es, cs, cb);
+            let ca = style_pseudo(es, cs, n, atom(es, "details-content::after"), false);
+            st_set_after(es, cs, ca);
+        }
         var b: i64 = -1;
         if pe_before_mask != 0 && (pe_before_tag < 0 || nm == pe_before_tag) { b = style_pseudo(es, st, n, W_BEFORE, false); }
         st_set_before(es, st, b);
@@ -7473,6 +7517,11 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
             return;
         }
         if bits == 5 { es.has_text_trim = true; }
+        if bits == 8 {
+            // as translate does, but none leaves the box as it was
+            if text >= 0 && !str_eq_ascii(es, text, "none") && !str_eq_ascii(es, text, "initial") && !str_eq_ascii(es, text, "unset") { es.styles[st].parts = true; }
+            return;
+        }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }
 }
@@ -9250,6 +9299,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    // Only MathML has a math layout.
+    if es.nodes[n].ns != 2 {
+        let d = s_kw(es, st, X_DISPLAY);
+        if d == W_MATH { es.cvals[at + X_DISPLAY] = cv_kw(W_INLINE); }
+        else if d == W_BLOCK_MATH { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
+    }
     es.styles[st].ruby_flow = false;
     if es.styles[st].parent < 0 {
         style_blockify(es, st);
@@ -9260,6 +9315,8 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
         let pd = s_kw(es, up, X_DISPLAY);
         if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID || pd == W_GRID_LANES || pd == W_INLINE_GRID_LANES { style_blockify(es, st); }
+        // Every child of a formula is a box of its own.
+        else if (pd == W_MATH || pd == W_BLOCK_MATH) && math_kind(es, es.styles[up].node) != 0 { style_blockify(es, st); }
         // An inline that changes writing mode establishes a formatting
         // context of its own. Its contents cannot share the parent's line.
         else if es.cvals[at + X_DISPLAY].s == W_INLINE &&
@@ -9331,6 +9388,7 @@ fn inline_display(d: i64) -> i64 {
     if d == W_GRID_LANES { return W_INLINE_GRID_LANES; }
     if d == W_TABLE { return W_INLINE_TABLE; }
     if d == W_BLOCK_RUBY { return W_RUBY; }
+    if d == W_BLOCK_MATH { return W_MATH; }
     if d == W_LIST_ITEM { return W_INLINE_LIST; }
     if d == W_ROOT_LIST { return W_INLINE_ROOT_LIST; }
     return d;
@@ -9340,6 +9398,7 @@ fn style_blockify(es: Es&, st: i64) {
     var to = d;
     if d == W_INLINE || d == W_RUBY_BASE || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
     else if d == W_RUBY { to = W_BLOCK_RUBY; }
+    else if d == W_MATH { to = W_BLOCK_MATH; }
     else if d == W_INLINE_LIST { to = W_LIST_ITEM; }
     else if d == W_INLINE_ROOT_LIST { to = W_ROOT_LIST; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }

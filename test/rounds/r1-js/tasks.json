@@ -1,0 +1,66 @@
+[
+ {
+  "id": "crypto-pbkdf2",
+  "title": "crypto.subtle derives bits and keys with PBKDF2",
+  "goal": "Web Crypto (w3c WebCryptoAPI, PBKDF2 section): importKey('raw', password, 'PBKDF2', false, usages) with deriveBits and/or deriveKey, then deriveBits and deriveKey with hash SHA-1/256/384/512, any salt and iteration count. deriveKey must make AES-GCM, AES-CBC, AES-CTR and HMAC keys, as HKDF already does here. Errors as the standard says: extractable or wrong usages SyntaxError, zero iterations or a length not a multiple of 8 OperationError, a key lacking the usage InvalidAccessError. Today both deriveBits and deriveKey of PBKDF2 reject with NotSupportedError ('Unsupported native Web Crypto operation'). src/native/crypto.c (OpenSSL) and host/native-crypto.js do the work in ks-serve; src/web/5-crypto.js is the page side. SubtleCrypto.supports must stay truthful.",
+  "tests": [
+   "hkdf",
+   "webCryptoProviders",
+   "symmetricCrypto",
+   "cryptoCapabilities"
+  ]
+ },
+ {
+  "id": "crypto-ecdsa",
+  "title": "crypto.subtle signs and verifies with ECDSA",
+  "goal": "Web Crypto, ECDSA section: for curves P-256 and P-384 (P-521 too if cheap), generateKey, importKey and exportKey in 'jwk', 'spki' (public), 'pkcs8' (private) and 'raw' (public, uncompressed point), sign and verify with any SHA hash. Signatures are r||s of fixed width, not DER. A wrong-length signature verifies false; unreadable key data is a DataError; bad usages SyntaxError; a key without the usage or non-extractable export InvalidAccessError. Key type, extractable (public keys always true), usages and algorithm.namedCurve as the standard says. Pages need this to check ES256 tokens; today it all rejects with NotSupportedError. src/native/crypto.c (OpenSSL) and host/native-crypto.js do the work in ks-serve; src/web/5-crypto.js is the page side. SubtleCrypto.supports must stay truthful.",
+  "tests": [
+   "hkdf",
+   "webCryptoProviders",
+   "symmetricCrypto",
+   "cryptoCapabilities",
+   "webCryptoGlobals"
+  ]
+ },
+ {
+  "id": "crypto-rsa-signatures",
+  "title": "crypto.subtle signs and verifies with RSA",
+  "goal": "Web Crypto, RSASSA-PKCS1-v1_5 and RSA-PSS sections: generateKey, importKey and exportKey in 'jwk' (public and private with all CRT members, alg RS*/PS*), 'spki' and 'pkcs8', then sign and verify (PSS takes saltLength), hashes SHA-1/256/384/512. algorithm carries modulusLength, publicExponent (a Uint8Array) and hash. Unreadable key data is a DataError, a usage that does not fit the key type SyntaxError, a key without the usage InvalidAccessError. RSA-OAEP is not part of this task. Pages need this to check RS256 tokens; today it rejects with NotSupportedError. src/native/crypto.c (OpenSSL) and host/native-crypto.js do the work in ks-serve; src/web/5-crypto.js is the page side. SubtleCrypto.supports must stay truthful.",
+  "tests": [
+   "hkdf",
+   "webCryptoProviders",
+   "symmetricCrypto",
+   "cryptoCapabilities",
+   "webCryptoGlobals"
+  ]
+ },
+ {
+  "id": "temporal-now",
+  "title": "Temporal.Now exists",
+  "goal": "ECMAScript Temporal proposal, section Temporal.Now (Baseline): Temporal.Now.timeZoneId(), instant(), zonedDateTimeISO(zone?), plainDateTimeISO(zone?), plainDateISO(zone?), plainTimeISO(zone?). Without a zone they use the system time zone, the same one Intl.DateTimeFormat reports. A zone argument is read as the standard reads a time zone identifier: unknown strings are a RangeError, non-strings (other than a ZonedDateTime) a TypeError. Temporal.Now is a non-enumerable namespace object with toStringTag 'Temporal.Now'. Today Temporal.Now is undefined although the rest of Temporal works (src/web/1-z-temporal.js).",
+  "tests": [
+   "temporalIntl",
+   "intl"
+  ]
+ },
+ {
+  "id": "storage-opfs",
+  "title": "The origin private file system works",
+  "goal": "File System standard (whatwg fs), Baseline: in a window, navigator.storage.getDirectory() resolves to the root directory handle of a private file system. FileSystemHandle (kind, name, isSameEntry), FileSystemDirectoryHandle (getFileHandle, getDirectoryHandle with create, removeEntry with recursive, resolve, keys/values/entries and async iteration), FileSystemFileHandle (getFile, createWritable with keepExistingData) and FileSystemWritableFileStream (a WritableStream with write of strings, buffers, Blobs and {type:'write'|'seek'|'truncate'} params, seek, truncate; changes appear only on close). Errors: NotFoundError, TypeMismatchError, InvalidModificationError, TypeError for a name such as 'a/b', '.' or '..'. Keeping it in memory for the life of the document is enough; persistence across pages, workers, sync access handles and pickers are not required. Today getDirectory rejects with SecurityError (src/web/5-z-navigator.js).",
+  "tests": [
+   "storage",
+   "storageContexts",
+   "indexedStorage"
+  ]
+ },
+ {
+  "id": "cookie-store-change",
+  "title": "cookieStore fires change events",
+  "goal": "Cookie Store API standard (Baseline): when a cookie visible to the page changes, cookieStore fires a 'change' event (CookieChangeEvent) with frozen arrays changed and deleted of cookie list items, and cookieStore.onchange works. It must happen for cookieStore.set and delete, for writes to document.cookie and for changes made by another same-origin document such as a frame. The event is asynchronous. Changes from HTTP responses are welcome but not required, as are service worker subscriptions. Today no change event ever fires.",
+  "tests": [
+   "cookies",
+   "cookieHeaderViews",
+   "storageContexts"
+  ]
+ }
+]

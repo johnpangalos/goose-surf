@@ -2921,12 +2921,18 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
                     es.sp = argbase - 2;
                     push(es, v_undef());
                 } else {
-                    let a0 = es.stack[argbase];
-                    if a0.k != VK_STR {
+                    var a0 = es.stack[argbase];
+                    let world = es.frames[fi].world;
+                    if a0.k == VK_STR || a0.k == VK_OBJ {
+                        let answer, may = codegen_hook(es, world, "eval", a0, es.codegen_exempt > 0);
+                        if !may { ok = false; a0 = v_undef(); }
+                        else { a0 = answer; es.stack[argbase] = answer; }
+                    }
+                    if !ok {
+                    } else if a0.k != VK_STR {
                         es.sp = argbase - 2;
                         push(es, a0);
                     } else {
-                        let world = es.frames[fi].world;
                         let t = compile_direct_eval(es, a0.r, site, world);
                         if t < 0 {
                             ok = false;

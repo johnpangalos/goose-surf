@@ -1,6 +1,7 @@
 // The absolute pass over the box tree (positions, clips, scrolling), the
 // display list, hit testing, and the natives and queries built on them.
 import ks_layout;
+import ks_offset;
 
 const SF_POS: i64 = 1;
 const SF_XFORM: i64 = 2;
@@ -171,7 +172,10 @@ fn transform_matrix(es: Es&, b: i64) {
     tm_reset(es);
     var x = es.boxes[b];
     if content_transform(es, x.st) { x.w -= hedge(es, b); x.h -= vedge(es, b); }
-    if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
+    if es.styles[x.st].parts {
+        transform_parts(es, x.st, x.w, x.h);
+        offset_box(es, b, es.boxes[b].w, es.boxes[b].h);
+    }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, x.st, x.w, x.h); }
 }
 // What the properties that each make part of a transform say, into es.tm, for
@@ -981,6 +985,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
+        if own && es.styles[st].parts { offset_note(es, b, cb, ax, ay); }
         if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
@@ -3542,6 +3547,7 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
     var y = vy + es.doc_sy;
     var tf: i64 = -1;
     var seen = true;
+    var first: i64 = -1;
     var i = es.dl.len - 1;
     while i >= start {
         let d = es.dl[i];
@@ -3663,7 +3669,10 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         if inert_at(es, b) || outside_clip_path(es, b, vx + es.doc_sx, vy + es.doc_sy) { continue; }
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
-            if s >= 0 { return s, 0; }
+            if s >= 0 {
+                if !es.hit_all { return s, 0; }
+                if first < 0 { first = s; }
+            }
             if !inside { continue; }
         }
         if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
@@ -3676,7 +3685,12 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             n = es.boxes[p].node;
             p = es.boxes[p].parent;
         }
-        if n >= 0 {
+        if n >= 0 && es.hit_all {
+            // Rows and row groups are not hit themselves, only their cells.
+            if d.k != 2 && (q.kind == BX_ROW || q.kind == BX_GROUP) { continue; }
+            es.hits.push(n);
+            if first < 0 { first = n; }
+        } else if n >= 0 {
             let st = es.nodes[n].style;
             if st >= 0 {
                 if st_before(es, st) == q.st { return n, 1; }
@@ -3686,7 +3700,23 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             return n, 0;
         }
     }
-    return -1, 0;
+    return first, 0;
+}
+// Collects in es.hits every node with a box under the point, topmost first.
+fn hit_all_at(es: Es&, vx: f64, vy: f64) {
+    display_list(es);
+    es.hits.clear();
+    if es.realms[es.shown].layout_off {
+        var n = rough_hit(es, vx + es.doc_sx, vy + es.doc_sy);
+        while n >= 0 {
+            if es.nodes[n].kind == NK_ELEMENT { es.hits.push(n); }
+            n = es.nodes[n].parent;
+        }
+        return;
+    }
+    es.hit_all = true;
+    let _node, _pseudo = hit_range(es, vx, vy, 0);
+    es.hit_all = false;
 }
 
 // ------------------------------------------------------------------ queries
@@ -4366,6 +4396,10 @@ fn box_text_rects(es: Es&, b: i64, lo: i64, hi: i64) {
         if f.dn == 1 && f.n > 1 {
             if lo > f.d0 { a = f.n; }
             if hi > f.d0 { z = f.n; }
+        } else if f.dn < f.n {
+            // A case mapping made the text longer: its end is still its end.
+            if lo >= f.d0 + f.dn { a = f.n; }
+            if hi >= f.d0 + f.dn { z = f.n; }
         }
         // Include the complete character even for a collapsed DOM range
         // between its two code units. Reversed runs store visual order.
@@ -4777,6 +4811,14 @@ fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
     if ws == W_NOWRAP || ws == W_PRE || ws == W_BREAKS_NOWRAP || ws == W_SPACES_NOWRAP { return -1.0; }
     return max(0.0, w);
 }
+// The spinner and search cancel button take space in the inner editor.
+// The latter scales with the font until it reaches 21px.
+fn field_buttons(es: Es&, n: i64, st: i64) -> f64 {
+    let zoom = st_zoom(es,st);
+    if input_type_is(es,n,"number") { return 15.0 * zoom; }
+    if input_type_is(es,n,"search") { return zoom * (4.0 + min(21.0,max(5.0,r0(s_fs(es,st)/zoom*9.0/13.0)))); }
+    return 0.0;
+}
 // Single-line inputs expose their inner editor as the scrollport.
 // Measure password glyphs exactly as painted, never the clear text.
 fn field_layout(es: Es&, b: i64, clip: i64) {
@@ -4803,13 +4845,7 @@ fn field_layout(es: Es&, b: i64, clip: i64) {
         let start = control_text(es,st,v,input_type_is(es,n,"password"));
         var advance = text_width(es,style_face(es,st),s_fs(es,st),s_len(es,st,X_LETTER_SPACING,0.0),start,z.len);
         es.ltext.resize(start);
-        // The spinner and search cancel button take space in the inner
-        // editor. The latter scales with the font until it reaches 21px.
-        if input_type_is(es,n,"number") { advance += 15.0 * st_zoom(es,st); }
-        else if input_type_is(es,n,"search") {
-            let zoom = st_zoom(es,st);
-            advance += zoom * (4.0 + min(21.0,max(5.0,r0(s_fs(es,st)/zoom*9.0/13.0))));
-        }
+        advance += field_buttons(es,n,st);
         sw = max(w,advance);
     }
     let reverse = is_rtl(es, b) != (axis == 2);
@@ -4958,7 +4994,7 @@ fn measure_area_line(es: Es&, st: i64, lo: i64, s: i64, n: i64, w: f64) -> i64, 
 }
 
 // ---------------------------------------------------------------- innerText
-struct InnerT { selection_root: i64 = -1, nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false, a_lang: i64 = -1, a_xml: i64 = -1 }
+struct InnerT { selection_root: i64 = -1, nl: i64 = 0, space: bool = false, any: bool = false, u0: i64 = 0, in_select: i64 = 0, has_row: bool = false }
 fn inner_block(t: InnerT&, n: i64) { t.nl = max(t.nl, n); t.space = false; }
 fn inner_flush(es: Es&, t: InnerT&) {
     if es.units.len > t.u0 { for i in t.nl { es.units.push(10); } }
@@ -4968,28 +5004,6 @@ fn inner_ignored(es: const Es&, n: i64) -> bool {
     let d = es.nodes[n];
     if d.kind != NK_ELEMENT || d.ns != 0 { return false; }
     return permission_control(d.name) || d.name == A_TEXTAREA || d.name == A_INPUT_TAG || d.name == A_IFRAME || d.name == A_VIDEO || d.name == A_CANVAS || d.name == A_IMG || d.name == A_OBJECT || str_eq_ascii(es, d.name, "audio") || (es.hp_scripting && str_eq_ascii(es, d.name, "noscript"));
-}
-fn inner_is_turkic(es: const Es&, n: i64, a_lang: i64, a_xml: i64) -> bool {
-    var cur = n;
-    while cur >= 0 {
-        if es.nodes[cur].kind == NK_ELEMENT {
-            var a = attr_get(es, cur, a_lang);
-            if a < 0 { a = attr_get(es, cur, a_xml); }
-            if a >= 0 {
-                let s = es.strs[a];
-                if s.len >= 2 {
-                    var c0 = es.units[s.start] as i64;
-                    var c1 = es.units[s.start + 1] as i64;
-                    if c0 >= 65 && c0 <= 90 { c0 += 32; }
-                    if c1 >= 65 && c1 <= 90 { c1 += 32; }
-                    if ((c0 == 116 && c1 == 114) || (c0 == 97 && c1 == 122)) && (s.len == 2 || es.units[s.start + 2] as i64 == 45) { return true; }
-                }
-                return false;
-            }
-        }
-        cur = es.nodes[cur].parent;
-    }
-    return false;
 }
 fn inner_char_tt(es: const Es&, n: i64, st: i64, tt: i64, idx: i64) -> i64 {
     let b = es.nodes[n].box;
@@ -5041,6 +5055,7 @@ fn inner_table_parent(es: const Es&, n: i64) -> bool {
     return pd == W_TABLE || pd == W_INLINE_TABLE || pd == W_TABLE_ROW_GROUP || pd == W_TABLE_HEADER_GROUP || pd == W_TABLE_FOOTER_GROUP || pd == W_TABLE_ROW;
 }
 recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
+    if in_shut_details(es, n) { return; }
     let d = es.nodes[n];
     if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
@@ -5066,8 +5081,8 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         let ws = s_kw(es, st, X_WHITE_SPACE);
         let lines = ws == W_PRE_LINE || ws == W_BREAKS_NOWRAP;
         let tt = s_kw(es, st, X_TEXT_TRANSFORM);
-        let turkic = !es.inner_sel && inner_is_turkic(es, n, t.a_lang, t.a_xml);
-        var start = true;
+        let lang = if es.inner_sel { 0 } else { case_lang(es, n) };
+        var skip: i64 = -1;
         var from: i64 = 0;
         var till = s.len;
         if es.inner_sel {
@@ -5077,9 +5092,9 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             till = min(till, es.sel_hi[at]);
         }
         for i in from..till {
+            if i == skip { continue; }
             let c = es.units[s.start + i] as i64;
             if !keep && is_css_space(c) {
-                start = true;
                 if lines && c == 10 { t.space = false; inner_flush(es, t); es.units.push(10); t.any = true; }
                 else if t.any && t.nl == 0 && (es.units.len == t.u0 || es.units[es.units.len - 1] as i64 != 10) { t.space = true; }
                 continue;
@@ -5087,24 +5102,17 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             inner_flush(es, t);
             if t.space { es.units.push(32); t.space = false; }
             let ctt = if es.inner_sel { tt } else { inner_char_tt(es, n, st, tt, i) };
-            if ctt == W_UPPERCASE {
-                if c == 0x00DF { es.units.push(83); es.units.push(83); }
-                else if c == 0x0069 && turkic { es.units.push(0x0130); }
-                else if c == 0x0131 { es.units.push(73); }
-                else { es.units.push(upper_unit(c) as u16); }
-            } else if ctt == W_LOWERCASE {
-                if c == 0x0049 && turkic { es.units.push(0x0131); }
-                else if c == 0x0130 { es.units.push(105); }
-                else { es.units.push(lower_unit(c) as u16); }
-            } else if ctt == W_CAPITALIZE && start {
-                if c == 0x00DF { es.units.push(83); es.units.push(115); }
-                else if c == 0x0069 && turkic { es.units.push(0x0130); }
-                else if c == 0x0131 { es.units.push(73); }
-                else { es.units.push(upper_unit(c) as u16); }
+            if ctt == W_UPPERCASE || ctt == W_LOWERCASE || ctt == W_CAPITALIZE {
+                var p1: i64 = -1;
+                var p2: i64 = -1;
+                if i > 0 { p1, p2 = case_before(es, s.start, i); }
+                // A node that starts in mid-word goes on from the text so far.
+                else if es.units.len > t.u0 { p1, p2 = case_before(es, t.u0, es.units.len - t.u0); }
+                if text_case(es, ctt, lang, s.start, s.len, i, p1, p2) == 2 { skip = i + 1; }
+                for k in es.case_out.len { let o = es.case_out[k]; es.units.push(o); }
             } else {
                 es.units.push(c as u16);
             }
-            start = is_css_space(c);
             t.any = true;
         }
         return;
@@ -5145,7 +5153,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
                 t.any = true;
             }
             let mark = es.units.len;
-            var sub = InnerT { u0: mark, in_select: t.in_select, a_lang: t.a_lang, a_xml: t.a_xml };
+            var sub = InnerT { u0: mark, in_select: t.in_select };
             var c: i64 = d.first;
             while c >= 0 {
                 inner_walk(es, c, kst, sub);
@@ -5186,29 +5194,29 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         else if d.name == A_OPTION { t.in_select = 0; }
     }
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = false; }
-    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && !attr_has(es, n, A_OPEN) {
-        var c: i64 = d.first;
-        while c >= 0 {
-            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY {
-                inner_walk(es, c, kst, t);
-                break;
-            }
-            c = es.nodes[c].next;
-        }
-    } else {
-        var c: i64 = d.first;
-        if es.inner_sel {
-            let dsh = nd_shadow(es, n);
-            if dsh >= 0 { c = es.nodes[dsh].first; }
-        }
-        while c >= 0 {
-            inner_walk(es, c, kst, t);
-            c = es.nodes[c].next;
-        }
+    var c: i64 = d.first;
+    if es.inner_sel {
+        let dsh = nd_shadow(es, n);
+        if dsh >= 0 { c = es.nodes[dsh].first; }
+    }
+    while c >= 0 {
+        inner_walk(es, c, kst, t);
+        c = es.nodes[c].next;
     }
     t.in_select = old_sel;
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = old_row; }
     if brk > 0 { inner_block(t, brk); }
+}
+// Whether the content of a details element with style st is not shown.
+fn details_shut(es: const Es&, st: i64) -> bool {
+    let cs = if st < 0 { -1 } else { st_details_content(es, st) };
+    return cs >= 0 && (s_kw(es, cs, X_DISPLAY) == W_NONE || s_kw(es, cs, X_CONTENT_VISIBILITY) == W_HIDDEN);
+}
+// Whether n is in the content a details element does not show.
+fn in_shut_details(es: const Es&, n: i64) -> bool {
+    let p = es.nodes[n].parent;
+    if p < 0 || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].ns != 0 || es.nodes[p].name != A_DETAILS { return false; }
+    return details_shut(es, es.nodes[p].style) && n != details_summary(es, p);
 }
 fn has_prev_cell(es: const Es&, n: i64) -> bool {
     var p = prev_el(es, es.nodes[n].prev);
@@ -5221,11 +5229,14 @@ fn inner_text(es: Es&, n: i64) -> i64 {
     layout_update(es);
     let st = es.nodes[n].style;
     if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return text_content(es, n); }
-    let a_lang = atom(es, "lang");
-    let a_xml = atom(es, "xml:lang");
+    var up = n;
+    while up >= 0 {
+        if in_shut_details(es, up) { return text_content(es, n); }
+        up = flat_up(es, up);
+    }
     let u0 = es.units.len;
     if inner_ignored(es, n) { return str_from_tail(es, u0); }
-    var t = InnerT { u0: u0, a_lang: a_lang, a_xml: a_xml };
+    var t = InnerT { u0: u0 };
     if es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 {
         if es.nodes[n].name == A_SELECT { t.in_select = 1; }
         else if es.nodes[n].name == A_OPTGROUP && es.nodes[n].parent >= 0 && is_el(es, es.nodes[n].parent, A_SELECT) { t.in_select = 2; }
@@ -5629,12 +5640,33 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
 // The style of element n or its pseudo-element, or -1.
 fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
     if str_eq_ascii(es, name, "backdrop") && st_backdrop(es, st) >= 0 { return st_backdrop(es, st); }
+    if str_eq_ascii(es, name, "details-content") && st_details_content(es, st) >= 0 { return st_details_content(es, st); }
     let key = st * 65536 + name;
     let had = dict_or(es.style_pes, key, -1);
     if had >= 0 { return had; }
     let ps = style_pseudo(es, st, n, name, true);
     es.style_pes.insert(key, ps);
     return ps;
+}
+// A view transition's old and new pictures are in its image pair, and that is
+// in its group: each inherits from the one it is in.
+recursive fn transition_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
+    let s = es.strs[name];
+    var open: i64 = 0;
+    while open < s.len && es.units[s.start + open] as i64 != '(' { open += 1; }
+    var within: const u8[:] = "";
+    if pe_starts(es, name, "view-transition-old(") || pe_starts(es, name, "view-transition-new(") { within = "view-transition-image-pair"; }
+    else if pe_starts(es, name, "view-transition-image-pair(") { within = "view-transition-group"; }
+    var up = st;
+    if within.len > 0 {
+        let u0 = es.units.len;
+        units_ascii(es, within);
+        for i in open..s.len { let c = es.units[s.start + i]; es.units.push(c); }
+        let outer = intern(es, str_from_tail(es, u0));
+        up = transition_style(es, st, n, outer);
+        if up < 0 { up = st; }
+    }
+    return cached_pseudo_style(es, up, n, name);
 }
 fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     style_now(es);
@@ -5675,6 +5707,14 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
             let blank = style_new(es, n, base);
             es.style_pes.insert(key, blank);
             return blank;
+        }
+        let t = es.strs[pe];
+        var from = t.start;
+        while from < t.start + t.len && es.units[from] as i64 == ':' { from += 1; }
+        if t.start + t.len - from > 16 {
+            let name = atom_units(es, es.units[from..t.start + t.len]);
+            // the pictures of a view transition have their own styles
+            if pe_starts(es, name, "view-transition-") { return transition_style(es, st, n, name); }
         }
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
@@ -5934,6 +5974,41 @@ fn commit_intrinsic_sizes(es: Es&) {
     es.remembered_sizes.resize(count);
     if dirty { touch_shown(es); }
 }
+// The auto boxes of this document which have started or stopped skipping
+// their contents since it was last asked, as element and skipped pairs. A box
+// that stops being an auto box forgets what it said.
+fn relevance_changes(es: Es&) -> Val {
+    var out: i64 = -1;
+    for i in es.remembered_sizes.len {
+        let entry = es.remembered_sizes[i];
+        let n = entry.node;
+        if entry.doc != es.doc || n >= es.nodes.len || remembered_index(es, n) != i { continue; }
+        let b = es.nodes[n].box;
+        let st = es.nodes[n].style;
+        if !node_connected(es, n) || b < 0 || b >= es.boxes.len || es.boxes[b].node != n || es.boxes[b].kind == BX_INLINE ||
+            st < 0 || s_kw(es, st, X_CONTENT_VISIBILITY) != W_AUTO {
+            es.remembered_sizes[i].told = 0;
+            continue;
+        }
+        // Inside skipped contents nothing is looked at.
+        var hidden = false;
+        var p = flat_up(es, n);
+        while p >= 0 && !hidden {
+            let ps = es.nodes[p].style;
+            hidden = ps >= 0 && skips_size_contents(es, ps, p);
+            p = flat_up(es, p);
+        }
+        if hidden { continue; }
+        let now: i32 = if skips_size_contents(es, st, n) { 2 } else { 1 };
+        if now == entry.told { continue; }
+        es.remembered_sizes[i].told = now;
+        if out < 0 { out = array_new(es); }
+        el_push(es, out, v_node(es, n));
+        el_push(es, out, v_bool(now == 2));
+    }
+    if out < 0 { return v_null(); }
+    return v_obj(out);
+}
 // Read all ResizeObserver sizes from the same layout. CSS dimensions
 // exclude effective zoom. Device pixels span the two snapped content
 // edges relative to the box origin, before applying transforms.
@@ -6138,8 +6213,21 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 }
             }
         }
+        var changes = v_null();
+        if es.realms[root].has_intrinsic_sizes {
+            // The boxes are those of the document laid out last.
+            show_realm(es, root);
+            layout_update(es);
+            changes = relevance_changes(es);
+        }
         show_realm(es, shown);
-        return v_undef(), true;
+        return changes, true;
+    }
+    if id == 1666 {
+        // Whether anything here can skip its contents. Declarations are
+        // only found once the sheets are read.
+        style_now(es);
+        return v_bool(es.realms[realm_now(es)].has_intrinsic_sizes), true;
     }
     if id == 1609 {
         layout_update(es);
@@ -6229,6 +6317,12 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             return v_obj(pair), true;
         }
         return v_node(es, n), true;
+    }
+    if id == 5765 {
+        hit_all_at(es, a0.n, a1.n);
+        let list = array_new(es);
+        for i in es.hits.len { el_push(es, list, v_node(es, es.hits[i])); }
+        return v_obj(list), true;
     }
     if id == 1476 {
         let candidate = node_of(es, a0);

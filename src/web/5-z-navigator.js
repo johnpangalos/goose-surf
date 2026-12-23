@@ -67,7 +67,6 @@ class Permissions {
 tag(Permissions, 'Permissions');
 
 // -- the clipboard
-const clipboardItems = [];
 class ClipboardItem {
   constructor(items, options) {
     if (items === null || typeof items !== 'object') throw new TypeError("Failed to construct 'ClipboardItem': The provided value is not of type '(record<DOMString, (Blob or DOMString or Promise<Blob or DOMString>)>)'.");
@@ -88,14 +87,18 @@ tag(ClipboardItem, 'ClipboardItem');
 class Clipboard extends EventTarget {
   constructor() { illegal(); }
   readText() { navOwn(this, Clipboard); return Promise.resolve(K.clip || ''); }
-  writeText(t) { navOwn(this, Clipboard); if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present.")); K.clip = str(t); clipboardItems.length = 0; return Promise.resolve(); }
-  read() { navOwn(this, Clipboard); return Promise.resolve(clipboardItems.length ? [...clipboardItems] : K.clip ? [new ClipboardItem({ 'text/plain': new Blob([K.clip], { type: 'text/plain' }) })] : []); }
+  writeText(t) { navOwn(this, Clipboard); if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present.")); K.clip = str(t); return Promise.resolve(); }
+  read() {
+    navOwn(this, Clipboard);
+    const { data, items } = K.clipboard(), held = data.filter(([t]) => t === 'text/plain' || t === 'text/html');
+    return Promise.resolve(items.length ? [...items] : held.length ? [new ClipboardItem(Object.fromEntries(held.map(([t, v]) => [t, new Blob([v], { type: t })])))] : []);
+  }
   write(items) {
     navOwn(this, Clipboard);
     const list = [...items];
-    return Promise.all(list.map(i => (i.types.includes('text/plain') ? i.getType('text/plain').then(b => b.text()) : null))).then(texts => {
-      clipboardItems.length = 0; clipboardItems.push(...list);
-      const t = texts.find(x => x != null); if (t != null) K.clip = t;
+    const first = type => { const i = list.find(x => x.types.includes(type)); return i ? i.getType(type).then(b => b.text()).then(v => [type, v]) : null; };
+    return Promise.all([first('text/plain'), first('text/html')]).then(found => {
+      const board = K.clipboard(); board.data = found.filter(Boolean); board.items = list;
     });
   }
 }
@@ -108,7 +111,7 @@ class StorageManager {
   estimate() { navOwn(this, StorageManager); return Promise.resolve({ quota: 299977904946, usage: 0, usageDetails: {} }); }
   persisted() { navOwn(this, StorageManager); return Promise.resolve(false); }
   persist() { navOwn(this, StorageManager); return Promise.resolve(false); }
-  getDirectory() { navOwn(this, StorageManager); return Promise.reject(new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'SecurityError')); }
+  getDirectory() { navOwn(this, StorageManager); return K.privateDirectory(); }
 }
 tag(StorageManager, 'StorageManager');
 
@@ -230,7 +233,8 @@ class Geolocation {
 tag(Geolocation, 'Geolocation');
 
 const activationState = () => treeState.activation ??= { ever: false, at: 0 };
-K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
+// `n` counts activations; `used` is the one history-action activation was last taken from.
+K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); a.n = (a.n || 0) + 1; };
 K.consumeActivation = () => {
   const a = activationState();
   if (!a.ever || !a.at || Date.now() - a.at >= 5000) return false;
@@ -759,22 +763,25 @@ class CookieStore extends EventTarget {
 tag(CookieStore, 'CookieStore');
 onHandlers(CookieStore.prototype, ['change']);
 const cookieStore_ = navMade(CookieStore, {}, Object.setPrototypeOf(new EventTarget(), CookieStore.prototype));
+// A change to the cookies this document sees is told of later, in a task.
+K.cookiesDiffer = (changed, deleted) => {
+  if (!changed.length && !deleted.length) return;
+  queueTask(() => fire(cookieStore_, new CookieChangeEvent('change', { changed, deleted })));
+};
 Object.defineProperty(G, 'cookieStore', Object.getOwnPropertyDescriptor({ get cookieStore() { if (this !== undefined && this !== null && this !== G) throw new TypeError('Illegal invocation'); return cookieStore_; } }, 'cookieStore'));
 
 // -- trusted types: policies make the strings they say they make
-const TT = new WeakMap();
 const trusted = C => {
   class T {
     constructor() { illegal(); }
-    toString() { const v = TT.get(this); if (v === undefined) throw new TypeError('Illegal invocation'); return v; }
+    toString() { const v = trustedData(this, C); if (v === undefined) throw new TypeError('Illegal invocation'); return v; }
     toJSON() { return this.toString(); }
-    static fromLiteral(s) { const o = Object.create(T.prototype); TT.set(o, str(s && s.raw ? s.raw[0] : s)); return o; }
   }
   Object.defineProperty(T, 'name', { value: C });
   return tag(T, C);
 };
 const TrustedHTML = trusted('TrustedHTML'), TrustedScript = trusted('TrustedScript'), TrustedScriptURL = trusted('TrustedScriptURL');
-const wrapTrusted = (C, v) => { const o = Object.create(C.prototype); TT.set(o, str(v)); return o; };
+const wrapTrusted = (C, v) => { const o = Object.create(C.prototype); trustedValues().set(o, { type: C.name, data: str(v) }); return o; };
 class TrustedTypePolicy {
   constructor() { illegal(); }
   get name() { return navOwn(this, TrustedTypePolicy).name; }
@@ -782,24 +789,58 @@ class TrustedTypePolicy {
   createScript(s, ...a) { return this._make('createScript', TrustedScript, s, a); }
   createScriptURL(s, ...a) { return this._make('createScriptURL', TrustedScriptURL, s, a); }
   _make(k, C, s, a) {
-    const p = navOwn(this, TrustedTypePolicy).rules;
-    if (typeof p[k] !== 'function') throw new TypeError(`Failed to execute '${k}' on 'TrustedTypePolicy': Policy ${this.name}'s TrustedTypePolicyOptions did not specify a '${k}' member.`);
-    const v = p[k](str(s), ...a);
-    return wrapTrusted(C, v == null ? '' : v);
+    const rule = navOwn(this, TrustedTypePolicy).rules[k];
+    if (!rule) throw new TypeError(`Failed to execute '${k}' on 'TrustedTypePolicy': Policy ${this.name}'s TrustedTypePolicyOptions did not specify a '${k}' member.`);
+    const v = rule(str(s), ...a);
+    return wrapTrusted(C, v === null || v === undefined ? '' : v);
   }
 }
 tag(TrustedTypePolicy, 'TrustedTypePolicy');
+const madePolicies = new Set();
 class TrustedTypePolicyFactory extends EventTarget {
   constructor() { illegal(); }
-  createPolicy(name, rules) { const s = navOwn(this, TrustedTypePolicyFactory); const p = navMade(TrustedTypePolicy, { name: str(name), rules: { ...(rules || {}) } }); if (str(name) === 'default') s.default = p; return p; }
-  isHTML(v) { return v instanceof TrustedHTML && TT.has(v); }
-  isScript(v) { return v instanceof TrustedScript && TT.has(v); }
-  isScriptURL(v) { return v instanceof TrustedScriptURL && TT.has(v); }
-  get emptyHTML() { return wrapTrusted(TrustedHTML, ''); }
-  get emptyScript() { return wrapTrusted(TrustedScript, ''); }
-  get defaultPolicy() { return navOwn(this, TrustedTypePolicyFactory).default || null; }
-  getAttributeType(tagName, attr) { const a = lc(str(attr)); if (/^on/.test(a)) return 'TrustedScript'; if (lc(str(tagName)) === 'script' && a === 'src' || lc(str(tagName)) === 'iframe' && a === 'srcdoc') return a === 'src' ? 'TrustedScriptURL' : 'TrustedHTML'; return null; }
-  getPropertyType(tagName, prop) { const p = str(prop); if (p === 'innerHTML' || p === 'outerHTML' || p === 'srcdoc') return 'TrustedHTML'; if (lc(str(tagName)) === 'script') return p === 'src' ? 'TrustedScriptURL' : p === 'text' || p === 'textContent' || p === 'innerText' ? 'TrustedScript' : null; return null; }
+  createPolicy(name, options = undefined) {
+    navOwn(this, TrustedTypePolicyFactory);
+    need(1, arguments, "'createPolicy' on 'TrustedTypePolicyFactory'");
+    name = str(name);
+    const refuse = why => { throw new TypeError(`Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': ${why}`); };
+    if (!mayMakePolicy(name, madePolicies)) refuse(`Policy "${name}" disallowed.`);
+    if (name === 'default' && defaultPolicy) refuse('Policy "default" already exists.');
+    const rules = {};
+    for (const k of ['createHTML', 'createScript', 'createScriptURL']) {
+      const f = options?.[k];
+      if (f === undefined) continue;
+      if (typeof f !== 'function') refuse(`The '${k}' member is not a function.`);
+      rules[k] = f;
+    }
+    const p = navMade(TrustedTypePolicy, { name, rules });
+    madePolicies.add(name);
+    if (name === 'default') defaultPolicy = { object: p, rules };
+    return p;
+  }
+  isHTML(v) { need(1, arguments, "'isHTML' on 'TrustedTypePolicyFactory'"); return trustedData(v, 'TrustedHTML') !== undefined; }
+  isScript(v) { need(1, arguments, "'isScript' on 'TrustedTypePolicyFactory'"); return trustedData(v, 'TrustedScript') !== undefined; }
+  isScriptURL(v) { need(1, arguments, "'isScriptURL' on 'TrustedTypePolicyFactory'"); return trustedData(v, 'TrustedScriptURL') !== undefined; }
+  get emptyHTML() { navOwn(this, TrustedTypePolicyFactory); return wrapTrusted(TrustedHTML, ''); }
+  get emptyScript() { navOwn(this, TrustedTypePolicyFactory); return wrapTrusted(TrustedScript, ''); }
+  get defaultPolicy() { navOwn(this, TrustedTypePolicyFactory); return defaultPolicy?.object ?? null; }
+  getAttributeType(tagName, attribute, elementNs = '', attrNs = '') {
+    need(2, arguments, "'getAttributeType' on 'TrustedTypePolicyFactory'");
+    const uri = elementNs === null || elementNs === undefined ? '' : str(elementNs);
+    const space = uri === '' || uri === NS[0] ? 0 : uri === NS[1] ? 1 : uri === NS[2] ? 2 : 3;
+    const ns = attrNs === null || attrNs === undefined || str(attrNs) === '' ? null : str(attrNs);
+    return attributeSink(space, lc(str(tagName)), ns, lc(str(attribute)))?.[0] ?? null;
+  }
+  getPropertyType(tagName, property, elementNs = '') {
+    need(2, arguments, "'getPropertyType' on 'TrustedTypePolicyFactory'");
+    const uri = elementNs === null || elementNs === undefined ? '' : str(elementNs);
+    const element = lc(str(tagName)), p = str(property);
+    if (p === 'innerHTML' || p === 'outerHTML') return 'TrustedHTML';
+    if (uri !== '' && uri !== NS[0]) return null;
+    if (element === 'iframe' && p === 'srcdoc') return 'TrustedHTML';
+    if (element !== 'script') return null;
+    return p === 'src' ? 'TrustedScriptURL' : p === 'text' || p === 'textContent' || p === 'innerText' ? 'TrustedScript' : null;
+  }
 }
 tag(TrustedTypePolicyFactory, 'TrustedTypePolicyFactory');
 const trustedTypes_ = navMade(TrustedTypePolicyFactory, {}, Object.setPrototypeOf(new EventTarget(), TrustedTypePolicyFactory.prototype));
@@ -832,7 +873,7 @@ expose('webkitCancelAnimationFrame', G.cancelAnimationFrame);
 // What only a secure context has.
 const navInsecure = () => {
   for (const k of ['clipboard', 'credentials', 'storage', 'locks', 'mediaDevices', 'userAgentData', 'wakeLock', 'getInstalledRelatedApps', 'registerProtocolHandler', 'unregisterProtocolHandler', 'setAppBadge', 'clearAppBadge', 'requestMediaKeySystemAccess']) delete Navigator.prototype[k];
-  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer']) delete G[k];
+  for (const k of ['caches', 'cookieStore', 'CacheStorage', 'Cache', 'Clipboard', 'ClipboardItem', 'GeolocationPosition', 'GeolocationCoordinates', 'LockManager', 'Lock', 'StorageManager', 'NavigatorUAData', 'CookieStore', 'CookieStoreManager', 'CookieChangeEvent', 'MediaDevices', 'WakeLock', 'CredentialsContainer', 'FileSystemHandle', 'FileSystemFileHandle', 'FileSystemDirectoryHandle', 'FileSystemWritableFileStream']) delete G[k];
 };
 
 // WorkerNavigator omits Window-only navigator members such as vendor, productSub and geolocation.
@@ -848,6 +889,7 @@ K.setupWorkerNavigator = secure => {
     get language() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 'en-US'; }
     get languages() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return navigatorLanguages; }
     get onLine() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return !K.offline; }
+    get globalPrivacyControl() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return false; }
     get hardwareConcurrency() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 4; }
     get deviceMemory() { if (!(this instanceof WorkerNavigator)) throw new TypeError('Illegal invocation'); return 8; }
   }

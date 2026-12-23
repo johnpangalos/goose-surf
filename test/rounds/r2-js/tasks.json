@@ -1,0 +1,67 @@
+[
+  {
+    "id": "crypto-ecdh",
+    "title": "Web Crypto ECDH key agreement on P-256, P-384 and P-521",
+    "goal": "Web Cryptography API, ECDH. Today every ECDH operation (generateKey, importKey, deriveBits) throws NotSupportedError; ECDSA already works on the same curves, so look there (src/web/5-crypto.js and the Goose host code behind it). In the end generateKey, importKey and exportKey (raw, spki, pkcs8, jwk), deriveBits and deriveKey work for P-256, P-384 and P-521 as the spec says, keys survive structuredClone, and SubtleCrypto.supports answers true. Follow the spec's errors: wrong usages are SyntaxError (a public key takes no usages), a mismatched curve or a public/private mix-up is InvalidAccessError, asking for more bits than the secret has is OperationError, a point not on the curve or bad key data is DataError. deriveBits with a null or omitted length returns the whole secret.",
+    "tests": [
+      "webCryptoGlobals",
+      "cryptoCapabilities",
+      "symmetricCrypto",
+      "webCryptoProviders"
+    ]
+  },
+  {
+    "id": "crypto-curve25519",
+    "title": "Web Crypto Ed25519 signatures and X25519 key agreement",
+    "goal": "Web Cryptography API, Ed25519 and X25519. Both throw NotSupportedError today. In the end generateKey, importKey and exportKey (raw, spki, pkcs8, jwk with kty OKP) work for both; Ed25519 signs and verifies (RFC 8032, 64-byte deterministic signatures, verify returns false for a bad signature); X25519 does deriveBits and deriveKey (RFC 7748), and an all-zero shared secret is an OperationError. SubtleCrypto.supports answers true. Errors follow the spec: SyntaxError for wrong usages, DataError for key data of the wrong length or a jwk with the wrong crv, InvalidAccessError for using a key with the wrong algorithm or type. The code is near src/web/5-crypto.js and the Goose host code behind it.",
+    "tests": [
+      "webCryptoGlobals",
+      "cryptoCapabilities",
+      "symmetricCrypto",
+      "webCryptoProviders"
+    ]
+  },
+  {
+    "id": "crypto-rsa-oaep-wrap",
+    "title": "Web Crypto RSA-OAEP, AES-KW and key wrapping with AES keys",
+    "goal": "Web Cryptography API. RSA-OAEP and AES-KW throw NotSupportedError today, and AES-GCM, AES-CBC and AES-CTR keys refuse the usages wrapKey and unwrapKey with SyntaxError. In the end RSA-OAEP (generateKey, importKey/exportKey in spki, pkcs8, jwk with alg RSA-OAEP or RSA-OAEP-256 etc., encrypt, decrypt with optional label), AES-KW (RFC 3394) and subtle.wrapKey/unwrapKey through AES-KW, AES-GCM, AES-CBC, AES-CTR and RSA-OAEP work, for formats raw and jwk (and pkcs8/spki), and SubtleCrypto.supports agrees. Errors per spec: too long RSA-OAEP plaintext, a failed decrypt or unwrap, and AES-KW data that is not a multiple of 8 bytes are OperationError; a key without the needed usage is InvalidAccessError; wrapping a non-extractable key is InvalidAccessError. RSA signatures already work (src/web/5-crypto.js).",
+    "tests": [
+      "webCryptoGlobals",
+      "cryptoCapabilities",
+      "symmetricCrypto",
+      "webCryptoProviders"
+    ]
+  },
+  {
+    "id": "perf-resource-sizes",
+    "title": "Resource and navigation timing report sizes, protocol and connection times",
+    "goal": "Resource Timing and Navigation Timing. Today every PerformanceResourceTiming and navigation entry has transferSize 0, encodedBodySize 0, requestStart 0 and resource entries have nextHopProtocol ''. In the end, for a response that is same-origin or allowed by Timing-Allow-Origin: encodedBodySize is the length of the body as received (before content decoding), decodedBodySize the length after it, transferSize is encodedBodySize + 300 (the fetch from the network, no HTTP cache), nextHopProtocol is the ALPN name (http/1.1 for plain HTTP/1.1), and fetchStart <= domainLookupStart <= connectStart <= requestStart <= responseStart <= responseEnd are all set (non-zero). The same holds for the navigation entry. A cross-origin response without a matching Timing-Allow-Origin keeps these sizes, the protocol and the detailed times at zero/empty. The code is near src/web/5-performance.js; the DevTools side already knows the sizes (test transferSize).",
+    "tests": [
+      "resourceTiming",
+      "transferSize",
+      "liveNavigationTiming"
+    ]
+  },
+  {
+    "id": "perf-lcp",
+    "title": "PerformanceObserver reports largest-contentful-paint entries",
+    "goal": "Largest Contentful Paint (W3C, Baseline). Today 'largest-contentful-paint' is not in PerformanceObserver.supportedEntryTypes and LargestContentfulPaint is undefined. In the end an observer (also with buffered: true) gets an entry for the largest text block or image painted so far, and a new one each time a larger one is painted: entryType, startTime, renderTime, loadTime (images), size (painted area, larger for bigger content), id, url (images, else ''), element (null once it is removed from the document), toJSON, instance of LargestContentfulPaint and PerformanceEntry. Elements that are not visible (display none, visibility hidden, opacity 0) don't count. No new entries after the first trusted key press, click or scroll by the user. As in the spec, performance.getEntriesByType does not return these entries. The code is near src/web/5-performance.js (paint entries exist there).",
+    "tests": [
+      "resourceTiming",
+      "liveNavigationTiming",
+      "parseObservers",
+      "observerRealms"
+    ]
+  },
+  {
+    "id": "perf-event-timing",
+    "title": "Event Timing: event and first-input entries and performance.eventCounts",
+    "goal": "Event Timing API (W3C, Baseline; used to measure INP). Today PerformanceEventTiming and performance.eventCounts are undefined and 'event' and 'first-input' are not supported entry types. In the end trusted user input events (keys, mouse, pointer, click) produce PerformanceEventTiming entries: name, entryType, startTime (the event's timeStamp), processingStart, processingEnd, duration (to the next paint, rounded to 8 ms), cancelable, target, interactionId (non-zero and shared by keydown/keyup of one key press, and by pointer and click events of one click; 0 for mouseover and the like), toJSON. An observer of type 'event' gets those with duration >= durationThreshold (default 104, never below 16), with buffered support; type 'first-input' gets one entry for the first key press or pointer down, whatever its duration. performance.eventCounts is a read-only map of event type to the number of trusted events dispatched. Events made by script don't count.",
+    "tests": [
+      "keyboard",
+      "clicks",
+      "liveNavigationTiming",
+      "observerRealms"
+    ]
+  }
+]

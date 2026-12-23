@@ -86,6 +86,38 @@ fn layer_back(es: Es&, v: View) {
     es.clip_now = v.clip;
     es.cx0 = v.x0; es.cy0 = v.y0; es.cx1 = v.x1; es.cy1 = v.y1;
 }
+// The SVG image that element n shows, nw x nh CSS pixels of it, over the whole
+// of bitmap `out`. What isn't painted stays transparent.
+fn svg_bitmap(es: Es&, n: i64, root: i64, nw: f64, nh: f64, out: i64) {
+    let m = es.imgs[out];
+    let v = layer_open(es, 0, 0, m.w, m.h);
+    let sx = (m.w as f64) / nw; let sy = (m.h as f64) / nh;
+    es.p_x = 0.0; es.p_y = 0.0; es.p_s = sx;
+    let zoom = es.svg_image_zoom; let view = es.svg_view_node;
+    let page_w = es.vw; let page_h = es.vh;
+    es.svg_image_zoom = 1.0;
+    es.vw = nw; es.vh = nh;
+    let frag = es.node_svg_frag.get(n);
+    es.svg_view_node = if frag { svg_view_el(es, root, frag) } else { -1 };
+    svg_style(es, root);
+    let back = s_color(es, es.nodes[root].style, X_BACKGROUND_COLOR);
+    if (back & 255) != 0 { let whole = Shape { x0: 0.0, y0: 0.0, x1: m.w as f64, y1: m.h as f64 }; fill_shape(es, whole, back, 1.0); }
+    es.pm = [sx, 0.0, 0.0, sy, 0.0, 0.0];
+    es.svg_images.push(root);
+    svg_view(es, root, nw, nh, 0);
+    es.svg_images.resize(es.svg_images.len - 1);
+    es.svg_view_node = view;
+    es.svg_image_zoom = zoom;
+    es.vw = page_w; es.vh = page_h;
+    layer_back(es, v);
+    // The root has no box here, so its opacity is applied to the picture.
+    let alpha = max(0.0, min(1.0, s_num(es, es.nodes[root].style, X_OPACITY, 1.0)));
+    for i in m.w * m.h * 4 {
+        var c = es.lay[i];
+        if i % 4 == 3 && alpha < 1.0 { c = ((c as f64) * alpha + 0.5) as! u8; }
+        es.ipix[m.at + i] = c;
+    }
+}
 inline fn is_int_blend(op: i64) -> bool {
     return op == 11 || op == 12 || op == 13 || op == 14 || op == 15 || op == 18 || op == 20 || op == 21 || op == 26;
 }

@@ -110,14 +110,17 @@ Object.setPrototypeOf(Window.prototype, wpProxy);
 const vp = () => $.viewport();
 getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!K.left);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!(K.left || K.closing || (localPopup && embedder.popupClosed($.embedder()[1]))));
 getter('event', () => K.currentEvent);
 getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url));
 roGetter('frameElement', () => (K.frameParent && !K.left && sameDomain(K.frameParent) ? K.frameParent.elementAt(K.framePlace) : null));
 getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 let windowName = '', windowStatus = '';
-getter('name', () => windowName, v => { windowName = str(v); });
+// A popup's name belongs to its browsing context, not to one document.
+// The opener keeps it for popups that share its engine.
+const windowNameNow = () => (localPopup ? embedder.popupName($.embedder()[1]) : windowName);
+getter('name', () => (K.closing ? '' : windowNameNow()), v => { windowName = str(v); if (localPopup) embedder.setPopupName($.embedder()[1], windowName); });
 getter('status', () => windowStatus, v => { windowStatus = str(v); });
 const screenSize = () => (K.frameParent ? K.frameParent.screenSize() : vp());
 K.screenSize = screenSize;
@@ -164,6 +167,8 @@ class Navigator {
   get language() { return 'en-US'; }
   get languages() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return navigatorLanguages; }
   get onLine() { return !K.offline; }
+  // No such setting, and no Sec-GPC header.
+  get globalPrivacyControl() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return false; }
   get cookieEnabled() { return true; }
   get hardwareConcurrency() { return 4; }
   get maxTouchPoints() { if (!(this instanceof Navigator)) throw new TypeError('Illegal invocation'); return K.touchPoints || 0; }
@@ -189,14 +194,23 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
   const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
   // Only the pseudo-element name is ASCII case-insensitive.
-  const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
+  const paren = /^(highlight|view-transition-[a-z-]+)\(/i.exec(name);
+  const pe = paren ? lc(paren[1]) + name.slice(paren[1].length) : lc(name);
   return COMPUTED.style(el, pe);
 });
 Object.defineProperty(G, 'getComputedStyle', { enumerable: true });
 const raf = new Map(), rafOff = new Set();
+// The platform's own steps for a next frame, which no script can cancel.
+let frameSteps = [];
 let rafSeq = 0, presented = 1;
 // A positive number identifies a completed frame with a successor due.
 K.captureFrame = () => K.rafOn ? presented : 0;
+// A rendering of the document; nothing is rendered while it is held back.
+K.paintTiming = () => {
+  if (!(K.paintPending() || K.lcpPending()) || document.visibilityState !== 'visible' || heldBack()) return;
+  if (K.paintPending()) K.notePaint();
+  K.noteLargestPaint();
+};
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
   if (K.readyState === 'complete' || !document.head) return false;
@@ -236,6 +250,9 @@ const showFrame = () => {
       try { f(t); } catch (e) { report(e); }
       $.checkpoint();
     }
+    const steps = frameSteps;
+    frameSteps = [];
+    for (const step of steps) step();
     K.frame();
     presented++;
   } finally { inFrame = false; }
@@ -248,6 +265,7 @@ const scheduleFrame = () => {
     setTimeout(showFrame, Math.max(1, Math.round(rafDue - now)));
   }
 };
+K.nextFrame = step => { frameSteps.push(step); scheduleFrame(); };
 K.captureFlush = () => { for (let i = 0; i < 2 && K.rafOn; i++) showFrame(); };
 expose('requestAnimationFrame', cb => {
   const id = ++rafSeq;
@@ -288,11 +306,22 @@ expose('print', function print() { checkGlobal(this); });
 expose('stop', function stop() { checkGlobal(this); K.stopLoading(); });
 expose('focus', function focus() { checkGlobal(this); K.focusWindow(); });
 expose('blur', function blur() { checkGlobal(this); });
-K.closeTop = () => K.frameParent ? K.frameParent.closeTop() : $.post('close', '{}');
+K.closeTop = () => {
+  if (K.frameParent) return K.frameParent.closeTop();
+  // Only a window another one opened is sure to close.
+  if (K.opener) {
+    if (K.closing) return;
+    K.closing = true;
+    // The host may not have seated this popup yet: ask through its opener.
+    if (localPopup && !embedder.left && embedder.closePopup($.embedder()[1])) return;
+  }
+  $.post('close', '{}');
+};
 expose('close', function () {
   // A child can call its own close method with the popup as receiver.
   if (K.frameParent && this === K.top()) return K.closeTop();
-  $.post('close', '{}');
+  if (K.frameParent) return $.post('close', '{}');
+  K.closeTop();
 });
 // Another page's window, as far as a page in another process can see it.
 const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
@@ -397,6 +426,18 @@ const windowNamed = id => {
 };
 const popupPlaces = new Map();
 K.popupPlace = slot => popupPlaces.has(slot);
+const popups = new Map(); // id -> { name }
+const popupAt = slot => popups.get(popupPlaces.get(slot));
+K.popupName = slot => popupAt(slot)?.name ?? '';
+K.setPopupName = (slot, name) => { const p = popupAt(slot); if (p) p.name = name; };
+K.popupClosed = slot => K.gone.has(popupPlaces.get(slot));
+K.closePopup = slot => {
+  const id = popupPlaces.get(slot);
+  if (!id) return false;
+  K.gone.add(id);
+  $.post('window', JSON.stringify({ to: id, type: 'close' }));
+  return true;
+};
 const localPopup = !!embedder && embedder.popupPlace($.embedder()[1]);
 K.windowEvent = m => {
   if (m.from && (m.type === 'remote' || m.type === 'closed')) {
@@ -405,6 +446,8 @@ K.windowEvent = m => {
       $.realmGone(slot);
       $.wipe(w);
       windowFor(id,m.url || '',w);
+      // A closed window has no name, and reading it is no error.
+      if (m.type === 'closed') Object.defineProperty(w, 'name', { get: () => '', set() {}, configurable: true });
       popupPlaces.delete(slot);
       break;
     }
@@ -423,7 +466,15 @@ K.windowEvent = m => {
   }
 };
 let windowSeq = 0;
-const named = new Map();
+// The open popup that answers to a name.
+const popupNamed = name => {
+  for (const [id, p] of popups) {
+    if (p.name !== name || K.gone.has(id)) continue;
+    const w = windows.get(id);
+    if (w && !w.closed) return w;
+  }
+  return null;
+};
 expose('open', (u, t, f) => {
   let url;
   try { url = u === undefined || str(u) === '' ? 'about:blank' : new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${u}'.`); }
@@ -432,11 +483,14 @@ expose('open', (u, t, f) => {
   if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url,false,null,false,true); return G; }
   if (K.inFrame && (t === '_top' || t === '_parent') && !K.may('top-navigation')) return null;
   if (t === '_top' || t === '_parent') { G[t.slice(1)].location = url; return G[t.slice(1)]; }
-  if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
+  const name = /^_blank$/i.test(t) ? '' : t;
+  const popup = name && popupNamed(name);
+  if (popup) { if (url !== 'about:blank') popup.location = url; return noopener ? null : popup; }
   if (K.frameNamed(t, url)) return K.frameWindow(K.frameNamed(t));
+  if (name && !K.inFrame && name === windowNameNow()) { if (url !== 'about:blank') goTo(url,false,null,false,true); return noopener ? null : G; }
   if (!K.may('popups')) return null;
   const id = `popup:${++windowSeq}`;
-  if (t !== '_blank' && t !== '') named.set(t, id);
+  popups.set(id, { name });
   // A same-origin auxiliary window shares JavaScript objects with the
   // opener. Reserve a place before returning so even the initial blank
   // document is synchronously accessible. The host checks the final URL.
@@ -452,7 +506,7 @@ expose('open', (u, t, f) => {
     popupPlaces.set(slot,id);
     K.realms = K.docs = true;
   }
-  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
+  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot, name }));
   if (slot) {
     const inner = $.realm(slot, G.innerWidth, G.innerHeight);
     inner.start('about:blank','',{opener:K.url,tabHistory:K.tabHistory});
@@ -460,7 +514,7 @@ expose('open', (u, t, f) => {
     inner.readyState = 'complete';
     if (initialURL && url !== 'about:blank') {
       if (!url.startsWith('javascript:')) win.location.replace(url);
-      else if (K.inlineAllowed()) inner.runURL(url, true);
+      else inner.runURL(url, true);
     }
     return win;
   }
@@ -546,7 +600,7 @@ class DOMParser {
   parseFromString(s, t) {
     if (!this || !this[PARSER_URL]) throw new TypeError('Illegal invocation');
     need(2, arguments, "'parseFromString' on 'DOMParser'");
-    s = usv(s); t = str(t);
+    s = usv(trustedString('TrustedHTML', s, 'DOMParser parseFromString')); t = str(t);
     const url = this[PARSER_URL]();
     if (t === 'text/html') return htmlDocument(s, url);
     if (!/^(text\/xml|application\/xml|application\/xhtml\+xml|image\/svg\+xml)$/.test(t)) throw new TypeError(`Failed to execute 'parseFromString' on 'DOMParser': The provided value '${t}' is not a valid enum value of type SupportedType.`);
@@ -600,23 +654,37 @@ const makeStorage = kind => {
     getOwnPropertyDescriptor: (t, k) => (typeof k === 'symbol' ? (k === STORE_LOCAL ? undefined : Reflect.getOwnPropertyDescriptor(t, k)) : m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined),
   }));
 };
+// Chromium's limit for one origin's area, at two bytes a UTF-16 code unit.
+const STORAGE_QUOTA = 10 * 1024 * 1024 / 2; // code units
+// The code units an area holds. The count stays on the map, which documents
+// share; whatever else writes to the map drops it.
+const storageUsed = m => {
+  if (m.used === undefined) { let n = 0; for (const [k, v] of m) n += k.length + v.length; m.used = n; }
+  return m.used;
+};
 class Storage {
   get length() { return this._m.size; }
   key(i) { return [...this._m.keys()][i] ?? null; }
   getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; }
   setItem(k, v) {
     k = str(k); v = str(v);
-    if (this._m.get(k) === v) return;
+    const old = this._m.get(k);
+    if (old === v) return;
+    const more = old === undefined ? k.length + v.length : v.length - old.length;
+    const used = storageUsed(this._m) + more;
+    if (more > 0 && used > STORAGE_QUOTA) fail('QuotaExceededError', `Failed to execute 'setItem' on 'Storage': Setting the value of '${k}' exceeded the quota.`);
     this._m.set(k, v);
+    this._m.used = used;
     this._save(k, v);
   }
-  removeItem(k) { k = str(k); if (this._m.delete(k)) this._save(k, null); }
-  clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
+  removeItem(k) { k = str(k); if (this._m.delete(k)) { this._m.used = undefined; this._save(k, null); } }
+  clear() { if (this._m.size) { this._m.clear(); this._m.used = undefined; this._save(null, null); } }
   _save(key, value) { if (this[STORE_LOCAL]) $.post('storage', JSON.stringify({ kind: this[STORE_LOCAL], key, value })); }
 }
 K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
   if (apply) {
     const items = K.stores[kind];
+    items.used = undefined;
     if (entries) {
       items.clear();
       for (const [k,v] of entries) items.set(k,v);
@@ -632,16 +700,45 @@ expose('localStorage', makeStorage('localStorage')); expose('sessionStorage', ma
 hide(Storage.prototype, STORE_LOCAL, '');
 let cookies = new Map();
 K.cookieGet = () => [...cookies].map(([k, v]) => (k ? k + '=' + v : v)).join('; ');
-K.cookiesNow = list => { cookies = new Map(list); };
+// The host's list after a change made elsewhere: what differs is reported.
+K.cookiesNow = list => {
+  const before = cookies, changed = [], deleted = [];
+  cookies = new Map(list);
+  for (const [name, value] of cookies) if (before.get(name) !== value) changed.push({ name, value });
+  for (const name of before.keys()) if (!cookies.has(name)) deleted.push({ name });
+  K.cookiesDiffer(changed, deleted);
+};
+// Whether this document can see a cookie written with these attributes, as the jar decides it.
+const cookieShows = (domain, path, secure) => {
+  let url;
+  try { url = new URL(K.siteURL()); } catch { return true; }
+  if (!/^https?:$/.test(url.protocol)) return true;
+  if (secure && url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return false;
+  const d = domain.replace(/^\./, '').toLowerCase();
+  if (d && d !== url.hostname && !(d.includes('.') && url.hostname.endsWith('.' + d))) return false;
+  return !path.startsWith('/') || url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/'));
+};
 K.cookies = () => cookies;
 K.cookieSet = s => {
   if (/[\0-\x08\x0a-\x1f\x7f]/.test(s)) return;
   const [pair, ...attrs] = s.split(';');
   const i = pair.indexOf('='), k = (i < 0 ? '' : pair.slice(0, i)).trim(), v = (i < 0 ? pair : pair.slice(i + 1)).trim();
-  let gone = false;
-  for (const a of attrs) { const [n, x = ''] = a.split('='); const an = lc(n.trim()); if (an === 'max-age' && +x <= 0) gone = true; if (an === 'expires' && Date.parse(x) < Date.now()) gone = true; if (an === 'httponly') return; }
+  let expires = null, maxAge = null, domain = '', path = '', secure = false;
+  for (const a of attrs) {
+    const j = a.indexOf('='), an = lc((j < 0 ? a : a.slice(0, j)).trim()), x = j < 0 ? '' : a.slice(j + 1).trim();
+    if (an === 'httponly') return;
+    if (an === 'max-age' && /^-?\d+$/.test(x)) maxAge = +x;
+    else if (an === 'expires' && !Number.isNaN(Date.parse(x))) expires = Date.parse(x);
+    else if (an === 'domain') domain = x;
+    else if (an === 'path') path = x;
+    else if (an === 'secure') secure = true;
+  }
+  const gone = maxAge !== null ? maxAge <= 0 : expires !== null && expires < Date.now();
   if (!k && !v && !gone) return;
-  if (gone) cookies.delete(k); else cookies.set(k, v);
+  if (cookieShows(domain, path, secure)) {
+    if (gone) { if (cookies.delete(k)) K.cookiesDiffer([], [{ name: k }]); }
+    else if (cookies.get(k) !== v) { cookies.set(k, v); K.cookiesDiffer([{ name: k, value: v }], []); }
+  }
   $.post('cookie', JSON.stringify({ url: K.url, cookie: s }));
 };
 
@@ -879,6 +976,9 @@ K.runURL = (url, initial = false) => {
     if (K.left || generation !== loadGeneration) return;
     let code = url.slice(11), v;
     if (K.may('scripts')) {
+      // The default policy may rewrite the script, or stop the navigation.
+      code = trustedOrNull('TrustedScript', code, 'Location href');
+      if (code === null || !K.inlineAllowed(null, `javascript:${code}`)) return;
       try { code = decodeURIComponent(code); } catch {}
       try { v = $.run(code); } catch (e) { report(e); }
     }
@@ -952,11 +1052,13 @@ const hashTo = (href, replace, source = null, user = false, explicit = false) =>
   if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !explicit && !K.loadComplete) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
   if (href !== old) writeHistory(href, null, !replace && !K.initialBlank, hist[histAt].navState);
-  K.revealFragment(updateFragmentTarget(href));
+  // popstate fires at once, even for the current fragment; hashchange is a task.
+  fire(G, new PopStateEvent('popstate', { state: null }));
   if (href !== old) queueTask(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })));
+  K.revealFragment(updateFragmentTarget(K.url));
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
-for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
+for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p !== 'hash') goTo(u.href); else if (u.href !== K.url) hashTo(u.href); }, configurable: true, enumerable: true });
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
 for (const k of Object.getOwnPropertyNames(Location.prototype)) {
@@ -1080,7 +1182,7 @@ K.sheets = 0; // stylesheets scripts wait for
 const PRELOAD_KIND = { style: 'stylesheet', script: 'script', image: 'image', font: 'font', fetch: 'fetch' };
 const PRELOAD_CSP = { style: 'style', script: 'script', image: 'img', font: 'font', fetch: 'connect' };
 const preloaded = new Map(); // kind\0url -> { result, waiters }
-const PRELOADED = $.symbol('preloaded'), PREFETCHED = $.symbol('prefetched');
+const PRELOADED = $.symbol('preloaded'), MODULE_PRELOADED = $.symbol('module preloaded'), PREFETCHED = $.symbol('prefetched');
 K.link = (n, parsed) => {
   const rels = lc($.attr(n, 'rel') || '').split(/\s+/).filter(Boolean);
   if (rels.includes('stylesheet')) {
@@ -1132,6 +1234,27 @@ K.link = (n, parsed) => {
     // What the URL itself holds is there at once.
     if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
     loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
+    return;
+  }
+  // The module goes into the module map, to be run by whatever imports it.
+  if (rels.includes('modulepreload')) {
+    const h = $.attr(n, 'href'), as = lc($.attr(n, 'as') || ''), media = $.attr(n, 'media');
+    if (!h || !$.connected(n) || (media && !$.media(media))) return;
+    const sig = as + '\0' + h;
+    if (n[MODULE_PRELOADED] === sig) return;
+    hide(n, MODULE_PRELOADED, sig);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    K.pending++;
+    const done = ok => queueTask(() => {
+      if (n[MODULE_PRELOADED] === sig) fireSimple(n, ok ? 'load' : 'error');
+      K.settle();
+    }, 'fetch');
+    // Only a script-like destination can be preloaded as a module.
+    if (!/^(|script|audioworklet|paintworklet|serviceworker|sharedworker|worker)$/.test(as)) { done(false); return; }
+    const m = fetchModule(url, undefined, $.attr(n, 'integrity') ?? undefined);
+    // A module that does not parse was still fetched.
+    Promise.resolve(m.loaded).then(() => done(!m.failure?.fetch));
     return;
   }
   if (rels.includes('preload')) {
@@ -1366,14 +1489,18 @@ const imageOptions = n => {
     credentials: co === null || lc(co) === 'use-credentials' ? 'include' : 'same-origin',
     policy: policy ? lc(policy) : undefined};
 };
-const loadImage = (url, cb, options) => {
+const loadImage = (url, cb, options, object = false) => {
   const key = imageLoadKey(url, options);
   const l = imageLoads.get(key);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
   if (l) { l.waiting.push(cb); return; }
+  const blocked = { error: 'blocked by the Content Security Policy' };
+  // An <object>'s image was checked against object-src.
+  if (!object && !requestAllowed('img', url)) { Promise.resolve().then(() => cb(blocked)); return; }
   const load = { result: null, waiting: [cb] };
   imageLoads.set(key, load);
   loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode: 'no-cors', ...options }, r => {
+    if (!object && !r.error && r.url && !requestAllowed('img', url, r.url)) r = blocked;
     const waiting = load.waiting;
     load.waiting = null;
     // Clearing the cache during a request must neither silence its
@@ -1419,7 +1546,7 @@ const drawingOf = (r, depth = 0) => {
   if (/<svg\b/.test(r.body || '')) {
     let text = r.body;
     try { text = new TextDecoder().decode(Uint8Array.from(text, c => c.charCodeAt(0) & 255)); } catch {}
-    try { const d = new DOMParser().parseFromString(text, 'image/svg+xml'); if ($.name(d.documentElement) === 'svg') root = d.documentElement; } catch {}
+    try { const d = xmlDocument(text, 'image/svg+xml', K.url); if ($.name(d.documentElement) === 'svg') root = d.documentElement; } catch {}
   }
   // An image document has no active page loader. Its subimages can
   // contain inline data, but must not start external requests or scripts.
@@ -1441,6 +1568,32 @@ const drawingOf = (r, depth = 0) => {
         try { frag = decodeURIComponent(url.hash.slice(1)); } catch {}
         if (child) $.showImage(n, child, frag);
       }
+    }
+  }
+  // Likewise the HTML in a foreignObject and what its own styles name.
+  if (root && r.body.includes('data:')) {
+    for (const n of root.querySelectorAll('img')) {
+      if ($.ns(n) !== 0 || depth >= 8) continue;
+      const src = $.attr(n, 'src');
+      let url;
+      try { url = new URL(src.trim()); } catch { continue; }
+      const sub = url.protocol === 'data:' ? inlineImage(url.href) : null;
+      if (!sub) continue;
+      if (sub.image) {
+        $.showImage(n, sub.image[0]);
+        $.natural(n, sub.width, sub.height);
+      } else {
+        const child = drawingOf(sub, depth + 1);
+        if (!child) continue;
+        const style = child.style;
+        $.natural(n, child, style.width, style.height, style.fontSize);
+        $.showImage(n, child);
+      }
+    }
+    if (/url\(/i.test(r.body)) for (const [i, raw] of $.svgWants(root) || []) {
+      const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
+      const sub = /^data:/i.test(u) ? inlineImage(u) : null;
+      $.imageGot(i, sub?.image ? sub.image[0] : -1);
     }
   }
   r.drawing = root;
@@ -1529,6 +1682,11 @@ const runImageUpdate = (n, force) => {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
       if (svg) {
+        info.svg = true;
+        // Which of its two lengths it has of its own, and its shape.
+        info.own = ['width', 'height'].map(a => /^\s*[+]?(\d|\.\d)[^%]*$/.test($.attr(svg, a) || ''));
+        const box = ($.attr(svg, 'viewBox') || '').trim().split(/[\s,]+/).map(Number);
+        info.ratio = box.length === 4 && box[2] > 0 && box[3] > 0 ? box[2] / box[3] : 0;
         if (/<(?:animate|set)\b/.test(r.body)) {
           info.drawing = svg;
           svgImageTracks(svg,n);
@@ -1551,7 +1709,8 @@ const runImageUpdate = (n, force) => {
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
   if (url.startsWith('data:')) {
-    const r = inlineImage(url);
+    // Where a policy may refuse it, the loader checks and reports.
+    const r = policies.length ? null : inlineImage(url);
     if (r) {
       if (!K.cacheDisabled) imageLoads.set(key, { result: r, waiting: null });
       show(r);
@@ -1588,43 +1747,75 @@ K.image = (n, force = false) => {
   Promise.resolve().then(() => { imgPending.delete(n); runImageUpdate(n, true); });
 };
 // ------------------------------------------ Content-Security-Policy
-let policies = [];
-const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };
-const sourceAllows = (src, u) => {
+// With a policy from a header, an element in the document keeps its nonce out of
+// the attribute, where a style sheet's selectors could read it.
+let hidesNonces = false;
+K.hideNonce = el => {
+  if (!hidesNonces || !(el instanceof HTMLElement || el instanceof SVGElement || el instanceof MathMLElement)) return;
+  const nonce = el[NONCE] ?? $.attr(el, 'nonce');
+  setStringAttribute(el, 'nonce', '');
+  setNonce(el, nonce);
+};
+// May a URL whose scheme is `has` stand where the source says `want`?
+const schemeAllows = (want, has) => has === want || (want === 'http:' && has === 'https:') ||
+  (want === 'ws:' && /^(wss|https?):$/.test(has)) || (want === 'wss:' && has === 'https:');
+const sourceAllows = (src, u, redirected = false) => {
   if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
-  if (src === "'self'") return u.origin === new URL(K.url).origin;
-  if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) return u.protocol === lc(src) || (src === 'http:' && u.protocol === 'https:');
+  if (src === "'self'") {
+    const origin = pageOrigin();
+    if (origin === 'null') return false;
+    if (u.origin === origin && /^https?:$/.test(u.protocol)) return true;
+    // The same host and port, by a WebSocket or a safer scheme.
+    const own = new URL(origin);
+    return u.hostname === own.hostname && u.port === own.port &&
+      (own.protocol === 'http:' ? /^(https|wss?):$/.test(u.protocol) : own.protocol === 'https:' && u.protocol === 'wss:');
+  }
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) return schemeAllows(lc(src), u.protocol);
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[^/:']+)(?::(\d+|\*))?(\/.*)?$/i.exec(src);
   if (!m) return false;
   const [, scheme, host, port, path] = m;
-  if (scheme && u.protocol !== lc(scheme) + ':' && !(scheme === 'http' && u.protocol === 'https:')) return false;
+  if (scheme ? !schemeAllows(lc(scheme) + ':', u.protocol) : !/^(https?|wss?):$/.test(u.protocol)) return false;
   if (host !== '*' && (host.startsWith('*.') ? !u.hostname.endsWith(lc(host.slice(1))) : u.hostname !== lc(host))) return false;
   if (port !== '*' && (port || '') !== u.port && !(port && !u.port && String(SPECIAL[u.protocol.slice(0, -1)]) === port)) return false;
-  return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
+  return redirected || !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
 };
-// May on… attributes run?
-K.inlineAllowed = () => K.may('scripts') && policies.every(p => {
-  const name = ['script-src-attr', 'script-src', 'default-src'].find(x => p.has(x));
-  return !name || (p.get(name).includes("'unsafe-inline'") && !p.get(name).some(s => /^'(nonce|sha\d+)-/.test(s)));
-});
+// Report what a policy blocks: the URL, or inline text.
+const reportBlocked = (p, name, directive, url, text, element) =>
+  violation(p, directive, url === undefined ? 'inline' : reportURL(url), url === undefined && p.get(name).includes("'report-sample'") ? str(text).slice(0, 40) : '', element);
+// May on… attributes and javascript: URLs run? Only a caller that gives the
+// source it was going to run has the refusal reported.
+K.inlineAllowed = (element, source, directive = 'script-src-attr') => {
+  if (!K.may('scripts')) return false;
+  let may = true;
+  for (const p of policies) {
+    const name = [directive, 'script-src', 'default-src'].find(x => p.has(x));
+    if (!name || (p.get(name).includes("'unsafe-inline'") && !p.get(name).some(s => /^'(nonce|sha\d+)-/.test(s)))) continue;
+    if (!p.report) may = false;
+    if (source !== undefined) reportBlocked(p, name, directive, undefined, source, element);
+  }
+  return may;
+};
 // Does every policy let the element load the URL, or with no URL its own text?
 // The element is null for what a module imports.
-const allowed = (n, kind, url) => {
+const allowed = (n, kind, url, own) => {
   if (kind === 'script' && !K.may('scripts')) return false;
+  let may = true;
   for (const p of policies) {
     const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
     if (!name) continue;
-    const list = p.get(name), nonce = n && $.attr(n, 'nonce');
+    const list = p.get(name), nonce = n && (n[NONCE] ?? $.attr(n, 'nonce'));
     if (!n && list.some(s => /^'(nonce-.*|strict-dynamic)'$/.test(s))) continue;
     if (nonce && list.includes(`'nonce-${nonce}'`)) continue;
-    if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text: $.text(n) }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
+    const text = url === undefined ? own ?? $.text(n) : '';
+    if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
     const strict = list.some(s => /^'(nonce|sha\d+)-/.test(s));
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
-    const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
-    G.console.error(`Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
-    return false;
+    const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : kind === 'style' ? 'stylesheet' : kind} '${url}'`;
+    G.console.error(`${p.report ? '[Report Only] ' : ''}Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
+    reportBlocked(p, name, kind === 'script' || kind === 'style' ? `${kind}-src-elem` : `${kind}-src`, url, text, n);
+    if (!p.report) may = false;
   }
-  return true;
+  return may;
 };
 K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
@@ -1693,7 +1884,7 @@ const scriptJob = (n, job) => {
   return () => { if (docOf(n) === owner) job(); };
 };
 // Loads a module script's graph; run() gets a function that evaluates it.
-const moduleScript = (n, run) => {
+const moduleScript = (n, run, text = $.text(n)) => {
   const src = scriptSource(n);
   const owner = document;
   if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
@@ -1702,7 +1893,7 @@ const moduleScript = (n, run) => {
   (async () => {
     let go = () => {};
     try {
-      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href);
+      const m = src === null ? inlineModule(text, n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href, undefined, $.attr(n, 'integrity') ?? undefined);
       await loadGraph(m);
       go = () => {
         const done = () => { if (src !== null) fireSimple(n, 'load'); };
@@ -1719,15 +1910,17 @@ K.script = n => {
   if (K.scriptsDisabled) return;
   const st = $.state(n);
   if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
-  if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, st | 16); const map = scriptText(n); if (map !== null && allowed(n, 'script')) K.importMap(map); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = scriptSource(n);
   if (src === null && !$.text(n)) return;
   $.setState(n, st | 16);
+  const text = src === null ? scriptText(n) : '';
+  if (text === null) return;
   if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  if (isModule(n)) { moduleScript(n, go => go()); return; }
+  if (isModule(n)) { moduleScript(n, go => go(), text); return; }
   if ($.attr(n, 'nomodule') !== null) return;
-  if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
+  if (src === null) { if (allowed(n, 'script', undefined, text)) runScript(n, text); return; }
   const owner = document;
   fetchScript(n, t => {
     if (docOf(n) !== owner) return;
@@ -1740,7 +1933,7 @@ const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange
 // Templates with a shadowrootmode become shadow roots.
 const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
-  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
+  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || (!host.ownerDocument.defaultView ? false : customs.get(customName(host))?.noShadow)) return;
   const has = a => $.attr(t, a) !== null;
   const adoptedAttr = has('shadowrootadoptedstylesheets') ? $.attr(t, 'shadowrootadoptedstylesheets') : null;
   const refTarget = has('shadowrootreferencetarget') ? $.attr(t, 'shadowrootreferencetarget') : null;
@@ -1807,9 +2000,11 @@ K.stopLoading = () => {
 // What the parser's new elements need done.
 const settleParsed = () => {
   for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
-    if (!$.connected(n)) continue;
     const name = $.name(n);
+    if (name === 'track') K.hasTracks = true;
+    if (!$.connected(n)) continue;
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
+    if ($.attr(n,'nonce')) K.hideNonce(n);
     if ((name === 'animate' || name === 'animateMotion' || name === 'animateTransform' || name === 'set') && $.ns(n) === 1) svgMount(n);
     else if (isPermissionTag(name)) K.permissionAttached(n);
     else if (name === 'link') K.link(n, true);
@@ -1817,7 +2012,10 @@ const settleParsed = () => {
     else if (name === 'audio' || name === 'video') {
       K.media(n);
       if (name === 'video' && $.attr(n, 'poster')) K.image(n);
+      if ($.first(n)) K.syncTextTracks(n);
     }
+    // A script inside a media element runs before the rest of its tracks.
+    else if (name === 'track') { const media = $.parent(n); if (media instanceof HTMLMediaElement) K.syncTextTracks(media); }
     else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {
@@ -1841,6 +2039,8 @@ const settleParsed = () => {
 const parsedScript = n => {
   if (K.scriptsDisabled) return;
   if ($.state(n) & 16 || !$.connected(n)) return;
+  // The parser's own text needs no policy.
+  if ($.text(n)) hide(n, SCRIPT_TEXT, $.text(n));
   if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap($.text(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
   const src = scriptSource(n), later = $.attr(n, 'async') !== null;
@@ -2009,6 +2209,7 @@ const parse = () => {
 };
 K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
 K.documentChunk = r => {
+  if (r.navTiming) K.times.network = r.navTiming;
   if (!parser.on || r.documentStream !== parser.network) return;
   parser.rest += r.text;
   if (r.end) { parser.network = null; parser.closed = true; }
@@ -2181,8 +2382,10 @@ K.start = (url, html, o) => {
   K.crossOriginIsolated = !!o.crossOriginIsolated;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
-  originTicks = $.clockTicks();
-  K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
+  // A navigated document's time origin is the navigation's start.
+  const sinceNavigation = o.navTiming?.elapsed ?? 0;
+  originTicks = $.clockTicks() - Math.round(sinceNavigation * 10);
+  K.url = fragmentURL(url); K.origin = Date.now() - Math.round(sinceNavigation); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
   K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
   // Blank and srcdoc documents inherit the creator's live origin.
@@ -2204,12 +2407,15 @@ K.start = (url, html, o) => {
     delete G.ImageTrack;
     delete G.ImageTrackList;
   }
-  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); K.status = o.status; policies = []; if (!K.bypassCSP) for (const c of o.csp || []) addPolicy(c); if (!K.bypassCSP) for (const c of o.cspReport || []) addPolicy(c, true); if (embedder && /^(about|blob):/.test(url)) { for (const c of embedder.policyTexts()) addPolicy(c); for (const c of embedder.reportPolicyTexts?.() || []) addPolicy(c, true); } hidesNonces = policies.length > 0; K.times.domLoading = 0;
   K.times.url = K.url;
+  K.times.serverTiming = o.serverTiming;
+  K.times.network = o.navTiming;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;
   if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);
   K.tabHistory = o.tabHistory;
+  if (!embedder && o.windowName) windowName = o.windowName;
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
   restoreHistory(o.session, url);
@@ -2225,10 +2431,14 @@ K.start = (url, html, o) => {
     const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
     if (restore) s._m.clear();
     if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
+    s._m.used = undefined;
     hide(s, STORE_LOCAL, kind);
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }
   K.fullscreenAllowed = o.fullscreenAllowed !== undefined ? !!o.fullscreenAllowed : (!embedder ? true : embedder.fullscreenAllowed !== false && (typeof o.allow === 'string' ? !/\bfullscreen\s+'none'/i.test(o.allow) : true));
+  // Allowed for every origin by default. The host applies the policy to a loaded
+  // document; an initial about:blank goes by its frame's allow attribute.
+  K.storageAccessAllowed = o.storageAccessAllowed ?? (!embedder || (embedder.storageAccessAllowed !== false && !/(^|;)\s*storage-access\s+'none'\s*(;|$)/i.test(o.allow || '')));
   if (o.toolsMeta) K.setToolMeta?.(o.toolsMeta);
   else if (embedder && !localPopup) {
     let allowOk = embedder.toolsAllowed !== false;

@@ -2,9 +2,13 @@
 // Rebuild on demand so script changes to text, labels and form state are visible.
 const readAccessibility = ({method, frameId, base, offset, target, depth, role, accessibleName, fetchRelatives, rootOnly}) => {
   const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-  const attr = (n, k) => $.attr(n, k);
+  const attr = (n, k) => {
+    const v = $.attr(n, k);
+    if (v !== null && (v !== '' || k !== 'role') || $.kind(n) !== 1 || k !== 'role' && !k.startsWith('aria-')) return v;
+    return internalsAria(n, k) ?? v;
+  };
   const hidden = n => attr(n, 'aria-hidden') === 'true' || attr(n, 'inert') !== null ||
-    $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden';
+    $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden' || K.shutContent(n);
   const children = n => {
     if ($.kind(n) === 1) {
       if (isPermissionTag($.name(n)) && $.ns(n) === 0) return [];

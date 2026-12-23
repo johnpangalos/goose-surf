@@ -21,6 +21,8 @@ const SK_HOST: i64 = 11;
 const SK_NS: i64 = 12;      // the namespace, as a node has it
 const SK_LANG: i64 = 13;
 const SK_DIR: i64 = 14;
+const SK_STATE: i64 = 15;   // :state(name), a custom element's
+const SK_TRANSITION: i64 = 16; // :active-view-transition, or -type() with its list
 // Flags of an attribute selector; its name as written is above them.
 const AS_FOLD: i64 = 1;
 const AS_ANY: i64 = 2;      // in any namespace
@@ -513,6 +515,73 @@ fn sp_langs(es: Es&, sp: SelP&) -> i64 {
     for i in ids.len { es.sel.push(ids[i] as i32); }
     return off;
 }
+// The identifiers of :active-view-transition-type(), as an es.sel list.
+fn sp_types(es: Es&, sp: SelP&) -> i64 {
+    var ids: i64[>..] = [];
+    loop {
+        sp_ws(es, sp);
+        let id = sp_ident(es, sp, false);
+        if id < 0 { return -1; }
+        ids.push(id);
+        sp_ws(es, sp);
+        let e = sp_unit(es, sp, 0);
+        if e < 0 || e == ')' { sp.pos += 1; break; }
+        if e != ',' { return -1; }
+        sp.pos += 1;
+    }
+    let off = es.sel.len;
+    es.sel.push(ids.len as i32);
+    for i in ids.len { es.sel.push(ids[i] as i32); }
+    return off;
+}
+// A document's state while a view transition is active; its types are the others.
+fn transition_atom(es: Es&) -> i64 { return atom(es, "\x01view-transition"); }
+// Does the ::view-transition-*() a rule names, rule, take in the one asked
+// for, want: the same kind, its name or *, and classes the name has? The
+// document doc has a state for each class of each name.
+fn vt_pe_takes(es: Es&, doc: i64, rule: i64, want: i64) -> bool {
+    let r = es.strs[rule];
+    let w = es.strs[want];
+    var open: i64 = 0;
+    while open < w.len && es.units[w.start + open] as i64 != '(' { open += 1; }
+    if open + 1 >= r.len || open >= w.len { return false; }
+    for i in open + 1 { if es.units[r.start + i] != es.units[w.start + i] { return false; } }
+    let lo = r.start + open + 1;
+    let hi = r.start + r.len - 1;
+    let nlo = w.start + open + 1;
+    let nhi = w.start + w.len - 1;
+    var at = lo;
+    while at < hi && es.units[at] as i64 != '.' { at += 1; }
+    if at > lo && !(at == lo + 1 && es.units[lo] as i64 == '*') {
+        if at - lo != nhi - nlo { return false; }
+        for i in at - lo { if es.units[lo + i] != es.units[nlo + i] { return false; } }
+    }
+    while at < hi {
+        var e = at + 1;
+        while e < hi && es.units[e] as i64 != '.' { e += 1; }
+        let u0 = es.units.len;
+        units_ascii(es, "\x02vt:");
+        for i in nlo..nhi { let c = es.units[i]; es.units.push(c); }
+        units_ascii(es, " ");
+        for i in at + 1..e { let c = es.units[i]; es.units.push(c); }
+        let state = intern(es, str_from_tail(es, u0));
+        if doc < 0 || !nd_has_state(es, doc, state) { return false; }
+        at = e;
+    }
+    return true;
+}
+// Does the root element's document have an active view transition, of one of
+// the types in the list at off if there is one?
+fn sel_transition(es: Es&, n: i64, off: i64) -> bool {
+    let p = es.nodes[n].parent;
+    if p < 0 || es.nodes[p].kind != NK_DOCUMENT { return false; }
+    if !nd_has_state(es, p, transition_atom(es)) { return false; }
+    if off < 0 { return true; }
+    for i in es.sel[off] as i64 {
+        if nd_has_state(es, p, es.sel[off + 1 + i]) { return true; }
+    }
+    return false;
+}
 recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool) -> i64 {
     let cmark = es.ktmp.len;          // (comb-to-left, simples, nsimples) left to right
     var spec = 0;
@@ -677,6 +746,25 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         let from = sp.pos;
                         sp_skip_paren(es, sp);
                         if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
+                        // which of the transition's pictures is part of the name
+                        if pe_starts(es, nm, "view-transition-") {
+                            var lo = from;
+                            var hi = sp.pos - 1;
+                            while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+                            while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+                            let u0 = es.units.len;
+                            units_add(es, nm);
+                            units_ascii(es, "(");
+                            for i in lo..hi {
+                                let c = es.units[i];
+                                es.units.push(c);
+                                // * counts for nothing, a class as a class does
+                                if es.units[i] as i64 == '.' { spec += 1000; }
+                            }
+                            units_ascii(es, ")");
+                            if es.units[lo] as i64 == '*' || es.units[lo] as i64 == '.' { spec -= 1; }
+                            target = intern(es, str_from_tail(es, u0));
+                        }
                     }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
@@ -751,7 +839,13 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         sp_ws(es, sp);
                         if d < 0 || sp_unit(es, sp, 0) != ')' { sp.err = true; return -1; }
                         sp.pos += 1;
-                        sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0);
+                        sp_simple(es, SK_STATE, d, 0, 0, 0);
+                        spec += 1000;
+                    }
+                    else if str_eq_ascii(es, nm, "active-view-transition-type") {
+                        let l = sp_types(es, sp);
+                        if l < 0 { sp.err = true; return -1; }
+                        sp_simple(es, SK_TRANSITION, l, 0, 0, 0);
                         spec += 1000;
                     }
                     else if str_eq_ascii(es, nm, "host-context") {
@@ -768,6 +862,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if str_eq_ascii(es, nm, "first-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "last-of-type") { sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "only-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
+                else if str_eq_ascii(es, nm, "active-view-transition") { sp_simple(es, SK_TRANSITION, -1, 0, 0, 0); spec += 1000; }
                 else if str_eq_ascii(es, nm, "host") { sp_simple(es, SK_HOST, -1, 0, 0, 0); ever_parsed_host = true; spec += 1000; }
                 else {
                     let pid = pseudo_id(es, nm);
@@ -1310,19 +1405,26 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
     return required;
 }
 
+// Is a control left out of constraint validation?
+fn sel_barred(es: Es&, n: i64) -> bool {
+    let nm = es.nodes[n].name;
+    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
+    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return true; }
+    if nm == A_BUTTON && !is_submit(es, n) { return true; }
+    if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return true; }
+    var p = es.nodes[n].parent;
+    while p >= 0 {
+        if es.nodes[p].kind == NK_ELEMENT && str_eq_ascii(es, es.nodes[p].name, "datalist") { return true; }
+        p = es.nodes[p].parent;
+    }
+    return false;
+}
 // 0 barred from validation, 1 valid, 2 invalid.
 fn sel_control_validity(es: Es&, n: i64) -> i64 {
     let nm = es.nodes[n].name;
     let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
     if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON && !custom { return 0; }
-    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return 0; }
-    if nm == A_BUTTON && !is_submit(es, n) { return 0; }
-    if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return 0; }
-    var p = es.nodes[n].parent;
-    while p >= 0 {
-        if es.nodes[p].kind == NK_ELEMENT && str_eq_ascii(es, es.nodes[p].name, "datalist") { return 0; }
-        p = es.nodes[p].parent;
-    }
+    if sel_barred(es, n) { return 0; }
     let bits = es.nodes[n].state;
     if nm == A_INPUT_TAG && input_type_is(es, n, "radio") {
         if (bits & NS_INVALID) != 0 || sel_radio_missing(es, n) { return 2; }
@@ -1388,9 +1490,9 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
         PS_ACTIVE => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0; },
-        PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS => { return es.focus == n || focus_hosted(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
         PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
-        PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_FOCUS_WITHIN => { return focus_within(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
         PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
@@ -1400,7 +1502,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_READ_ONLY => { return !sel_writable(es, n); },
         PS_PLACEHOLDER => { return is_text_control(es, n) && attr_has(es, n, A_PLACEHOLDER) && es.strs[control_value(es, n)].len == 0; },
         PS_SCOPE => { if scope >= 0 && es.nodes[scope].kind == NK_ELEMENT { return n == scope; } let p = es.nodes[n].parent; return p >= 0 && es.nodes[p].kind == NK_DOCUMENT; },
-        PS_INDETERMINATE => { return (es.nodes[n].state & NS_INDETERMINATE) != 0; },
+        PS_INDETERMINATE => { return sel_indeterminate(es, n); },
         PS_ALWAYS => { return true; },
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
         PS_TARGET => {
@@ -1436,7 +1538,7 @@ fn sel_writable(es: Es&, n: i64) -> bool {
         if v >= 0 { return !str_eq_ascii(es, v, "false"); }
         c = es.nodes[c].parent;
     }
-    return false;
+    return c >= 0 && es.nodes[c].kind == NK_DOCUMENT && (es.nodes[c].state & (NS_DESIGN_MODE as u16)) != 0;
 }
 fn sel_editing_host(es: Es&, n: i64) -> bool {
     if n < 0 || es.nodes[n].kind != NK_ELEMENT { return false; }
@@ -1477,20 +1579,136 @@ fn is_submit(es: Es&, n: i64) -> bool {
     }
     return is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "submit") || input_type_is(es, n, "image"));
 }
-fn str_number(es: Es&, id: i64) -> f64, bool {
+// The number the digits u[from..to] spell, or -1.
+fn sel_digits(u: const u16[:], from: i64, to: i64) -> i64 {
+    if from < 0 || to > u.len || from >= to || to - from > 9 { return -1; }
+    var v: i64 = 0;
+    for i in from..to {
+        let c = u[i] as! i64;
+        if c < '0' || c > '9' { return -1; }
+        v = v * 10 + c - '0';
+    }
+    return v;
+}
+fn sel_leap(y: i64) -> bool { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+// A date, month, week, time or local date and time as a number in the
+// order of time, or -1 when the string is not one. kind: 1 to 5.
+recursive fn sel_date_key(u: const u16[:], kind: i64) -> i64 {
+    if kind == 4 {
+        if u.len != 5 && u.len != 8 && (u.len < 10 || u.len > 12) { return -1; }
+        let h = sel_digits(u, 0, 2);
+        let m = sel_digits(u, 3, 5);
+        if h < 0 || h > 23 || m < 0 || m > 59 || u[2] != ':' { return -1; }
+        var sec: i64 = 0;
+        var ms: i64 = 0;
+        if u.len > 5 {
+            sec = sel_digits(u, 6, 8);
+            if sec < 0 || sec > 59 || u[5] != ':' { return -1; }
+        }
+        if u.len > 8 {
+            ms = sel_digits(u, 9, u.len);
+            if ms < 0 || u[8] != '.' { return -1; }
+            for _ in u.len..12 { ms *= 10; }
+        }
+        return ((h * 60 + m) * 60 + sec) * 1000 + ms;
+    }
+    if kind == 5 {
+        var at: i64 = -1;
+        for i in u.len { if at < 0 && (u[i] == 'T' || u[i] == ' ') { at = i; } }
+        if at < 0 { return -1; }
+        let day = sel_date_key(u[..at], 1);
+        let clock = sel_date_key(u[at + 1..], 4);
+        if day < 0 || clock < 0 { return -1; }
+        return day * 100000000 + clock;
+    }
+    var dash: i64 = -1;
+    for i in u.len { if dash < 0 && u[i] == '-' { dash = i; } }
+    if dash < 4 { return -1; }
+    let y = sel_digits(u, 0, dash);
+    if y < 1 || y > 275760 { return -1; }
+    if kind == 3 {
+        if u.len != dash + 4 || u[dash + 1] != 'W' { return -1; }
+        let w = sel_digits(u, dash + 2, u.len);
+        // the weekday of 1 January, 0 for Sunday
+        let first = (1 + 5 * ((y - 1) % 4) + 4 * ((y - 1) % 100) + 6 * ((y - 1) % 400)) % 7;
+        let weeks = if first == 4 || (first == 3 && sel_leap(y)) { 53 } else { 52 };
+        if w < 1 || w > weeks { return -1; }
+        return y * 100 + w;
+    }
+    if u.len != dash + (if kind == 2 { 3 } else { 6 }) { return -1; }
+    let m = sel_digits(u, dash + 1, dash + 3);
+    if m < 1 || m > 12 { return -1; }
+    if kind == 2 { return y * 100 + m; }
+    let d = sel_digits(u, dash + 4, u.len);
+    var days = if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 };
+    if m == 2 { days = if sel_leap(y) { 29 } else { 28 }; }
+    if u[dash + 3] != '-' || d < 1 || d > days { return -1; }
+    return y * 10000 + m * 100 + d;
+}
+// A floating-point number as HTML writes one.
+fn sel_number(es: Es&, id: i64) -> f64, bool {
     if id < 0 { return 0.0, false; }
+    let u = str_units(es, id);
+    if u.len == 0 || u[0] == '+' || u[0] != '-' && u[0] != '.' && (u[0] < '0' || u[0] > '9') || u[u.len - 1] < '0' || u[u.len - 1] > '9' { return 0.0, false; }
+    for c in u { if (c < '0' || c > '9') && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E' { return 0.0, false; } }
     let v, ok = to_number(es, v_str(id));
-    return v, ok && v == v && es.strs[id].len > 0;
+    return v, ok && v - v == 0.0;
 }
 // 0 no range, 1 in it, 2 outside.
 fn sel_range(es: Es&, n: i64) -> i64 {
-    if !is_el(es, n, A_INPUT_TAG) || !(input_type_is(es, n, "number") || input_type_is(es, n, "range")) || node_disabled(es, n) || attr_has(es, n, A_READONLY) { return 0; }
-    let lo, has_lo = str_number(es, attr_get(es, n, atom(es, "min")));
-    let hi, has_hi = str_number(es, attr_get(es, n, atom(es, "max")));
-    if !has_lo && !has_hi { return 0; }
-    let v, has = str_number(es, control_value(es, n));
-    if has && ((has_lo && v < lo) || (has_hi && v > hi)) { return 2; }
-    return 1;
+    if !is_el(es, n, A_INPUT_TAG) { return 0; }
+    var kind: i64 = -1;
+    if input_type_is(es, n, "number") { kind = 0; }
+    else if input_type_is(es, n, "date") { kind = 1; }
+    else if input_type_is(es, n, "month") { kind = 2; }
+    else if input_type_is(es, n, "week") { kind = 3; }
+    else if input_type_is(es, n, "time") { kind = 4; }
+    else if input_type_is(es, n, "datetime-local") { kind = 5; }
+    // a range control's value is always brought within its limits
+    let slider = input_type_is(es, n, "range");
+    if kind < 0 && !slider || sel_barred(es, n) { return 0; }
+    if slider { return 1; }
+    let min_at = attr_get(es, n, atom(es, "min"));
+    let max_at = attr_get(es, n, atom(es, "max"));
+    let value = control_value(es, n);
+    if kind == 0 {
+        let lo, has_lo = sel_number(es, min_at);
+        let hi, has_hi = sel_number(es, max_at);
+        if !has_lo && !has_hi { return 0; }
+        let v, has = sel_number(es, value);
+        if has && ((has_lo && v < lo) || (has_hi && v > hi)) { return 2; }
+        return 1;
+    }
+    let lo = if min_at < 0 { -1 } else { sel_date_key(str_units(es, min_at), kind) };
+    let hi = if max_at < 0 { -1 } else { sel_date_key(str_units(es, max_at), kind) };
+    if lo < 0 && hi < 0 { return 0; }
+    let v = sel_date_key(str_units(es, value), kind);
+    if v < 0 { return 1; }
+    // a time's range may wrap past midnight
+    if kind == 4 && lo >= 0 && hi >= 0 && lo > hi { return if v < lo && v > hi { 2 } else { 1 }; }
+    return if (lo >= 0 && v < lo) || (hi >= 0 && v > hi) { 2 } else { 1 };
+}
+// A checkbox set so, a progress bar with no value, or a radio button in a
+// group with none checked.
+fn sel_indeterminate(es: Es&, n: i64) -> bool {
+    if es.nodes[n].ns != 0 { return false; }
+    if es.nodes[n].name == atom(es, "progress") { return !attr_has(es, n, A_VALUE_ATTR); }
+    if !is_el(es, n, A_INPUT_TAG) { return false; }
+    if input_type_is(es, n, "checkbox") { return (es.nodes[n].state & NS_INDETERMINATE) != 0; }
+    if !input_type_is(es, n, "radio") || (es.nodes[n].state & NS_CHECKED) != 0 { return false; }
+    let name = attr_get(es, n, A_NAME_ATTR);
+    if name < 0 || es.strs[name].len == 0 { return true; }
+    let root = node_root(es, n);
+    let form = sel_form_owner(es, n);
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if c != n && is_el(es, c, A_INPUT_TAG) && input_type_is(es, c, "radio") && (es.nodes[c].state & NS_CHECKED) != 0 {
+            let other = attr_get(es, c, A_NAME_ATTR);
+            if other >= 0 && str_eq(es, other, name) && sel_form_owner(es, c) == form { return false; }
+        }
+        c = node_next(es, c, root);
+    }
+    return true;
 }
 fn has_dash(es: const Es&, id: i64) -> bool { for c in str_units(es, id) { if c == '-' { return true; } } return false; }
 // Extract a single pragma/header Content-Language tag (HTML §4.2.5.3).
@@ -1708,6 +1926,8 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         },
         SK_NS => { return es.nodes[n].ns == a; },
         SK_LANG => { return sel_lang(es, n, a); },
+        SK_STATE => { return nd_has_state(es, n, a); },
+        SK_TRANSITION => { return sel_transition(es, n, a); },
         SK_DIR => { let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },
         SK_ATTR => { return sel_attr(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4]); },
         SK_UNIV => { return true; },
@@ -1759,6 +1979,27 @@ fn slot_of(es: Es&, n: i64) -> i64 {
         c = node_next(es, c, root);
     }
     return -1;
+}
+// Whether n is a shadow host with the focused element in its shadow tree,
+// however deep. A host above the focus matches :focus too.
+fn focus_hosted(es: const Es&, n: i64) -> bool {
+    if es.focus < 0 || nd_shadow(es, n) < 0 { return false; }
+    var h = nd_host(es, node_root(es, es.focus));
+    while h >= 0 {
+        if h == n { return true; }
+        h = nd_host(es, node_root(es, h));
+    }
+    return false;
+}
+// :focus-within looks down the flat tree: through slots and shadow roots.
+fn focus_within(es: Es&, n: i64) -> bool {
+    var c = es.focus;
+    while c >= 0 {
+        if c == n { return true; }
+        let h = nd_host(es, c);
+        c = if h >= 0 { h } else { flat_up(es, c) };
+    }
+    return false;
 }
 fn sel_relates(es: const Es&, n: i64, anchor: i64, comb: i64) -> bool {
     if comb == ' ' { return n != anchor && node_contains(es, anchor, n); }

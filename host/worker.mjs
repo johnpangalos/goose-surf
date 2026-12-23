@@ -43,7 +43,7 @@ export class Worker {
   #asyncDepth = 0;
   #debugMask;
 
-  constructor(frame, { id, url, text, name, module, service, shared, parent = null }) {
+  constructor(frame, { id, url, text, name, module, service, shared, csp = [], cspReport = [], parent = null }) {
     this.#shared = shared;
     this.#service = service;
     this.#parent = parent;
@@ -74,7 +74,7 @@ export class Worker {
         if (matchesTargetFilter(sub.filter, this.info.type)) page.browser.attach(this, sub.wait, session, true);
       }
     }
-    this.#load(text, module);
+    this.#load(text, module, csp, cspReport);
   }
   get engine() { return this.#engine; }
   get isWaitingForStart() { return this.#waiting.size > 0; }
@@ -86,14 +86,19 @@ export class Worker {
     yield this;
     for (const child of this.workers.values()) yield* child.allWorkers();
   }
-  async #load(text, module) {
+  // A worker from the network has its response's policy, and one from a
+  // data: or blob: URL its creator's.
+  async #load(text, module, csp, cspReport) {
     if (typeof text !== 'string') {
       const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
       if (r.error || r.status >= 400) { this.#tell({ type: 'error', plain: true }); return; }
       if (r.url) this.url = r.url;
+      const header = name => (r.headers || []).filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
+      csp = header('content-security-policy');
+      cspReport = header('content-security-policy-report-only');
       text = this.#frame.page.network.text(this.#frame, r, 'worker');
     }
-    this.#script = { text, module, url: this.url };
+    this.#script = { text, module, url: this.url, csp, cspReport };
     this.#run();
   }
   #run() {
@@ -168,7 +173,9 @@ export class Worker {
     }
     const load = () => answer(this.#frame.page.network, this.#frame, o);
     const r = this.#service && o.what === 'load' && o.kind === 'worker'
-      ? await this.#service.importScript(o.url,load) : await load();
+      ? await this.#service.importScript(o.url,load)
+      : o.what === 'opfs' ? this.context.opfs.ask(this.#engine, this.#origin, this.storageSite, o)
+      : await load();
     if (!this.#closed) this.#engine.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
@@ -199,6 +206,7 @@ export class Worker {
     this.context.ports.release(this.#engine);
     this.context.indexedDB.release(this.#engine);
     this.context.cacheStorage.release(this.#engine);
+    this.context.opfs.release(this.#engine);
     this.context.releaseURLs(this.#engine);
     for (const entry of this.#streams.values()) if (!entry.keepalive) entry.control.abort();
     this.#sockets.drop();

@@ -15,7 +15,9 @@ import ks_columns;
 import ks_pages;
 import ks_table;
 import ks_ruby;
+import ks_mathml;
 import ks_letters;
+import ks_textcase;
 import ks_fallback;
 import ks_hyphen;
 import ks_fieldset;
@@ -397,6 +399,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.slices.clear();
     es.items.clear();
     es.floats.clear();
+    es.fsegs.clear();
     es.clips.clear();
     es.tforms.clear();
     es.form3.clear();
@@ -795,7 +798,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_RUBY_TEXT { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) && !ruby_rtc(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if d == W_RUBY_TEXT_CONTAINER { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER { k = BX_INLINE; inl = true; lay_has_ruby = true; }
-    else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST { inl = true; }
+    else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST || d == W_MATH { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
     else if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { if line_clamp(es, st) == 0 { k = BX_FLEX; } inl = d == W_INLINE_WEBKIT_BOX; }
@@ -810,6 +813,8 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     if k != BX_FLEX && k != BX_GRID && control_container(es, b) { k = BX_BLOCK; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
+    let n = es.boxes[b].node;
+    if (d == W_MATH || d == W_BLOCK_MATH || d == W_TABLE_CELL) && math_kind(es, n) != 0 { es.boxes[b].math = true; }
     if legend_box(es, b) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
         es.boxes[b].inl = false;
         if k == BX_INLINE || k == BX_ROW || k == BX_GROUP { es.boxes[b].kind = BX_BLOCK as u8; }
@@ -821,7 +826,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let f = float_side(es, b, X_FLOAT);
         if f == W_LEFT { es.boxes[b].out = 1; } else if f == W_RIGHT { es.boxes[b].out = 2; }
         let p = es.boxes[b].parent;
-        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
+        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID || es.boxes[p].math) { es.boxes[b].out = 0; }
     }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -1099,6 +1104,16 @@ fn list_rows(es: Es&, n: i64) -> i64 {
     if size == 1 { return 1; }
     return 4;
 }
+// The options and group labels a list box has.
+fn list_entries(es: Es&, n: i64) -> i64 {
+    var count: i64 = 0;
+    var c = node_next(es, n, n);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && (es.nodes[c].name == A_OPTION || es.nodes[c].name == A_OPTGROUP) { count += 1; }
+        c = node_next(es, c, n);
+    }
+    return count;
+}
 // What a details element shows: its summary, or one made up for it, and the
 // rest only when it's open.
 recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
@@ -1118,8 +1133,33 @@ recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
         es.boxes[t].anon = true;
         box_fixup(es, b);
     }
+    let cs = if es.nodes[n].style < 0 { -1 } else { st_details_content(es, es.nodes[n].style) };
+    if cs < 0 {
+        if open { build_details_content(es, n, sum, pb, st); }
+        return;
+    }
+    // The rest is in the box of ::details-content.
+    let d = s_kw(es, cs, X_DISPLAY);
+    if d == W_NONE { return; }
+    if d == W_CONTENTS {
+        if open { build_details_content(es, n, sum, pb, cs); }
+        return;
+    }
+    let b = box_new(es, pb, n, cs, BX_BLOCK);
+    box_kind(es, b, cs, d);
+    es.pseudo_boxes.insert(cs, b);
+    if s_kw(es, cs, X_CONTENT_VISIBILITY) != W_HIDDEN {
+        let bef = st_before(es, cs);
+        if bef >= 0 { build_pseudo(es, n, b, bef, 1); }
+        build_details_content(es, n, sum, b, cs);
+        let aft = st_after(es, cs);
+        if aft >= 0 { build_pseudo(es, n, b, aft, 2); }
+    }
+    box_fixup(es, b);
+}
+recursive fn build_details_content(es: Es&, n: i64, sum: i64, pb: i64, st: i64) {
     var c = es.nodes[n].first;
-    while c >= 0 && open {
+    while c >= 0 {
         if c != sum { build_node(es, c, pb, st); }
         c = es.nodes[c].next;
     }
@@ -1277,6 +1317,12 @@ fn split_edges(es: const Es&, b: i64) -> bool, bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
+    // Every child of a formula is a box of its own; runs of text are one.
+    if es.boxes[b].math {
+        wrap_parts(es, b);
+        wrap_runs(es, b, 1);
+        return;
+    }
     if lay_has_ruby && (k == BX_BLOCK || k == BX_INLINE) {
         if k == BX_BLOCK && ruby_in(es, b) { ruby_fixup(es, b, false); }
         else if !ruby_in(es, b) && !ruby_rtc(es, b) { ruby_fixup(es, b, true); }
@@ -1738,7 +1784,9 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         // The size attribute sets a list box's natural height. It is
         // not an authored height overriding a contained content size.
         if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL && writing_axis(s_kw(es, st, X_WRITING_MODE)) == 0 {
-            let rows = list_rows(es, es.boxes[b].node);
+            var rows = list_rows(es, es.boxes[b].node);
+            // As big as its content, a list box shows everything in it.
+            if rows > 0 && field_content(es, st) { rows = list_entries(es, es.boxes[b].node); }
             if rows > 0 {
                 let contained = sizeless(es, b) & 2 != 0;
                 if contained && contained_length(es, b, true) >= 0.0 { return -1.0; }
@@ -2084,6 +2132,83 @@ fn natural_image(es: Es&, n: i64, st: i64, size: ImageSize) -> f64, f64 {
     let view = object_view(es, st, w, h);
     return view.w, view.h;
 }
+// Does field-sizing say a control is as big as what's in it?
+fn field_content(es: Es&, st0: i64) -> bool {
+    var st = st0;
+    while st >= 0 {
+        let v, _w = kept_of(es, st, "field-sizing", "field-sizing", "field-sizing", false);
+        if v < 0 { return false; }
+        if !str_eq_ascii(es, v, "inherit") { return str_eq_ascii(es, v, "content"); }
+        st = es.styles[st].parent;
+    }
+    return false;
+}
+// What a text control shows: its value, or else its placeholder.
+fn field_text(es: Es&, n: i64) -> i64, bool {
+    let v = control_value(es, n);
+    if es.strs[v].len > 0 { return v, false; }
+    let p = attr_get(es, n, atom(es, "placeholder"));
+    return if p >= 0 { p } else { v }, p >= 0;
+}
+// The widths of the longest line and the longest word of a textarea's text,
+// and how many lines it takes when wrapped at w (less than 0: not wrapped).
+fn area_measure(es: Es&, b: i64, w: f64) -> f64, f64, i64 {
+    let st = es.boxes[b].st;
+    let v, _hint = field_text(es, es.boxes[b].node);
+    // Line breaks of either kind are one newline.
+    let z = es.strs[v];
+    let lo = es.ltext.len;
+    for i in z.len {
+        let c = es.units[z.start + i];
+        if c == 13 { if i + 1 >= z.len || es.units[z.start + i + 1] != 10 { es.ltext.push(10); } }
+        else { es.ltext.push(c); }
+    }
+    let n = es.ltext.len - lo;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var line = 0.0;
+    var word = 0.0;
+    var from: i64 = 0;
+    var from_word: i64 = 0;
+    for i in n + 1 {
+        let c: i64 = if i < n { es.ltext[lo + i] as i64 } else { 10 };
+        if c == 10 || c == 32 || c == 9 {
+            if i > from_word { word = max(word, text_width(es, face, fs, spacing, lo + from_word, i - from_word)); }
+            from_word = i + 1;
+        }
+        if c == 10 {
+            if i > from { line = max(line, text_width(es, face, fs, spacing, lo + from, i - from)); }
+            from = i + 1;
+        }
+    }
+    var rows: i64 = 0;
+    var start: i64 = 0;
+    let wrap = area_wrap(es, es.boxes[b], w);
+    while start <= n {
+        let _end, next = area_line(es, st, lo, start, n, wrap, -1);
+        rows += 1;
+        start = next;
+    }
+    es.ltext.resize(lo);
+    if wrap < 0.0 && area_wrap(es, es.boxes[b], 0.0) < 0.0 { word = line; }
+    // Whole layout units, so that the longest line still fits.
+    return ceil_f(line * 64.0) / 64.0, ceil_f(word * 64.0) / 64.0, rows;
+}
+// The width of an input's text, with room for the caret and its buttons.
+fn input_content_width(es: Es&, n: i64, st: i64) -> f64 {
+    let v, hint = field_text(es, n);
+    let zoom = st_zoom(es, st);
+    var advance = 0.0;
+    let z = es.strs[v];
+    if z.len > 0 {
+        let start = control_text(es, st, v, !hint && input_type_is(es, n, "password"));
+        advance = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), start, z.len);
+        es.ltext.resize(start);
+    }
+    advance = max(zoom, ceil_f(advance * 64.0) / 64.0);
+    return advance + field_buttons(es, n, st);
+}
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = physical_size(es, b);
@@ -2161,6 +2286,11 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if k == 4 { return 13.0 * em + 37.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
         return 20.0 * em + 45.328, max(fs * 1.5, line_height(es, x.st) + 2.0);
     }
+    if x.ctl == CT_TEXT && field_content(es, x.st) { return input_content_width(es, n, x.st), line_height(es, x.st); }
+    if x.ctl == CT_AREA && field_content(es, x.st) {
+        let line, _word, rows = area_measure(es, b, -1.0);
+        return max(st_zoom(es, x.st), line), (rows as f64) * line_height(es, x.st);
+    }
     if x.ctl == CT_TEXT {
         let size = attr_int(es, n, A_SIZE, 20) as f64;
         let a = average_char(es, face, fs);
@@ -2182,7 +2312,13 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
-        let text = if sizeless(es, b) & 1 != 0 { 0.0 } else { select_width(es, n, x.st) };
+        var text = 0.0;
+        if sizeless(es, b) & 1 == 0 {
+            if field_content(es, x.st) {
+                let o = select_shown(es, n);
+                if o >= 0 { text = ceil_f(text_advance(es, x.st, option_text(es, o)) * 64.0) / 64.0; }
+            } else { text = select_width(es, n, x.st); }
+        }
         if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return text, if o == lh { tall } else { o }; }
         return text + 20.0, tall + 2.0;
     }
@@ -2200,7 +2336,13 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if r > 0.0 { return 300.0, 300.0 / r; }
     }
     if es.nodes[n].ns == 0 && es.nodes[n].name == A_CANVAS {
-        let view = object_view(es, x.st, html_dimension(es, n, A_WIDTH, 300), html_dimension(es, n, A_HEIGHT, 150));
+        var w = html_dimension(es, n, A_WIDTH, 300);
+        var h = html_dimension(es, n, A_HEIGHT, 150);
+        // The bitmap's own size, which a transferred one need not share
+        // with the attributes.
+        let img = es.node_img.get(n);
+        if img && es.imgs[img].w > 0 && es.imgs[img].h > 0 { w = es.imgs[img].w as f64; h = es.imgs[img].h as f64; }
+        let view = object_view(es, x.st, w, h);
         return view.w, view.h;
     }
     if es.nodes[n].ns == 0 && (es.nodes[n].name == A_EMBED || es.nodes[n].name == A_VIDEO) {
@@ -2544,6 +2686,11 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
         let fit, _h = svg_auto_size(nw, r);
         return fit + hedge(es, b);
     }
+    // A textarea as big as its text wraps in the room there is.
+    if es.boxes[b].ctl == CT_AREA && cbw >= 0.0 && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+        let _line, word, _rows = area_measure(es, b, -1.0);
+        return min(nw + hedge(es, b), max(word + hedge(es, b), cbw - bx_ml(es, b) - bx_mr(es, b)));
+    }
     return nw + hedge(es, b);
 }
 // What a replaced box's content asks of its width, whatever the width it's given.
@@ -2560,6 +2707,11 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         if h >= 0.0 { return h; }
     }
     let r, border = preferred_ratio(es, b);
+    if r <= 0.0 && es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 2 == 0 &&
+        writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) == 0 {
+        let _line, _word, rows = area_measure(es, b, max(0.0, bw - hedge(es, b)));
+        return (rows as f64) * line_height(es, es.boxes[b].st) + vedge(es, b);
+    }
     let nw, nh = natural_size(es, b);
     if !border && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
         let fit, height = svg_auto_size(nw, r);
@@ -2608,6 +2760,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;
+        if es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+            let _line, word, _rows = area_measure(es, b, -1.0);
+            lo = min(w, word + e);
+        }
         if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) { lo = e; }
     }
     else {
@@ -2747,6 +2903,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     var lo = 0.0;
     var hi = 0.0;
     if k == BX_TABLE { return table_intrinsic(es, b); }
+    if es.boxes[b].math { let w = math_intrinsic(es, b); return w, w; }
     if k == BX_BLOCK && es.boxes[b].ifc {
         let mark = es.items.len;
         es.il_ws = true;
@@ -2913,6 +3070,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
 fn is_bfc(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_BLOCK { return true; }
     let parent = es.boxes[b].parent;
+    if es.boxes[b].math || parent >= 0 && es.boxes[parent].math { return true; }
     // Anonymous table cells contain their children's margins just
     // like explicit cells, even when the first margin is negative.
     if es.boxes[b].anon {
@@ -3263,7 +3421,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         }
         es.clamp = LineClamp { left: lines, root: b, bottom: bottom, dots: block_mark(es, st) };
     }
-    if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
+    if es.boxes[b].math { content = lay_mathml(es, b, cw); }
+    else if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
     else if kind == BX_BLOCK && !anon && node_code(es, node) == HT_FRAMESET {
         content = max(0.0, ch);
         size_frameset(es, b, cw, content);
@@ -3483,7 +3642,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             // Place a zero-width item in the line left by preceding floats.
             if es.styles[es.boxes[c].st].was_inline {
                 let st = es.boxes[b].st;
-                let l, r = float_band(es, sy, line_height(es, st), cw);
+                let l, r = line_band(es, sy, line_height(es, st), cw);
                 let align = text_alignment(es, st);
                 if align == W_CENTER { sx = (l + r) / 2.0; }
                 else if align == W_RIGHT || (align == W_END && !rtl) ||
@@ -3704,6 +3863,139 @@ fn float_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
     }
     return l, r;
 }
+// The outline that shape-outside gives float c of block b, whose border box is
+// at (x, y) of the formatting context: its edges, onto es.fsegs.
+fn float_shape(es: Es&, b: i64, c: i64, cw: f64, x: f64, y: f64, item: FloatB&) {
+    let st = es.boxes[c].st;
+    let v, _n = kept_of(es, st, "shape-outside", "", "", false);
+    if v < 0 || s_kw(es, es.boxes[b].st, X_WRITING_MODE) != W_HORIZONTAL_TB { return; }
+    let mark = es.vt.len;
+    let q = es.strs[v];
+    css_tokens(es, q.start, q.start + q.len);
+    var word: i64 = -1;
+    var f: i64 = -1;
+    for i in mark..es.vt.len { if es.vt[i].t == VT_IDENT { word = es.vt[i].s; } else if es.vt[i].t == VT_FUNC { f = i; } }
+    var shape = false;
+    if f >= 0 {
+        let t = es.vt[f];
+        shape = str_eq_ascii(es, t.s, "inset") || str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse") ||
+            str_eq_ascii(es, t.s, "polygon") || str_eq_ascii(es, t.s, "path") || str_eq_ascii(es, t.s, "shape") ||
+            str_eq_ascii(es, t.s, "rect") || str_eq_ascii(es, t.s, "xywh");
+    } else if word >= 0 {
+        shape = str_eq_ascii(es, word, "margin-box") || str_eq_ascii(es, word, "border-box") ||
+            str_eq_ascii(es, word, "padding-box") || str_eq_ascii(es, word, "content-box");
+    }
+    if !shape { es.vt.resize(mark); return; }
+    let margin, _m = kept_of(es, st, "shape-margin", "", "", false);
+    if margin >= 0 {
+        let s = es.strs[margin];
+        let at = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        if es.vt.len > at { let t = es.vt[at]; item.m = max(0.0, css_calc_tok(es, t, fs_for(es, st), cw)); }
+        es.vt.resize(at);
+    }
+    let pm = es.pm; let dx = es.p_x; let dy = es.p_y; let ds = es.p_s;
+    es.p_x = 0.0; es.p_y = 0.0; es.p_s = 1.0;
+    let box = es.boxes[c];
+    let own = Rect { x: 0.0, y: 0.0, w: box.w, h: box.h };
+    let margins = Rect { x: -lb_ml(es, box), y: -lb_mt(es, box), w: box.w + lb_ml(es, box) + lb_mr(es, box), h: box.h + lb_mt(es, box) + lb_mb(es, box) };
+    let from = path_start(es);
+    var dot = false;
+    var dot_x = 0.0; var dot_y = 0.0;
+    if f >= 0 {
+        // A basic shape is measured against the margin box unless it says.
+        let r = if word < 0 { margins } else { reference_rect(es, c, own, word) };
+        let t = es.vt[f];
+        let _odd = path_basic(es, t, r, st);
+        // A circle of no radius is still a point for the margin to grow.
+        if es.cv_num.len == from && item.m > 0.0 && (str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse")) {
+            let at = es.vt.len;
+            css_tokens(es, t.lo, t.hi);
+            let end = es.vt.len;
+            let contour, found = basic_contour(es, t, r, fs_for(es, st), at, end);
+            if found { dot = true; dot_x = contour.x0 + contour.tl; dot_y = contour.y0 + contour.tlv; }
+            es.vt.resize(at);
+        }
+    } else {
+        let s0 = box_shape(es, c, 0.0, 0.0, box.w, box.h);
+        var s = s0;
+        if str_eq_ascii(es, word, "padding-box") { s = shape_part(es, c, s0, 1); }
+        else if str_eq_ascii(es, word, "content-box") { s = shape_part(es, c, s0, 2); }
+        else if str_eq_ascii(es, word, "margin-box") {
+            s = Shape { x0: margins.x, y0: margins.y, x1: margins.x + margins.w, y1: margins.y + margins.h };
+            if is_round(s0) { let g = shape_outset(s0, max(0.0, min(min(lb_mt(es, box), lb_mb(es, box)), min(lb_ml(es, box), lb_mr(es, box))))); s.tl = g.tl; s.tr = g.tr; s.br = g.br; s.bl = g.bl; s.tlv = g.tlv; s.trv = g.trv; s.brv = g.brv; s.blv = g.blv; }
+        }
+        es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        path_shape(es, s);
+    }
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    es.cv_num.resize(from);
+    item.sh = es.fsegs.len;
+    var i: i64 = 0;
+    while i + 3 < es.segs.len {
+        if es.segs[i] == es.segs[i] {
+            es.fsegs.push(x + es.segs[i]); es.fsegs.push(y + es.segs[i + 1]);
+            es.fsegs.push(x + es.segs[i + 2]); es.fsegs.push(y + es.segs[i + 3]);
+        }
+        i += 4;
+    }
+    if dot { es.fsegs.push(x + dot_x); es.fsegs.push(y + dot_y); es.fsegs.push(x + dot_x); es.fsegs.push(y + dot_y); }
+    item.sn = (es.fsegs.len - item.sh) / 4;
+    es.pm = pm; es.p_x = dx; es.p_y = dy; es.p_s = ds;
+    es.vt.resize(mark);
+}
+// How far float f's shape reaches between the heights a and z, rightwards for
+// dir 1 and leftwards, negated, for dir -1. Below -1e29 where it isn't there.
+fn shape_reach(es: const Es&, f: FloatB, a: f64, z: f64, dir: f64) -> f64 {
+    var best = -1.0e30;
+    for k in f.sn {
+        let i = f.sh + k * 4;
+        let x0 = es.fsegs[i] * dir; let y0 = es.fsegs[i + 1];
+        let dx = es.fsegs[i + 2] * dir - x0; let dy = es.fsegs[i + 3] - y0;
+        // the part of the edge within the margin of the band
+        var lo = 0.0; var hi = 1.0;
+        if dy != 0.0 {
+            let p = (a - f.m - y0) / dy; let q = (z + f.m - y0) / dy;
+            lo = max(lo, min(p, q)); hi = min(hi, max(p, q));
+        } else if y0 < a - f.m || y0 > z + f.m { continue; }
+        if lo > hi { continue; }
+        // The edge grown by a disc of the margin is concave along it.
+        if f.m > 0.0 {
+            var l = lo; var r = hi;
+            for _step in 40 {
+                let p = l + (r - l) / 3.0; let q = r - (r - l) / 3.0;
+                if grown_reach(x0 + dx * p, y0 + dy * p, a, z, f.m) < grown_reach(x0 + dx * q, y0 + dy * q, a, z, f.m) { l = p; } else { r = q; }
+            }
+            best = max(best, grown_reach(x0 + dx * l, y0 + dy * l, a, z, f.m));
+        }
+        best = max(best, max(grown_reach(x0 + dx * lo, y0 + dy * lo, a, z, f.m), grown_reach(x0 + dx * hi, y0 + dy * hi, a, z, f.m)));
+    }
+    return best;
+}
+fn grown_reach(x: f64, y: f64, a: f64, z: f64, m: f64) -> f64 {
+    let d = max(0.0, max(a - y, y - z));
+    return x + sqrt(max(0.0, m * m - d * d));
+}
+// The room a line box from y to y + h has: as float_band, but beside a float
+// with a shape it runs up to the shape, within the float's margin box.
+fn line_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
+    var l = 0.0;
+    var r = cw;
+    for i in es.fl_mark..es.floats.len {
+        let f = es.floats[i];
+        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h { continue; }
+        var x0 = f.x0; var x1 = f.x1;
+        if f.sn >= 0 {
+            // Edges that only touch the line are beside it.
+            let a = max(f.y0, es.bfc_y + y + 0.01); let z = min(f.y1, es.bfc_y + y + h - 0.01);
+            let reach = shape_reach(es, f, a, max(a, z), if f.left { 1.0 } else { -1.0 });
+            if reach < -1.0e29 { continue; }
+            if f.left { x1 = max(f.x0, min(f.x1, reach)); } else { x0 = min(f.x1, max(f.x0, -reach)); }
+        }
+        if f.left { l = max(l, x1 - es.bfc_x); } else { r = min(r, x0 - es.bfc_x); }
+    }
+    return l, r;
+}
 fn floats_bottom(es: const Es&, side: i64) -> f64 {
     var y = 0.0;
     for i in es.fl_mark..es.floats.len {
@@ -3735,7 +4027,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
             if x.out == 2 { fx = r - w; }
             es.boxes[c].x = inline_origin(es, b) + fx + lb_ml(es, x);
             es.boxes[c].y = bx_bt(es, b) + bx_pt(es, b) + y + lb_mt(es, x);
-            es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
+            var item = FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h };
+            float_shape(es, b, c, cw, es.bfc_x + fx + lb_ml(es, x), es.bfc_y + y + lb_mt(es, x), item);
+            es.floats.push(item);
             return;
         }
         // try below the next float edge
@@ -4111,6 +4405,28 @@ fn text_word_head(es: const Es&, b: i64, pos: i64, start: i64, mark: i64) -> boo
     }
     return true;
 }
+// The last two characters of the line's text so far, for a text box that
+// starts in the middle of a word.
+fn item_text_before(es: Es&, mark: i64) -> i64, i64 {
+    if es.il_ws { return -1, -1; }
+    var j = es.items.len;
+    while j > mark {
+        j -= 1;
+        let prior = es.items[j];
+        if trim_boundary(prior) || prior.k == IT_WBR || prior.hyphen { continue; }
+        if prior.k != IT_WORD || prior.n <= 0 { break; }
+        var p1: i64 = -1;
+        var at = prior.s + prior.n;
+        while at > prior.s {
+            at -= 1;
+            let c = es.ltext[at] as i64;
+            if case_skipped(es, c) { continue; }
+            if p1 < 0 { p1 = c; } else { return p1, c; }
+        }
+        return p1, -1;
+    }
+    return -1, -1;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     let st = es.boxes[b].st;
@@ -4276,7 +4592,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         let st0 = i;
         let at = es.ltext.len;
         let word_head = text_word_head(es, b, i, s.start, mark);
-        var cap = tt == W_CAPITALIZE && word_head;
+        let cased = tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE;
+        let lang = if cased { case_lang(es, es.boxes[b].node) } else { 0 };
         var brk = false;
         var any_arab = false;
         var shy = false;
@@ -4308,15 +4625,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     break;
                 }
             }
-            var o = u;
-            if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
-            if cap { o = upper_unit(u); cap = false; }
-            if o >= 0x590 {
-                if o >= 0x620 && o < 0x6E0 { any_arab = true; }
-                if unit_is_bidi(o) { il_has_bidi = true; }
+            if cased {
+                var p1: i64 = -1;
+                var p2: i64 = -1;
+                if i > 0 { p1, p2 = case_before(es, s.start, i); }
+                else { p1, p2 = item_text_before(es, mark); }
+                let took = text_case(es, tt, lang, s.start, s.len, i, p1, p2);
+                for k in es.case_out.len {
+                    let o = es.case_out[k] as i64;
+                    if o >= 0x590 {
+                        if o >= 0x620 && o < 0x6E0 { any_arab = true; }
+                        if unit_is_bidi(o) { il_has_bidi = true; }
+                    }
+                    es.ltext.push(o as! u16);
+                }
+                i += took;
+            } else {
+                if u >= 0x590 {
+                    if u >= 0x620 && u < 0x6E0 { any_arab = true; }
+                    if unit_is_bidi(u) { il_has_bidi = true; }
+                }
+                es.ltext.push(u as! u16);
+                i += 1;
             }
-            es.ltext.push(o as u16);
-            i += 1;
             if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
             if u == 0x2007 || u == 0x202F { break; }
             // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
@@ -4338,23 +4669,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // word. Keep one DOM offset for each soft hyphen, even if the
         // string shown at the selected break has a different length.
         var start = 0;
+        // Where in the node's text each part starts: a case mapping can
+        // make the shown text longer or shorter than that.
+        var from = st0;
         if shy && wrap && s_kw(es, st, X_HYPHENS) != W_NONE {
             for j in n {
                 if es.ltext[at + j] != 0xAD { continue; }
+                var soft = from;
+                while soft < i - 1 && es.units[s.start + soft] != 0xAD { soft += 1; }
                 if j > start {
-                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
+                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: from, dn: soft - from,
                         w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0,
                         word_head: word_head && start == 0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
-                hyphen_item(es, b, at + j, st0 + j, 1);
+                hyphen_item(es, b, at + j, soft, 1);
                 start = j + 1;
+                from = soft + 1;
             }
         }
         if start < n {
             let len = n - start;
-            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
+            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: from, dn: i - from,
                 w: line_width(es, orient, face, fs, sp, at + start, len),
                 brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
@@ -4392,7 +4729,9 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         if break_all && k + m < it.n {
             brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
         }
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
+        let d = min(k, it.dn);
+        let dn = if k + m == it.n { it.dn - d } else { min(m, it.dn - d) };
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + d, dn: dn, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
         k += m;
     }
 }
@@ -5049,7 +5388,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
     let last = pts.len - 1;
     while start < last && lines < 6 && (es.clamp.left < 0 || lines < es.clamp.left) {
         let inset = if lines == 0 { indent } else { soft };
-        let l, r = float_band(es, top, lh, cw);
+        let l, r = line_band(es, top, lh, cw);
         var width = r - l - inset;
         var j = start + 1;
         while j <= last {
@@ -5058,7 +5397,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
                 let fw = es.boxes[box].w + bx_ml(es, box) + bx_mr(es, box);
                 let before = pts[j - 1].next - pts[start].next;
                 float_place(es, b, box, if before > 0.0 && before + fw > width + 0.01 { top + lh } else { top }, cw);
-                let nl, nr = float_band(es, top, lh, cw);
+                let nl, nr = line_band(es, top, lh, cw);
                 width = nr - nl - inset;
                 f += 1;
             }
@@ -5255,7 +5594,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
-        if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
+        if es.floats.len > es.fl_mark { let fl0, fr0 = line_band(es, y, lh, cw); l = fl0; r = fr0; }
         var x = indent;
         var bp: i64 = -1;
         var fallback_bp: i64 = -1;
@@ -5308,7 +5647,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if content && x + fw > r - l + 0.01 { fy = y + lh; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
-                let nl, nr = float_band(es, band_y, lh, cw);
+                let nl, nr = line_band(es, band_y, lh, cw);
                 l = nl;
                 r = nr;
                 i += 1;
@@ -5408,7 +5747,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if over && !content && (l > 0.0 || r < cw) && (it.k == IT_WORD && it.wrap || it.k == IT_ATOM) {
                 // does not fit beside floats: move the line below them
                 let ny = next_float_edge(es, y);
-                if ny > y { y = ny; let nl, nr = float_band(es, y, lh, cw); l = nl; r = nr; continue; }
+                if ny > y { y = ny; let nl, nr = line_band(es, y, lh, cw); l = nl; r = nr; continue; }
             }
             x += it.w;
             // A leading annotation with an empty base does not turn
@@ -6512,7 +6851,13 @@ fn clamp_lines(es: Es&) {
 fn next_float_edge(es: const Es&, y: f64) -> f64 {
     var ny = y;
     var found = false;
-    for i in es.fl_mark..es.floats.len { let e = es.floats[i].y1 - es.bfc_y; if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; } }
+    for i in es.fl_mark..es.floats.len {
+        let f = es.floats[i];
+        var e = f.y1 - es.bfc_y;
+        // A shape may make room anywhere on the way down.
+        if f.sn >= 0 && e > y + 0.001 { e = min(e, max(y, f.y0 - es.bfc_y) + 1.0); }
+        if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; }
+    }
     return ny;
 }
 // Put es.opens back to the inline boxes open at item p, after the measuring

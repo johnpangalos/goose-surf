@@ -109,7 +109,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1666;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -207,6 +207,17 @@ fn v_node(es: Es&, n: i64) -> Val {
     if n < 0 { return v_null(); }
     return v_obj(node_wrap(es, n));
 }
+fn painted_list(es: Es&, larger: f64) -> Val {
+    painted_content(es);
+    var out: Val[>..] = [];
+    for i in painted_found.len {
+        if painted_found[i].area <= larger || es.nodes[painted_found[i].node].kind != NK_ELEMENT { continue; }
+        out.push(v_node(es, painted_found[i].node));
+        out.push(v_num(painted_found[i].area));
+        out.push(v_bool(painted_found[i].image));
+    }
+    return v_obj(array_from_vals(es, out));
+}
 fn node_of(es: const Es&, v: Val) -> i64 {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_NODE { return es.objs[v.r].a; }
     return -1;
@@ -298,11 +309,15 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "putPixels", 1536);
     web_fn(es, o, "encodeImage", 1537);
     web_fn(es, o, "copyBitmap", 1538);
+    web_fn(es, o, "filterBitmap", 4554);
+    web_fn(es, o, "written", 1656);
     web_fn(es, o, "triangles", 1589);
     web_fn(es, o, "graphics", 1610);
     web_fn(es, o, "colorName", 1523);
     web_fn(es, o, "systemColor", 1539);
     web_fn(es, o, "svgInfo", 1512);
+    web_fn(es, o, "svgBitmap", 4140);
+    web_fn(es, o, "svgWants", 8917);
     web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "cascaded", 1525);
     web_fn(es, o, "computed", 1526);
@@ -430,6 +445,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setValue", 1432);
     web_fn(es, o, "state", 1433);
     web_fn(es, o, "setState", 1434);
+    web_fn(es, o, "setCustomState", 1653);
+    web_fn(es, o, "setTransition", 1654);
     web_fn(es, o, "top", 1572);
     web_fn(es, o, "selectedText", 1573);
     web_fn(es, o, "focus", 1435);
@@ -493,6 +510,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "framePoints", 1622);
     web_fn(es, o, "offset", 1529);
     web_fn(es, o, "hit", 1451);
+    web_fn(es, o, "hits", 5765);
     web_fn(es, o, "caretAt", 1567);
     web_fn(es, o, "thrownAt", 1569);
     web_fn(es, o, "feedLines", 1570);
@@ -515,6 +533,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "scrollTo", 1454);
     web_fn(es, o, "scrollUpdates", 1609);
     web_fn(es, o, "commitFrameLayout", 1646);
+    web_fn(es, o, "watchesRelevance", 1666);
+    web_fn(es, o, "paintStatus", 1655);
+    web_fn(es, o, "paintedContent", 4923);
     web_fn(es, o, "revealContents", 1647);
     web_fn(es, o, "selectionRange", 1649);
     web_fn(es, o, "skipsContents", 1650);
@@ -965,7 +986,8 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
             if es.nodes[n].kind == NK_ELEMENT {
                 let tag = es.nodes[n].name;
                 if es.nodes[n].ns != 0 || permission_control(tag) || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
-                    tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META || attr_has(es, n, es.hp_autofocus) { return false; }
+                    tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META || tag == A_VIDEO || str_eq_ascii(es, tag, "audio") ||
+                    attr_has(es, n, es.hp_autofocus) || attr_has(es, n, es.hp_nonce) { return false; }
             }
             n = node_next(es, n, child);
         }
@@ -1242,7 +1264,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1429, 1438, 1453, 1576, 1578, 1619, 1620, 1622 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
-        1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442, 1653, 1654 => { return; }, // node reads, focus and state
         1424, 1425, 1444 => { return; }, // source traced with the compiled selector
         1414, 1482 => { return; }, // attribute lookups keep only the canonical name
         1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
@@ -1990,6 +2012,29 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if mode.k == VK_NUM { m = mode.n as! i64; }
         return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3), m);
     }
+    if id == 4140 { // svgBitmap(element, width, height, natural width, natural height, owner): the SVG image it shows, painted, or -1
+        let n = node_of(es, a0);
+        var root: i64 = -1;
+        if n >= 0 { let shown = es.node_svg.get(n); if shown { root = shown; } }
+        let nw = arg(es, ab, argc, 3).n; let nh = arg(es, ab, argc, 4).n;
+        let w = arg(es, ab, argc, 1).n as! i64; let h = arg(es, ab, argc, 2).n as! i64;
+        if root < 0 || w < 1 || h < 1 || nw <= 0.0 || nh <= 0.0 { return v_int(-1), true; }
+        let out = img_new(es, w, h, -1);
+        let owner = arg(es, ab, argc, 5);
+        if owner.k == VK_OBJ { es.imgs[out].owner = owner.r; }
+        svg_bitmap(es, n, root, nw, nh, out);
+        return v_int(out), true;
+    }
+    if id == 8917 { // svgWants(root): styles an SVG image; what its styles name, as imageWants
+        let n = node_of(es, a0);
+        if n < 0 { return v_undef(), true; }
+        let iw, ih, _r = svg_size(es, n);
+        let page_w = es.vw; let page_h = es.vh;
+        es.vw = if iw > 0.0 { iw } else { 300.0 }; es.vh = if ih > 0.0 { ih } else { 150.0 };
+        svg_style(es, n);
+        es.vw = page_w; es.vh = page_h;
+        return pending_images(es, node_root(es, n)), true;
+    }
     if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
         let x = arg(es, ab, argc, 2);
         let y = arg(es, ab, argc, 3);
@@ -2035,7 +2080,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if n >= 0 { let w = arg(es, ab, argc, 3); let h = arg(es, ab, argc, 4); es.cssi[i].how = 2; es.cssi[i].node = n; es.cssi[i].w = w.n; es.cssi[i].h = h.n; }
         return v_undef(), true;
     }
-    if (id >= 1530 && id < 1565) || id == 1589 || id == 1610 { return cv_native(es, id, ab, argc); }
+    if (id >= 1530 && id < 1565) || id == 1589 || id == 1610 || id == 1656 || id == 4554 { return cv_native(es, id, ab, argc); }
     if id >= 1507 && id < 1565 { return native_realm(es, id, a0, arg(es, ab, argc, 1), arg(es, ab, argc, 2)); }
     let a1 = arg(es, ab, argc, 1);
     let a2 = arg(es, ab, argc, 2);
@@ -2530,6 +2575,32 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let n = node_of(es, a0);
         if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
         return v_node(es, parsed_form_get(es, n)), true;
+    }
+    if id == 1653 || id == 1654 {
+        let n = node_of(es, a0);
+        if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
+        // setCustomState(element, name, on), setTransition(document, type, on):
+        // without a name, the element's tree alone has changed, or it's the
+        // transition itself that begins or ends
+        var name: i64 = -1;
+        if a1.k != VK_UNDEF { name = intern(es, web_str(es, a1)); }
+        else if id == 1654 { name = transition_atom(es); }
+        if name < 0 || nd_set_state(es, n, name, truthy(es, a2)) { touch_document(es, n); }
+        return v_undef(), true;
+    }
+    if id == 4923 { // paintedContent(larger): [element, area, is a picture] of what shows more than that
+        let r = realm_now(es);
+        if r > 0 { sync_frame_layout(es, r); }
+        if es.realms[r].layout_off || es.realms[r].frame_hidden { return v_obj(array_new(es)), true; }
+        show_realm(es, r);
+        return painted_list(es, a0.n), true;
+    }
+    if id == 1655 { // paintStatus(): what a rendering of this document shows now
+        let r = realm_now(es);
+        if r > 0 { sync_frame_layout(es, r); }
+        if es.realms[r].layout_off || es.realms[r].frame_hidden { return v_int(0), true; }
+        show_realm(es, r);
+        return v_int(paint_status(es)), true;
     }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {

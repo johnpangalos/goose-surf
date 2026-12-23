@@ -1,0 +1,38 @@
+[
+  {
+    "id": "fetch-nocors-opaque",
+    "title": "fetch with mode no-cors resolves opaque for HTML, JSON and XML cross-origin answers",
+    "goal": "A cross-origin fetch() (or Request) with mode 'no-cors' that reaches the server must resolve with an opaque filtered response (Fetch standard): type 'opaque', status 0, ok false, statusText '', url '', redirected false, no headers, body null. That holds for every method no-cors allows and whatever the Content-Type, body bytes or nosniff header of the answer, as Chromium does for fetch(): such responses are often analytics pings. The page can clone it and Cache.put/match it, and it stays opaque. Today fetch() rejects with TypeError 'Failed to fetch' when the answer looks like HTML, JSON or XML (seen with cross-origin '<p>..' and doctype bodies); it looks like opaque-response blocking meant for subresources. Blocking for other destinations may stay. A request that really fails (nothing listening) and a cors-mode request without CORS headers must still reject with TypeError. Start from the isOpaque / x.opaque handling in src/web/4-net.js and the host code that produces it (host/*.mjs).",
+    "tests": ["network", "cacheControls"]
+  },
+  {
+    "id": "eventsource-reconnect-cors",
+    "title": "EventSource reconnects with error events and works cross-origin with CORS",
+    "goal": "Follow the HTML standard's server-sent events. (1) When an open stream ends, the EventSource sets readyState to CONNECTING (0), fires an 'error' event, waits the retry time and requests again; the new connection fires 'open' and delivers its messages, over and over, with Last-Event-ID sent when set. Today, after the first stream ends, at most an 'open' follows: no error event, and no further messages. (2) Calling close() in any handler stops all of it. (3) A cross-origin EventSource is a CORS request: with Access-Control-Allow-Origin it opens and delivers messages whose MessageEvent.origin is the server's origin; today it fails. Without that header (or '*' together with withCredentials) it fires 'error' and ends CLOSED (2), with no reconnect. Code: class EventSource in src/web/4-net.js (loadURL with kind 'eventsource') and the host side of that kind.",
+    "tests": ["network", "httpStream"]
+  },
+  {
+    "id": "csp-fetch-violation-events",
+    "title": "Requests blocked by CSP fire securitypolicyviolation events",
+    "goal": "CSP Level 3: whenever a request is blocked by the page's policy, the document fires 'securitypolicyviolation' (SecurityPolicyViolationEvent, bubbling, composed) with effectiveDirective and violatedDirective, blockedURI (the request's URL), documentURI, originalPolicy and disposition. Today inline script and style violations fire, but blocked fetch(), XMLHttpRequest, EventSource, WebSocket and sendBeacon (connect-src), images (img-src), workers (worker-src) and iframes (frame-src) are silent. Each falls back to default-src as the standard says, and effectiveDirective names the specific directive even then. Under Content-Security-Policy-Report-Only the request goes ahead and the event fires with disposition 'report'. An allowed request fires nothing. blockedURI for a cross-origin URL is that URL (path kept, no redirect involved). Code: src/web/1-x-csp.js and the host's CSP checks.",
+    "tests": ["violationReports", "network"]
+  },
+  {
+    "id": "opfs-sync-access-handle",
+    "title": "OPFS files get createSyncAccessHandle in dedicated workers",
+    "goal": "File System standard: in a dedicated worker, FileSystemFileHandle.createSyncAccessHandle() resolves a FileSystemSyncAccessHandle with synchronous read(buffer, {at}), write(buffer, {at}), getSize(), truncate(size), flush() and close(). read and write return byte counts and use and move a file position cursor when at is absent; writing past the end fills the gap with zeros; truncate clamps the cursor. Data is seen by getFile() from any context of the origin after flush or close. While a handle is open the file is locked: a second createSyncAccessHandle, createWritable and removeEntry reject with NoModificationAllowedError; close() releases the lock, may be called twice, and every other method then throws InvalidStateError. It is not exposed on windows. Today the method is missing everywhere (SQLite-on-wasm libraries need it). Code: src/web/5-z-opfs.js.",
+    "tests": ["workerObjectURLs", "indexedStorage", "storageContexts"]
+  },
+  {
+    "id": "sw-navigation-preload",
+    "title": "Service worker navigation preload: registration.navigationPreload and preloadResponse",
+    "goal": "Service Workers standard. ServiceWorkerRegistration.navigationPreload (a NavigationPreloadManager, same object each time, in pages and in the worker) has enable(), disable(), setHeaderValue(value) and getState() resolving { enabled, headerValue }; the default is false and 'true'. enable, disable and setHeaderValue reject with InvalidStateError when the registration has no active worker; setHeaderValue rejects with TypeError for a value that is not a valid header value. FetchEvent.preloadResponse is always a promise: for a navigation request while preload is enabled it resolves to the Response of the network request (sent with the header Service-Worker-Navigation-Preload: <headerValue>), otherwise, subresources included, to undefined. Workers built with Workbox use it. Today navigationPreload and preloadResponse are missing. Code: src/web/7-service.js and host/service-worker.mjs.",
+    "tests": ["serviceWorkers", "serviceWorkerRouting"]
+  },
+  {
+    "id": "import-map-integrity",
+    "title": "The integrity section of import maps is enforced for module scripts",
+    "goal": "HTML standard: an import map may have an 'integrity' object mapping URLs (resolved against the map's base URL, like other keys) to Subresource Integrity metadata. Every module script fetch of such a URL must check it when the element gives no integrity of its own: static and dynamic imports (nested ones too), <script type=module src>, and <link rel=modulepreload>. A mismatch is a network error: import() rejects with TypeError, the element fires 'error' and nothing runs. A matching hash loads normally; URLs not listed are not checked; a non-empty integrity attribute on the element wins over the map. Today the section is ignored. Code: src/web/4-modules.js.",
+    "tests": ["modules", "moduleGraphOrder", "moduleAttributeOrder"]
+  }
+]
