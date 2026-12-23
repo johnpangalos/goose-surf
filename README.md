@@ -7,7 +7,7 @@ JavaScript and renders pages without a Chromium install.
 **Use trusted local pages only.** The native host connects to loopback.
 Independent review for public browsing is still pending.
 
-[Get started](#get-started) · [Download alpha 3 for Linux x64](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.3) · [Test results and known gaps (alpha 2)](docs/releases/v0.1.0-alpha.2/README.md)
+[Get started](#get-started) · [Download alpha 5 for Linux x64](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.5) · [Test results and known gaps (alpha 2)](docs/releases/v0.1.0-alpha.2/README.md)
 
 ## Benchmark highlights
 
@@ -145,15 +145,15 @@ The browser runs its own JavaScript engine.
 ### Try the prerelease
 
 Download the archive and its matching `.sha256` file from the
-[GitHub prerelease](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.3).
+[GitHub prerelease](https://github.com/mewhhaha/goose-surf/releases/tag/v0.1.0-alpha.5).
 Choose the Ubuntu 24.04 build for ICU 74 and OpenSSL 3. The other Linux
 build targets libsoup 3.8, ICU 78 and OpenSSL 4. See the
-[package guide](docs/releases/v0.1.0-alpha.3/PACKAGE.md) for runtime libraries.
+[package guide](docs/releases/v0.1.0-alpha.5/PACKAGE.md) for runtime libraries.
 
 On Ubuntu 24.04, run these commands from the download directory.
 
 ```sh
-name=goose-surf-0.1.0-alpha.3-ubuntu-24.04-x64
+name=goose-surf-0.1.0-alpha.5-ubuntu-24.04-x64
 sha256sum --check "$name.tar.gz.sha256"
 tar -xzf "$name.tar.gz"
 cd "$name"
