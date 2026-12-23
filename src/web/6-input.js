@@ -466,7 +466,12 @@ K.focus = (n, o) => {
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
 hide(Document.prototype, K.FOCUS_IN, (n, o) => K.focus(n, o));
-hide(Document.prototype, K.BLUR_IN, n => { if ($.focus() === n) K.focus(null); });
+hide(Document.prototype, K.BLUR_IN, n => {
+  let f = $.focus();
+  // A delegating host passes blur() on to the focus in its shadow tree.
+  if (f !== n && delegates(n)) while (f && $.kind($.root(f)) === 11) { f = $.hostOf($.root(f)); if (f === n) break; }
+  if (f === n) K.focus(null);
+});
 const isTabStop = n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
 const orderedTabStops = stops => {
   const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };

@@ -1430,9 +1430,9 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DISABLED => { return node_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
         PS_ACTIVE => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0; },
-        PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS => { return es.focus == n || focus_hosted(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
         PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
-        PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_FOCUS_WITHIN => { return focus_within(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
         PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
@@ -1803,6 +1803,27 @@ fn slot_of(es: Es&, n: i64) -> i64 {
         c = node_next(es, c, root);
     }
     return -1;
+}
+// Whether n is a shadow host with the focused element in its shadow tree,
+// however deep. A host above the focus matches :focus too.
+fn focus_hosted(es: const Es&, n: i64) -> bool {
+    if es.focus < 0 || nd_shadow(es, n) < 0 { return false; }
+    var h = nd_host(es, node_root(es, es.focus));
+    while h >= 0 {
+        if h == n { return true; }
+        h = nd_host(es, node_root(es, h));
+    }
+    return false;
+}
+// :focus-within looks down the flat tree: through slots and shadow roots.
+fn focus_within(es: Es&, n: i64) -> bool {
+    var c = es.focus;
+    while c >= 0 {
+        if c == n { return true; }
+        let h = nd_host(es, c);
+        c = if h >= 0 { h } else { flat_up(es, c) };
+    }
+    return false;
 }
 fn sel_relates(es: const Es&, n: i64, anchor: i64, comb: i64) -> bool {
     if comb == ' ' { return n != anchor && node_contains(es, anchor, n); }

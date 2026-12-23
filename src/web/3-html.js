@@ -89,7 +89,7 @@ const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b
   },
   get preservesPitch() { return mediaElement(this, 'preservesPitch')[PITCH] ?? true; },
   set preservesPitch(v) { hide(mediaElement(this, 'preservesPitch'), PITCH, !!v); },
-  canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return videoCanPlay(str(type)); },
+  canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return mediaCanPlay(str(type)); },
   get paused() { return !this[MOVIE]?.playing; },
   get currentTime() { return mediaTime(this[MOVIE]); },
   set currentTime(t) { seekMedia(this,asDouble(t,'HTMLMediaElement')); },

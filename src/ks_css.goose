@@ -5866,7 +5866,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_candidates(es, css_rule_key(pe, 5, PS_ROOT)); }
         }
         let has_fp = es.forced_pseudo.count > 0;
-        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
+        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || focus_hosted(es, n) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
         if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_VISIBLE)); }
         if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_WITHIN)); }
         if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_HOVER)); }

@@ -245,6 +245,37 @@ const videoWebM = bytes => {
   return {w,h,times,keys,duration,codec,packet:i => bytes.slice(offsets[i],ends[i]).buffer};
 };
 
+// RIFF/WAVE holding PCM or 32 bit float samples. Nothing is heard, so only
+// the file's soundness and length matter.
+const WAV_TYPES = ['audio/wav','audio/x-wav','audio/wave'];
+const isWAV = text => text.startsWith('RIFF') && text.slice(8,12) === 'WAVE';
+const audioWAV = bytes => {
+  const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const check = valid => { if (!valid) throw new TypeError('Invalid or unsupported WAV'); };
+  const label = at => String.fromCharCode(bytes[at],bytes[at+1],bytes[at+2],bytes[at+3]);
+  check(bytes.length >= 12 && label(0) === 'RIFF' && label(8) === 'WAVE');
+  let rate = 0, align = 0;
+  for (let at = 12; at+8 <= bytes.length;) {
+    const name = label(at), size = view.getUint32(at+4,true), body = at+8;
+    check(size <= bytes.length-body);
+    if (name === 'fmt ') {
+      check(size >= 16);
+      let format = view.getUint16(body,true);
+      const channels = view.getUint16(body+2,true), bits = view.getUint16(body+14,true);
+      if (format === 0xfffe) { check(size >= 40); format = view.getUint16(body+24,true); }
+      rate = view.getUint32(body+4,true);
+      align = view.getUint16(body+12,true);
+      check(format === 1 ? [8,16,24,32].includes(bits) : format === 3 && bits === 32);
+      check(channels && rate && align === channels*bits/8);
+    } else if (name === 'data') {
+      check(rate);
+      return {audio:true,w:0,h:0,duration:Math.floor(size/align)/rate};
+    }
+    at = body+size+(size&1);
+  }
+  check(false);
+};
+
 const MOVIE = $.symbol('media state');
 const videoCanPlay = type => {
   const mime = parseMime(type);
@@ -265,6 +296,12 @@ const videoCanPlay = type => {
   if (/^vp09\.00\.\d{2}\.08$/.test(label) && ($.videoCodec() & 4)) return 'probably';
   if (/^av01\.[01]\.\d{2}M\.08$/.test(label) && ($.videoCodec() & 16)) return 'probably';
   return '';
+};
+const mediaCanPlay = type => {
+  const mime = parseMime(type);
+  if (!mime || !WAV_TYPES.includes(mime.essence)) return videoCanPlay(type);
+  const codecs = mime.params.get('codecs');
+  return !codecs ? 'maybe' : codecs.trim() === '1' ? 'probably' : '';
 };
 // The element's own settings, which outlast its resources.
 const VOLUME = $.symbol('volume'), MUTED = $.symbol('muted'), RATE = $.symbol('playback rate'), PITCH = $.symbol('preserves pitch');
@@ -385,6 +422,7 @@ const presentVideos = () => {
   }
 };
 const showVideoFrame = (n,s,time) => {
+  if (s.movie.audio) return true;
   const {w,h,times,keys,packet,codec} = s.movie;
   let i = 0, end = times.length;
   while (i+1 < end) {
@@ -427,7 +465,8 @@ const showVideoFrame = (n,s,time) => {
 const nextFrame = (n,s) => {
   if (!s.playing || s.seeking || n[MOVIE] !== s || !s.rate) return;
   const {times,duration} = s.movie;
-  const next = times[s.index+1] ?? duration;
+  // Sound has no pictures to step through: wake for each timeupdate.
+  const next = s.movie.audio ? Math.min(duration,mediaTime(s)+0.25*Math.abs(s.rate)) : times[s.index+1] ?? duration;
   s.timer = setTimeout(() => {
     if (n[MOVIE] !== s || !s.playing || s.seeking) return;
     if (s.attached && !$.connected(n)) { K.pauseMedia(n); return; }
@@ -443,7 +482,7 @@ const nextFrame = (n,s) => {
       fireSimple(n,'ended');
       return;
     }
-    if (K.now()-s.update >= 250) { s.update = K.now(); fireSimple(n,'timeupdate'); }
+    if (s.movie.audio || K.now()-s.update >= 250) { s.update = K.now(); fireSimple(n,'timeupdate'); }
     nextFrame(n,s);
   },Math.max(1,Math.ceil((next-mediaTime(s))*1000/s.rate)));
 };
@@ -572,7 +611,7 @@ const loadMovie = (n,s) => {
         failMedia(n,s,4);
       });
     };
-    if (!src || (type && !videoCanPlay(type)) || (media && !$.media(K.mediaText ? K.mediaText(media) : media))) { skip(); return; }
+    if (!src || (type && !mediaCanPlay(type)) || (media && !$.media(K.mediaText ? K.mediaText(media) : media))) { skip(); return; }
     try { s.url = new URL(src,K.baseURL()).href; } catch { skip(); return; }
     if (!allowed(n,'media',s.url)) { skip(); return; }
     const chunks = [];
@@ -589,21 +628,24 @@ const loadMovie = (n,s) => {
         chunks.push(chunk);
         if (chunks.length === 1) fireSimple(n,'progress');
         if (n[MOVIE] !== s) return;
-        if (!decode) { skip(); return; }
+        // Without a video decoder only WAV can play: don't read the rest.
+        if (!decode && size >= 12 && !isWAV(chunks.join(''))) { skip(); return; }
       }
       if (!r.end && r.body === undefined) return;
       done = true;
       try {
-        const bytes = unpack(chunks.join(''));
-        s.movie = bytes[0] === 0x1a ? videoWebM(bytes) : videoMP4(bytes);
+        const text = chunks.join(''), bytes = unpack(text);
+        if (isWAV(text)) s.movie = audioWAV(bytes);
+        else if (decode) s.movie = bytes[0] === 0x1a ? videoWebM(bytes) : videoMP4(bytes);
+        else { skip(); return; }
       } catch { skip(); return; }
       s.time = Math.min(s.time,s.movie.duration);
       if (!showVideoFrame(n,s,s.time)) { releaseDecoder(s); s.movie = null; skip(); return; }
       if (!s.playing) releaseDecoder(s);
-      $.natural(n,s.movie.w,s.movie.h);
+      if (!s.movie.audio) $.natural(n,s.movie.w,s.movie.h);
       s.ready = 1;
       s.network = NETWORK_IDLE;
-      for (const event of ['durationchange','resize','loadedmetadata','loadeddata','canplay','canplaythrough']) {
+      for (const event of ['durationchange',...(s.movie.audio ? [] : ['resize']),'loadedmetadata','loadeddata','canplay','canplaythrough']) {
         if (n[MOVIE] !== s) return;
         if (event === 'loadeddata') s.ready = 4;
         fireSimple(n,event);
@@ -668,7 +710,7 @@ K.media = (n,load = false) => {
   }
   if ($.attr(n,'src') === null && !sourcesOf(n).length) return;
   s.network = NETWORK_NO_SOURCE;
-  if (!K.loaded && $.name(n) === 'video' && $.video()) {
+  if (!K.loaded && ($.name(n) === 'audio' || $.video())) {
     s.blocking = true;
     K.pending++;
     // A server can keep a range open indefinitely. Stop delaying window.load.
