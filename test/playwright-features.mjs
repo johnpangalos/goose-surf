@@ -7997,6 +7997,24 @@ T.anchorFallback = async ({page}) => {
   assert.deepEqual(states, [[90,120,60,160],[90,15,60,160],[90,140,60,160],[90,15,60,160],[60,15,120,160]]);
 };
 
+// A new global makes compiled code take the slower way out of an append.
+// The page must still count as changed, or the element is never styled.
+T.compiledAppendGeometry = async ({page}) => {
+  await page.setContent('<!doctype html><body></body>');
+  const wrong = await page.evaluate(() => {
+    const wrong = [];
+    const add = (i) => {
+      const el = document.createElement('div');
+      el.style.width = '50px';
+      if (i % 3 === 2) window[`added${i}`] = i;
+      document.body.append(el);
+      if (el.offsetWidth !== 50) wrong.push([i, el.offsetWidth]);
+    };
+    for (let i = 0; i < 40; i++) add(i);
+    return wrong;
+  });
+  assert.deepEqual(wrong, []);
+};
 T.anchorMutationGeometry = async ({page}) => {
   await page.setContent(`<!doctype html><style>
     section { position: relative; width: 300px; height: 150px; }
