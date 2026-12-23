@@ -762,6 +762,7 @@ struct ColCut {
 }
 struct ColRun {
     x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64, final_row: bool,
+    gap: f64 = -1.0,         // the gap between it and the row of columns before, if there is one
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
@@ -852,7 +853,7 @@ struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, 
 const GAP_GRID: i64 = 0;
 const GAP_ROW: i64 = 1;    // a flex container, by the direction of its lines
 const GAP_COLUMN: i64 = 2;
-struct GapBox { kind: i64, x: f64, y: f64, w: f64, h: f64, turn: i64, rtl: bool, nc: i64 = 0, nr: i64 = 0, at: i64, cells: i64 }
+struct GapBox { kind: i64, x: f64, y: f64, w: f64, h: f64, turn: i64, rtl: bool, back: bool = false, up: bool = false, nc: i64 = 0, nr: i64 = 0, at: i64, cells: i64 }
 struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
     // Grid area offsets for absolute boxes. Relative items use r and d
@@ -1515,7 +1516,7 @@ root struct Es {
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
     flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
-    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
+    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
     has_text_trim: bool = false, has_gap_rules: bool = false,
     gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,

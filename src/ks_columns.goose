@@ -34,6 +34,7 @@ fn columns_said(es: Es&, st: i64) -> i64, f64 {
         css_tokens(es, x.start, x.start + x.len);
         for i in mark..es.vt.len {
             let t = es.vt[i];
+            if t.t == VT_CHAR && t.s == '/' { break; }
             if t.t == VT_NUM && t.a > 0.0 && n == 0 && k == 1 { n = t.a as! i64; }
             else if (t.t == VT_DIM || t.t == VT_FUNC) && w < 0.0 && k == 0 { w = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
         }
@@ -41,10 +42,33 @@ fn columns_said(es: Es&, st: i64) -> i64, f64 {
     }
     return n, w;
 }
+// How high a style says each row of columns is, less than 0 if it doesn't,
+// and whether the columns that don't fit side by side go in further rows.
+fn column_rows(es: Es&, st: i64) -> f64, bool {
+    let s, k = kept_of(es, st, "column-height", "columns", "-webkit-columns", false);
+    var h = -1.0;
+    if s >= 0 {
+        let x = es.strs[s];
+        let mark = es.vt.len;
+        css_tokens(es, x.start, x.start + x.len);
+        var on = k == 0;
+        for i in mark..es.vt.len {
+            let t = es.vt[i];
+            if t.t == VT_CHAR && t.s == '/' { on = true; }
+            else if on && t.t != VT_IDENT { h = max(0.0, css_calc_tok(es, t, fs_for(es, st), 0.0)); }
+        }
+        es.vt.resize(mark);
+    }
+    let wrap, w = kept_of(es, st, "column-wrap", "columns", "-webkit-columns", false);
+    if wrap >= 0 && w == 0 && str_eq_ascii(es, wrap, "wrap") { return h, true; }
+    if wrap >= 0 && w == 0 && str_eq_ascii(es, wrap, "nowrap") { return h, false; }
+    return h, h >= 0.0;
+}
 fn columns_gap(es: Es&, st: i64, cw: f64) -> f64 {
     if s_auto(es, st, X_COLUMN_GAP) { return s_fs(es, st); }
     return s_len(es, st, X_COLUMN_GAP, max(cw, 0.0));
 }
+fn columns_counted(es: Es&, st: i64) -> bool { let n, _w = columns_said(es, st); return n > 0; }
 // How many columns there are and how wide they are.
 fn columns_used(es: Es&, st: i64, cw: f64) -> i64, f64 {
     let n, w = columns_said(es, st);
@@ -990,7 +1014,8 @@ fn join_column_runs(es: Es&, um: i64, room: f64) {
 }
 // Where columns h tall begin, of contents from s0 to s1: onto es.cuts. How
 // much taller they would have to be for anything more to fit in one of them.
-fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset: f64 = 0.0) -> f64 {
+// The first `lead` columns can have another height, `first`.
+fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, inset: f64 = 0.0, lead: i64 = 0, first: f64 = 0.0) -> f64 {
     let eps = 0.01;
     var short = 1.0e18;
     var s = s0;
@@ -998,6 +1023,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, h: f64, limit_at: i64 = -1, inset:
     es.cuts.push(ColCut { at: s0, start: s0, head: inset });
     for turn in 2000 {
         let current = es.cuts.len - 1;
+        let h = if current - base < lead { first } else { height };
         var brk = s + h - es.cuts[current].head;
         var forced = false;
         var row_start = false;
@@ -1187,7 +1213,15 @@ fn column_x(es: const Es&, k: i64) -> f64 {
 fn column_y(es: const Es&, k: i64) -> f64 {
     let y = es.cut_top + es.cuts[es.cut_m + k].head;
     if es.cut_per_page <= 0 { return y; }
-    return y + ((k / es.cut_per_page) as f64) * es.cut_h;
+    let row = k / es.cut_per_page;
+    if es.cut_stride < 0.0 { return y + (row as f64) * es.cut_h; }
+    return y + (if row == 0 { 0.0 } else { es.cut_lead + ((row - 1) as f64) * es.cut_stride });
+}
+// How much of the contents column k has room for.
+fn column_tall(es: const Es&, k: i64) -> f64 {
+    if es.cut_per_page <= 0 || es.cut_stride < 0.0 { return es.cut_h; }
+    let row = k / es.cut_per_page;
+    return if row == (es.cut_n - 1) / es.cut_per_page { es.cut_last } else if row == 0 { es.cut_first } else { es.cut_h };
 }
 // Fragmentation changes the block offsets of lines. Export the outermost
 // baselines in their final positions, including any column spanners.
@@ -1259,7 +1293,7 @@ fn cut_flex_stack(es: Es&, b: i64, oy: f64) {
                 }
                 if whole {
                     let at = cut_column(es, y + shift);
-                    let end = es.cuts[es.cut_m + at].start + es.cut_h;
+                    let end = es.cuts[es.cut_m + at].start + column_tall(es, at);
                     if at + 1 < es.cut_n && item.h <= es.cut_h && y + shift + item.h > end + 0.01 {
                         shift = es.cuts[es.cut_m + at + 1].start - y;
                     }
@@ -2404,7 +2438,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         // it does not fit. Its break does not move an earlier static
         // position that still has room in the previous column.
         if k > 0 && abs_f(anchor - es.cuts[es.cut_m + k].at) < 0.01 &&
-            (after_row || anchor < es.cuts[es.cut_m + k - 1].start + es.cut_h - 0.01) { k -= 1; }
+            (after_row || anchor < es.cuts[es.cut_m + k - 1].start + column_tall(es, k - 1) - 0.01) { k -= 1; }
         if x.parent >= 0 && lb_sl_n(es, es.boxes[x.parent]) > 1 &&
             visible_axis(es, x.parent, X_OVERFLOW_X) && s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
             let ext = bx_ext_at(es, c);
@@ -2424,7 +2458,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         empty_positioning_block(es, x) && !es.cuts[es.cut_m+k].forced ||
         x.first < 0 && x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX &&
         !flex_is_row(es, x.parent) && !es.cuts[es.cut_m+k].forced) &&
-        abs_f(fy - es.cuts[es.cut_m + k - 1].start - es.cut_h) < 0.01 &&
+        abs_f(fy - es.cuts[es.cut_m + k - 1].start - column_tall(es, k - 1)) < 0.01 &&
         !says_column(es, x.st, "break-before", "-webkit-column-break-before", "break-before") {
         k -= 1;
     }
@@ -2439,7 +2473,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     if k + 1 < es.cut_n && parent >= 0 && es.boxes[parent].kind == BX_FLEX &&
         !s_auto(es, es.boxes[parent].st, X_HEIGHT) && column_monolith(es, c) && x.h <= es.cut_h {
         let _width, height = unfragmented_size(es, es.boxes[parent]);
-        if x.h <= height && fy + x.h > es.cuts[es.cut_m + k].start + es.cut_h + 0.01 {
+        if x.h <= height && fy + x.h > es.cuts[es.cut_m + k].start + column_tall(es, k) + 0.01 {
             k += 1;
             moved = true;
         }
@@ -2447,12 +2481,12 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     if k + 1 < es.cut_n && parent >= 0 &&
         (x.y >= es.boxes[parent].h && column_fixed_item(es, parent) ||
             x.y > 0.0 && column_sized_item(es, parent)) &&
-        column_monolith(es, c) && x.h <= es.cut_h && fy + x.h > es.cuts[es.cut_m+k].start + es.cut_h + 0.01 {
+        column_monolith(es, c) && x.h <= es.cut_h && fy + x.h > es.cuts[es.cut_m + k].start + column_tall(es, k) + 0.01 {
         k += 1;
         moved = true;
     }
     if k + 1 < es.cut_n && column_independent_float(es, c) && x.h <= es.cut_h &&
-        fy + x.h + lb_mb(es, x) > es.cuts[es.cut_m + k].start + es.cut_h + 0.01 {
+        fy + x.h + lb_mb(es, x) > es.cuts[es.cut_m + k].start + column_tall(es, k) + 0.01 {
         k += 1;
         moved = true;
     }
@@ -2546,7 +2580,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             var from = min(fy + x.h, es.cuts[es.cut_m + j].start);
             if j == k { ya = my; from = fy; }
             let point = es.cuts[es.cut_m + j];
-            var tall = column_y(es, j) + es.cut_h - point.head - point.foot - ya;
+            var tall = column_y(es, j) + column_tall(es, j) - point.head - point.foot - ya;
             if j > last { tall = 0.0; }
             else if j == last {
                 let remaining = fy + x.h - from;
@@ -2613,7 +2647,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     } else if cut && x.kind == BX_TABLE && lb_cap_b(es, x) == 0.0 && lb_pb(es, x) == 0.0 && lb_bb(es, x) == 0.0 {
         // cut_at discards trailing table spacing at the boundary.
         // Match that extent even when there is no second slice.
-        let room = column_y(es, k) + es.cut_h - my;
+        let room = column_y(es, k) + column_tall(es, k) - my;
         if room >= 0.0 && x.h > room && x.h - room <= table_rowspacing(es, c) + 0.01 {
             es.boxes[c].h = room;
         }
@@ -2927,10 +2961,25 @@ fn balance_flex_min(es: const Es&, mark: i64, n: i64, x: const LBox&) -> f64 {
     if forced > 0 && forced >= n - 1 { return max(x.h, max(longest, end - start)); }
     return 0.0;
 }
+// How far y is into the row of columns it is in, and how far it is from there
+// to the next.
+fn row_part(y: f64, stride: f64) -> f64 { return if stride <= 0.0 { 0.0 } else { max(0.0, y - floor(y / stride + 0.0001) * stride) }; }
+fn room_after(y: f64, stride: f64) -> f64 { return stride - row_part(y, stride); }
+// Where contents can go on from y, with rows h high.
+fn column_row(y: f64, h: f64, stride: f64) -> f64 {
+    let into = row_part(y, stride);
+    return if into > 0.01 && into >= h - 0.01 { y + stride - into } else { y };
+}
 // Lays out b's contents in columns, in a box cw wide and ch high inside, less
 // than 0 if that's not known. Returns their height.
-recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
+recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) -> f64 {
     let st = es.boxes[b].st;
+    let row_said, wrap_said = column_rows(es, st);
+    let ch = if row_said >= 0.0 { row_said } else { own_height };
+    // The columns go in rows this high, a gap apart.
+    let wrap = wrap_said && ch >= 0.0;
+    let row_gap = if !wrap { 0.0 } else if s_auto(es, st, X_ROW_GAP) { s_fs(es, st) } else { s_len(es, st, X_ROW_GAP, max(own_height, 0.0)) };
+    let stride = ch + row_gap;
     let n, w = columns_used(es, st, cw);
     let gap = columns_gap(es, st, cw);
     let rtl = is_rtl(es, b);
@@ -3096,15 +3145,32 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         }
         var h = 0.0;
         if s1 > s0 + 0.01 {
-            let room = if limit_h >= 0.0 { max(0.0, limit_h - y) } else { -1.0 };
+            var room = if limit_h >= 0.0 { max(0.0, limit_h - y) } else { -1.0 };
+            if wrap {
+                y = column_row(y, ch, stride);
+                room = max(0.0, ch - row_part(y, stride));
+            }
             join_column_runs(es, um, room);
             let cm = es.cuts.len;
-            if minimum > 0.0 && from >= 0 && es.boxes[from].kind == BX_FLEX {
+            // In rows, only the last can end up less than full.
+            var last_m = cm;
+            var last_s = s0;
+            let first = max(1.0, room);
+            let room0 = room;
+            if wrap {
+                let _s = cut_at(es, um, s0, s1, max(1.0, ch), -1, 0.0, n, first);
+                last_m = cm + (es.cuts.len - cm - 1) / n * n;
+                last_s = es.cuts[last_m].start;
+                h = if last_m == cm { first } else { max(1.0, ch) };
+                room = h;
+            }
+            let balance = !wrap || (!full || c >= 0) && !(last_m > cm && es.cuts[last_m].head > 0.0);
+            if !balance {} else if minimum > 0.0 && from >= 0 && es.boxes[from].kind == BX_FLEX {
                 // Already balanced. The flow includes space consumed
                 // by forced breaks and can exceed n times the height.
                 h = minimum;
                 let _s = cut_at(es, um, s0, s1, h);
-            } else if room == 0.0 || (full && (room > 0.0 || unbounded && !forced_break)) {
+            } else if !wrap && (room == 0.0 || (full && c < 0 && (room > 0.0 || unbounded && !forced_break))) {
                 // CSS Break §4: once a spanner exhausts the available height,
                 // balanced and sequential columns both need 1px to make progress.
                 h = if room == 0.0 { 1.0 } else if ch >= 0.0 { room }
@@ -3112,33 +3178,33 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 let _s = cut_at(es, um, s0, s1, h);
             }
             else {
-                h = max(balance_min, max(minimum, ceil((s1 - s0) * 64.0 / (n as f64)) / 64.0));
+                h = max(balance_min, max(minimum, ceil((s1 - last_s) * 64.0 / (n as f64)) / 64.0));
                 // Negative margins can put part of a float above this
                 // row. Only the part below its start needs room.
                 for i in um..es.cut_units.len {
                     let u = es.cut_units[i];
                     // Even overflowing content needs a tall enough
                     // column when it moves independently of its item.
-                    if !u.soft || u.independent {
+                    if (!u.soft || u.independent) && u.y1 > last_s {
                         // The first in-flow box cannot move to another
                         // column just to discard its leading margin.
-                        let first = i == um && from >= 0 && es.boxes[from].out == 0 &&
+                        let first = last_m == cm && i == um && from >= 0 && es.boxes[from].out == 0 &&
                             u.y0 == es.boxes[from].y && u.y0 > s0 && !u.forced;
-                        h = max(h, u.y1 - (if first { s0 } else { max(s0, u.y0) }));
+                        h = max(h, u.y1 - (if first { s0 } else { max(last_s, u.y0) }));
                     }
                 }
                 for turn in 400 {
-                    es.cuts.resize(cm);
-                    var short = cut_at(es, um, s0, s1, h);
-                    if es.cuts.len - cm <= n {
+                    es.cuts.resize(last_m);
+                    var short = cut_at(es, um, last_s, s1, h);
+                    if es.cuts.len - last_m <= n {
                         // A size-contained positioned child must fit at its static
                         // position. It cannot push the containing block ahead.
                         var overflow = false;
                         for i in positioned_start..positioned_end {
                             let u = es.cut_units[i];
                             if !u.monolith { continue; }
-                            var start = s0;
-                            for j in cm..es.cuts.len {
+                            var start = last_s;
+                            for j in last_m..es.cuts.len {
                                 if es.cuts[j].at <= u.y0 + 0.01 { start = es.cuts[j].start; }
                             }
                             if u.y1 > start + h + 0.01 {
@@ -3152,9 +3218,17 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                     if room >= 0.0 && h + short > room { break; }
                     h += short;
                 }
-                if room >= 0.0 && h > room { h = room; es.cuts.resize(cm); let _s = cut_at(es, um, s0, s1, h); }
+                if room >= 0.0 && h > room { h = room; es.cuts.resize(last_m); let _s = cut_at(es, um, last_s, s1, h); }
             }
             es.cut_per_page = 0;
+            if wrap {
+                es.cut_per_page = n;
+                es.cut_first = first;
+                es.cut_last = h;
+                es.cut_lead = room_after(y, stride);
+                es.cut_stride = stride;
+                h = max(1.0, ch);
+            }
             if es.paginating && ch < 0.0 && h > es.vh && es.vh > 0.0 {
                 // Even an avoid-break box must split if taller than a page.
                 h = es.vh;
@@ -3167,8 +3241,16 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
             es.cut_pitch = pitch;
             es.cut_top = py + y;
             es.cut_h = h;
-            es.col_runs.push(ColRun { x: px + edge, y: py + y, w: w, pitch: pitch, n: es.cut_n, h: h, final_row: c < 0 });
-            bx_set_cr_n(es, b, bx_cr_n(es, b) + (1));
+            if wrap {
+                for r in (es.cut_n - 1) / n + 1 {
+                    let k = r * n;
+                    es.col_runs.push(ColRun { x: px + edge, y: column_y(es, k) - es.cuts[cm + k].head, w: w, pitch: pitch, n: min(n, es.cut_n - k), h: if c < 0 && k + n >= es.cut_n { if r == 0 { first } else { ch } } else { column_tall(es, k) }, final_row: false, gap: if r > 0 || y > 0.0 && row_part(y, stride) == 0.0 { row_gap } else { -1.0 } });
+                    bx_set_cr_n(es, b, bx_cr_n(es, b) + 1);
+                }
+            } else {
+                es.col_runs.push(ColRun { x: px + edge, y: py + y, w: w, pitch: pitch, n: es.cut_n, h: h, final_row: c < 0 });
+                bx_set_cr_n(es, b, bx_cr_n(es, b) + (1));
+            }
             if from == es.boxes[b].first && es.boxes[b].ifc { cut_shift(es, b, edge, 0.0, 0.0, 0.0); }
             else {
                 var k = from;
@@ -3210,7 +3292,12 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
                 }
                 last_line = max(last_line, bottom);
             }
-            if es.cut_per_page > 0 {
+            if wrap {
+                let last = (es.cut_n - 1) / n;
+                y = column_y(es, last * n) - es.cuts[cm + last * n].head - py + (if c >= 0 { min(es.cut_last, max(ch, 0.0)) } else if last == 0 { room0 } else { ch });
+                es.cut_per_page = 0;
+                es.cut_stride = -1.0;
+            } else if es.cut_per_page > 0 {
                 let last = (es.cut_n - 1) / n;
                 var depth = 0.0;
                 for j in last * n..es.cut_n {
@@ -3244,6 +3331,10 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         y += bx_mt(es, c);
         let bw = block_width(es, c, cw);
         lay(es, c, bw, -1.0, ch);
+        // What doesn't fit under the columns of a row starts the next.
+        if wrap && (row_part(y, stride) > 0.01 && row_part(y, stride) + es.boxes[c].h > ch + 0.01 || row_part(y, stride) > ch + 0.01) {
+            y = (floor(y / stride + 0.0001) + 1.0) * stride;
+        }
         es.boxes[c].x = px + bx_ml(es, c) + (if rtl { cw - bw - bx_ml(es, c) - bx_mr(es, c) } else { 0.0 });
         es.boxes[c].y = py + y;
         y += es.boxes[c].h + bx_mb(es, c);
@@ -3266,73 +3357,3 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     es.lane_root = old_root;
     return y;
 }
-// The lines between b's columns.
-fn draw_rules(es: Es&, b: i64) {
-    let q = es.boxes[b];
-    let st = q.st;
-    var width = 3.0 * st_zoom(es, st);
-    var style = W_NONE;
-    var color = s_color_own(es, st);
-    let fs = fs_for(es, st);
-    let names = [[atom(es, "column-rule"), atom(es, "column-rule-width")], [atom(es, "column-rule"), atom(es, "column-rule-style")], [atom(es, "column-rule"), atom(es, "column-rule-color")]];
-    for k in 3 {
-        let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [names[k][0], names[k][1], atom_rule(es)], false, false);
-        if v < 0 || es.cvars[v].val < 0 { continue; }
-        let s = es.strs[es.cvars[v].val];
-        let mark = es.vt.len;
-        css_tokens(es, s.start, s.start + s.len);
-        for i in mark..es.vt.len {
-            let t = es.vt[i];
-            if k == 0 && (t.t == VT_DIM || t.t == VT_FUNC && css_is_math(es, t.s) || t.t == VT_NUM) { width = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
-            else if k == 0 && t.t == VT_IDENT && (t.s == W_THIN || t.s == W_THICK) { width = (if t.s == W_THIN { 1.0 } else { 5.0 }) * st_zoom(es, st); }
-            else if k == 1 && t.t == VT_IDENT && (t.s == W_NONE || t.s == W_HIDDEN || t.s == W_SOLID || t.s == W_DASHED || t.s == W_DOTTED || t.s == W_DOUBLE || t.s == W_INSET || t.s == W_OUTSET) { style = t.s; }
-            else if k == 2 && t.t != VT_NUM && t.t != VT_DIM {
-                let cv = css_value(es, t, 'c');
-                if cv.k == CV_COLOR { color = cv_rgba(cv); } else if cv.k == CV_STR { let cur = s_color_own(es, st); color = col_text(es, cv.s, cur, st); }
-            }
-        }
-        es.vt.resize(mark);
-    }
-    if style == W_NONE || style == W_HIDDEN || width <= 0.0 { return; }
-    let t = max(1.0, floor(width * es.p_s));
-    // Center the snapped stroke in the gap. Rules scroll with the
-    // columns and share the content clip, even on overflow columns.
-    let half = t / (2.0 * es.p_s);
-    let scrolling = q.node >= 0 && !q.anon && clips_content(es, b);
-    let ax = q.ax - (if scrolling { nd_sx(es, q.node) } else { 0.0 });
-    let ay = q.ay - (if scrolling { nd_sy(es, q.node) } else { 0.0 });
-    if q.iclip != q.clip { set_clip(es, q.iclip); }
-    for i in lb_cr(es, q)..lb_cr(es, q) + lb_cr_n(es, q) {
-        let run = es.col_runs[i];
-        let parts = lb_sl_n(es, q);
-        let nested = parts > 0 && es.slices[lb_sl(es, q)].columns >= 0;
-        let count = if nested { parts } else { 1 };
-        for part in count {
-            var r = run;
-            if nested {
-                let piece = es.slices[lb_sl(es, q) + part];
-                r.n = piece.columns;
-                r.x += piece.x;
-                r.y = piece.y + (if piece.off == 0.0 { run.y } else { 0.0 });
-                r.h = piece.h - (r.y - piece.y);
-                if piece.off + piece.h >= piece.all - 0.01 { r.h -= lb_pb(es, q) + lb_bb(es, q); }
-            } else if run.final_row && !q.vertical_stack && !s_auto(es, st, X_HEIGHT) {
-                r.h = max(r.h, q.h - r.y - lb_pb(es, q) - lb_bb(es, q));
-            }
-            if r.h <= 0.0 { continue; }
-            for k in 1..r.n {
-                let mid = r.x + (k as f64) * r.pitch + (if r.pitch < 0.0 { r.w - (r.pitch + r.w) / 2.0 } else { 0.0 - (r.pitch - r.w) / 2.0 });
-                if q.vertical_stack {
-                    let left = if writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0 { q.w - r.y - r.h } else { r.y };
-                    let y = r0(dev_y(es, ay + mid - half));
-                    draw_side(es, r0(dev_x(es, ax + left)), y, r0(dev_x(es, ax + left + r.h)), y + t, style, color, 1.0, true);
-                    continue;
-                }
-                let x0 = r0(dev_x(es, ax + mid - half));
-                draw_side(es, x0, r0(dev_y(es, ay + r.y)), x0 + t, r0(dev_y(es, ay + r.y + r.h)), style, color, 1.0, false);
-            }
-        }
-    }
-    if q.iclip != q.clip { set_clip(es, q.clip); }
-}
-fn atom_rule(es: Es&) -> i64 { return atom(es, "-webkit-column-rule"); }

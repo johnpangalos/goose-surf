@@ -201,6 +201,7 @@ fn css_init(es: Es&) {
     for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font"] {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
     }
+    es.keep_bits.insert(atom(es, "column-height"), 12);
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     for w in [atom(es, "rule"), atom(es, "column-rule"), atom(es, "row-rule"), atom(es, "rule-style"), atom(es, "column-rule-style"), atom(es, "row-rule-style"), atom(es, "-webkit-column-rule"), atom(es, "-webkit-column-rule-style")] { es.keep_bits.insert(w, 11); }
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
@@ -9227,6 +9228,10 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
             if align < 0 && es.styles[st].extra < 0 { return; }
             let ext = st_ext_at(es, st);
             es.style_ext[ext].alignment = align as i32;
+            return;
+        }
+        if bits == 12 {
+            if text >= 0 && !str_eq_ascii(es, text, "auto") { es.styles[st].cols = true; }
             return;
         }
         if bits == 11 { es.has_gap_rules = true; return; }

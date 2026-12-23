@@ -7243,7 +7243,7 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         cpos += lc + xgap + step;
         ln += 1;
     }
-    if gaps && lines > 0 { flex_gaps(es, b, mark, end, row, lanes, cw, max(ch, if row { cross } else { extent })); }
+    if gaps && lines > 0 { flex_gaps(es, b, mark, end, row, rev, wrap_rev, lanes, cw, max(ch, if row { cross } else { extent })); }
     es.gap_lines.resize(lanes);
     // A row shares break-before and break-after across its items.
     // The last item of each parallel column can also force a break

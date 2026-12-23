@@ -14,6 +14,7 @@ const BREAK_CROSSING: i64 = 2;
 const SHOW_ALL: i64 = 0;
 const SHOW_AROUND: i64 = 1;
 const SHOW_BETWEEN: i64 = 2;
+const SHOW_NORMAL: i64 = 3;
 // What a grid's cell holds.
 const CELL_USED: u8 = 1;   // an item
 const CELL_RIGHT: u8 = 2;  // one that goes on into the next column
@@ -72,11 +73,13 @@ fn grid_gaps(es: Es&, b: i64, s: const GridS&, ge: i64, px: f64, py: f64, cw: f6
 }
 // Keep where the lines of a flex container are, in es.gap_lines from `lanes`,
 // and the items on each, in es.fx from mark up to end.
-fn flex_gaps(es: Es&, b: i64, mark: i64, end: i64, row: bool, lanes: i64, cw: f64, ch: f64) {
+fn flex_gaps(es: Es&, b: i64, mark: i64, end: i64, row: bool, back: bool, up: bool, lanes: i64, cw: f64, ch: f64) {
     let px = inline_origin(es, b);
     let py = bx_bt(es, b) + bx_pt(es, b);
     var g = gap_box(es, b, if row { GAP_ROW } else { GAP_COLUMN }, px, py, cw);
     g.h = ch;
+    g.back = back;
+    g.up = up;
     g.nr = (es.gap_lines.len - lanes) / 2;
     var at = mark;
     for l in g.nr {
@@ -109,7 +112,8 @@ struct GapList { at: i64, head: i64, auto: i64, tail: i64 }
 fn gap_pick(l: const GapList&, vals: const f64[:], i: i64, n: i64) -> f64 {
     if l.auto == 0 { return vals[l.at + i % l.head]; }
     if i < l.head { return vals[l.at + i]; }
-    if i >= n - l.tail { return vals[l.at + l.head + l.auto + i - (n - l.tail)]; }
+    let from = max(l.head, n - l.tail);
+    if i >= from { return vals[l.at + l.head + l.auto + i - from]; }
     return vals[l.at + l.head + (i - l.head) % l.auto];
 }
 fn gap_kept(es: Es&, st: i64, names: const i64[:]) -> i64 {
@@ -240,17 +244,17 @@ fn gap_inset(es: Es&, st: i64, cols: bool, junction: bool, end: bool) -> GapInse
     es.vt.resize(mark);
     return r;
 }
-// The word a kept property has, among the ones asked for: which it is.
+// Which of the two words a kept property has: 3 for some other, 0 if it wasn't given.
 fn gap_word(es: Es&, st: i64, name: const u8[:], own: const u8[:], a: const u8[:], b: const u8[:]) -> i64 {
     let v = gap_kept(es, st, [atom(es, name), atom(es, own)]);
     if v < 0 { return 0; }
     let w = es.cvars[v].val;
-    return if css_str_holds_ci(es, w, a) { 1 } else if css_str_holds_ci(es, w, b) { 2 } else { 0 };
+    return if css_str_holds_ci(es, w, a) { 1 } else if css_str_holds_ci(es, w, b) { 2 } else { 3 };
 }
 struct GapRules {
     cols: bool, on: bool = false,
     width: GapList, style: GapList, color: GapList,
-    stop: i64 = BREAK_NORMAL, show: i64 = SHOW_ALL,
+    stop: i64 = BREAK_NORMAL, show: i64 = SHOW_NORMAL,
     insets: GapInset[4] = [GapInset {}, GapInset {}, GapInset {}, GapInset {}], // at caps and junctions, their starts and ends
 }
 fn gap_rules(es: Es&, st: i64, cols: bool, vals: f64[>..]&) -> GapRules {
@@ -262,7 +266,7 @@ fn gap_rules(es: Es&, st: i64, cols: bool, vals: f64[>..]&) -> GapRules {
     let stop = gap_word(es, st, "rule-break", if cols { "column-rule-break" } else { "row-rule-break" }, "none", "intersection");
     r.stop = if stop == 1 { BREAK_NONE } else if stop == 2 { BREAK_CROSSING } else { BREAK_NORMAL };
     let show = gap_word(es, st, "rule-visibility-items", if cols { "column-rule-visibility-items" } else { "row-rule-visibility-items" }, "around", "between");
-    r.show = if show == 1 { SHOW_AROUND } else if show == 2 { SHOW_BETWEEN } else { SHOW_ALL };
+    r.show = [SHOW_NORMAL, SHOW_AROUND, SHOW_BETWEEN, SHOW_ALL][show];
     for i in 4 { r.insets[i] = gap_inset(es, st, cols, i >= 2, i % 2 == 1); }
     return r;
 }
@@ -283,11 +287,12 @@ struct GapPart {
     shown: bool,
     through: bool = false, // items on both sides hide the gap that crosses at its end
     joined: bool = false,  // a line meets this one at its end
+    wall: bool = false,    // it ends at something that spans the gap
     rule: f64 = 0.0,       // how wide that line is
 }
 fn gap_shown(r: const GapRules&, solid: bool, one: bool, other: bool) -> bool {
     if solid { return r.stop == BREAK_NONE; }
-    return r.show == SHOW_ALL || r.show == SHOW_AROUND && (one || other) || one && other;
+    return r.show == SHOW_ALL || r.show == SHOW_NORMAL || r.show == SHOW_AROUND && (one || other) || one && other;
 }
 fn grid_cell(es: const Es&, g: const GapBox&, c: i64, r: i64) -> i64 { return es.gap_cells[g.cells + r * g.nc + c] as i64; }
 // Whether the line after column c shows beside row r, or the one after row r under column c.
@@ -343,11 +348,10 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
             var down: i64 = -1;
             for k in max(0, l - 1)..min(g.nr, l + 2) {
                 if k == l { continue; }
-                if es.gap_edges[starts[k]] < es.gap_edges[s] { up = k; } else { down = k; }
+                if (k < l) != g.up { up = k; } else { down = k; }
             }
             for i in n - 1 {
                 let e = s + 3 + i * 2;
-                let back = es.gap_edges[e + 2] < es.gap_edges[e];
                 let from = parts.len;
                 if up >= 0 {
                     let edge = min(es.gap_edges[s], es.gap_edges[starts[up] + 1]);
@@ -358,7 +362,7 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
                     let edge = max(es.gap_edges[s + 1], es.gap_edges[starts[down]]);
                     parts.push(GapPart { b0: edge, b1: edge, shown: false });
                 }
-                lines.push(GapLine { cols: r.cols, a0: if back { es.gap_edges[e + 3] } else { es.gap_edges[e + 1] }, a1: if back { es.gap_edges[e] } else { es.gap_edges[e + 2] },
+                lines.push(GapLine { cols: r.cols, a0: if g.back { es.gap_edges[e + 3] } else { es.gap_edges[e + 1] }, a1: if g.back { es.gap_edges[e] } else { es.gap_edges[e + 2] },
                     index: index, count: total, at: from, n: parts.len - from });
                 index += 1;
             }
@@ -366,17 +370,15 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
         return;
     }
     for l in g.nr - 1 {
-        let back = es.gap_edges[starts[l + 1]] < es.gap_edges[starts[l]];
-        let one = if back { l + 1 } else { l };
-        let two = if back { l } else { l + 1 };
+        let one = if g.up { l + 1 } else { l };
+        let two = if g.up { l } else { l + 1 };
         // where the gaps on either side meet this one, from its start
         var cuts: f64[>..] = [];
         for k in [one, two] {
             let e = starts[k] + 3;
             for i in (es.gap_edges[e - 1] as! i64) - 1 {
-                let turn = es.gap_edges[e + i * 2 + 2] < es.gap_edges[e + i * 2];
-                let a = if turn { es.gap_edges[e + i * 2 + 3] } else { es.gap_edges[e + i * 2 + 1] };
-                let b = if turn { es.gap_edges[e + i * 2] } else { es.gap_edges[e + i * 2 + 2] };
+                let a = if g.back { es.gap_edges[e + i * 2 + 3] } else { es.gap_edges[e + i * 2 + 1] };
+                let b = if g.back { es.gap_edges[e + i * 2] } else { es.gap_edges[e + i * 2 + 2] };
                 var j = cuts.len;
                 cuts.push(a); cuts.push(b);
                 while j > 0 && cuts[j - 2] > a { cuts[j] = cuts[j - 2]; cuts[j + 1] = cuts[j - 1]; j -= 2; }
@@ -384,6 +386,8 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
             }
         }
         let rule = gap_width(o, vals, 0, max(1, total), es.p_s);
+        // Pieces that reach for each other across a gap on one side make one line.
+        let whole = r.insets[2].join && r.insets[3].join;
         let from = parts.len;
         var b0 = 0.0;
         var i: i64 = 0;
@@ -392,7 +396,7 @@ fn flex_lines(es: const Es&, g: const GapBox&, r: const GapRules&, o: const GapR
             var b = cuts[i + 1];
             i += 2;
             while i < cuts.len && cuts[i] <= b { b = max(b, cuts[i + 1]); i += 2; }
-            parts.push(GapPart { b0: b0, b1: a, shown: true, joined: true, rule: rule });
+            parts.push(GapPart { b0: b0, b1: a, shown: true, through: whole, joined: true, rule: rule });
             b0 = b;
         }
         parts.push(GapPart { b0: b0, b1: max(b0, size), shown: true });
@@ -422,9 +426,9 @@ fn draw_gap(es: Es&, g: const GapBox&, st: i64, r: const GapRules&, vals: const 
         var b1 = parts[j].b1;
         if i > line.at {
             let p = parts[i - 1];
-            b0 += gap_offset(es, r, st, p.joined || p.shown, false, parts[i].b0 - p.b1, p.rule);
+            b0 += gap_offset(es, r, st, !p.wall && (p.joined || p.shown), false, if p.wall { 0.0 } else { parts[i].b0 - p.b1 }, p.rule);
         } else { b0 += gap_offset(es, r, st, false, false, 0.0, 0.0); }
-        if j + 1 < end { b1 -= gap_offset(es, r, st, parts[j].joined || parts[j + 1].shown, true, parts[j + 1].b0 - parts[j].b1, parts[j].rule); }
+        if j + 1 < end { b1 -= gap_offset(es, r, st, !parts[j].wall && (parts[j].joined || parts[j + 1].shown), true, if parts[j].wall { 0.0 } else { parts[j + 1].b0 - parts[j].b1 }, parts[j].rule); }
         else { b1 -= gap_offset(es, r, st, false, true, 0.0, 0.0); }
         i = j + 1;
         if b1 <= b0 { continue; }
@@ -448,19 +452,127 @@ fn draw_gap_line(es: Es&, g: const GapBox&, cols: bool, a: f64, width: f64, b0: 
     if horiz { draw_side(es, dx, dy, r0(dev_x(es, ax + r.x + r.w)), dy + t, style, color, 1.0, true); }
     else { draw_side(es, dx, dy, dx + t, r0(dev_y(es, ay + r.y + r.h)), style, color, 1.0, false); }
 }
+// The lines between the rows and columns of a multi-column container, where
+// each row has the same columns, `total` of them.
+fn column_lines(rows: const ColRun[:], total: i64, r: const GapRules&, o: const GapRules&, vals: const f64[:], scale: f64, lines: GapLine[>..]&, parts: GapPart[>..]&) {
+    let pitch = abs_f(rows[0].pitch);
+    let w = rows[0].w;
+    var gaps: i64 = 0;
+    for x in rows { if x.gap >= 0.0 { gaps += 1; } }
+    if r.cols {
+        for k in 1..total {
+            var row: i64 = 0;
+            lines.push(GapLine { cols: true, a0: ((k - 1) as f64) * pitch + w, a1: (k as f64) * pitch, index: k - 1, count: total - 1, at: parts.len, n: rows.len });
+            for i in rows.len {
+                let x = rows[i];
+                var p = GapPart { b0: x.y, b1: x.y + x.h, shown: x.h > 0.0 && gap_shown(r, false, k <= x.n, k < x.n) };
+                // A line that nothing stops goes on behind what spans the columns.
+                if i > 0 && x.gap < 0.0 && r.stop == BREAK_NONE { p.b0 = rows[i - 1].y + rows[i - 1].h; }
+                if i + 1 < rows.len {
+                    let next = rows[i + 1];
+                    p.wall = next.gap < 0.0 || next.y - next.gap > p.b1 + 0.01;
+                    if !p.wall {
+                        p.joined = gap_shown(o, false, k <= x.n, k <= next.n) || gap_shown(o, false, k < x.n, k < next.n);
+                        p.rule = gap_width(o, vals, row, gaps, scale);
+                    }
+                    if next.gap >= 0.0 { row += 1; }
+                }
+                parts.push(p);
+            }
+        }
+        return;
+    }
+    var row: i64 = 0;
+    for i in rows.len {
+        let x = rows[i];
+        if x.gap < 0.0 || i == 0 { continue; }
+        lines.push(GapLine { cols: false, a0: x.y - x.gap, a1: x.y, index: row, count: gaps, at: parts.len, n: total });
+        row += 1;
+        let up = rows[i - 1].n;
+        for k in total {
+            var p = GapPart { b0: (k as f64) * pitch, b1: (k as f64) * pitch + w, shown: gap_shown(r, false, k < up, k < x.n) };
+            if k + 1 < total {
+                p.joined = gap_shown(o, false, k < up, k + 1 < up) || gap_shown(o, false, k < x.n, k + 1 < x.n);
+                p.rule = gap_width(o, vals, k, total - 1, scale);
+            }
+            parts.push(p);
+        }
+    }
+}
+// Where the contents of b are drawn from, as far as it is scrolled.
+fn gap_origin(es: Es&, b: i64) -> f64, f64 {
+    let q = es.boxes[b];
+    let scrolling = q.node >= 0 && !q.anon && clips_content(es, b);
+    return q.ax - (if scrolling { nd_sx(es, q.node) } else { 0.0 }), q.ay - (if scrolling { nd_sy(es, q.node) } else { 0.0 });
+}
+// The lines between b's columns.
+fn draw_rules(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    if q.anon || !es.has_gap_rules || !es.styles[q.st].has_own_kept { return; }
+    var vals: f64[>..] = [];
+    var cols = gap_rules(es, q.st, true, vals);
+    var rows = gap_rules(es, q.st, false, vals);
+    if !cols.on && !rows.on { return; }
+    if cols.show == SHOW_NORMAL { cols.show = if cols.stop == BREAK_NONE { SHOW_ALL } else { SHOW_BETWEEN }; }
+    if rows.show == SHOW_NORMAL { rows.show = SHOW_BETWEEN; }
+    if cols.stop == BREAK_NORMAL { cols.stop = BREAK_CROSSING; }
+    if rows.stop == BREAK_NORMAL { rows.stop = BREAK_NONE; }
+    let ax, ay = gap_origin(es, b);
+    let turn = if q.vertical_stack { writing_axis(s_kw(es, q.st, X_WRITING_MODE)) } else { 0 };
+    let depth = if turn == 0 { q.h - lb_pb(es, q) - lb_bb(es, q) } else if turn < 0 { q.w - lb_pl(es, q) - lb_bl(es, q) } else { q.w - lb_pr(es, q) - lb_br(es, q) };
+    let across = if turn == 0 { q.w - hedge(es, b) } else { q.h - vedge(es, b) };
+    var runs: ColRun[>..] = [];
+    for i in lb_cr(es, q)..lb_cr(es, q) + lb_cr_n(es, q) {
+        var x = es.col_runs[i];
+        if x.final_row && !s_auto(es, q.st, if turn == 0 { X_HEIGHT } else { X_WIDTH }) { x.h = max(x.h, depth - x.y); }
+        runs.push(x);
+    }
+    if runs.len == 0 { return; }
+    // The columns there are, with or without contents, when their number was given.
+    var total: i64 = 1;
+    if columns_counted(es, q.st) { let n, _w = columns_used(es, q.st, across); total = n; }
+    for x in runs { total = max(total, x.n); }
+    let pieces = lb_sl_n(es, q);
+    let nested = pieces > 0 && es.slices[lb_sl(es, q)].columns >= 0;
+    if q.iclip != q.clip { set_clip(es, q.iclip); }
+    for part in if nested { pieces } else { 1 } {
+        var own = runs[..];
+        var g = GapBox { kind: GAP_GRID, x: runs[0].x, y: 0.0, w: runs[0].w, h: 0.0, turn: turn, rtl: runs[0].pitch < 0.0, at: 0, cells: 0 };
+        if nested {
+            let piece = es.slices[lb_sl(es, q) + part];
+            var x = es.col_runs[lb_cr(es, q)];
+            x.n = piece.columns;
+            g.x += piece.x;
+            let y = piece.y + (if piece.off == 0.0 { x.y } else { 0.0 });
+            x.h = piece.h - (y - piece.y);
+            x.y = y;
+            if piece.off + piece.h >= piece.all - 0.01 { x.h -= lb_pb(es, q) + lb_bb(es, q); }
+            runs.clear();
+            runs.push(x);
+            own = runs[..];
+        }
+        draw_all_gaps(es, g, b, cols, rows, vals[..], own, max(total, own[0].n), ax, ay);
+    }
+    if q.iclip != q.clip { set_clip(es, q.clip); }
+}
 // The lines between the items of a grid or flex container.
 fn draw_gaps(es: Es&, b: i64, at: i64) {
     let q = es.boxes[b];
-    let g = es.gap_boxes[at];
     var vals: f64[>..] = [];
     let cols = gap_rules(es, q.st, true, vals);
     let rows = gap_rules(es, q.st, false, vals);
     if !cols.on && !rows.on { return; }
-    let scrolling = q.node >= 0 && !q.anon && clips_content(es, b);
-    let ax = q.ax - (if scrolling { nd_sx(es, q.node) } else { 0.0 });
-    let ay = q.ay - (if scrolling { nd_sy(es, q.node) } else { 0.0 });
-    let over = gap_word(es, q.st, "rule-overlap", "rule-overlap", "column-over-row", "row-over-column") == 1;
+    let ax, ay = gap_origin(es, b);
     if q.iclip != q.clip { set_clip(es, q.iclip); }
+    draw_all_gaps(es, es.gap_boxes[at], b, cols, rows, vals[..], [], 0, ax, ay);
+    if q.iclip != q.clip { set_clip(es, q.clip); }
+}
+// Draw the lines of a container one way, then the ones that cross them. `runs`
+// are the rows of a multi-column container.
+fn draw_all_gaps(es: Es&, g: GapBox, b: i64, cols: const GapRules&, rows: const GapRules&, vals: const f64[:], runs: const ColRun[:], total: i64, ax: f64, ay: f64) {
+    let st = es.boxes[b].st;
+    let bw = es.boxes[b].w; let bh = es.boxes[b].h;
+    let over = gap_word(es, st, "rule-overlap", "rule-overlap", "column-over-row", "row-over-column") == 1;
     for k in 2 {
         let first = (k == 0) != over;
         let r = if first { cols } else { rows };
@@ -468,9 +580,54 @@ fn draw_gaps(es: Es&, b: i64, at: i64) {
         if !r.on { continue; }
         var lines: GapLine[>..] = [];
         var parts: GapPart[>..] = [];
-        if g.kind == GAP_GRID { grid_lines(es, g, r, o, vals[..], lines, parts); }
-        else { flex_lines(es, g, r, o, vals[..], lines, parts); }
-        for l in lines { draw_gap(es, g, q.st, r, vals[..], l, parts[..], ax, ay, q.w, q.h); }
+        if runs.len > 0 { column_lines(runs, total, r, o, vals, es.p_s, lines, parts); }
+        else if g.kind == GAP_GRID { grid_lines(es, g, r, o, vals, lines, parts); }
+        else { flex_lines(es, g, r, o, vals, lines, parts); }
+        let q = es.boxes[b];
+        let pieces = lb_sl_n(es, q);
+        if pieces == 0 || es.slices[lb_sl(es, q)].columns >= 0 || g.turn != 0 {
+            for l in lines { draw_gap(es, g, st, r, vals, l, parts[..], ax, ay, bw, bh); }
+            continue;
+        }
+        var some: GapPart[>..] = [];
+        for i in pieces {
+            let s = es.slices[lb_sl(es, q) + i];
+            let end = if i + 1 < pieces { es.slices[lb_sl(es, q) + i + 1].off } else { 1.0e18 };
+            var own = g;
+            own.x += s.x;
+            for l in lines {
+                some.clear();
+                let line = gap_in_piece(l, parts[..], s.off - g.y, end - g.y, s.y - g.y, if g.kind == GAP_GRID { s.h } else { 0.0 }, some);
+                if line.n > 0 { draw_gap(es, own, st, r, vals, line, some[..], ax, ay, bw, bh); }
+            }
+        }
     }
-    if q.iclip != q.clip { set_clip(es, q.clip); }
+}
+// The part of a line that is in one piece of a box that is cut across, which
+// has what lies from lo up to hi in it, starts at y and
+// is h high. The columns' lines in a grid go on to its end.
+fn gap_in_piece(l: GapLine, parts: const GapPart[:], lo: f64, hi: f64, y: f64, h: f64, some: GapPart[>..]&) -> GapLine {
+    var line = l;
+    line.at = 0;
+    line.n = 0;
+    let by = y - lo;
+    if !l.cols {
+        // A gap at a break goes away.
+        if l.a0 < lo - 0.01 || l.a1 > hi - 0.01 && l.a1 > l.a0 || l.a0 >= hi { return line; }
+        line.a0 += by;
+        line.a1 += by;
+        for i in l.at..l.at + l.n { some.push(parts[i]); }
+        line.n = l.n;
+        return line;
+    }
+    for i in l.at..l.at + l.n {
+        var p = parts[i];
+        if p.b1 <= lo + 0.01 || p.b0 >= hi - 0.01 { continue; }
+        let to_break = h > 0.0 && p.shown && i + 1 < l.at + l.n && p.b1 < hi - 0.01 && parts[i + 1].b0 >= hi - 0.01;
+        p.b0 = max(p.b0, lo) + by;
+        p.b1 = if to_break { max(p.b1 + by, y + h) } else { min(p.b1, hi) + by };
+        some.push(p);
+    }
+    line.n = some.len;
+    return line;
 }
