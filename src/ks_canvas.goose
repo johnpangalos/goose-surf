@@ -871,7 +871,8 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Va
     var kind: i64 = 0;
     if weight >= 600.0 { kind = 1; }
     if slant != 0 { kind += 2; }
-    let face = face_of_list(es, families, weight, slant, kind);
+    let face = face_of_list(es, families, FontAsk { weight: weight, slant: slant, lean: if slant == 0 { 0.0 } else { LEAN },
+        width: if fn_ > 9 { es.cv_num[ff + 9] } else { 100.0 } }, kind);
     let l = array_new(es);
     let s = es.strs[text];
     var pen = 0.0;

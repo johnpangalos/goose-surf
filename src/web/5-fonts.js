@@ -40,7 +40,34 @@ const parseFont = text => {
   }
   return f;
 };
-const fontWeights = w => { const n = w.trim().split(/\s+/).map(x => (x === 'normal' ? 400 : x === 'bold' ? 700 : parseFloat(x))); return Number.isFinite(n[0]) ? [n[0], Number.isFinite(n[1]) ? n[1] : n[0]] : [400, 400]; };
+const fontWeights = w => { const n = w.trim().split(/\s+/).map(x => (x === 'normal' ? 400 : x === 'bold' ? 700 : parseFloat(x))); return Number.isFinite(n[0]) ? ordered(n[0], Number.isFinite(n[1]) ? n[1] : n[0]) : [400, 400]; };
+// A descriptor's value as it is told back, or null when it says nothing.
+const fontDescriptor = (k, v) => {
+  if (k === 'variant') return v;
+  if (k === 'unicodeRange') {
+    const out = [];
+    for (const r of v.split(',')) {
+      const m = /^\s*u\+(?:([0-9a-f]{1,6})(?:-([0-9a-f]{1,6}))?|([0-9a-f]{0,5}\?{1,6}))\s*$/i.exec(r);
+      if (!m || (m[3] && m[3].length > 6)) return null;
+      const a = parseInt(m[3] ? m[3].replace(/\?/g, '0') : m[1], 16), b = m[3] ? parseInt(m[3].replace(/\?/g, 'f'), 16) : m[2] ? parseInt(m[2], 16) : a;
+      if (a > b || b > 0x10ffff) return null;
+      out.push('U+' + a.toString(16).toUpperCase() + (a === b ? '' : '-' + b.toString(16).toUpperCase()));
+    }
+    return out.join(', ');
+  }
+  const x = K.fontDescriptor(FONT_DESCRIPTORS[k][0], v);
+  return x !== null && k === 'featureSettings' ? x.replace(/ on\b/g, '').replace(/ off\b/g, ' 0') : x;
+};
+// A face that is in use goes by other words from now on.
+const fontRenewed = face => {
+  const f = face[FACE], was = f.id;
+  if (was === null || !f.sets.size) return;
+  if (f.status === 'loaded') f.id = $.useFont(was, ...fontFace(f));
+  else if (waitingFonts.delete(was)) { f.id = null; awaitFont(face); }
+  else return;
+  $.dropFont(was);
+  $.touch();
+};
 const FONT_SET_OK = $.symbol('font set ok');
 class FontFaceFeatures { constructor() { illegal(); } }
 tag(FontFaceFeatures, 'FontFaceFeatures');
@@ -85,17 +112,25 @@ class FontFace {
     const vars = Object.create(FontFaceVariations.prototype); hide(vars, FACE, new Set());
     const pals = Object.create(FontFacePalettes.prototype); hide(pals, FACE, []);
     const f = hide(this, FACE, { family: unquote(str(family)), status: 'unloaded', data: null, sources: [], id: null, sets: new Set(), rule: false, features: feats, variations: vars, palettes: pals });
-    for (const k in FONT_DESCRIPTORS) f[k] = descriptors && descriptors[k] !== undefined ? str(descriptors[k]) : FONT_DESCRIPTORS[k][1];
+    let bad = false;
+    for (const k in FONT_DESCRIPTORS) {
+      f[k] = FONT_DESCRIPTORS[k][1];
+      const said = k === 'stretch' && descriptors?.width !== undefined ? descriptors.width : descriptors?.[k];
+      if (said === undefined) continue;
+      const v = fontDescriptor(k, str(said));
+      if (v === null) bad = true; else f[k] = v;
+    }
     f.loaded = new Promise((yes, no) => { f.yes = yes; f.no = no; });
     f.loaded.catch(() => {});
+    if (bad) { fontFailed(this, makeError('SyntaxError', 'The descriptors provided could not be parsed.')); return; }
     if (typeof source !== 'string' && source !== null && typeof source === 'object' && fontBytes(source) !== null) { f.data = fontBytes(source); takeFont(this); }
     else f.sources = fontSources(str(source), K.baseURL());
     if (typeof source === 'string' && !f.sources.length) fontFailed(this, makeError('SyntaxError', 'The source provided could not be parsed as a value list.'));
   }
   get family() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].family; }
-  set family(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].family = unquote(str(v)); }
+  set family(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].family = unquote(str(v)); fontRenewed(this); }
   get width() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].stretch; }
-  set width(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this[FACE].stretch = str(v); }
+  set width(v) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); this.stretch = v; }
   get status() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].status; }
   get loaded() { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); return this[FACE].loaded; }
   get features() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].features; }
@@ -128,6 +163,7 @@ const loadFace = (face, canvas) => {
   const next = () => {
     const s = list.shift();
     if (!s) { fontFailed(face, makeError('NetworkError', 'A network error occurred.')); return; }
+    if (s.local) { next(); return; } // none of the system's fonts go by a name
     const request = {
       kind: 'font', url: s.url, policy: s.policy, mode: 'cors',
       credentials: s.crossOrigin === 'use-credentials' ? 'include' : undefined,
@@ -147,7 +183,13 @@ const loadFace = (face, canvas) => {
   next();
   return f.loaded;
 };
-for (const k in FONT_DESCRIPTORS) Object.defineProperty(FontFace.prototype, k, { get() { return this[FACE][k]; }, set(v) { this[FACE][k] = str(v); }, configurable: true, enumerable: true });
+for (const k in FONT_DESCRIPTORS) Object.defineProperty(FontFace.prototype, k, { get() { return this[FACE][k]; }, set(v) {
+  if (!this || !this[FACE]) throw new TypeError('Illegal invocation');
+  const x = fontDescriptor(k, str(v));
+  if (x === null) fail('SyntaxError', `Failed to set '${k}' on 'FontFace': Failed to set '${v}' as a property value.`);
+  this[FACE][k] = x;
+  fontRenewed(this);
+}, configurable: true, enumerable: true });
 tag(FontFace, 'FontFace');
 const makeError = (name, message) => { try { fail(name, message); } catch (e) { return e; } };
 const fontBytes = v => (isWebBlob(v) ? null : bytesOf(v));
@@ -156,7 +198,7 @@ const fontSources = (src, base) => {
   for (const part of CSSV.splitComma(CSSV.tokenize(src))) {
     if (!part.length) continue;
     const t = part[0];
-    if (t.t === 'f' && t.l === 'local') continue;
+    if (t.t === 'f' && t.l === 'local') { out.push({ local: true }); continue; }
     const parsed = CSSV.parseUrlFn(t);
     if (!parsed) continue;
     let fmtOk = true;
@@ -208,7 +250,20 @@ const fontSlant = style => {
   const value = lc(style.trim());
   return /^oblique/.test(value) ? 2 : value === 'italic' ? 1 : 0;
 };
-const fontFace = f => [lc(f.family), ...fontWeights(f.weight), fontSlant(f.style), charRanges(f.unicodeRange).join(' ')];
+// The rest of what a face says of itself, for $.addFont.
+const FONT_WIDTHS = { normal: 100, 'ultra-condensed': 50, 'extra-condensed': 62.5, condensed: 75, 'semi-condensed': 87.5, 'semi-expanded': 112.5, expanded: 125, 'extra-expanded': 150, 'ultra-expanded': 200 };
+const fontPercent = v => (/^[-+]?[\d.]+(?:e[-+]?\d+)?%$/i.test(v) ? Math.max(0, parseFloat(v)) : FONT_WIDTHS[lc(v)] ?? 100);
+const ordered = (a, b = a) => (a > b ? [b, a] : [a, b]);
+const fontLimits = f => {
+  const wide = f.stretch.trim().split(/\s+/).map(fontPercent), slant = fontSlant(f.style);
+  const turns = [...f.style.matchAll(/([-+]?[\d.]+)(deg|grad|rad|turn)?/gi)].map(m => m[1] * (m[2] ? { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 }[lc(m[2])] : 1));
+  const lean = slant === 0 ? [0, 0] : slant === 1 || !turns.length ? [14, 14] : ordered(turns[0], turns[1]);
+  const share = v => { const m = /^([\d.]+)%/.exec(v.trim()); return m ? m[1] / 100 : -1; };
+  const scale = share(f.sizeAdjust);
+  return [...ordered(wide[0], wide[1]), ...lean, f.auto || 0, share(f.ascentOverride), share(f.descentOverride), share(f.lineGapOverride), scale < 0 ? 1 : scale];
+};
+const settingsText = v => (/["']/.test(v) ? v : '');
+const fontFace = f => [lc(f.family), ...fontWeights(f.weight), fontSlant(f.style), charRanges(f.unicodeRange).join(' '), fontLimits(f), settingsText(f.variationSettings), settingsText(f.featureSettings)];
 // The fonts that get loaded once the page has text for them, by number.
 const waitingFonts = new Map();
 const awaitFont = (face, owner, offset) => {
@@ -246,12 +301,14 @@ const takeFont = (face, more) => {
   return true;
 };
 const fontFailed = (face, e) => { const f = face[FACE]; f.status = 'error'; if (f.id !== null) { $.dropFont(f.id); waitingFonts.delete(f.id); f.id = null; } f.no(e); for (const s of f.sets) fontsChanged(s); };
+// The faces of a set, less those whose stylesheet is gone.
+const fontList = set => { if (set === K.fonts) pageFonts(); return set[FACE].list; };
 class FontFaceSet extends EventTarget {
   constructor() { if (arguments[0] !== FONT_SET_OK) illegal(); super(); hide(this, FACE, { list: new Set(), ready: null, wake: null, busy: false, pending: null, finishing: false }); readySet(this[FACE], this, true); }
-  get size() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.size; }
+  get size() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return fontList(this).size; }
   get status() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].busy ? 'loading' : 'loaded'; }
   get ready() { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); if (!this[FACE].busy) K.fontsNow(true); return this[FACE].ready; }
-  has(f) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.has(f); }
+  has(f) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return fontList(this).has(f); }
   add(face) {
     if (!this || !this[FACE]) throw new TypeError('Illegal invocation');
     if (!(face instanceof FontFace)) throw new TypeError("Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'.");
@@ -271,10 +328,10 @@ class FontFaceSet extends EventTarget {
     return true;
   }
   clear() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); for (const f of [...this[FACE].list]) if (!f[FACE].rule) removeFont(this, f); }
-  forEach(cb, self = undefined) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); for (const f of this[FACE].list) cb.call(self, f, f, this); }
-  keys() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.values(); }
-  values() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.values(); }
-  entries() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return this[FACE].list.entries(); }
+  forEach(cb, self = undefined) { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); for (const f of fontList(this)) cb.call(self, f, f, this); }
+  keys() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return fontList(this).values(); }
+  values() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return fontList(this).values(); }
+  entries() { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); return fontList(this).entries(); }
   check(font, text = ' ') { if (!this || !this[FACE]) throw new TypeError('Illegal invocation'); need(1, arguments, "execute 'check' on 'FontFaceSet'"); const l = fontsFor(this, str(font), str(text)); return l.every(f => f.status === 'loaded'); }
   load(font, text = ' ') { if (!this || !this[FACE]) return Promise.reject(new TypeError('Illegal invocation')); let l; try { need(1, arguments, "execute 'load' on 'FontFaceSet'"); l = fontsFor(this, str(font), str(text)); } catch (e) { return Promise.reject(e); } return Promise.all(l.map(f => f.load())); }
 }
@@ -315,7 +372,8 @@ const fontsFor = (set, font, text) => {
     const off = f => {
       const [a, b] = fontWeights(f.weight), face = fontSlant(f.style);
       const rank = face === slant ? 0 : face === 2 || (slant === 2 && face === 1) ? 1 : 2;
-      return rank * 1000 + (bold < a ? a - bold : bold > b ? bold - b : 0);
+      const [lo, hi] = fontLimits(f), wide = FONT_WIDTHS[s.stretch] ?? 100;
+      return Math.max(lo - wide, wide - hi, 0) * 1e6 + rank * 1000 + (bold < a ? a - bold : bold > b ? bold - b : 0);
     };
     const least = Math.min(...l.map(off));
     out.push(...l.filter(f => off(f) === least && coversText(f, text)));
@@ -388,11 +446,14 @@ const readFonts = (owner, text, base, preLowered = null) => {
     for (const p of m[1].matchAll(/([\w-]+)\s*:\s*((?:"[^"]*"|'[^']*'|\([^)]*\)|[^;])*)/g)) d[lc(p[1])] = p[2].trim();
     if (!d['font-family'] || !d.src) continue;
     const o = {};
+    if (d['font-width'] !== undefined) d['font-stretch'] = d['font-width'];
     for (const k in FONT_DESCRIPTORS) { const v = d['font-' + FONT_DESCRIPTORS[k][0]] ?? d[FONT_DESCRIPTORS[k][0]]; if (v !== undefined) o[k] = v; }
     const face = new FontFace(d['font-family'], new G.ArrayBuffer(0), o), f = face[FACE];
     f.sources = fontSources(d.src, base); f.status = 'unloaded'; f.loaded = new Promise((yes, no) => { f.yes = yes; f.no = no; }); f.loaded.catch(() => {});
     pageFonts()[FACE].list.add(face); f.sets.add(pageFonts());
     f.rule = true;
+    // What a rule leaves out, a font file with axes decides.
+    f.auto = (o.weight === undefined || lc(o.weight) === 'auto' ? 1 : 0) | (o.stretch === undefined || lc(o.stretch) === 'auto' ? 2 : 0) | (o.style === undefined || lc(o.style) === 'auto' ? 4 : 0);
     all.push(face);
     if (!f.sources.length) continue;
     awaitFont(face, owner, m.index);

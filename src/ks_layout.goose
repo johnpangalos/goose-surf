@@ -4866,7 +4866,7 @@ fn kern_items(es: Es&, mark: i64) {
                 let was = es.items[last];
                 let st = es.boxes[it.box].st;
                 let sw = es.boxes[was.box].st;
-                let face = if !es.feats_lang && es.styles[st].feat_owner < 0 { style_face_plain(es, st) } else { style_face(es, st) };
+                let face = if !es.feats_lang && !es.has_opsz && es.styles[st].feat_owner < 0 { style_face_plain(es, st) } else { style_face(es, st) };
                 let a = es.ltext[was.s + was.n - 1] as i64;
                 let b2 = es.ltext[it.s] as i64;
                 // RTL text has already been mirrored, but the items

@@ -570,7 +570,7 @@ struct CssVar { name: i32, val: i32, next: i32, how: u8 = 0, taint: bool = false
 struct CssLayer { up: i64, name: i64, seq: i64 = -1, at: i64 = 0 }
 // A mention of a layer, under a media condition.
 struct CssLayerUse { layer: i64, media: i64 }
-struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false, page: bool = false }
+struct CssNamedRule { name: i64, body: i64, media: i64, layer: i64, counter: bool = false, try_rule: bool = false, page: bool = false, font: i64 = 0 } // font: 1 for @font-feature-values, 2 for @font-palette-values
 // A counter: its name and value, whether it counts down.
 struct Counter { name: i64, n: i64, rev: bool, local: bool = false }
 struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
@@ -607,17 +607,40 @@ struct Face {
     ligs_at: i64 = 0, ligs_n: i64 = 0, kerns_at: i64 = 0, kerns_n: i64 = 0, // lookups on es.looks
     math: i64 = 0,                    // the MATH table
     fvar: i64 = 0, avar: i64 = 0, gvar: i64 = 0, hvar: i64 = 0, gpos: i64 = 0, gsub: i64 = 0,
-    wght: f64 = 0.0, axis: i64 = 0, base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
+    at_axes: i64 = -1,               // where each axis is, -1 to 1: es.var_coords from here, or -1 when all are at rest
+    own_feats: i64 = -1,             // the features its @font-face asks for
+    opsz_said: bool = false,         // its @font-face says where its optical axis is
+    base: i64 = -1, bold: bool = false, slant: bool = false, // synthetic variants
     intrinsic_bold: bool = false,
     cblc: i64 = 0, cbdt: i64 = 0,     // pictures
+    colr: i64 = 0, cpal: i64 = 0, palette: i64 = -1, // coloured layers, and which of es.font_palettes they use
     whole: bool = false,              // takes the text on by whole pixels
     nokern: bool = false, varied: bool = false, subs_at: i64 = 0, subs_n: i64 = 0, // as the features a style asks for have it
     cmap12: i64 = -1, back: i64 = -1, // back: the face for characters this one lacks (web fonts)
     horizontal: BaseAxis = BaseAxis {}, vertical: BaseAxis = BaseAxis {},
 }
 // A font of a page: what @font-face rules and FontFace objects declare.
-struct WebFont { family: i64, lo: f64, hi: f64, slant: i64, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000 }
+struct WebFont { family: i64, lo: f64, hi: f64, slant: i64, face: i64, realm: i64, live: bool = true, ranges_at: i64 = 0, ranges_n: i64 = 0, wanted: bool = false, owner: i64 = -1, offset: i64 = -1, layer: i64 = -1, priority: i64 = 4000,
+    wide_lo: f64 = 100.0, wide_hi: f64 = 100.0, lean_lo: f64 = 0.0, lean_hi: f64 = 0.0, // widths in percent and angles in degrees
+    auto: i64 = 0,                  // 1: weight, 2: width, 4: style are left to the file
+    asc: f64 = -1.0, desc: f64 = -1.0, gap: f64 = -1.0, scale: f64 = 1.0, // overrides, in ems
+    axes: i64 = -1, feats: i64 = -1 } // its variation settings and features, as text
+// What a style asks of a family.
+struct FontAsk { weight: f64 = 400.0, slant: i64 = 0, lean: f64 = 0.0, width: f64 = 100.0, synthesis: i64 = 3 }
+// A face made for one of those.
+struct FaceInst { face: i64, web: i64 = -1, weight: f64 = 0.0, width: f64 = 100.0, lean: f64 = 0.0, ital: bool = false, bold: bool = false, slant: bool = false, id: i64 = -1 }
+// The width and the axes a style asks for in properties layout has no row for.
+struct FontAxes { width: f64 = 100.0, settings: i64 = -1, optical: bool = true, metric: i64 = 0, aspect: f64 = -1.0, own: bool = false }
+// What a style makes of a face past choosing it: axis settings as text, the
+// size for its optical axis or 0, and which of its metrics (0 for none) is to
+// be how much of an em.
+struct AxisAsk { settings: i64 = -1, size: f64 = 0.0, metric: i64 = 0, aspect: f64 = 0.0 }
 // A font file of the system's, and a picture that stands for a character.
+// One of a font's palettes, or -2 for one that's right on light and -3 on dark,
+// or -4 for whatever font-palette value `over` comes to, with some of its colours given as text. at and n are where those are on
+// es.palette_colors once they are known.
+struct FontPalette { base: i64 = 0, over: i64 = -1, at: i64 = -1, n: i64 = 0 }
+struct PaletteColor { index: i64, color: i64 }
 struct FileFace { name: i64, index: i64, face: i64 }
 struct Emoji { img: i64 = -1, left: f64 = 0.0, top: f64 = 0.0, ppem: f64 = 1.0 }
 // One of a list of faces, and the characters it's for: pairs on es.font_ranges.
@@ -1487,7 +1510,8 @@ root struct Es {
     links: FaceLink[>..] = [],
     font_ranges: i64[>..] = [],
     shown_by: dictionary<i64, i64> = dictionary<i64, i64> {},
-    insts: dictionary<i64, i64> = dictionary<i64, i64> {},
+    face_insts: FaceInst[>..] = [], var_coords: f64[>..] = [], axis_asks: AxisAsk[>..] = [], axis_faces: dictionary<i64, i64> = dictionary<i64, i64> {},
+    font_axes: dictionary<i64, FontAxes> = dictionary<i64, FontAxes> {}, font_asks: FontAsk[>..] = [], has_opsz: bool = false, has_axis_subs: bool = false,
     looks: i64[>..] = [],
     wpix: i64[>..] = [], whuf: i64[>..] = [], wtab: i64[>..] = [], wcache: i64[>..] = [], ypix: u8[>..] = [], vpc: i64[>..] = [], vpp: i64[>..] = [], // reading WebP images
     gv_x: f64[>..] = [], gv_y: f64[>..] = [], gv_t: f64[>..] = [],
@@ -1668,6 +1692,8 @@ root struct Es {
     parse_id_kw: u8[1024] = [0; 1024],
     falls: dictionary<i64, i64> = dictionary<i64, i64> {}, falls_asked: dictionary<i64, i64> = dictionary<i64, i64> {}, fall_list: FileFace[>..] = [], file_faces: FileFace[>..] = [], emojis: Emoji[>..] = [], emoji_at: dictionary<i64, i64> = dictionary<i64, i64> {}, feats_used: bool = false,
     feats_lang: bool = false,
+    font_values: dictionary<i64, i64> = dictionary<i64, i64> {}, // @font-feature-values numbers and @font-palette-values palettes
+    font_palettes: FontPalette[>..] = [], palette_colors: PaletteColor[>..] = [], layer_colors: dictionary<i64, i64> = dictionary<i64, i64> {},
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
     group_caption_styles: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_lent: i64[>..] = [], line_blank: bool = false, svg_w: f64 = 0.0, svg_h: f64 = 0.0, schars: SChar[>..] = [], slist: f64[>..] = [], sspans: i64[>..] = [], svg_sp: bool = false, svg_names: i64[>..] = [],

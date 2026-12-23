@@ -650,6 +650,7 @@ const counterText = (k, T) => {
   if (k === 'additive-symbols') { let last = Infinity; return CSSV.splitComma(T).every(x => { const n = x.find(t => t.t === 'n').n, ok = n < last; last = n; return ok; }); }
   return true;
 };
+K.fontDescriptor = (name, v) => { const k = 'font-' + name; return descriptor('font-face', FACE[k] ? k : name, v); };
 const descriptors = (kind, body) => { const map = new Map(); DECLS.split(body, (n, v, imp) => { if (imp) return; const s = descriptor(kind, n, v); if (s !== null) { map.delete(n); map.set(n, kind === 'font-face' && n === 'src' ? fontSource(s) : s); } }); return map; };
 const FORMATS = /^(?:collection|opentype|truetype|woff|woff2|svg|embedded-opentype)$/, TECHS = /^(?:features-(?:opentype|aat|graphite)|color-(?:colrv0|colrv1|svg|sbix|cbdt)|variations|palettes|incremental(?:-patch|-range|-auto)?)$/;
 // Is one entry of a font's sources something?

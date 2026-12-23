@@ -39,7 +39,7 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
     let reset=false;
     for (const [label,html] of cases) {
       const input=[{t:'commit',url:'https://fixture.invalid/',html,metrics:{...viewport,deviceScaleFactor:1}},
-        {t:'cdp',id:1,method:'Runtime.evaluate',params:{returnByValue:true,expression}},
+        {t:'cdp',id:1,method:'Runtime.evaluate',params:{returnByValue:true,awaitPromise:true,expression}},
         {t:'cdp',id:2,method:'Page.captureScreenshot',params:{format:'png'}}];
       // Each fixture still starts in a fresh engine. Read its reply
       // while Chromium renders the same document.

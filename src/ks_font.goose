@@ -123,16 +123,22 @@ fn face_parse(es: Es&, i: i64, at: i64, dir: i64) {
         }
         else if tag == 0x6b65726e { if fu16(es, off + 2) > 0 && fu16(es, off + 8) / 256 == 0 { face_kern(es, i, off + 4); } }   // kern
         else if tag == 0x43464620 { f.cff = off; }
-        else if tag == 0x66766172 { f.fvar = off; f.fvar_len = fu32(es, e + 12); }
+        else if tag == 0x66766172 {
+            f.fvar = off;
+            f.fvar_len = fu32(es, e + 12);
+            for a in axis_count(es, off) { if axis_tag(es, off, a) == 0x6f70737a { es.has_opsz = true; } }
+        }
         else if tag == 0x4d564152 { f.mvar = off; f.mvar_len = fu32(es, e + 12); }
         else if tag == 0x43424c43 { f.cblc = off; }
         else if tag == 0x43424454 { f.cbdt = off; }
+        else if tag == 0x434f4c52 { f.colr = off; }
+        else if tag == 0x4350414c { f.cpal = off; }
         else if tag == 0x61766172 { f.avar = off; }
         else if tag == 0x67766172 { f.gvar = off; }
         else if tag == 0x48564152 { f.hvar = off; }
         else if tag == 0x4d415448 && fu32(es, e + 12) >= 10 { f.math = off; }
         else if tag == 0x47504f53 { f.gpos = off; }
-        else if tag == 0x47535542 { f.gsub = off; }
+        else if tag == 0x47535542 { f.gsub = off; if fu32(es, off) == 0x00010001 && fu32(es, off + 10) != 0 { es.has_axis_subs = true; } }
         else if tag == 0x42415345 {  // BASE
             let tlen = fu32(es, e + 12);
             if tlen >= 8 && off + tlen <= es.fdata.len {
@@ -343,21 +349,22 @@ fn char_adv(es: Es&, first: i64, cp: i64) -> f64 {
 // oblique (2). With oblique-only, an italic request also excludes
 // oblique fallback. Ordinary synthesis:none still permits a real face.
 const STRICT_ITALIC: i64 = 3;
+const NO_FACE: f64 = 1.0e18;
 // Puts the page's fonts of a family that are nearest to a weight and style on
 // es.links. Prefer stronger layers, then the last declaration within each.
-fn web_faces(es: Es&, family: i64, weight: f64, slant: i64, synthesis: i64) {
-    var cost = 1.0e9;
+fn web_faces(es: Es&, family: i64, ask: FontAsk) {
+    var cost = NO_FACE;
     for i in es.web_fonts.len {
         let w = es.web_fonts[i];
-        if w.live && w.priority >= 0 && w.family == family && w.realm == es.shown { cost = min(cost, web_cost(w, weight, slant)); }
+        if w.live && w.priority >= 0 && w.family == family && w.realm == es.shown { cost = min(cost, web_cost(w, ask)); }
     }
-    if cost >= 1.0e9 { return; }
+    if cost >= NO_FACE { return; }
     let first = es.links.len;
     for k in es.web_fonts.len {
         let w = es.web_fonts[es.web_fonts.len - 1 - k];
-        if !w.live || w.priority < 0 || w.family != family || w.realm != es.shown || web_cost(w, weight, slant) > cost { continue; }
+        if !w.live || w.priority < 0 || w.family != family || w.realm != es.shown || web_cost(w, ask) > cost { continue; }
         var face = -2 - (es.web_fonts.len - 1 - k); // one that's yet to be loaded
-        if w.face >= 0 { face = face_styled(es, w.face, w.lo, w.hi, weight, slant != 0, w.slant != 0, synthesis); }
+        if w.face >= 0 { face = web_face(es, es.web_fonts.len - 1 - k, ask); }
         let link = FaceLink { face: face, at: w.ranges_at, n: w.ranges_n, priority: w.priority };
         var at = es.links.len;
         es.links.push(link);
@@ -368,8 +375,10 @@ fn web_faces(es: Es&, family: i64, weight: f64, slant: i64, synthesis: i64) {
         es.links[at] = link;
     }
 }
-fn web_cost(w: const WebFont&, weight: f64, slant: i64) -> f64 {
+// The width counts for most, then the style, then the weight.
+fn web_cost(w: const WebFont&, ask: FontAsk) -> f64 {
     var c = 0.0;
+    let weight = ask.weight;
     if weight < w.lo || weight > w.hi {
         // lighter or bolder is first choice by the side of regular
         let near = if weight < w.lo { w.lo } else { w.hi };
@@ -378,22 +387,115 @@ fn web_cost(w: const WebFont&, weight: f64, slant: i64) -> f64 {
         else if weight < 400.0 { if near > weight { c += 2000.0; } }
         else if near < weight { c += 2000.0; }
     }
-    if slant == STRICT_ITALIC && w.slant == 2 { return 1.0e9; }
-    let requested = if slant == STRICT_ITALIC { 1 } else { slant };
-    if requested != w.slant {
+    if ask.width < w.wide_lo || ask.width > w.wide_hi {
+        // Normal and narrower look for narrower ones first, the rest for wider.
+        let near = if ask.width < w.wide_lo { w.wide_lo } else { w.wide_hi };
+        c += abs_f(near - ask.width) * 1.0e6;
+        if (near > ask.width) == (ask.width <= 100.0) { c += 1.0e12; }
+    }
+    if ask.slant == STRICT_ITALIC && w.slant == 2 { return NO_FACE; }
+    let requested = if ask.slant == STRICT_ITALIC { 1 } else { ask.slant };
+    if w.slant == 2 && requested != 1 {
+        // Both are angles. A steep one looks for steeper ones first and a slight
+        // one for slighter ones, and those that lean the other way come last.
+        if ask.lean < w.lean_lo || ask.lean > w.lean_hi {
+            let near = if ask.lean < w.lean_lo { w.lean_lo } else { w.lean_hi };
+            c += (if requested == 0 { 10000.0 } else { 5000.0 }) + abs_f(near - ask.lean) * 20.0;
+            if near * ask.lean < 0.0 || (ask.lean == 0.0 && near < 0.0) { c += 8000.0; }
+            else if (abs_f(near) > abs_f(ask.lean)) != (abs_f(ask.lean) >= LEAN) { c += 4000.0; }
+        }
+    } else if requested != w.slant {
         c += if w.slant == 2 || (requested == 2 && w.slant == 1) { 10000.0 } else { 20000.0 };
     }
     return c;
 }
 fn style_face(es: Es&, st: i64) -> i64 {
-    let f = style_face_plain(es, st);
-    if !es.feats_lang && (st < 0 || es.styles[st].feat_owner < 0) { return f; }
-    let spec = feat_spec(es, st, f);
-    if spec < 0 { return f; }
-    return face_variant(es, f, spec);
+    var f = style_face_plain(es, st);
+    if !es.feats_lang && !es.has_opsz && (st < 0 || es.styles[st].feat_owner < 0) { return f; }
+    if st >= 0 {
+        let axes = style_axes(es, st);
+        var ask = AxisAsk { settings: axes.settings, size: if es.has_opsz && axes.optical { s_fs(es, st) } else { 0.0 }, metric: axes.metric, aspect: axes.aspect };
+        // The first face keeps its size, and the others take after it.
+        if ask.metric != 0 && axes.own { ask.aspect = face_aspect(es, face_for(es, f, 32), ask.metric); if ask.aspect <= 0.0 { ask.metric = 0; } }
+        if ask.settings >= 0 || ask.size > 0.0 || ask.metric != 0 {
+            let to = face_axes(es, f, axis_ask(es, ask));
+            if to != f { f = if es.has_axis_subs { face_variant(es, to, -1) } else { to }; }
+        }
+    }
+    if es.feats_lang || (st >= 0 && es.styles[st].feat_owner >= 0) {
+        let spec = feat_spec(es, st, f);
+        if spec >= 0 { f = face_variant(es, f, spec); }
+    }
+    return f;
 }
+// The width and axis settings of a style. They're looked up by the style that
+// has them, as its children only pass them on.
+fn style_axes(es: Es&, st: i64) -> FontAxes {
+    let owner = if st < 0 { -1 } else { es.styles[st].feat_owner as i64 };
+    if owner < 0 { return FontAxes {}; }
+    let hit = es.font_axes.get(owner);
+    if hit { return hit; }
+    var x = FontAxes {};
+    let w, how = kept_of(es, owner, "font-width", "font-stretch", "font", true);
+    if w >= 0 { x.width = width_said(es, w, how == 2); }
+    let v, from = kept_of(es, owner, "font-variation-settings", "", "font", true);
+    if v >= 0 && from == 0 && (str_holds(es, v, "\"") || str_holds(es, v, "'")) { x.settings = v; }
+    let o, by = kept_of(es, owner, "font-optical-sizing", "", "font", true);
+    x.optical = !(o >= 0 && by == 0 && str_holds(es, o, "none"));
+    let a, at = kept_of(es, owner, "font-size-adjust", "", "font", true);
+    if a >= 0 && at == 0 && !str_holds(es, a, "none") {
+        x.metric = if str_holds(es, a, "cap-height") { FM_CAP } else if str_holds(es, a, "ch-width") { FM_CH }
+            else if str_holds(es, a, "ic-width") { FM_IC } else if str_holds(es, a, "ic-height") { FM_IC_TALL } else { FM_EX };
+        x.own = str_holds(es, a, "from-font");
+        if !x.own { x.aspect = last_number(es, a); if x.aspect < 0.0 { x.metric = 0; } }
+    }
+    if !style_building { es.font_axes.insert(owner, x); }
+    return x;
+}
+fn last_number(es: Es&, text: i64) -> f64 {
+    let s = es.strs[text];
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    var v = -1.0;
+    if es.vt.len > mark {
+        let t = es.vt[es.vt.len - 1];
+        if t.t == VT_NUM { v = t.a; } else if t.t == VT_FUNC { v = css_calc_tok(es, t, 16.0, 0.0); }
+    }
+    es.vt.resize(mark);
+    return v;
+}
+// A font-width in percent, or that of a font shorthand.
+fn width_said(es: Es&, text: i64, short: bool) -> f64 {
+    let s = es.strs[text];
+    var i: i64 = 0;
+    while i < s.len {
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        var word: u8[>..] = [];
+        while i < s.len && !is_css_space(es.units[s.start + i] as i64) && word.len < 24 {
+            let c = es.units[s.start + i] as i64;
+            word.push((if c >= 'A' && c <= 'Z' { c + 32 } else { min(c, 127) }) as! u8);
+            i += 1;
+        }
+        if word.len == 0 { break; }
+        for k in WIDTH_WORDS { if k.word.len == word.len && has_sub(word[..], k.word) { return k.width; } }
+        if word[0] >= '0' && word[0] <= '9' || word[0] == '.' {
+            // In a shorthand a number is a weight, and one with a unit the size.
+            if !short { return if word[word.len - 1] == '%' { read_decimal(word[..]) } else { 100.0 }; }
+            if word.len > 4 || word[word.len - 1] < '0' || word[word.len - 1] > '9' { break; }
+        }
+        if word.len >= 24 { break; }
+    }
+    return 100.0;
+}
+struct WidthWord { word: const u8[:], width: f64 }
+const WIDTH_WORDS: WidthWord[9] = [
+    WidthWord { word: "ultra-condensed", width: 50.0 }, WidthWord { word: "extra-condensed", width: 62.5 }, WidthWord { word: "condensed", width: 75.0 },
+    WidthWord { word: "semi-condensed", width: 87.5 }, WidthWord { word: "normal", width: 100.0 }, WidthWord { word: "semi-expanded", width: 112.5 },
+    WidthWord { word: "expanded", width: 125.0 }, WidthWord { word: "extra-expanded", width: 150.0 }, WidthWord { word: "ultra-expanded", width: 200.0 }];
 fn style_face_plain(es: Es&, st: i64) -> i64 {
-    if !style_building && st >= 0 {
+    // Rows of values are shared by styles that differ in width.
+    let width = if st >= 0 && es.styles[st].feat_owner >= 0 { style_axes(es, st).width } else { 100.0 };
+    if !style_building && st >= 0 && width == 100.0 {
         let row = es.styles[st].values / NX;
         if row < style_row_cache.len && style_row_cache[row].rfgen == font_cache_gen { return style_row_cache[row].rface; }
     }
@@ -420,21 +522,45 @@ fn style_face_plain(es: Es&, st: i64) -> i64 {
         let slant = if strict { STRICT_ITALIC } else if it == W_ITALIC { 1 } else if italic { 2 } else { 0 };
         let synthesis = (if s_kw(es, st, X_FONT_SYNTHESIS_WEIGHT) == W_NONE { 0 } else { 1 }) +
             (if policy == W_NONE || strict { 0 } else { 2 });
-        let key = (v.s * 16 + slant * 4 + synthesis) * 1024 + ((max(0.0, min(weight, 1000.0))) as! i64);
+        let ask = FontAsk { weight: weight, slant: slant, lean: if slant == 0 { 0.0 } else { style_lean(es, st) }, width: width, synthesis: synthesis };
+        let key = ask_key(es, v.s, ask);
         let hit = es.face_of.get(key);
         if hit { f = hit; }
         else {
-            f = face_of_list(es, v.s, weight, slant, kind, synthesis);
+            f = face_of_list(es, v.s, ask, kind);
             es.face_of.insert(key, f);
         }
     }
-    if !style_building && st >= 0 {
+    if !style_building && st >= 0 && width == 100.0 {
         let row = es.styles[st].values / NX;
         if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
         style_row_cache[row].rface = f;
         style_row_cache[row].rfgen = font_cache_gen;
     }
     return f;
+}
+const LEAN: f64 = 14.0; // of italic, and of oblique without an angle
+fn style_lean(es: const Es&, st: i64) -> f64 {
+    let v = sv(es, st, X_FONT_STYLE);
+    if v.k != CV_STR || v.s < 0 { return LEAN; }
+    let s = es.strs[v.s];
+    var i: i64 = 0;
+    while i < s.len && !(es.units[s.start + i] >= '0' as u16 && es.units[s.start + i] <= '9' as u16) { i += 1; }
+    if i == s.len { return LEAN; }
+    if i > 0 && es.units[s.start + i - 1] == '.' as u16 { i -= 1; }
+    if i > 0 && es.units[s.start + i - 1] == '-' as u16 { i -= 1; }
+    var text: u8[>..] = [];
+    while i < s.len && text.len < 40 { text.push(((es.units[s.start + i] as i64) & 127) as! u8); i += 1; }
+    return read_decimal(text[..]);
+}
+// Most text asks for the ordinary width and angle, which leaves the key as is.
+fn ask_key(es: Es&, families: i64, ask: FontAsk) -> i64 {
+    let key = (families * 16 + ask.slant * 4 + ask.synthesis) * 1024 + ((max(0.0, min(ask.weight, 1000.0))) as! i64);
+    if ask.width == 100.0 && (ask.slant == 0 || ask.lean == LEAN) { return key; }
+    var at: i64 = -1;
+    for a, i in es.font_asks { if a.width == ask.width && a.lean == ask.lean { at = i; break; } }
+    if at < 0 { at = es.font_asks.len; es.font_asks.push(ask); }
+    return key + ((min(at, 4094) + 1) << 50);
 }
 fn is_generic_family(w: const u8[:]) -> bool {
     if w.len == 5 && has_sub(w, "serif") { return true; }
@@ -459,7 +585,7 @@ fn configured_face(es: Es&, family: i64, kind: i64) -> i64 {
     }
     return 8 + kind;
 }
-fn face_of_list(es: Es&, list: i64, weight: f64, slant: i64, kind: i64, synthesis: i64 = 3) -> i64 {
+fn face_of_list(es: Es&, list: i64, ask: FontAsk, kind: i64) -> i64 {
     var text: u8[>..] = [];
     str_utf8(es, list, text);
     for i in text.len { if text[i] >= 'A' && text[i] <= 'Z' { text[i] = text[i] + 32; } }
@@ -480,11 +606,13 @@ fn face_of_list(es: Es&, list: i64, weight: f64, slant: i64, kind: i64, synthesi
         }
         var z = e;
         if !quoted { while z > i && text[z - 1] == ' ' { z -= 1; } }
-        if z > i {
+        if z > i || quoted {
             let is_gen = is_generic_family(text[i..z]);
             let generic = !quoted && is_gen;
-            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, weight, slant, synthesis); }
-            if !(quoted && is_gen) {
+            let was = es.links.len;
+            if !generic && es.web_fonts.len > 0 { let name = atom(es, text[i..z]); web_faces(es, name, ask); }
+            // One of the page's own takes the place of any other of its name.
+            if !(quoted && is_gen) && !(es.links.len > was && !generic) {
                 r = family_word(text[i..z]);
                 if generic {
                     if r < 0 { r = 1; }
@@ -500,7 +628,7 @@ fn face_of_list(es: Es&, list: i64, weight: f64, slant: i64, kind: i64, synthesi
         while e < text.len && text[e] != ',' { e += 1; }
         i = e + 1;
     }
-    if r < 0 { r = 1; }
+    if r < 0 { r = es.generic_standard; }
     r = configured_face(es, r, kind);
     if es.links.len == from { face_load(es, r); return r; }
     return face_chain(es, from, r);
@@ -542,7 +670,16 @@ fn font_add(es: Es&) -> i64 {
     let id = font_take(es, at, 0);
     // Downloaded faces use pixel-aligned advances on Linux. Built-in
     // families keep their original fractional measurements.
-    if id >= 0 { es.faces[id].whole = true; }
+    if id >= 0 {
+        es.faces[id].whole = true;
+        let gsub = es.faces[id].gsub;
+        if gsub > 0 {
+            let subs = es.looks.len;
+            find_lookups(es, gsub, USUAL_FEATURES, 1, 7);
+            es.faces[id].subs_at = subs;
+            es.faces[id].subs_n = es.looks.len - subs;
+        }
+    }
     return id;
 }
 // Takes in the font at es.fdata[at..], or the index-th of those there.

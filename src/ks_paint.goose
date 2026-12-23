@@ -57,7 +57,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
             if (fl & 1) != 0 { dx = fi16(es, p) as f64; dy = fi16(es, p + 2) as f64; p += 4; }
             else { dx = fi8(es, p) as f64; dy = fi8(es, p + 1) as f64; p += 2; }
             if (fl & 2) == 0 { dx = 0.0; dy = 0.0; }
-            if (fl & 2) != 0 && fc.wght != 0.0 {
+            if (fl & 2) != 0 && fc.at_axes >= 0 {
                 let vx, vy = part_moved(es, face, g, part);
                 dx += vx;
                 dy += vy;
@@ -100,7 +100,7 @@ recursive fn glyph_outline(es: Es&, face: i64, g: i64, a: f64, b: f64, c: f64, d
         else if (fl & 32) == 0 { v += fi16(es, p); p += 2; }
         es.gl_y.push(v as f64);
     }
-    if fc.wght != 0.0 && glyph_vary(es, face, g, np, ends) { for i in np { let vx = es.gv_x[i]; let vy = es.gv_y[i]; es.gl_x[i] += vx; es.gl_y[i] += vy; } }
+    if fc.at_axes >= 0 && glyph_vary(es, face, g, np, ends) { for i in np { let vx = es.gv_x[i]; let vy = es.gv_y[i]; es.gl_x[i] += vx; es.gl_y[i] += vy; } }
     for i in np { let x = es.gl_x[i]; let y = es.gl_y[i]; es.gl_x[i] = a * x + c * y + e; es.gl_y[i] = b * x + d * y + f; }
     var s: i64 = 0;
     for k in nc {
@@ -1169,6 +1169,156 @@ fn glyph_row(dst: u8[:], cov: const u8[:], r: i64, g: i64, b: i64) {
         x += 1;
     }
 }
+// Draws a glyph as the coloured ones it is made of. Is it?
+fn draw_layers(es: Es&, face: i64, g: i64, size: f64, x: f64, y: f64, color: i64, a: f64) -> bool {
+    let f = es.faces[face];
+    if f.cpal <= 0 { return false; }
+    let bases = f.colr + fu32(es, f.colr + 4);
+    var lo: i64 = 0;
+    var hi = fu16(es, f.colr + 2);
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        if fu16(es, bases + m * 6) < g { lo = m + 1; } else { hi = m; }
+    }
+    if lo >= fu16(es, f.colr + 2) || fu16(es, bases + lo * 6) != g { return false; }
+    let first = fu16(es, bases + lo * 6 + 2);
+    for i in fu16(es, bases + lo * 6 + 4) {
+        let at = f.colr + fu32(es, f.colr + 8) + (first + i) * 4;
+        let index = fu16(es, at + 2);
+        let c = if index == 0xFFFF { color } else { layer_color(es, face, index) };
+        let part = if index == 0xFFFF { a } else { a * ((c & 255) as f64) / 255.0 };
+        draw_glyph(es, face, fu16(es, at), size, x, y, c, part);
+    }
+    return true;
+}
+// A colour of the palette a face uses.
+fn layer_color(es: Es&, face: i64, index: i64) -> i64 {
+    let key = (face << 16) | index;
+    let hit = es.layer_colors.get(key);
+    if hit { return hit; }
+    let f = es.faces[face];
+    let said = if f.palette >= 0 { es.font_palettes[f.palette].over } else { -1 };
+    let c = palette_color(es, f, face_family(es, face), said, index, 0);
+    es.layer_colors.insert(key, c);
+    return c;
+}
+// A colour of the palette a font-palette value stands for. depth is how many
+// mixes it is in.
+recursive fn palette_color(es: Es&, f: const Face&, family: i64, said: i64, index: i64, depth: i64) -> i64 {
+    var palette: i64 = 0;
+    let n = fu16(es, f.cpal + 4);
+    if said >= 0 {
+        let s = es.strs[said];
+        let light = str_eq_ascii(es, said, "light");
+        if light || str_eq_ascii(es, said, "dark") { palette = palette_for(es, f, light); }
+        else if s.len > 13 && str_holds(es, said, "palette-mix(") { if depth < 32 { return mixed_color(es, f, family, said, index, depth); } }
+        else if s.len > 2 && es.units[s.start] == '-' as u16 {
+            let id = dict_or(es.font_values, font_value_key(es, family, 'p', said), -1);
+            if id >= 0 {
+                palette_colors_read(es, id);
+                let p = es.font_palettes[id];
+                var own: i64 = -1;
+                for i in p.n { if es.palette_colors[p.at + i].index == index { own = es.palette_colors[p.at + i].color; } }
+                if own >= 0 { return own; }
+                palette = if p.base < 0 { palette_for(es, f, p.base == -2) } else if p.base < n { p.base } else { 0 };
+            }
+        }
+    }
+    if index >= fu16(es, f.cpal + 2) { return 255; }
+    let at = f.cpal + fu32(es, f.cpal + 8) + (fu16(es, f.cpal + 12 + palette * 2) + index) * 4;
+    return (fu8(es, at + 2) << 24) | (fu8(es, at + 1) << 16) | (fu8(es, at) << 8) | fu8(es, at + 3);
+}
+// The first palette that is right on a light or dark background.
+fn palette_for(es: const Es&, f: const Face&, light: bool) -> i64 {
+    if fu16(es, f.cpal) < 1 { return 0; }
+    let n = fu16(es, f.cpal + 4);
+    let kinds = fu32(es, f.cpal + 12 + n * 2);
+    if kinds <= 0 { return 0; }
+    for i in n { if fu32(es, f.cpal + kinds + i * 4) & (if light { 1 } else { 2 }) != 0 { return i; } }
+    return 0;
+}
+// A colour of `palette-mix(in space, one 20%, other)`: the same mix of theirs.
+recursive fn mixed_color(es: Es&, f: const Face&, family: i64, said: i64, index: i64, depth: i64) -> i64 {
+    let s = es.strs[said];
+    var i: i64 = 12;
+    let from = es.units.len;
+    for c in "color-mix(" { es.units.push(c as u16); }
+    while i < s.len && es.units[s.start + i] != ',' as u16 { let u = es.units[s.start + i]; es.units.push(u); i += 1; }
+    let head = str_from_tail(es, from);
+    var parts: i64[2] = [0; 2];
+    var shares: i64[2] = [-1; 2];
+    var found: i64 = 0;
+    while i < s.len && es.units[s.start + i] == ',' as u16 {
+        i += 1;
+        var share: i64 = -1;
+        var name: i64 = -1;
+        while i < s.len {
+            while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+            let lo = i;
+            var deep: i64 = 0;
+            while i < s.len {
+                let c = es.units[s.start + i] as i64;
+                if deep == 0 && (c == ',' || c == ')' || is_css_space(c)) { break; }
+                if c == '(' { deep += 1; } else if c == ')' { deep -= 1; }
+                i += 1;
+            }
+            if i == lo { break; }
+            let word = atom_units(es, es.units[s.start + lo..s.start + i]);
+            if es.units[s.start + i - 1] == '%' as u16 || str_holds(es, word, "calc(") { share = word; } else { name = word; }
+        }
+        if found == 2 { return 255; }
+        parts[found] = palette_color(es, f, family, name, index, depth + 1);
+        shares[found] = share;
+        found += 1;
+    }
+    if found != 2 { return 255; }
+    let at = es.units.len;
+    units_add(es, head);
+    for k in 2 {
+        let c = parts[k];
+        for w in ", color(srgb" { es.units.push(w as u16); }
+        for shift in [24, 16, 8, 0] {
+            if shift == 0 { es.units.push('/' as u16); } else { es.units.push(' ' as u16); }
+            units_num(es, ((c >> shift) & 255) as f64 / 255.0);
+        }
+        es.units.push(')' as u16);
+        if shares[k] >= 0 { es.units.push(' ' as u16); units_add(es, shares[k]); }
+    }
+    es.units.push(')' as u16);
+    let text = str_from_tail(es, at);
+    let mix = intern(es, text);
+    let c = col_text(es, mix, 255, max(0, es.root_st));
+    return if c >= 0 { c } else { 255 };
+}
+// The colours a palette has in place of the font's: pairs like `3 #f0f`.
+fn palette_colors_read(es: Es&, p: i64) {
+    if es.font_palettes[p].at >= 0 || es.font_palettes[p].over < 0 { return; }
+    let at = es.palette_colors.len;
+    let s = es.strs[es.font_palettes[p].over];
+    var i: i64 = 0;
+    while i < s.len {
+        while i < s.len && (is_css_space(es.units[s.start + i] as i64) || es.units[s.start + i] == ',' as u16) { i += 1; }
+        var n: i64 = 0;
+        let lo = i;
+        while i < s.len && es.units[s.start + i] >= '0' as u16 && es.units[s.start + i] <= '9' as u16 { n = min(n * 10 + (es.units[s.start + i] as i64) - '0', 65535); i += 1; }
+        if i == lo { break; }
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let from = i;
+        var deep: i64 = 0;
+        while i < s.len {
+            let c = es.units[s.start + i] as i64;
+            if c == '(' { deep += 1; } else if c == ')' { deep -= 1; } else if c == ',' && deep == 0 { break; }
+            i += 1;
+        }
+        if i > from {
+            let text = atom_units(es, es.units[s.start + from..s.start + i]);
+            let c = col_text(es, text, 255, max(0, es.root_st));
+            if c >= 0 { es.palette_colors.push(PaletteColor { index: n, color: c }); }
+        }
+    }
+    es.font_palettes[p].at = at;
+    es.font_palettes[p].n = es.palette_colors.len - at;
+}
 recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool, mark_size: f64 = -1.0) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
@@ -1223,6 +1373,7 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
             by = r0(dev_y(es, pen - sp + shift - (cell - asc + desc) * 0.5)) as! i64;
         }
         if es.faces[shown].cblc > 0 { draw_emoji(es, shown, g, size, dx, by as f64, a, down && !upright, up); continue; }
+        if es.faces[shown].colr > 0 && !es.sh_on && (!down || upright) && draw_layers(es, shown, g, size, dx, by as f64, color, a) { continue; }
         let q = floor(dx * 4.0 + 0.5);
         let ix = floor(q / 4.0);
         let sub = (q - ix * 4.0) as! i64;
@@ -3243,9 +3394,9 @@ fn deco_insets(es: Es&, st: i64, b: i64, fi: i64, last: i64, wide: f64, turn: i6
     if !right { z = 0.0; }
     return a, z;
 }
-// Compute two MVAR deltas using the active weight and explicit CSS axes.
+// Two MVAR deltas, where the axes of the face are.
 // The item store is bounded by the table length, including every row and region.
-fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
+fn underline_var(es: const Es&, face: i64) -> f64, f64 {
     let f = es.faces[face];
     let end = f.mvar + f.mvar_len;
     let fend = f.fvar + f.fvar_len;
@@ -3260,46 +3411,11 @@ fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
     if store + 8 + data_count * 4 > end || regions + 4 > end { return 0.0, 0.0; }
     let axes = fu16(es, f.fvar + 8);
     let axis_size = fu16(es, f.fvar + 10);
-    let axis_at = f.fvar + fu16(es, f.fvar + 4);
-    if axes == 0 || axes > 64 || axis_size < 20 || axis_at + axes * axis_size > fend ||
+    let axes_from = f.fvar + fu16(es, f.fvar + 4);
+    if axes == 0 || axes > 64 || axis_size < 20 || axes_from + axes * axis_size > fend ||
         fu16(es, regions) != axes { return 0.0, 0.0; }
     let region_count = fu16(es, regions + 2);
     if regions + 4 + axes * 6 * region_count > end { return 0.0, 0.0; }
-    let settings, _owner = kept_of(es, st, "font-variation-settings", "", "", true);
-    let mark = es.vt.len;
-    if settings >= 0 {
-        let s = es.strs[settings];
-        css_tokens(es, s.start, s.start + s.len);
-    }
-    var coords: f64[>..] = [];
-    for i in axes {
-        let a = axis_at + i * axis_size;
-        let tag = fu32(es, a);
-        var z = if tag == 0x77676874 && i == f.axis { f.wght } else { 0.0 };
-        let lo = fixed(es, a + 4);
-        let mid = fixed(es, a + 8);
-        let hi = fixed(es, a + 12);
-        var j = mark;
-        while j + 1 < es.vt.len {
-            let key = es.vt[j];
-            let val = es.vt[j + 1];
-            if key.t != VT_STR || val.t != VT_NUM { break; }
-            let s = es.strs[key.s];
-            if s.len == 4 {
-                var code: i64 = 0;
-                for k in 4 { code = code * 256 + es.units[s.start + k] as i64; }
-                if code == tag {
-                    let x = min(hi, max(lo, val.a));
-                    z = if x < mid && mid > lo { (x - mid) / (mid - lo) }
-                        else if x > mid && hi > mid { (x - mid) / (hi - mid) } else { 0.0 };
-                }
-            }
-            j += 2;
-            if j < es.vt.len && es.vt[j].t == VT_CHAR && es.vt[j].s == 44 { j += 1; } else { break; }
-        }
-        coords.push(z);
-    }
-    es.vt.resize(mark);
     var position = 0.0;
     var thickness = 0.0;
     for i in records {
@@ -3332,7 +3448,7 @@ fn underline_var(es: Es&, face: i64, st: i64) -> f64, f64 {
             var part = 1.0;
             for a in axes {
                 let t = r + a * 6;
-                part *= var_part(coords[a], f2d14(es, t), f2d14(es, t + 2), f2d14(es, t + 4));
+                part *= var_part(axis_of(es, f, a), f2d14(es, t), f2d14(es, t + 2), f2d14(es, t + 4));
             }
             delta += (d as f64) * part;
         }
@@ -3429,7 +3545,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
         var pos_delta = 0.0;
         var th_delta = 0.0;
         if fnt.mvar > 0 && (font_position || use_thickness) {
-            let dp, dt = underline_var(es, face, metrics);
+            let dp, dt = underline_var(es, face);
             pos_delta = dp;
             th_delta = dt;
         }

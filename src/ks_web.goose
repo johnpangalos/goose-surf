@@ -99,6 +99,22 @@ fn source_is(es: Es&, url: Val, line: Val) {
     if url.k == VK_STR { es.src_url = url.r; }
     if line.k == VK_NUM { es.src_line = line.n as! i64; }
 }
+// The rest of what a page says of the last font: [least and greatest width,
+// least and greatest angle, what is left to the file, ascent, descent, line
+// gap, scale], and the texts of its axis settings and features.
+fn web_font_limits(es: Es&, limits: Val, axes: Val, feats: Val) {
+    let i = es.web_fonts.len - 1;
+    es.cv_num.clear();
+    let at, n = cv_read(es, limits);
+    if n < 9 { return; }
+    es.web_fonts[i].wide_lo = es.cv_num[at]; es.web_fonts[i].wide_hi = es.cv_num[at + 1];
+    es.web_fonts[i].lean_lo = es.cv_num[at + 2]; es.web_fonts[i].lean_hi = es.cv_num[at + 3];
+    es.web_fonts[i].auto = es.cv_num[at + 4] as! i64;
+    es.web_fonts[i].asc = es.cv_num[at + 5]; es.web_fonts[i].desc = es.cv_num[at + 6]; es.web_fonts[i].gap = es.cv_num[at + 7];
+    es.web_fonts[i].scale = es.cv_num[at + 8];
+    if axes.k == VK_STR && es.strs[axes.r].len > 0 { es.web_fonts[i].axes = intern(es, axes.r); }
+    if feats.k == VK_STR && es.strs[feats.r].len > 0 { es.web_fonts[i].feats = intern(es, feats.r); }
+}
 fn fonts_changed(es: Es&) {
     es.raster_ver = -1; es.face_of.clear(); font_cache_gen += 1; es.layout_ver = -1; es.dl_ver = -1; es.layout_struct_dirty = true;
     if es.font_unit_used || es.has_math { es.style_ver = -1; for i in es.realms.len { es.realms[i].styled_ver = -1; } }
@@ -2080,7 +2096,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         }
         return v_obj(l), true;
     }
-    if id == 1520 { // addFont(bytes or null, family, lowest weight, highest, slant, characters, sheet owner, offset): its number or null
+    if id == 1520 { // addFont(bytes or null, family, lowest weight, highest, slant, characters, limits, axis settings, features, sheet owner, offset): its number or null
         var face: i64 = -1;
         if a0.k != VK_NULL {
             let t = web_str(es, a0);
@@ -2097,13 +2113,14 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let c = if i < z.len { es.units[z.start + i] as i64 } else { 32 };
             if c >= '0' && c <= '9' { num = max(num, 0) * 10 + c - '0'; } else if num >= 0 { es.font_ranges.push(num); num = -1; }
         }
-        let owner = node_of(es, arg(es, ab, argc, 6));
-        let offset = if owner < 0 { -1 } else { arg(es, ab, argc, 7).n as! i64 };
+        let owner = node_of(es, arg(es, ab, argc, 9));
+        let offset = if owner < 0 { -1 } else { arg(es, ab, argc, 10).n as! i64 };
         es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, slant: arg(es, ab, argc, 4).n as! i64, face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2, owner: owner, offset: offset });
+        web_font_limits(es, arg(es, ab, argc, 6), arg(es, ab, argc, 7), arg(es, ab, argc, 8));
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }
-    if id == 1522 { // useFont(number, family, lowest weight, highest, slant, characters): a font again, under another number
+    if id == 1522 { // useFont(number, family, lowest weight, highest, slant, characters, limits, axis settings, features): a font again, under another number
         let face = es.web_fonts[a0.n as! i64].face;
         let name = intern(es, web_str(es, arg(es, ab, argc, 1)));
         let lo = arg(es, ab, argc, 2).n; let hi = arg(es, ab, argc, 3).n;
@@ -2116,6 +2133,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             if c >= '0' && c <= '9' { num = max(num, 0) * 10 + c - '0'; } else if num >= 0 { es.font_ranges.push(num); num = -1; }
         }
         es.web_fonts.push(WebFont { family: name, lo: lo, hi: hi, slant: arg(es, ab, argc, 4).n as! i64, face: face, realm: realm_now(es), ranges_at: at, ranges_n: (es.font_ranges.len - at) / 2 });
+        web_font_limits(es, arg(es, ab, argc, 6), arg(es, ab, argc, 7), arg(es, ab, argc, 8));
         fonts_changed(es);
         return v_int(es.web_fonts.len - 1), true;
     }
