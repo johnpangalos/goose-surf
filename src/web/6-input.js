@@ -368,6 +368,10 @@ const scrollFocusable = n => n !== document.documentElement && n !== document.bo
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
    (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
 const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+// HTML's focus fixup: what stops being focusable (disabled, hidden, not
+// rendered) loses the focus at the next rendering update.
+K.focusFixup = () => { const n = $.focus(); if (n && !focusable(n, true)) K.focus(null); };
+const isSearch = n => $.ns(n) === 0 && $.name(n) === 'input' && n.type === 'search';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -2108,7 +2112,12 @@ const charKey = (p, text) => {
   if (!n) { if (text === ' ') defaultKey(p); return; }
   if (text === '\r' || text === '\n') {
     if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); }
-    else if (isEditable(n)) { commitChange(n); implicitSubmit(n); }
+    else if (isEditable(n)) {
+      const search = isSearch(n);
+      commitChange(n); implicitSubmit(n);
+      // As a task of its own, after any submission.
+      if (search) setTimeout(() => fireSimple(n, 'search', true), 0);
+    }
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
@@ -2148,7 +2157,18 @@ const defaultKey = p => {
     if (!(p.modifiers & 5)) deleteText(n, k === 'Backspace', !!(p.modifiers & 2));
     return;
   }
-  if (k === 'Escape') { K.escape(); return; }
+  if (k === 'Escape') {
+    // Clearing a search field is all the key does; the change event is
+    // left to the blur or Enter that commits it.
+    if (n && isSearch(n) && mutable(n) && n.value !== '') {
+      n.value = '';
+      syncControl(n, true);
+      hide(n, EDITED, true);
+      fire(n, new Event('input', { bubbles: true, composed: true }));
+      fireSimple(n, 'search', true);
+    } else K.escape();
+    return;
+  }
   if (n && $.name(n) === 'select' && MOVE[k]) {
     const list = isList(n);
     const mode = list ? $.style(n, 'writing-mode') : 'horizontal-tb';

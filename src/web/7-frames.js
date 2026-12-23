@@ -919,6 +919,8 @@ K.enterWorker = o => {
     'CanvasRenderingContext2D', 'Location', 'History', 'Storage', 'Navigation', 'NavigationTransition',
     'NavigationHistoryEntry', 'NavigationActivation', 'NavigateEvent', 'NavigationPrecommitController',
     'NavigationDestination', 'NavigationCurrentEntryChangeEvent', 'PageSwapEvent', 'PageRevealEvent',
+    'BaseAudioContext', 'AudioContext', 'AudioNode', 'AudioParam', 'AudioDestinationNode', 'AudioScheduledSourceNode',
+    'GainNode', 'OscillatorNode', 'AudioBufferSourceNode', 'AudioBuffer',
   ]) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   if (G.XMLHttpRequest) delete G.XMLHttpRequest.prototype.responseXML;

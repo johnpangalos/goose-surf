@@ -31,7 +31,7 @@ K.settled = () => {
   if (version === frameSeen) return;
   frameSeen = version;
   // Boxes with content-visibility: auto are watched by the engine itself.
-  if (watched || $.watchesRelevance()) K.frameSoon();
+  if (watched || $.focus() || $.watchesRelevance()) K.frameSoon();
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
 const elementArg = (e, what) => { if (!$.isNode(e) || $.kind(e) !== 1) throw new TypeError(`Failed to execute ${what}: parameter 1 is not of type 'Element'.`); };
@@ -838,6 +838,7 @@ K.frame = () => {
   // skipped target waits for the next frame, even if an error handler
   // changes layout again.
   if (deliverSizes) tellSizes();
+  if (inFrame || !K.rafOn) K.focusFixup();
   if (sightWatchers.size) lookAtSight();
   K.syncFrameSights?.();
   if (permissionControls.size) K.checkPermissionControls();
