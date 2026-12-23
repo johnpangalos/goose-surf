@@ -296,6 +296,8 @@ const loadFrame = (n, url, html, o, quiet) => {
   if (!o?.fromInitial && f.inner && (!f.inner.beforeUnload() || frameOf(n) !== f)) return;
   f.size = size;
   if (url.startsWith('blob:') && blobs.has(url.split('#')[0])) { const b = blobs.get(url.split('#')[0]); html = unutf8(b[BLOB_BYTES]); o = { ...o, mime: b.type }; }
+  // A frame the policy refuses gets an empty page of an opaque origin.
+  if (html === null && !/^(about|javascript):/.test(url) && ($.name(n) === 'iframe' || $.name(n) === 'frame') && !requestAllowed('frame', url)) url = 'data:text/html,';
   // the empty document a frame starts with is there at once
   const blank = first && !o?.object && f.place && html === null && url === 'about:blank';
   if (!blank && !f.loading && !quiet) { f.loading = true; K.pending++; }
@@ -416,7 +418,7 @@ const objectImage = (n, url) => {
       $.showImage(n, r.image[0]);
       fireSimple(n, 'load');
     } finally { K.settle(); }
-  });
+  }, undefined, true);
 };
 // Coalesce changes to type and data. A document being replaced stays
 // live until the task runs, including when display changes in between.
@@ -841,9 +843,10 @@ class Worker extends EventTarget {
     if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError', `Script at '${url.href}' cannot be accessed.`);
     if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin) fail('SecurityError', `Failed to construct 'Worker': Script at '${url.href}' cannot be accessed from origin '${G.location.origin}'.`);
     hide(this, '_id', id);
+    if (!requestAllowed('worker', url.href)) { queueTask(() => fireSimple(this, 'error')); return; }
     workers.set(id, this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
-    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module', csp: K.policyTexts() }));
+    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module', csp: K.policyTexts(), cspReport: K.reportPolicyTexts() }));
   }
   postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = workerRecord(message, options); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
@@ -864,10 +867,11 @@ class SharedWorker extends EventTarget {
     const channel = new MessageChannel(), id = ++workerSeq;
     const port = wire(serialize(null,[channel.port2],"'SharedWorker'"));
     hide(this,'_port',channel.port1);
+    if (!requestAllowed('worker', url.href)) { queueTask(() => fireSimple(this, 'error')); return; }
     workers.set(id,this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
     const text = data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null;
-    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port,csp:K.policyTexts()}));
+    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port,csp:K.policyTexts(),cspReport:K.reportPolicyTexts()}));
   }
   get port() { return this._port; }
 }
@@ -1016,9 +1020,10 @@ K.workerMessage = data => {
   }
 };
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
-K.workerRun = async ({ text, module, url, csp }) => {
+K.workerRun = async ({ text, module, url, csp, cspReport }) => {
   policies = [];
   for (const c of csp || []) addPolicy(c);
+  for (const c of cspReport || []) addPolicy(c, true);
   if (url && url !== K.url) { K.url = url; K.setWorkerLocation?.(url); }
   let ran = false;
   try {

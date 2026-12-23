@@ -1489,14 +1489,18 @@ const imageOptions = n => {
     credentials: co === null || lc(co) === 'use-credentials' ? 'include' : 'same-origin',
     policy: policy ? lc(policy) : undefined};
 };
-const loadImage = (url, cb, options) => {
+const loadImage = (url, cb, options, object = false) => {
   const key = imageLoadKey(url, options);
   const l = imageLoads.get(key);
   if (l && l.result) { Promise.resolve().then(() => cb(l.result)); return; }
   if (l) { l.waiting.push(cb); return; }
+  const blocked = { error: 'blocked by the Content Security Policy' };
+  // An <object>'s image was checked against object-src.
+  if (!object && !requestAllowed('img', url)) { Promise.resolve().then(() => cb(blocked)); return; }
   const load = { result: null, waiting: [cb] };
   imageLoads.set(key, load);
   loadURL({ kind: 'image', url, method: 'GET', headers: [], body: null, mode: 'no-cors', ...options }, r => {
+    if (!object && !r.error && r.url && !requestAllowed('img', url, r.url)) r = blocked;
     const waiting = load.waiting;
     load.waiting = null;
     // Clearing the cache during a request must neither silence its
@@ -1679,7 +1683,8 @@ const runImageUpdate = (n, force) => {
   const told = () => { for (const w of (info.waiting || []).splice(0)) w(); if (n[imageInfo] === info) fireSimple(n, info.ok ? 'load' : 'error'); };
   if (here && here.status < 400) { show(here); setTimeout(told, 0); return; }
   if (url.startsWith('data:')) {
-    const r = inlineImage(url);
+    // Where a policy may refuse it, the loader checks and reports.
+    const r = policies.length ? null : inlineImage(url);
     if (r) {
       if (!K.cacheDisabled) imageLoads.set(key, { result: r, waiting: null });
       show(r);
@@ -1725,17 +1730,28 @@ K.hideNonce = el => {
   setStringAttribute(el, 'nonce', '');
   setNonce(el, nonce);
 };
-const sourceAllows = (src, u) => {
+// May a URL whose scheme is `has` stand where the source says `want`?
+const schemeAllows = (want, has) => has === want || (want === 'http:' && has === 'https:') ||
+  (want === 'ws:' && /^(wss|https?):$/.test(has)) || (want === 'wss:' && has === 'https:');
+const sourceAllows = (src, u, redirected = false) => {
   if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
-  if (src === "'self'") return u.origin === new URL(K.url).origin;
-  if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) return u.protocol === lc(src) || (src === 'http:' && u.protocol === 'https:');
+  if (src === "'self'") {
+    const origin = pageOrigin();
+    if (origin === 'null') return false;
+    if (u.origin === origin && /^https?:$/.test(u.protocol)) return true;
+    // The same host and port, by a WebSocket or a safer scheme.
+    const own = new URL(origin);
+    return u.hostname === own.hostname && u.port === own.port &&
+      (own.protocol === 'http:' ? /^(https|wss?):$/.test(u.protocol) : own.protocol === 'https:' && u.protocol === 'wss:');
+  }
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) return schemeAllows(lc(src), u.protocol);
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[^/:']+)(?::(\d+|\*))?(\/.*)?$/i.exec(src);
   if (!m) return false;
   const [, scheme, host, port, path] = m;
-  if (scheme && u.protocol !== lc(scheme) + ':' && !(scheme === 'http' && u.protocol === 'https:')) return false;
+  if (scheme ? !schemeAllows(lc(scheme) + ':', u.protocol) : !/^(https?|wss?):$/.test(u.protocol)) return false;
   if (host !== '*' && (host.startsWith('*.') ? !u.hostname.endsWith(lc(host.slice(1))) : u.hostname !== lc(host))) return false;
   if (port !== '*' && (port || '') !== u.port && !(port && !u.port && String(SPECIAL[u.protocol.slice(0, -1)]) === port)) return false;
-  return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
+  return redirected || !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
 };
 // Report what a policy blocks: the URL, or inline text.
 const reportBlocked = (p, name, directive, url, text, element) =>
@@ -1748,7 +1764,7 @@ K.inlineAllowed = (element, source, directive = 'script-src-attr') => {
   for (const p of policies) {
     const name = [directive, 'script-src', 'default-src'].find(x => p.has(x));
     if (!name || (p.get(name).includes("'unsafe-inline'") && !p.get(name).some(s => /^'(nonce|sha\d+)-/.test(s)))) continue;
-    may = false;
+    if (!p.report) may = false;
     if (source !== undefined) reportBlocked(p, name, directive, undefined, source, element);
   }
   return may;
@@ -1769,9 +1785,9 @@ const allowed = (n, kind, url, own) => {
     const strict = list.some(s => /^'(nonce|sha\d+)-/.test(s));
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
     const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : kind === 'style' ? 'stylesheet' : kind} '${url}'`;
-    G.console.error(`Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
+    G.console.error(`${p.report ? '[Report Only] ' : ''}Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
     reportBlocked(p, name, kind === 'script' || kind === 'style' ? `${kind}-src-elem` : `${kind}-src`, url, text, n);
-    may = false;
+    if (!p.report) may = false;
   }
   return may;
 };
@@ -2365,7 +2381,7 @@ K.start = (url, html, o) => {
     delete G.ImageTrack;
     delete G.ImageTrackList;
   }
-  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); K.status = o.status; policies = []; if (!K.bypassCSP) for (const c of o.csp || []) addPolicy(c); if (embedder && /^(about|blob):/.test(url)) for (const c of embedder.policyTexts()) addPolicy(c); hidesNonces = policies.length > 0; K.times.domLoading = 0;
+  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); K.status = o.status; policies = []; if (!K.bypassCSP) for (const c of o.csp || []) addPolicy(c); if (!K.bypassCSP) for (const c of o.cspReport || []) addPolicy(c, true); if (embedder && /^(about|blob):/.test(url)) { for (const c of embedder.policyTexts()) addPolicy(c); for (const c of embedder.reportPolicyTexts?.() || []) addPolicy(c, true); } hidesNonces = policies.length > 0; K.times.domLoading = 0;
   K.times.url = K.url;
   K.times.serverTiming = o.serverTiming;
   K.times.network = o.navTiming;

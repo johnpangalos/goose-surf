@@ -655,7 +655,7 @@ export class PageNetwork {
     const origin = frame.origin;
     const refuse = (hop, why) => {
       frame.console('error', `Access to ${kind === 'xhr' ? 'XMLHttpRequest' : kind} at '${hop}' from origin '${origin}' has been blocked by CORS policy: ${why}`);
-      return fail('net::ERR_FAILED');
+      return { ...fail('net::ERR_FAILED'), refused: true };
     };
     let tainted = false; // some hop left the page's origin
     let navTainted = false; // some navigation hop left its originating origin
@@ -665,7 +665,7 @@ export class PageNetwork {
     let sent = reqOrigin; // the Origin header's value
     let pass = null; // the preflight that let this request through
     const forget = () => { for (const k of pass ? [...allowed.keys()] : []) if (k.startsWith(pass)) allowed.delete(k); };
-    if (script && isBadPort(url)) return fail('net::ERR_UNSAFE_PORT');
+    if (script && isBadPort(url)) return { ...fail('net::ERR_UNSAFE_PORT'), refused: true };
     try {
       const cased = (k, overrides) => {
         const low = k.toLowerCase();
@@ -681,7 +681,7 @@ export class PageNetwork {
       let fetchSite = kind === 'document' && (!firstFrom || !/^https?:/.test(firstFrom)) ? 'none' : 'same-origin';
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
         const target = new URL(hop);
-        if (script && isBadPort(hop)) return fail('net::ERR_UNSAFE_PORT');
+        if (script && isBadPort(hop)) return { ...fail('net::ERR_UNSAFE_PORT'), refused: true };
         const from = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
         const crossOrigin = kind !== 'document' && /^https?:$/.test(target.protocol) && target.origin !== origin;
         if (crossOrigin) tainted = true;
@@ -764,7 +764,7 @@ export class PageNetwork {
         if (kind !== 'document' && target.protocol === 'http:' && !isTrustworthy(target) &&
             /^https:/i.test(frame.site || frame.url) &&
             ['font','script','module','stylesheet','worker','xhr','fetch','eventsource'].includes(kind))
-          return fail('', 'mixed-content');
+          return { ...fail('', 'mixed-content'), refused: true };
         if (/^https?:$/.test(target.protocol) && page.browser.blockRequest?.(hop,type))
           return fail('net::ERR_BLOCKED_BY_CLIENT');
         if (this.blocked.some(p => globToRegExp('*' + p + '*').test(hop))) return fail('net::ERR_BLOCKED_BY_CLIENT');
@@ -873,7 +873,9 @@ export class PageNetwork {
             return fail('net::ERR_BLOCKED_BY_CLIENT');
           if (!/^https?:$/.test(target.protocol)) return fail('net::ERR_UNKNOWN_URL_SCHEME');
           if (script && tainted && mode !== 'no-cors') {
-            const unsafe = unsafeHeaders(request.headers.filter(([k]) => headers.some(([x]) => x.toLowerCase() === k.toLowerCase())));
+            // As in other browsers, an EventSource's Last-Event-ID needs no preflight.
+            const unsafe = unsafeHeaders(request.headers.filter(([k]) => headers.some(([x]) => x.toLowerCase() === k.toLowerCase())))
+              .filter(k => kind !== 'eventsource' || k !== 'last-event-id');
             const plain = /^(GET|HEAD|POST)$/.test(request.method), open = credentials !== 'include', key = `${!open} ${sent} ${bare}`;
             const known = (plain || isAllowed(key, 'method', request.method) || (open && isAllowed(key, 'method', '*'))) && unsafe.every(k => isAllowed(key, 'header', k) || (open && k !== 'authorization' && isAllowed(key, 'header', '*')));
             if (!known || (redirected && !plain)) {
@@ -1051,7 +1053,7 @@ export class PageNetwork {
           let next;
           try { next = new URL(location.replace(/[\x80-\xff]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), hop); }
           catch { return fail('net::ERR_FAILED'); }
-          if (script && !/^https?:$/.test(next.protocol)) return fail('net::ERR_UNSAFE_REDIRECT');
+          if (script && !/^https?:$/.test(next.protocol)) return { ...fail('net::ERR_UNSAFE_REDIRECT'), refused: true };
           if (script && mode === 'cors' && (next.username || next.password) && (tainted || next.origin !== origin)) return refuse(hop, 'the redirect has credentials in its URL.');
           redirected = described;
           redirectHasExtraInfo = hasExtraInfo;
@@ -1083,14 +1085,17 @@ export class PageNetwork {
           continue;
         }
         const sri = parseIntegrity(integrity);
-        const orbOpaque = kind !== 'document' && tainted && mode === 'no-cors' && !response.worker;
-        if (sri.length && orbOpaque) return barred('integrity check requires a non-opaque response.');
+        const noCorsOpaque = kind !== 'document' && tainted && mode === 'no-cors' && !response.worker;
+        // fetch() hands the page nothing of an opaque response, whatever it
+        // holds. The blocking is for what the renderer itself consumes.
+        const orbOpaque = noCorsOpaque && kind !== 'fetch';
+        if (sri.length && noCorsOpaque) return barred('integrity check requires a non-opaque response.');
         let orbSniff = false;
         if (orbOpaque) {
           if (response.status === 206) {
             // An untyped initial range can produce a filtered fetch response.
             // Other consumers need a known type. Keep nosniff in force below.
-            if ((!mime && (kind !== 'fetch' || get('content-type').trim())) || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime))
+            if (!mime || isOrbBlocklisted(mime) || isOrbNeverSniffed(mime))
               return barred('ORB blocked opaque 206 response.');
             const range = parseContentRange(get('content-range'));
             if (!range || range.start !== 0 || !Number.isSafeInteger(range.end) ||
@@ -1117,6 +1122,7 @@ export class PageNetwork {
         if (!quietSW && response.status >= 400) page.resourceError(hop,id,
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
+        let discardBody = false;
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
         // Kept apart from the headers, which an opaque response doesn't show.
         const serverTiming = timingAllowed ? response.headers.filter(([k]) => k.toLowerCase() === 'server-timing').map(([, v]) => v) : [];
@@ -1153,13 +1159,15 @@ export class PageNetwork {
           if (stream && first?.length) part({ more:true, chunk:first.toString('latin1') });
         };
         if (!bufferBeforeStream && !orbPending) beginResponse(bytes);
-        let discardBody = false;
         if (!bytes) {
           const parts = [];
           let size = 0;
           const orbChunks = [];
           let orbSize = 0;
           let orbBlocked = false;
+          // A text stream may never reach EOF. Keep nothing of an opaque one
+          // that isn't a script: no bytes go to the renderer or caches.
+          let unclassified = opaqueFetch && mime === 'text/plain';
           try {
             if (response.stream.body) for await (const chunk of response.stream.body) {
               if (orbPending) {
@@ -1168,17 +1176,10 @@ export class PageNetwork {
                 if (orbSize >= 1024) {
                   const sniffBuf = Buffer.concat(orbChunks);
                   const allowed = orbAllowsSniffedBody(sniffBuf, get('content-type'));
-                  // A text stream may never reach EOF. Resolve only the
-                  // opaque shell at the sniff limit and keep its abort
-                  // signal live. No bytes go to the renderer or caches.
-                  if (allowed === null && opaqueFetch && mime === 'text/plain') {
-                    const length = get('content-length');
-                    discardBody = !length || Number(length) > orbSize;
-                  }
-                  if (!allowed && !discardBody) { orbBlocked = true; break; }
+                  if (!allowed) { orbBlocked = true; break; }
                   orbPending = false;
                   if (!bufferBeforeStream) beginResponse(sniffBuf);
-                  if (!discardBody) parts.push(sniffBuf);
+                  parts.push(sniffBuf);
                   size += sniffBuf.length;
                   orbChunks.length = 0;
                 }
@@ -1193,6 +1194,14 @@ export class PageNetwork {
               if (size > MAX_BODY) { control.abort(); return fail('net::ERR_INSUFFICIENT_RESOURCES'); }
               if (partial) progress(last, chunk);
               if (!discardBody) parts.push(chunk);
+              if (unclassified && size >= 1024) {
+                unclassified = false;
+                const length = get('content-length');
+                if (orbAllowsSniffedBody(Buffer.concat(parts), get('content-type')) === null && (!length || Number(length) > size)) {
+                  discardBody = true;
+                  parts.length = 0;
+                }
+              }
             }
           } catch (e) { return failed(e); }
           if (orbBlocked) return barred('ORB blocked opaque response body.');
@@ -1263,7 +1272,7 @@ export class PageNetwork {
     const abort = new AbortController();
     control(abort);
     const r = response || await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
-    if (r.error) return { error: r.error };
+    if (r.error) return { error: r.error, refused: r.refused };
     if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
     if (o.stream) return { end: true, timing: r.timing };
     const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };

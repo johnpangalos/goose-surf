@@ -5,7 +5,7 @@ const EvalError = G.EvalError;
 // A script element's text as the parser or a trusted setter left it.
 const SCRIPT_TEXT = $.symbol('script text');
 let policies = [];
-const addPolicy = text => {
+const addPolicy = (text, report = false) => {
   for (const p of text.split(',')) {
     const d = new Map();
     for (const part of p.split(';')) {
@@ -13,10 +13,11 @@ const addPolicy = text => {
       const name = n && String(n).toLowerCase();
       if (name && !d.has(name)) d.set(name, v);
     }
-    if (d.size) { d.text = p.trim(); policies.push(d); }
+    if (d.size) { d.text = p.trim(); d.report = report; policies.push(d); }
   }
 };
-K.policyTexts = () => policies.map(p => p.text);
+K.policyTexts = () => policies.filter(p => !p.report).map(p => p.text);
+K.reportPolicyTexts = () => policies.filter(p => p.report).map(p => p.text);
 
 // A URL as a report shows it.
 const reportURL = u => {
@@ -38,7 +39,7 @@ const violation = (policy, directive, blockedURL, sample, element) => {
   const init = {
     documentURI: reportURL(K.url), referrer: reportURL(K.referrer), blockedURI: blockedURL,
     violatedDirective: directive, effectiveDirective: directive, originalPolicy: policy.text,
-    sample, disposition: 'enforce', statusCode: K.status || 0, ...sourcePlace(),
+    sample, disposition: policy.report ? 'report' : 'enforce', statusCode: K.status || 0, ...sourcePlace(),
   };
   queueTask(() => {
     const global = K.WorkerGlobalScope ? G : null;
@@ -53,6 +54,36 @@ const violation = (policy, directive, blockedURL, sample, element) => {
     });
     queueReport('csp-violation', init.documentURI, body);
   });
+};
+
+// ----------------------------------------------------------- requests
+// The directives that rule a kind of request, the most specific first.
+const REQUEST_DIRECTIVES = {
+  connect: ['connect-src', 'default-src'],
+  img: ['img-src', 'default-src'],
+  worker: ['worker-src', 'child-src', 'script-src', 'default-src'],
+  frame: ['frame-src', 'child-src', 'default-src'],
+};
+// May a request of this kind go to the URL? Each policy that says no reports
+// it; only an enforced one stops it. After a redirect paths don't count, and
+// the report still names the URL first asked for.
+const requestAllowed = (kind, url, redirected = undefined) => {
+  if (!policies.length) return true;
+  let u, from;
+  try { u = new URL(redirected ?? url); from = new URL(url); } catch { return true; }
+  if (redirected !== undefined) { from.hash = ''; u.hash = ''; if (u.href === from.href) return true; }
+  let may = true;
+  for (const p of policies) {
+    const name = REQUEST_DIRECTIVES[kind].find(x => p.has(x));
+    if (!name) continue;
+    const list = p.get(name);
+    if (name === 'script-src' && list.includes("'strict-dynamic'")) continue;
+    if (list.some(s => sourceAllows(s, u, redirected !== undefined))) continue;
+    G.console.error(`${p.report ? '[Report Only] ' : ''}Refused to ${kind === 'connect' ? 'connect to' : kind === 'img' ? 'load the image' : kind === 'worker' ? 'create a worker from' : 'frame'} '${url}' because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
+    violation(p, `${kind}-src`, reportURL(url), '', null);
+    if (!p.report) may = false;
+  }
+  return may;
 };
 
 // ------------------------------------------------------------ reporting
@@ -142,7 +173,7 @@ const trustedData = (v, type) => {
 const trustedOrString = v => (v !== null && typeof v === 'object' && trustedValues().has(v) ? v : str(v));
 const trustedMethod = { TrustedHTML: 'createHTML', TrustedScript: 'createScript', TrustedScriptURL: 'createScriptURL' };
 let defaultPolicy = null; // { object, rules }
-const ttEnforced = () => policies.some(p => p.get('require-trusted-types-for')?.includes("'script'"));
+const ttEnforced = () => policies.some(p => !p.report && p.get('require-trusted-types-for')?.includes("'script'"));
 // The string a sink may take, or null when the policy blocks it.
 const trustedOrNull = (type, value, sink) => {
   const data = trustedData(value, type);
@@ -183,7 +214,7 @@ const mayMakePolicy = (name, made) => {
           (list.includes("'allow-duplicates'") || !made.has(name))) continue;
     }
     violation(p, 'trusted-types', 'trusted-types-policy', name.slice(0, 40), null);
-    may = false;
+    if (!p.report) may = false;
   }
   return may;
 };

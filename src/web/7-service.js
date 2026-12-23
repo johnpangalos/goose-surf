@@ -119,6 +119,7 @@
       if (type !== 'classic' && type !== 'module') throw new TypeError('Invalid worker type');
       const updateViaCache = options?.updateViaCache ?? 'imports';
       if (!['all','imports','none'].includes(updateViaCache)) throw new TypeError('Invalid updateViaCache');
+      if (!requestAllowed('worker', url)) fail('SecurityError', `Failed to register a ServiceWorker: the script at '${url}' violates the document's Content Security Policy.`);
       return remember(await host({action:'register',url,scope,module:type === 'module',updateViaCache}));
     }
     async getRegistration(url = '') {
