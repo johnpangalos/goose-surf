@@ -53,6 +53,66 @@ export async function decorationLines({page, reference}, base) {
     stripe(fresh.rgb,y,4,[20,140]);
   }
 
+  // Both glyph boxes miss the 80x20 clip by 40px. The 80px lines cross
+  // it from opposite sides. Compare the whole viewport, including ink leaks.
+  for (const [line, top] of [['overline',60], ['underline',-60]]) {
+    for (const [thickness, color] of [['4em',0x008000], ['80px',0x008000],
+        ['1em',0xff0000], [null,0xff0000]]) {
+      await page.setContent(sheet + `<style>
+        body {margin:46px 20px;line-height:20px;color:black}
+        #clip {width:80px;height:20px;overflow:hidden;background:red}
+        #ink {position:relative;top:${top}px;text-underline-offset:auto;
+          text-decoration:${thickness ? line+' green '+thickness : 'none'}}
+        </style><div id="clip"><div id="ink">XXXXXXXX</div></div>`);
+      const {rgb,box} = await capture();
+      assert.deepEqual(box,[20,46+top,80,20]);
+      const expected = Buffer.alloc(width*height*3,255);
+      for (let y=46;y<66;y++) for (let x=20;x<100;x++)
+        expected.writeUIntBE(color,(y*width+x)*3,3);
+      assert(rgb.equals(expected),line+' clipped '+(thickness || 'undecorated'));
+    }
+  }
+
+  // Surf supports skip-spaces. The pinned Chromium reference does not.
+  if (!reference) {
+    // Ahem has exact 20px advances and no pair adjustments.
+    const gaps = await show('white-space:pre;text-decoration-skip-spaces:all',' XX XX ');
+    stripe(gaps.rgb,52,4,[40,80],[100,140]);
+
+    // A single preserved run and individually decorated words must agree
+    // even where the serif face kerns a space with the next A.
+    for (const [mode, words] of [['start end',['ABCDEF']], ['all',['AB','ABCDEF']]]) {
+      const text = '   '+words.join(' ')+'   ';
+      const sample = async split => {
+        const markup = split ? '   '+words.map(word => '<span>'+word+'</span>').join(' ')+'   ' : text;
+        await page.setContent(`<!doctype html><style>
+          body {margin:8px;background:white}
+          div {font:32px/2 serif;white-space:pre;color:orange}
+          ${split ? 'span' : 'div'} {text-decoration:underline blue;text-decoration-skip-spaces:${mode}}
+          ::selection {background:transparent;color:red}
+        </style><div>${markup}</div>`);
+        const read = async () => colors(await page.screenshot(),width,height);
+        const initial = await read();
+        const selected = await page.evaluate(() => {
+          const range = document.createRange(), sel = getSelection();
+          range.selectNodeContents(document.querySelector('div'));
+          sel.removeAllRanges();
+          sel.addRange(range);
+          return sel.toString();
+        });
+        assert.equal(selected,text);
+        const active = await read();
+        assert(!active.equals(initial),'selection must change the glyphs');
+        await page.evaluate(() => getSelection().removeAllRanges());
+        assert((await read()).equals(initial),'clearing selection restores '+mode);
+        return {initial,active};
+      };
+      const expected = await sample(true), actual = await sample(false);
+      assert(actual.initial.equals(expected.initial),'preserved space boundary '+mode);
+      assert(actual.active.equals(expected.active),'selected space boundary '+mode);
+    }
+  }
+
   // Inline descendants keep the decorating font. A block re-establishes
   // the decoration using its local size, including percentage offsets.
   const relative = 'text-decoration-thickness:20%;text-underline-offset:40%';
@@ -121,6 +181,36 @@ export async function decorationLines({page, reference}, base) {
     if (!reference || style === 'wavy') {
       assert(equal,style+' restarts at an inline boundary');
       assert(cropped,style+' changed phase when clipped');
+    }
+  }
+
+  // Surf's shadow mask extends beyond the output clip. The solid underline
+  // begins at y=64, just below the bottom edge at 63. The patterns cross
+  // both horizontal clip edges. Compare the clipped result to a final crop.
+  if (!reference) {
+    const shadow = async (style, h, overflow) => {
+      await page.setContent(sheet + `<style>
+        body {margin:20px 90px}
+        #clip {width:80px;height:${h}px;overflow:${overflow}}
+        #ink {white-space:pre;position:relative;left:-73px;text-shadow:0px 0px 8px red;
+          ${style ? 'text-decoration-style:'+style : 'text-decoration:none'}}
+        </style><div id="clip"><div id="ink">XXXXXXXXXXXX</div></div>`);
+      return (await capture()).rgb;
+    };
+    const bare = await shadow(null,80,'visible');
+    for (const [style,h] of [['solid',43],['wavy',80],['dotted',80],['dashed',80]]) {
+      const visible = await shadow(style,h,'visible');
+      const clipped = await shadow(style,h,'hidden');
+      const crop = Buffer.alloc(width*height*3,255);
+      let shadowInk = false;
+      for (let y=20; y<20+h; y++) {
+        const at = (y*width+90)*3;
+        visible.copy(crop,at,at,at+80*3);
+        for (let i=at; i<at+80*3; i+=3)
+          if (visible[i] === 255 && visible[i+1] < bare[i+1]) shadowInk = true;
+      }
+      assert(shadowInk,style+' decoration must contribute red shadow inside the clip');
+      assert(clipped.equals(crop),style+' decoration must blur before clipping');
     }
   }
 }
