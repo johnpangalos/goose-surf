@@ -1267,6 +1267,7 @@ root struct Es {
     h: Hs = Hs {},
     hp_stack: i64[>..] = [],
     hp_fmt: i64[>..] = [],
+    hp_fmt_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, // their start tags' attributes, once a script may have changed them
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
     // Only the exceptional non-ancestor associations from full HTML parses.

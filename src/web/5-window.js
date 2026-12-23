@@ -1827,7 +1827,7 @@ const declareShadow = t => {
     if (sheets.length) s.adoptedStyleSheets = sheets;
   }
 };
-const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
+const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.ns(x)) continue; else if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
 const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
@@ -2183,11 +2183,14 @@ K.open = (d, keepWindow = false) => {
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
+  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
   $.parseOpen(d, replacing, K.srcdoc);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
   K.readyState = 'loading';
+  // The initial empty document reports no load of its own. The one that
+  // replaces it does. The host reports the load of an <object>.
+  if (K.frameParent && !K.svgObject) K.localLoad = true;
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
@@ -2195,6 +2198,9 @@ K.write = (d, h) => {
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);
+  // A line end can be split between two calls.
+  if (parser.cr && h[0] === '\n') h = h.slice(1);
+  if (h) parser.cr = h.endsWith('\r');
   parser.rest += h;
   parse();
 };

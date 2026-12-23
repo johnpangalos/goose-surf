@@ -319,6 +319,12 @@ fn h_put(es: Es&, n: i64) {
             parsed_form_insert(es, n, f);
         }
     }
+    // A script can leave the table directly in the document, which can't
+    // take a second element.
+    if es.nodes[p].kind == NK_DOCUMENT && es.nodes[n].kind == NK_ELEMENT {
+        var kid = es.nodes[p].first;
+        while kid >= 0 { if es.nodes[kid].kind == NK_ELEMENT { return; } kid = es.nodes[kid].next; }
+    }
     node_insert(es, p, n, b);
 }
 // Move a node to the place for `target`.
@@ -436,7 +442,26 @@ fn h_fmt_clear(es: Es&) {
         if e < 0 { return; }
     }
 }
-fn same_attrs(es: const Es&, a: i64, b: i64) -> bool {
+// Formatting elements are compared and copied as their start tags were, even
+// after a script changes their attributes. So keep a copy of each one that
+// is still listed whenever a script may run.
+fn h_fmt_keep(es: Es&) {
+    for i in es.h.fbase..es.hp_fmt.len {
+        let n = es.hp_fmt[i];
+        if n < 0 || es.hp_fmt_tags.contains(n) { continue; }
+        let copy = h_copy(es, n);
+        es.hp_fmt_tags.insert(n, copy);
+    }
+}
+fn h_fmt_token(es: const Es&, n: i64) -> i64 {
+    if es.hp_fmt_tags.count == 0 { return n; }
+    let copy = es.hp_fmt_tags.get(n);
+    if copy { return copy; }
+    return n;
+}
+fn same_attrs(es: const Es&, first: i64, second: i64) -> bool {
+    let a = h_fmt_token(es, first);
+    let b = h_fmt_token(es, second);
     var x = es.nodes[a].attr;
     var n: i64 = 0;
     while x >= 0 {
@@ -485,7 +510,7 @@ fn h_fmt_tag(es: const Es&, c: i64) -> i64 {
 }
 fn h_copy(es: Es&, src: i64) -> i64 {
     let n = h_new(es, es.nodes[src].name, 0);
-    var a = es.nodes[src].attr;
+    var a = es.nodes[h_fmt_token(es, src)].attr;
     while a >= 0 { attr_set(es, n, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
     return n;
 }
@@ -1479,6 +1504,11 @@ fn h_body_end(es: Es&, name: i64, c: i64) -> bool {
 }
 
 // The pending text, es.hp_vb.
+fn h_table_text(es: const Es&) -> bool {
+    let m = es.h.mode;
+    if m != IM_TABLE && m != IM_TBODY && m != IM_ROW { return false; }
+    return tag_has(h_top_code(es), TB_TABLEY) && !h_foreign(es, 1, 0);
+}
 fn h_chars(es: Es&) {
     var at: i64 = 0;
     let end = es.hp_vb.len;
@@ -1824,11 +1854,12 @@ fn h_markup(es: Es&) -> bool {
     if q >= end && !es.h.final { return false; }
     if d == '?' {
         // a processing instruction, if it starts like one
-        if q >= end { es.h.pos = end; if end - p > 2 && (is_html_ws(es.units[p + 2]) || h_ahead(es, p + 2, "xml") && (p + 5 == end || is_html_ws(es.units[p + 5]))) { let t = h_units_str(es, st, q); h_comment(es, t); } return true; }
+        if q == p + 2 && q >= end { es.h.pos = end; return true; }
         var k = p + 2;
         while k < q && (is_alpha_unit(es.units[k]) || es.units[k] == '_' || (k > p + 2 && (is_digit_unit(es.units[k]) || es.units[k] == '-'))) { k += 1; }
         let decl = k == p + 5 && h_ahead(es, p + 2, "xml") || k == p + 16 && h_ahead(es, p + 2, "xml-stylesheet");
         if !decl && k > p + 2 && (k == q || es.units[k] == '?' || is_html_ws(es.units[k])) {
+            if q >= end { es.h.pos = end; return true; }
             es.hp_nb.clear();
             for i in p + 2..k { es.hp_nb.push(es.units[i]); }
             let target = atom_units(es, es.hp_nb[..]);
@@ -2012,12 +2043,13 @@ fn h_run(es: Es&) -> i64 {
         }
         es.hp_vb.clear();
         var i = p;
+        var whole = false;
         while i < end {
             let t = es.units[i] as i64;
             if t == '<' {
                 if i + 1 >= end { if es.h.final { es.hp_vb.push('<'); i += 1; } break; }
                 let d = es.units[i + 1] as i64;
-                if is_alpha_unit(d) || d == '!' || d == '?' || (d == '/' && (i + 2 < end || !es.h.final)) { break; }
+                if is_alpha_unit(d) || d == '!' || d == '?' || (d == '/' && (i + 2 < end || !es.h.final)) { whole = true; break; }
             }
             if t == '&' {
                 if !es.h.final {
@@ -2033,6 +2065,9 @@ fn h_run(es: Es&) -> i64 {
             i += 1;
         }
         if i == p { return -1; }
+        // White space in a table is foster parented only next to other text,
+        // so wait for the token after it.
+        if !whole && !es.h.final && h_table_text(es) { return -1; }
         es.h.pos = i;
         h_drop_nl(es);
         if es.hp_vb.len > 0 { h_chars(es); }
@@ -2074,6 +2109,7 @@ fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
     es.h.end = s.start + s.len;
     es.h.final = final;
     let r = h_run(es);
+    h_fmt_keep(es);
     es.hp_lines = 0;
     for i in s.start..es.h.pos { if es.units[i] == 10 { es.hp_lines += 1; } }
     return r;
