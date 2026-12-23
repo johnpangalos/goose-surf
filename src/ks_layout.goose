@@ -15,6 +15,7 @@ import ks_columns;
 import ks_pages;
 import ks_table;
 import ks_ruby;
+import ks_mathml;
 import ks_letters;
 import ks_textcase;
 import ks_fallback;
@@ -796,7 +797,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_RUBY_TEXT { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) && !ruby_rtc(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if d == W_RUBY_TEXT_CONTAINER { inl = true; lay_has_ruby = true; if !ruby_in(es, es.boxes[b].parent) { k = BX_INLINE; } }
     else if d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER { k = BX_INLINE; inl = true; lay_has_ruby = true; }
-    else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST { inl = true; }
+    else if d == W_INLINE_BLOCK || d == W_INLINE_ROOT_LIST || d == W_MATH { inl = true; }
     else if d == W_FLEX { k = BX_FLEX; }
     else if d == W_INLINE_FLEX { k = BX_FLEX; inl = true; }
     else if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { if line_clamp(es, st) == 0 { k = BX_FLEX; } inl = d == W_INLINE_WEBKIT_BOX; }
@@ -811,6 +812,8 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     if k != BX_FLEX && k != BX_GRID && control_container(es, b) { k = BX_BLOCK; }
     es.boxes[b].kind = k as u8;
     es.boxes[b].inl = inl;
+    let n = es.boxes[b].node;
+    if (d == W_MATH || d == W_BLOCK_MATH || d == W_TABLE_CELL) && math_kind(es, n) != 0 { es.boxes[b].math = true; }
     if legend_box(es, b) && es.boxes[b].parent >= 0 && is_el(es, es.boxes[es.boxes[b].parent].node, A_FIELDSET) {
         es.boxes[b].inl = false;
         if k == BX_INLINE || k == BX_ROW || k == BX_GROUP { es.boxes[b].kind = BX_BLOCK as u8; }
@@ -822,7 +825,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let f = float_side(es, b, X_FLOAT);
         if f == W_LEFT { es.boxes[b].out = 1; } else if f == W_RIGHT { es.boxes[b].out = 2; }
         let p = es.boxes[b].parent;
-        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
+        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID || es.boxes[p].math) { es.boxes[b].out = 0; }
     }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -1313,6 +1316,12 @@ fn split_edges(es: const Es&, b: i64) -> bool, bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
+    // Every child of a formula is a box of its own; runs of text are one.
+    if es.boxes[b].math {
+        wrap_parts(es, b);
+        wrap_runs(es, b, 1);
+        return;
+    }
     if lay_has_ruby && (k == BX_BLOCK || k == BX_INLINE) {
         if k == BX_BLOCK && ruby_in(es, b) { ruby_fixup(es, b, false); }
         else if !ruby_in(es, b) && !ruby_rtc(es, b) { ruby_fixup(es, b, true); }
@@ -2893,6 +2902,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     var lo = 0.0;
     var hi = 0.0;
     if k == BX_TABLE { return table_intrinsic(es, b); }
+    if es.boxes[b].math { let w = math_intrinsic(es, b); return w, w; }
     if k == BX_BLOCK && es.boxes[b].ifc {
         let mark = es.items.len;
         es.il_ws = true;
@@ -3059,6 +3069,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
 fn is_bfc(es: const Es&, b: i64) -> bool {
     if es.boxes[b].kind != BX_BLOCK { return true; }
     let parent = es.boxes[b].parent;
+    if es.boxes[b].math || parent >= 0 && es.boxes[parent].math { return true; }
     // Anonymous table cells contain their children's margins just
     // like explicit cells, even when the first margin is negative.
     if es.boxes[b].anon {
@@ -3409,7 +3420,8 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         }
         es.clamp = LineClamp { left: lines, root: b, bottom: bottom, dots: block_mark(es, st) };
     }
-    if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
+    if es.boxes[b].math { content = lay_mathml(es, b, cw); }
+    else if es.boxes[b].ruby == 1 { content = lay_ruby(es, b, cw); }
     else if kind == BX_BLOCK && !anon && node_code(es, node) == HT_FRAMESET {
         content = max(0.0, ch);
         size_frameset(es, b, cw, content);

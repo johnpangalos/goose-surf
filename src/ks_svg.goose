@@ -1156,8 +1156,10 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         es.svg_contexts.push(SvgContext { parent: context, owner: n, resource: t, matrix: es.pm, bounds: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } });
         svg_lend(es, t, st, depth);
         if viewport {
-            let w = svg_len(es, n, "width", es.svg_w, es.svg_w); let h = svg_len(es, n, "height", es.svg_h, es.svg_h);
+            let outer = es.pm;
+            let w, h = svg_use_size(es, n, t);
             svg_view(es, t, w, h, depth + 1);
+            es.pm = outer;
         } else { svg_el(es, t, depth + 1); }
         svg_return(es, t);
         es.svg_contexts.resize(es.svg_context); es.svg_context = context;
@@ -1181,6 +1183,19 @@ recursive fn svg_body(es: Es&, n: i64, st: i64, depth: i64) {
         return;
     }
     svg_kids(es, n, depth + 1);
+}
+// The viewport <use> n gives the symbol or svg element t that it shows, with
+// es.pm at the use's x and y: moves to where it starts and returns its size.
+// The size the use says wins over the svg element's own; 100% if neither does.
+fn svg_use_size(es: Es&, n: i64, t: i64) -> f64, f64 {
+    var w = es.svg_w; var h = es.svg_h;
+    if es.nodes[t].style >= 0 { svg_transform(es, t, es.nodes[t].style); }
+    if svg_is(es, t, "svg") {
+        pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, t, "x", es.svg_w, 0.0), svg_len(es, t, "y", es.svg_h, 0.0));
+        w = svg_len(es, t, "width", es.svg_w, es.svg_w); h = svg_len(es, t, "height", es.svg_h, es.svg_h);
+    }
+    w = svg_len(es, n, "width", es.svg_w, w); h = svg_len(es, n, "height", es.svg_h, h);
+    return w, h;
 }
 // What <use> shows is styled as if it were inside it.
 recursive fn svg_borrow(es: Es&, n: i64, st: i64, depth: i64) {
@@ -1470,7 +1485,18 @@ recursive fn svg_bbox_add(es: Es&, n: i64, depth: i64, top: bool, stroke: bool) 
     else if svg_is(es, n, "use") {
         let t = svg_href(es, n);
         pm_mul(es, 1.0, 0.0, 0.0, 1.0, svg_len(es, n, "x", es.svg_w, 0.0), svg_len(es, n, "y", es.svg_h, 0.0));
-        if t >= 0 { svg_bbox_add(es, t, depth + 1, false, stroke); }
+        if t >= 0 && (svg_is(es, t, "symbol") || svg_is(es, t, "svg")) {
+            let ow = es.svg_w; let oh = es.svg_h;
+            if es.nodes[t].style >= 0 && s_kw(es, es.nodes[t].style, X_DISPLAY) != W_NONE {
+                let w, h = svg_use_size(es, n, t);
+                if w > 0.0 && h > 0.0 && svg_view_in(es, t, w, h) {
+                    var c = es.nodes[t].first;
+                    while c >= 0 { svg_bbox_add(es, c, depth + 2, false, stroke); c = es.nodes[c].next; }
+                }
+            }
+            es.svg_w = ow; es.svg_h = oh;
+        }
+        else if t >= 0 { svg_bbox_add(es, t, depth + 1, false, stroke); }
     }
     else if svg_is(es, n, "switch") {
         let child = svg_switch_child(es, n);
@@ -1829,6 +1855,8 @@ fn segs_along(es: const Es&, d0: f64) -> f64, f64 {
 fn svg_info_space(es: Es&, n: i64) {
     es.svg_w = 300.0; es.svg_h = 150.0;
     var p = es.nodes[n].parent;
+    // What is in the outermost svg is measured against its own viewport.
+    if es.nodes[n].ns == 1 && svg_is(es, n, "svg") && !svg_nested_viewport(es, n) { p = n as! i32; }
     while p >= 0 {
         if es.nodes[p].ns == 1 && svg_is(es, p, "svg") {
             var v: f64[4] = [0.0; 4];
@@ -2257,10 +2285,17 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
         if t >= 0 {
             let ow = es.svg_w; let oh = es.svg_h;
             let ux = svg_len(es, n, "x", ow, 0.0); let uy = svg_len(es, n, "y", oh, 0.0);
-            let uw = svg_len(es, n, "width", ow, ow); let uh = svg_len(es, n, "height", oh, oh);
             pm_mul(es, 1.0, 0.0, 0.0, 1.0, ux, uy);
             svg_borrow(es, t, st, depth);
-            if svg_is(es, t, "symbol") || svg_is(es, t, "svg") { if svg_view_in(es, t, uw, uh) { hit = svg_hit_kids(es, t, x, y, depth + 1); } }
+            if svg_is(es, t, "symbol") || svg_is(es, t, "svg") {
+                let uw, uh = svg_use_size(es, n, t);
+                var inside = uw > 0.0 && uh > 0.0;
+                if inside && es.nodes[t].style >= 0 && s_kw(es, es.nodes[t].style, X_OVERFLOW_X) != W_VISIBLE {
+                    let lx, ly, ok = pm_in(es, x, y);
+                    inside = ok && lx >= 0.0 && ly >= 0.0 && lx < uw && ly < uh;
+                }
+                if inside && svg_view_in(es, t, uw, uh) { hit = svg_hit_kids(es, t, x, y, depth + 1); }
+            }
             else { hit = svg_hit_el(es, t, x, y, depth + 1); }
             svg_return(es, t);
             es.svg_w = ow; es.svg_h = oh;

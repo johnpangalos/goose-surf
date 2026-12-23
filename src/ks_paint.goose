@@ -1,4 +1,5 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
+import ks_mathml;
 import ks_place;
 import ks_vertical;
 import os;
@@ -3297,6 +3298,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     else if vertical_caps { draw_decor(es, d.box, q.ax + cap_left, q.ay, q.w - cap_left - cap_right, q.h, false, false); }
     else { draw_decor(es, d.box, q.ax, q.ay + top, q.w, q.h - top - bottom, false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
+    if q.math { draw_math(es, d.box); }
     if q.kind == BX_REPL {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {

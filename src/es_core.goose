@@ -714,6 +714,7 @@ struct LBox {
     vertical_stack: bool = false,
     pct: bool = false,        // has percentages of a height that is not known
     cut: bool = false, bare: bool = false, hid: bool = false,
+    math: bool = false,       // lays its children out as MathML does
     x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0,
     ax: f64 = 0.0, ay: f64 = 0.0,
 }

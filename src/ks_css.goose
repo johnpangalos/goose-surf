@@ -150,7 +150,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("input:not([type=range i],[type=checkbox i],[type=radio i]){overflow:clip!important}textarea{overflow:auto}:is(input,textarea,button):disabled{color:#545454}select:disabled,select:disabled option{color:graytext}\n");
     b.append(":is(input,textarea):disabled{border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}input:is([type=checkbox i],[type=radio i],[type=range i],[type=file i]):disabled{background-color:transparent}\n");
     b.append(":is(button,input[type=submit i],input[type=button i],input[type=reset i],input[type=color i]):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}\n");
-    b.append("*|marker,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
+    b.append("*|marker,*|symbol,*|foreignObject{overflow:hidden}img,*|svg,canvas,video,iframe,embed,object{overflow:clip}\n");
     b.append("progress,meter{display:inline-block;box-sizing:border-box;inline-size:10em;block-size:1em;vertical-align:-.2em}meter{inline-size:5em}\n");
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
@@ -176,7 +176,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
-    b.append("math|math{display:inline;math-style:compact;math-depth:0}math|math[display=block i]{display:block;math-style:normal}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
+    b.append("math|*{display:block math;writing-mode:horizontal-tb!important}math|math{display:inline math;math-style:compact;math-depth:0;direction:ltr;text-indent:0;letter-spacing:normal;word-spacing:normal;line-height:normal;font-family:math;font-style:normal;font-weight:normal}math|math[display=block i]{display:block math;math-style:normal}math|mtable{display:inline-table;math-style:compact}math|mtr{display:table-row}math|mtd{display:table-cell;text-align:center;padding:0.5ex 0.4em}math|msub>math|*:not(:first-child),math|msup>math|*:not(:first-child),math|msubsup>math|*:not(:first-child),math|mmultiscripts>math|*:not(:first-child),math|munder>math|*:not(:first-child),math|mover>math|*:not(:first-child),math|munderover>math|*:not(:first-child),math|mroot>math|*:not(:first-child),math|math:not([display=block i]) math|mfrac>math|*{font-size:71%}math|semantics>math|*:not(:first-child),math|maction>math|*:not(:first-child){display:none}math|mphantom{visibility:hidden}math|mi{text-transform:math-auto}math|mi[mathvariant=normal i]{text-transform:none}math|*[displaystyle=true i]{math-style:normal}math|*[displaystyle=false i]{math-style:compact}math|mmultiscripts>math|*:not(:first-child){math-depth:add(1)}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
@@ -1662,7 +1662,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-flex") { css_push(es, id, cv_kw(W_FLEX), imp); return; }
         if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "-webkit-inline-flex") { css_push(es, id, cv_kw(W_INLINE_FLEX), imp); return; }
-        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_INLINE), imp); return; }
+        if n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "math") { css_push(es, id, cv_kw(W_MATH), imp); return; }
         if n > 1 || !css_display_ok(es, t) { return; }
         css_push(es, id, cv_kw(t.s), imp);
         return;
@@ -1719,6 +1719,7 @@ fn css_display_pair(es: const Es&, m: i64, n: i64) -> i64 {
         return if ins == W_FLOW_ROOT { W_ROOT_LIST } else { W_LIST_ITEM };
     }
     if ins == W_RUBY { return if out == W_BLOCK { W_BLOCK_RUBY } else { W_RUBY }; }
+    if ins == W_MATH { return if out == W_BLOCK { W_BLOCK_MATH } else { W_MATH }; }
     if out == W_INLINE {
         if ins == W_FLEX { return W_INLINE_FLEX; }
         if ins == W_GRID { return W_INLINE_GRID; }
@@ -9298,6 +9299,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         style_blockify(es, st);
     }
     else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    // Only MathML has a math layout.
+    if es.nodes[n].ns != 2 {
+        let d = s_kw(es, st, X_DISPLAY);
+        if d == W_MATH { es.cvals[at + X_DISPLAY] = cv_kw(W_INLINE); }
+        else if d == W_BLOCK_MATH { es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK); }
+    }
     es.styles[st].ruby_flow = false;
     if es.styles[st].parent < 0 {
         style_blockify(es, st);
@@ -9308,6 +9315,8 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
         let pd = s_kw(es, up, X_DISPLAY);
         if pd == W_FLEX || pd == W_INLINE_FLEX || pd == W_GRID || pd == W_INLINE_GRID || pd == W_GRID_LANES || pd == W_INLINE_GRID_LANES { style_blockify(es, st); }
+        // Every child of a formula is a box of its own.
+        else if (pd == W_MATH || pd == W_BLOCK_MATH) && math_kind(es, es.styles[up].node) != 0 { style_blockify(es, st); }
         // An inline that changes writing mode establishes a formatting
         // context of its own. Its contents cannot share the parent's line.
         else if es.cvals[at + X_DISPLAY].s == W_INLINE &&
@@ -9379,6 +9388,7 @@ fn inline_display(d: i64) -> i64 {
     if d == W_GRID_LANES { return W_INLINE_GRID_LANES; }
     if d == W_TABLE { return W_INLINE_TABLE; }
     if d == W_BLOCK_RUBY { return W_RUBY; }
+    if d == W_BLOCK_MATH { return W_MATH; }
     if d == W_LIST_ITEM { return W_INLINE_LIST; }
     if d == W_ROOT_LIST { return W_INLINE_ROOT_LIST; }
     return d;
@@ -9388,6 +9398,7 @@ fn style_blockify(es: Es&, st: i64) {
     var to = d;
     if d == W_INLINE || d == W_RUBY_BASE || d == W_RUBY_TEXT || d == W_INLINE_BLOCK || d == W_TABLE_CELL || d == W_TABLE_ROW || d == W_TABLE_CAPTION || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP { to = W_BLOCK; }
     else if d == W_RUBY { to = W_BLOCK_RUBY; }
+    else if d == W_MATH { to = W_BLOCK_MATH; }
     else if d == W_INLINE_LIST { to = W_LIST_ITEM; }
     else if d == W_INLINE_ROOT_LIST { to = W_ROOT_LIST; }
     else if d == W_INLINE_FLEX { to = W_FLEX; }
