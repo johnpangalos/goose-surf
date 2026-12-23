@@ -1,0 +1,63 @@
+[
+ {
+  "id": "dom-clipboard-events",
+  "title": "Copy, cut and paste fire clipboard events with clipboardData",
+  "goal": "Per the Clipboard API and events standard, Ctrl+C, Ctrl+X, Ctrl+V and document.execCommand('copy'/'cut') fire trusted, bubbling, cancelable copy, cut and paste ClipboardEvents at the focused element or the selection, with event.clipboardData a DataTransfer. Today no such event fires (only an internal clipboard string in src/web/6-input.js; see K.clip). On copy/cut, clipboardData starts empty; if the listener calls preventDefault(), what it set with setData is put on the clipboard (nothing is deleted on cut); otherwise the selected text is copied, and cut removes it from editable text with an input event of inputType deleteByCut. execCommand('copy') fires the event even with nothing selected, so scripts can supply their own data. On paste, getData('text/plain') and 'text/html' give the clipboard content, set data is read-only; preventDefault() stops the insertion; otherwise beforeinput and input fire with inputType insertFromPaste and the text is inserted. The same clipboard holds across elements. Ctrl+V in an input inserts plain text. execCommand('paste') may stay refused.",
+  "tests": [
+   "editableAndUndo",
+   "textControlCommandHistory",
+   "keyboard"
+  ]
+ },
+ {
+  "id": "dom-select-typeahead",
+  "title": "Typing a letter on a focused select picks the matching option",
+  "goal": "Browsers give a focused <select> type-ahead: a printable key pressed without Ctrl, Alt or Meta selects the next option after the currently selected one whose label (the label attribute, else the text with leading and trailing whitespace stripped) starts with the typed text, ignoring case, wrapping to the start. Disabled options and options in a disabled optgroup are skipped. When the selection changes this way, a trusted input event and then a change event fire; when nothing matches or only the current option matches, neither fires. preventDefault() on keydown stops it, and a disabled select does nothing. It works for drop-down selects and list boxes (size > 1 or multiple, where the match becomes the only selected option). Today letters do nothing; arrows, Home and End already work (see src/web/6-input.js).",
+  "tests": [
+   "keyboard",
+   "forms"
+  ]
+ },
+ {
+  "id": "dom-date-time-keys",
+  "title": "Date and time inputs edit fields with the keyboard",
+  "goal": "A focused date, time, month or datetime-local input is a set of fields (HTML leaves the control to the browser; follow Chromium in en-US: month/day/year, 12-hour hour/minute AM-PM, month name then year). Focus by focus() is on the first field. A digit starts typing that field, so on a full value pressing 7 in a date makes the month July and 5 in a time makes the hour 5, keeping AM or PM. ArrowUp/ArrowDown step the first field by one and wrap inside it without carrying (December to January keeps the year; hour 11 AM up gives 12 AM). Backspace or Delete clears the field, so value becomes ''. A change of value fires input and change. Letters and other characters never enter the value: today pressing '1' on an empty date input leaves value '1', and arrows do nothing. An empty or partly filled input has value ''. disabled and readonly inputs don't change, and preventDefault() on keydown stops the edit. min and max do not limit the stepping of a field. Later keys may move between fields (ArrowRight, /, :) as Chromium does. See src/web/6-input.js.",
+  "tests": [
+   "typedInputs",
+   "keyboard",
+   "forms"
+  ]
+ },
+ {
+  "id": "dom-focus-shadow-hosts",
+  "title": "Shadow hosts match :focus, and delegatesFocus picks the right element",
+  "goal": "HTML standard: when the focused element is inside a shadow tree, every shadow host above it matches :focus and :focus-within, as in Chromium (document.activeElement stays the outermost host). Today host.matches(':focus') and ':focus-within' are false. With attachShadow({delegatesFocus:true}), host.focus() focuses the focus delegate: an element in the shadow tree with autofocus, else the first focusable one in tree order, skipping disabled and not rendered elements and descending into nested delegating hosts; with none, nothing happens. If focus is already inside the shadow tree, host.focus() leaves it where it is. host.blur() blurs it. See src/web/6-top-layer.js (delegates) and focus code.",
+  "tests": [
+   "shadow",
+   "shadowEventActivation",
+   "focusAndAccessKey",
+   "tabThroughFrame"
+  ]
+ },
+ {
+  "id": "dom-iframe-removal-pagehide",
+  "title": "Removing or navigating an iframe fires pagehide in its document",
+  "goal": "HTML standard, unload and destroy a document: when an iframe (or an ancestor of it) is removed from the document, or the iframe is navigated to another page, the old document's window gets a trusted pagehide event (PageTransitionEvent, persisted false), then its document becomes hidden (document.visibilityState is 'hidden', visibilitychange fires at the document). Nested frames get the same. It happens synchronously during remove(), while the frame's window still works (it can post messages and write to its parent); listeners added with onpagehide count too. An exception in a listener doesn't stop the removal. Today removing a frame fires nothing (src/web/7-frames.js fires pagehide only in some paths). Whether unload fires on removal is left open.",
+  "tests": [
+   "frames",
+   "detachedFrames",
+   "frameReplacement",
+   "frameHistory"
+  ]
+ },
+ {
+  "id": "dom-media-wav-audio",
+  "title": "Audio elements load and play WAV files",
+  "goal": "Today new Audio(url) or <audio src> with a WAV file fails with an error event and canPlayType('audio/wav') is ''; only video is decoded (src/web/3-m-video.js). Support RIFF/WAVE with PCM (8, 16, 24, 32 bit) and 32-bit float data, any channel count and sample rate, from http, blob: and data: URLs and from <source> children. No sound has to come out. canPlayType answers 'maybe' or 'probably' for audio/wav, audio/x-wav and audio/wave ('probably' with codecs=1). Loading fires loadstart, durationchange, loadedmetadata, loadeddata, canplay, canplaythrough, with duration = sample frames / rate and readyState 4. play(), pause(), currentTime (seeking, seeked), playbackRate, loop, ended and timeupdate behave per the HTML media element rules as they do for video. A truncated or non-WAV file sets error.code 4 (MEDIA_ERR_SRC_NOT_SUPPORTED) and play() rejects with NotSupportedError.",
+  "tests": [
+   "mediaTrackLifecycle",
+   "mediaData",
+   "videoFrame"
+  ]
+ }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "svg-viewport-percent-ctm",
+    "title": "SVG getCTM() and percentage lengths stop throwing and give browser values",
+    "goal": "SVG 2 and CSSOM View: getCTM() of an SVG graphics element returns the matrix from its user space to the nearest viewport element's viewport (including that viewport's viewBox and preserveAspectRatio, and the transforms in between); getScreenCTM() returns the matrix to client coordinates. An SVGLength given in percent (rect x/y/width/height, circle cx/r and so on) reads through baseVal.value and animVal.value as pixels of the nearest viewport (its viewBox size if it has one; width for x-like, height for y-like, normalized diagonal sqrt((w*w+h*h)/2) for r), and writing value or convertToSpecifiedUnits keeps working. Today, on an ordinary <svg width=200 height=100> with no viewBox, getCTM(), and .value of a percentage length, throw TypeError \"Cannot read properties of undefined (reading 'Symbol()')\". Both must hold with and without a viewBox, for nested <svg> and <g>. Code: src/web/3-j-svg.js (viewportOf, viewBoxOf, unitSize, matrixTo, getCTM, getScreenCTM).",
+    "tests": ["svgInterfaces", "svgTransforms", "svgDimensions", "svgViewportPan"]
+  },
+  {
+    "id": "svg-image-use-styles",
+    "title": "Style sheet rules reach <use> copies in SVG drawn as an image",
+    "goal": "SVG 2 (the use element): the copy a <use> shows is styled by the document's style sheets, matching the referenced element by its type, class and id, and inheriting from the <use> element. Today, when an SVG image (an <img> or new Image() with an SVG source) is drawn with canvas drawImage, a <style> rule such as .a{fill:lime} or rect{stroke:blue} applies to elements drawn directly but not to the copy made by <use href=\"#r\">, which paints with the default black fill; only style and presentation attributes and inheritance from <use> work. A matching style rule must also win over a presentation attribute on the referenced element, and display:none from a rule must hide the copy. This holds whether the referenced element comes before or after the <use>, and for <use> of a <g> or <symbol>. Selectors that depend on ancestors of the referenced element need no particular behavior. Code: the SVG painting in src/ks_svg*.goose and where SVG images are styled.",
+    "tests": ["svgImageLifecycle", "svgImageSubresources", "svgEmbeddedDrawing", "svgPaintCascade"]
+  },
+  {
+    "id": "css-text-transform-case",
+    "title": "text-transform uses full Unicode case mapping and word-wise capitalize",
+    "goal": "CSS Text 3 section 2.1: text-transform uppercase, lowercase and capitalize use Unicode full case mappings, including SpecialCasing (conditional and language-specific rules). Today innerText and layout get several wrong: uppercase leaves the ligature U+FB01 (should become FI) and accented Greek such as U+03AC; layout keeps one glyph for a sharp s (ß) although innerText says SS, so widths differ from the same text written as SS; lowercase of Greek capital sigma at the end of a word gives σ instead of final ς; capitalize should use the titlecase mapping (ǆ becomes ǅ). Decisions the standard leaves open, to follow as Chromium does: capitalize starts a new word after a hyphen or an opening parenthesis (\"hello-world (abc)\" becomes \"Hello-World (Abc)\") but not after an apostrophe or a digit (\"o'brien 1st\" becomes \"O'brien 1st\"); with lang=el, uppercase drops the tonos (ά becomes Α); with lang=nl, capitalize turns a word-initial ij into IJ. Turkish dotted i already works. Code: src/ks_layout.goose (W_UPPERCASE, W_CAPITALIZE) and the innerText path.",
+    "tests": ["textFragments", "textBuffers", "layoutMode", "textareaReplacementNewlines"]
+  },
+  {
+    "id": "css-filter-interpolation",
+    "title": "filter and backdrop-filter lists interpolate in animations and transitions",
+    "goal": "Filter Effects 1, section \"Interpolation of filters\": in Web Animations, CSS animations and transitions, two filter function lists interpolate function by function; `none`, or the missing tail of the shorter list, is filled with the other list's functions at their initial values for interpolation (blur(0), brightness(1), opacity(1), hue-rotate(0deg), grayscale(0), drop-shadow with zero offsets and transparent color, and so on); lists whose functions differ at the same position interpolate discretely. drop-shadow interpolates offsets, blur and color. Applies to filter and backdrop-filter. Today getComputedStyle mid-animation gives blur(NaNpx) and brightness(NaN), and drop-shadow jumps instead of interpolating. Computed values serialize as browsers do, e.g. blur(2px) and drop-shadow(rgb(128, 0, 128) 1px 2px 3px). Code: the interpolation in src/web/2-c-css-style.js / src/web/8-motion.js (find where filter values are mixed).",
+    "tests": ["animationLifecycle", "pseudoTransitions", "animatedTransforms"]
+  },
+  {
+    "id": "css-spacing-normal-interpolation",
+    "title": "letter-spacing and word-spacing interpolate between normal and a length",
+    "goal": "CSS Text 3 / Web Animations: the computed value of letter-spacing: normal and word-spacing: normal is a zero length for interpolation, so an animation or transition between normal and a length (either direction, any length unit) interpolates smoothly; e.g. halfway from letter-spacing normal to 4px the computed value is 2px, and changing p's letter-spacing from its initial value to 4px under `transition: letter-spacing 10s` starts a CSSTransition listed by document.getAnimations(). Today both jump to the end value discretely and no transition is created. When not animating, getComputedStyle still serializes normal as \"normal\", as Chromium does. Code: src/web/2-c-css-style.js (interpolation and transition start) and src/web/8-motion.js.",
+    "tests": ["cssKeyframes", "inheritedTransitions", "pseudoAnimations"]
+  },
+  {
+    "id": "css-details-content",
+    "title": "::details-content styles the content box of <details>",
+    "goal": "CSS Pseudo-Elements 4 and the HTML rendering section (Baseline 2025): the content of a <details> (everything but its summary) sits in a ::details-content pseudo-element, a block box that is the parent of that content for inheritance and layout, with content-visibility: hidden while the details is closed. Author rules on ::details-content must work: inherited properties such as color reach the content; padding, margin, block-size/height and display affect layout; `details[open]::details-content` follows opening and closing; content-visibility: visible shows the content of a closed details; getComputedStyle(details, '::details-content') reports the values (display block by default). Today ::details-content parses and getComputedStyle reports some values, but it has no effect on the content's styles or layout. Rules added or changed later must take effect. Transitions on the pseudo-element are not required. Code: UA sheet in src/ks_css.goose and layout of details in the .goose files.",
+    "tests": ["pseudoTargets", "listMarkerLayout", "layoutMode"]
+  }
+]
