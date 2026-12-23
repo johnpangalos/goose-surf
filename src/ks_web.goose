@@ -2408,6 +2408,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if a0.k != VK_OBJ { return v_undef(), throw_type(es, "hide requires object"); }
         let key, ok = to_key(es, a1);
         if !ok { return v_undef(), false; }
+        if es.objs[a0.r].cls == OC_PROXY {
+            // Define through the proxy so its target owns the property.
+            // Reads go to the target and never see one on the proxy itself.
+            let hidden: Val[6] = [v_bool(false), v_bool(true), a2, v_bool(true), v_hole(), v_hole()];
+            let defined, called = apply_descriptor(es, a0.r, key, hidden);
+            if !called { return v_undef(), false; }
+            if !defined { return v_undef(), throw_type(es, "Cannot define hidden property"); }
+            return a2, true;
+        }
         put_prop(es, a0.r, key, a2, PF_HIDDEN);
         return a2, true;
     }
