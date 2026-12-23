@@ -11,6 +11,9 @@ import { colors } from './reference-png.mjs';
 // Compare offline page geometry and every RGB pixel against the pinned shell.
 const root = fileURLToPath(new URL('../', import.meta.url));
 
+// Some machines ask for hinted glyphs, whose bounds are other than ours.
+const unhinted = {...process.env, FONTCONFIG_FILE: join(root, 'tools/unhinted-fonts.conf')};
+
 // setContent replaces the markup but keeps global lexical bindings.
 // Navigate after a scripted fixture so later scripts can redeclare names.
 const scripted = html => /<script\b|\son[a-z]+\s*=/i.test(html);
@@ -29,7 +32,7 @@ export async function* capturePairs(cases, viewport, expression, runtime = join(
   }
   const { chromium } = await import(pathToFileURL(join(pkg,'index.mjs')));
   const browser = await chromium.launch({executablePath:shell,
-    chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',args});
+    chromiumSandbox:process.env.KITESURF_REFERENCE_NO_SANDBOX!=='1',args,env:unhinted});
   try {
     const page=await browser.newPage({viewport});
     await page.route('**/*',r=>r.abort());
@@ -82,7 +85,7 @@ async function* hostedPairs(cases, viewport, expression, runtime, shell, args, f
     const browserWSEndpoint=first.value?.match(/ws:\/\/\S+/)?.[0];
     assert(browserWSEndpoint,'No Goose browser endpoint');
     goose=await puppeteer.connect({browserWSEndpoint});
-    chrome=await puppeteer.launch({executablePath:shell,headless:'shell',args});
+    chrome=await puppeteer.launch({executablePath:shell,headless:'shell',args,env:unhinted});
     const open=async browser=>{
       const page=await browser.newPage();
       await page.setViewport(viewport);
