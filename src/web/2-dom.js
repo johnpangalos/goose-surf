@@ -1902,7 +1902,8 @@ const mergeAdjacentText = root => {
     }
   }
 };
-const sanitizeNode = (root, rawCfg) => {
+// unsafe: remove only what the configuration names.
+const sanitizeNode = (root, rawCfg, unsafe = false) => {
   const cfg = rawCfg && typeof rawCfg === 'object' && 'defaultMode' in rawCfg ? rawCfg : normalizeSanitizer(rawCfg);
   const elKey = (name, ns) => `${ns ?? ''}|${name}`;
   const allowEls = cfg.elements ? new Map(cfg.elements.map(e => [elKey(e.name, e.namespace), e])) : null;
@@ -1922,7 +1923,7 @@ const sanitizeNode = (root, rawCfg) => {
         let action = 'keep', elRule = null;
         if (dropEls && dropEls.has(key)) action = 'drop';
         else if (unwrapEls && unwrapEls.has(key)) action = 'unwrap';
-        else if (SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
+        else if (!unsafe && SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
         else if (allowEls) { elRule = allowEls.get(key); if (!elRule) action = 'drop'; }
         else if (cfg.defaultMode) {
           if (ns !== NS[0] || SAN_DEFAULT_DROP.has(nm) || !SAN_DEFAULT_KEEP.has(nm)) action = 'drop';
@@ -1941,18 +1942,20 @@ const sanitizeNode = (root, rawCfg) => {
             const isData = !a.ns && a.local.startsWith('data-');
             const isEvent = !a.ns && a.local.startsWith('on');
             let keepAttr = true;
-            if (isEvent) keepAttr = false;
+            if (isEvent && !unsafe) keepAttr = false;
             else if (perDrop && perDrop.has(ak)) keepAttr = false;
             else if (dropAttrs && dropAttrs.has(ak)) keepAttr = false;
             else if (perAllow) keepAttr = perAllow.has(ak) || (allowAttrs && allowAttrs.has(ak)) || (cfg.dataAttributes && isData);
             else if (allowAttrs) keepAttr = allowAttrs.has(ak) || (cfg.dataAttributes && isData);
             else if (isData && !cfg.dataAttributes) keepAttr = false;
             else if (cfg.defaultMode && !a.ns && a.local === 'rel') keepAttr = false;
-            if (keepAttr && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
+            if (keepAttr && !unsafe && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
             if (!keepAttr) dropAttr(c, a);
           }
           walk(c);
           if (nm === 'template' && $.ns(c) === 0) walk(c.content);
+          const shadow = unsafe && $.shadow(c, false);
+          if (shadow) walk(shadow);
         }
       }
       c = nx;

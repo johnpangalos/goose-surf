@@ -269,6 +269,49 @@ const videoCanPlay = type => {
 const mediaState = n => n[MOVIE] || hide(n,MOVIE,{time:0, pending:[], index:-1, decoder:0});
 const mediaTime = s => !s ? 0 : s.clock == null ? s.time :
   Math.min(s.movie.duration, s.time + Math.max(0,K.now()-s.clock)/1000);
+// TimeRanges is a snapshot: ascending ranges that neither overlap nor touch.
+const RANGES = $.symbol('time ranges'), DEFAULT_RATE = $.symbol('default playback rate');
+const rangeEdge = (ranges,args,edge,method) => {
+  const list = ranges?.[RANGES];
+  if (!list) throw new TypeError('Illegal invocation');
+  need(1,args,`'${method}' on 'TimeRanges'`);
+  const i = toULong(args[0]);
+  if (i >= list.length) fail('IndexSizeError',`Failed to execute '${method}' on 'TimeRanges': The index provided (${i}) is not less than the number of ranges (${list.length}).`);
+  return list[i][edge];
+};
+class TimeRanges {
+  constructor() { illegal(); }
+  get length() { if (!this?.[RANGES]) throw new TypeError('Illegal invocation'); return this[RANGES].length; }
+  start(index) { return rangeEdge(this,arguments,0,'start'); }
+  end(index) { return rangeEdge(this,arguments,1,'end'); }
+}
+tag(TimeRanges,'TimeRanges');
+const timeRanges = list => {
+  const ranges = Object.create(TimeRanges.prototype);
+  hide(ranges,RANGES,list);
+  return ranges;
+};
+const addRange = (list,start,end) => {
+  if (!(end > start)) return list;
+  const out = [];
+  for (const [a,b] of list) {
+    if (b < start || a > end) out.push([a,b]);
+    else { start = Math.min(a,start); end = Math.max(b,end); }
+  }
+  out.push([start,end]);
+  return out.sort((x,y) => x[0]-y[0]);
+};
+const mediaElement = (n,name) => {
+  if (!$.isNode(n) || $.ns(n) !== 0 || ($.name(n) !== 'video' && $.name(n) !== 'audio')) throw new TypeError(`Failed to access '${name}' on 'HTMLMediaElement': Illegal invocation`);
+  return n;
+};
+const wholeMovie = n => (n[MOVIE]?.ready ? [[0,n[MOVIE].movie.duration]] : []);
+// While the clock runs, s.time is where this stretch of playback began.
+const playedRanges = s => {
+  const list = s?.played || [];
+  return s?.clock == null ? list : addRange(list,s.time,mediaTime(s));
+};
+const notePlayed = s => { if (s.clock != null) s.played = playedRanges(s); };
 const mediaCues = (n,tick = false) => {
   if (n[TRACK]) for (const track of n[TRACK][TRACK]) updateActiveCues(track,tick);
 };
@@ -279,6 +322,7 @@ const releaseDecoder = s => {
 };
 const stopMovie = s => {
   clearTimeout(s.timer);
+  notePlayed(s);
   s.time = mediaTime(s);
   s.clock = null;
   s.playing = false;
@@ -393,6 +437,8 @@ const startMovie = (n,s) => {
 };
 const seekMedia = (n,time) => {
   const s = mediaState(n);
+  notePlayed(s);
+  // A seek before the resource is known has no clock to stop.
   s.time = Math.max(0,time);
   if (!s.movie) return;
   clearTimeout(s.timer);

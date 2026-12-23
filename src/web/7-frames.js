@@ -914,7 +914,7 @@ K.enterWorker = o => {
   delete G.DOMRectList; delete G.WebKitCSSMatrix; if (G.DOMMatrix) delete G.DOMMatrix.prototype.setMatrixValue;
   for (const k of Object.getOwnPropertyNames(G)) {
     if (k === 'CSSStyleValue') continue;
-    if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection)$/.test(k)) delete G[k];
+    if (/^(HTML|SVG|MathML|CSSStyle|CSS[A-Z].*Rule$|TextTrack)|^(Element|Document|DocumentFragment|Node|Text|Comment|Attr|ShadowRoot|NodeList|MutationObserver|DOMParser|XMLSerializer|Range|Selection|TimeRanges)$/.test(k)) delete G[k];
   }
   if (o.worker.service || o.worker.shared) {
     delete G.VideoColorSpace;

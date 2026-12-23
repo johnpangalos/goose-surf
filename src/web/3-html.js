@@ -78,6 +78,18 @@ const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b
   get ended() { return !!this[MOVIE]?.ended; },
   get seeking() { return !!this[MOVIE]?.seeking; },
   get error() { return this[MOVIE]?.error || null; },
+  // The whole resource is read before its timeline is known, so all of it is
+  // both buffered and seekable from then on.
+  get buffered() { return timeRanges(wholeMovie(mediaElement(this, 'buffered'))); },
+  get seekable() { return timeRanges(wholeMovie(mediaElement(this, 'seekable'))); },
+  get played() { return timeRanges(playedRanges(mediaElement(this, 'played')[MOVIE])); },
+  get defaultPlaybackRate() { return mediaElement(this, 'defaultPlaybackRate')[DEFAULT_RATE] ?? 1; },
+  set defaultPlaybackRate(v) {
+    const n = mediaElement(this, 'defaultPlaybackRate'), rate = asDouble(v, "Failed to set the 'defaultPlaybackRate' property on 'HTMLMediaElement'");
+    if (rate === (n[DEFAULT_RATE] ?? 1)) return;
+    hide(n, DEFAULT_RATE, rate);
+    queueTask(() => fireSimple(n, 'ratechange'));
+  },
 });
 for (const [v,k] of ['HAVE_NOTHING','HAVE_METADATA','HAVE_CURRENT_DATA','HAVE_FUTURE_DATA','HAVE_ENOUGH_DATA'].entries())
   for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
@@ -235,7 +247,7 @@ el('HTMLImageElement', 'img', 'alt src:u srcset:v sizes useMap:s:usemap crossOri
     });
   },
 });
-tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
+tokens(G.HTMLIFrameElement, 'sandbox', 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-storage-access-by-user-activation', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-top-navigation-to-custom-protocols']);
 tokens(G.HTMLLinkElement, 'relList', 'rel', ['alternate', 'dns-prefetch', 'icon', 'manifest', 'modulepreload', 'preconnect', 'prefetch', 'preload', 'stylesheet']);
 tokens(G.HTMLLinkElement, 'sizes', 'sizes');
 const A = el('HTMLAnchorElement', 'a', 'href:u target download rel hreflang type ping:v', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, toString() { return this.href; }});
@@ -323,6 +335,19 @@ const implementationDocument = impl => {
   if (!doc) throw new TypeError('Illegal invocation');
   return doc;
 };
+// The Storage Access API. There is one cookie store for all sites, so every
+// document that may have cookies at all already has access to them.
+const storageAccess = (doc, method) => new Promise((resolve, reject) => {
+  checkDocumentReceiver(doc);
+  const w = peerRealm(doc);
+  if (w) { w.Document.prototype[method].call(doc).then(resolve, reject); return; }
+  const what = `Failed to execute '${method}' on 'Document': `;
+  if (docInfo(doc) || K.left) fail('InvalidStateError', what + 'The document is not fully active.');
+  const opaque = !K.may('same-origin') || (K.originHere() === 'null' && !/^file:/.test(K.siteURL()));
+  if (method === 'hasStorageAccess') { resolve(!opaque && G.isSecureContext); return; }
+  if (!G.isSecureContext || opaque || !K.storageAccessAllowed || (K.inFrame && !K.may('storage-access-by-user-activation'))) fail('NotAllowedError', what + 'Permission denied.');
+  resolve();
+});
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
@@ -519,6 +544,8 @@ class Document extends Node {
   }
   get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
+  hasStorageAccess() { return storageAccess(this, 'hasStorageAccess'); }
+  requestStorageAccess() { return storageAccess(this, 'requestStorageAccess'); }
   getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
@@ -545,6 +572,24 @@ Object.defineProperty(Document.prototype, 'ariaNotify', {
   value: function ariaNotify(announcement, options = {}) {
     K.runAriaNotify(this, 'Document', 9, arguments);
   },
+});
+// A new HTML document from a string, with its declarative shadow roots. Its
+// scripts don't run, and only a sanitizer that is asked for removes anything.
+Object.defineProperty(Document, 'parseHTMLUnsafe', {
+  configurable: true, enumerable: true, writable: true,
+  value: { parseHTMLUnsafe(html, options = undefined) {
+    need(1, arguments, "'parseHTMLUnsafe' on 'Document'");
+    html = str(html);
+    if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': The provided value is not of type 'SetHTMLUnsafeOptions'.");
+    const given = options?.sanitizer;
+    let cfg = null;
+    if (given !== undefined && given !== 'default') cfg = given instanceof Sanitizer ? given._cfg : { ...normalizeSanitizer(given), comments: given?.comments === undefined || !!given.comments };
+    else if (given === 'default') cfg = normalizeSanitizer();
+    const d = htmlDocument(html, 'about:blank');
+    declareShadows(d);
+    if (cfg) sanitizeNode(d, cfg, given !== 'default');
+    return d;
+  } }.parseHTMLUnsafe,
 });
 tag(Document, 'Document');
 unscopable(Document, ...PARENT, 'fullscreen');

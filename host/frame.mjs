@@ -162,6 +162,25 @@ export class Frame {
     if (this.allowFullscreenAttr) return true;
     return this.originKey === this.parent.originKey;
   }
+  // Unlike the features above, storage-access is allowed for every origin by default.
+  #evalStorageAccessAllowed(policyHeaders = []) {
+    const names = list => list.some(t => t === '*' || t === 'self' || t.replace(/^"|"$/g, '') === this.origin);
+    for (const raw of policyHeaders) for (const item of raw.split(',')) {
+      const m = /^\s*storage-access\s*=\s*(.*)$/i.exec(item);
+      if (m && !names(m[1].trim().replace(/^\(|\)$/g, '').trim().split(/\s+/))) return false;
+    }
+    if (this.main) return true;
+    if (this.parent.storageAccessAllowed === false) return false;
+    return String(this.allowAttr ?? '').split(';').every(dir => {
+      const [feature, ...list] = dir.trim().split(/\s+/);
+      return feature.toLowerCase() !== 'storage-access' || !list.length || list.some(t => {
+        const low = t.toLowerCase();
+        if (low === '*' || low === "'src'") return true;
+        if (low === "'self'") return this.originKey === this.parent.originKey;
+        try { return this.origin !== 'null' && new URL(t).origin === this.origin; } catch { return false; }
+      });
+    });
+  }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
   get storageOwner() {
@@ -978,6 +997,7 @@ export class Frame {
     this.#start();
     this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
     this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
+    this.storageAccessAllowed = this.#evalStorageAccessAllowed(permPolicy);
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#uncommitted = uncommitted;
@@ -1010,7 +1030,7 @@ export class Frame {
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed, storageAccessAllowed: this.storageAccessAllowed,
         type: mime, charset, originAgentCluster, mediaCluster: this.mediaCluster,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&

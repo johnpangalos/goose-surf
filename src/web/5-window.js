@@ -1749,7 +1749,7 @@ const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange
 // Templates with a shadowrootmode become shadow roots.
 const declareShadow = t => {
   const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
-  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
+  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || (!host.ownerDocument.defaultView ? false : customs.get(customName(host))?.noShadow)) return;
   const has = a => $.attr(t, a) !== null;
   const adoptedAttr = has('shadowrootadoptedstylesheets') ? $.attr(t, 'shadowrootadoptedstylesheets') : null;
   const refTarget = has('shadowrootreferencetarget') ? $.attr(t, 'shadowrootreferencetarget') : null;
@@ -2239,6 +2239,9 @@ K.start = (url, html, o) => {
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }
   K.fullscreenAllowed = o.fullscreenAllowed !== undefined ? !!o.fullscreenAllowed : (!embedder ? true : embedder.fullscreenAllowed !== false && (typeof o.allow === 'string' ? !/\bfullscreen\s+'none'/i.test(o.allow) : true));
+  // Allowed for every origin by default. The host applies the policy to a loaded
+  // document; an initial about:blank goes by its frame's allow attribute.
+  K.storageAccessAllowed = o.storageAccessAllowed ?? (!embedder || (embedder.storageAccessAllowed !== false && !/(^|;)\s*storage-access\s+'none'\s*(;|$)/i.test(o.allow || '')));
   if (o.toolsMeta) K.setToolMeta?.(o.toolsMeta);
   else if (embedder && !localPopup) {
     let allowOk = embedder.toolsAllowed !== false;
