@@ -66,7 +66,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\n@namespace math url(http://www.w3.org/1998/Math/MathML);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,dir,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
-    b.append("[hidden]{display:none}\n");
+    b.append("[hidden]:where(:not([hidden=until-found i])),embed[hidden]{display:none}[hidden=until-found i]:where(:not(embed)){content-visibility:hidden}\n");
     b.append("frame{display:block!important;position:static!important;overflow:clip}frameset{display:block!important;position:static!important;width:auto!important;height:100vh!important}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
     b.append("address,blockquote,center,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,summary,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");

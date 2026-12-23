@@ -355,6 +355,8 @@ const focusShown = n => {
     return !!name && $.query(docOf(n),'img[usemap],object[usemap]',true).some(img =>
       $.attr(img,'usemap')==='#'+name && $.rects(img).length>0 && $.style(img,'visibility')==='visible');
   }
+  // Nothing inside skipped contents can take the focus.
+  for (let p = flatUp(n); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'hidden') return false;
   while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
 const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
@@ -470,30 +472,59 @@ const orderedTabStops = stops => {
   return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
 };
 
-// A shadow host or slot owns a separate focus navigation scope. Order
-// positive tabindex values within that scope, then splice it at the
-// owner's position. Only walk distributed children, or fallback if empty.
-const scopedTabStops = (nodes, tree) => {
+// The popovers that show and have an invoker are navigated right after it,
+// wherever they are in the tree.
+const invokedPopovers = () => {
+  const sources = new Map();
+  for (const p of [...popAuto, ...popHint, ...popManual]) {
+    const s = p[POP].source;
+    if (s && $.connected(p) && $.connected(s) && docOf(p) === document && docOf(s) === document) sources.set(p, s);
+  }
+  // A popover that holds its own invoker, directly or through other
+  // popovers, keeps its place.
+  const loops = [...sources.keys()].filter(p => {
+    const seen = new Set();
+    for (let n = sources.get(p); n && !seen.has(n); n = sources.get(n) || flatUp(n)) {
+      if (n === p) return true;
+      seen.add(n);
+    }
+    return false;
+  });
+  for (const p of loops) sources.delete(p);
+  const after = new Map();
+  for (const [p, s] of sources) after.set(s, [...after.get(s) || [], p]);
+  return { popovers: sources, after };
+};
+
+// A shadow host, slot or invoked popover owns a separate focus navigation
+// scope. Order positive tabindex values within that scope, then splice it
+// at the owner's (or invoker's) position. Only walk distributed children,
+// or fallback if empty.
+const scopedTabStops = (nodes, tree, invoked, entered = null) => {
   const pending = nodes.slice().reverse(), entries = [], scopes = new Map();
   while (pending.length) {
     const n = pending.pop();
-    if ($.kind(n) !== 1) continue;
+    if ($.kind(n) !== 1 || (n !== entered && invoked.popovers.has(n))) continue;
     tree.push(n);
-    const sr = $.shadow(n, false);
-    if (sr || (isSlot(n) && isRoot($.root(n)))) {
-      if (parseInt($.attr(n, 'tabindex')) < 0) continue;
-      const assigned = sr ? [] : slotted(n);
+    const popovers = invoked.after.get(n);
+    const sr = $.shadow(n, false), slot = !sr && isSlot(n) && isRoot($.root(n));
+    let stops = null;
+    if (sr || slot || n === entered) {
+      if (n !== entered && parseInt($.attr(n, 'tabindex')) < 0) continue;
+      const assigned = slot ? slotted(n) : [];
       const children = assigned.length ? assigned : $.kids(sr || n, true);
-      const stops = scopedTabStops(children, tree);
+      stops = scopedTabStops(children, tree, invoked);
       if (!delegates(n) && isTabStop(n)) stops.unshift(n);
-      if (stops.length) {
-        scopes.set(n, stops);
-        entries.push(n);
-      }
     } else {
-      if (isTabStop(n)) entries.push(n);
-      for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
+      if (popovers) stops = isTabStop(n) ? [n] : [];
+      else if (isTabStop(n)) entries.push(n);
     }
+    if (popovers) for (const p of popovers) stops.push(...scopedTabStops([p], tree, invoked, p));
+    if (stops?.length) {
+      scopes.set(n, stops);
+      entries.push(n);
+    }
+    if (!sr && !slot && n !== entered) for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
   }
   return orderedTabStops(entries).flatMap(n => scopes.get(n) || [n]);
 };
@@ -501,8 +532,9 @@ const scopedTabStops = (nodes, tree) => {
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
-  const tree = K.shadows ? [] : $.query(document, '*', true);
-  let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
+  const invoked = invokedPopovers(), scoped = K.shadows || invoked.popovers.size > 0;
+  const tree = scoped ? [] : $.query(document, '*', true);
+  let order = scoped ? scopedTabStops($.kids(document, true), tree, invoked) : orderedTabStops(tree.filter(isTabStop));
   const available = new Set(order), groupTarget = new Map();
   if (backward) order.reverse();
   let start = order.indexOf(current);
@@ -1007,7 +1039,7 @@ const recordControlUndo = (n, inputType) => {
   const r = editRange(n);
   if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length &&
       r.start === r.end && r.start === h.caret) return;
-  h.undo.push({ value: n.value, start: r.start, end: r.end });
+  h.undo.push({ value: rawValue(n), start: r.start, end: r.end });
   if (h.undo.length > 100) h.undo.shift();
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
@@ -1026,7 +1058,7 @@ const runHistory = (n, redo, fromExec = false) => {
     if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
     h.group = null;
     const r = editRange(n);
-    to.push({ value: n.value, start: r.start, end: r.end });
+    to.push({ value: rawValue(n), start: r.start, end: r.end });
     const snap = from.pop();
     $.setValue(n, snap.value);
     hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
@@ -1475,6 +1507,13 @@ const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
   if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
   if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (!fromExec && (inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
+  // A number field takes only what a floating-point number is made of. Text
+  // with none of it changes nothing, though the command still succeeds.
+  if (text && $.name(n) === 'input' && n.type === 'number') {
+    text = text.replace(/[^0-9+\-.eE]/g, '');
+    if (!text) return fromExec;
+    if (data !== null) data = text;
+  }
   recordControlUndo(n, inputType);
   const v = rawValue(n);
   const mx = $.name(n) === 'textarea' || TEXTY.includes(n.type) || n.type === 'email' ? n.maxLength : -1;
@@ -1625,15 +1664,15 @@ K.composition = (p,commit = false) => {
   if ($.attr(n,'readonly') !== null || $.disabled(n)) return false;
   let {start,end} = composing || editRange(n);
   if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
-    start = Math.min(n.value.length,p.replacementStart);
-    end = Math.min(n.value.length,p.replacementEnd);
+    start = Math.min(rawValue(n).length,p.replacementStart);
+    end = Math.min(rawValue(n).length,p.replacementEnd);
   }
   const text = $.name(n) === 'input' ? p.text.replace(/[\r\n]+/g,'') : p.text;
   const initial = !composing;
   if (!text && initial) return true;
   caret(n,start,end);
   if (initial) {
-    compositionEvent(n,'compositionstart',n.value.slice(start,end));
+    compositionEvent(n,'compositionstart',rawValue(n).slice(start,end));
     if ($.focus() !== n) return false;
   }
   const c = composing = {n,start,end:start+text.length,text};
@@ -1643,7 +1682,7 @@ K.composition = (p,commit = false) => {
   fire(n,new InputEvent('beforeinput',{...init,data:text}));
   if (composing !== c) return false;
   if (initial) recordControlUndo(n,init.inputType);
-  $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
+  $.setValue(n,rawValue(n).slice(0,start)+text+rawValue(n).slice(end));
   editValueRanges(n, start, end, text.length);
   hide(n,DIRTY,true); hide(n,EDITED,true);
   const position = k => start + Math.min(text.length,Math.max(0,k ?? text.length));
@@ -1830,7 +1869,7 @@ const defaultKey = p => {
     editRich(richHost(n), () => { editCommand(cmd, ''); }, it, null, null, true);
     return;
   }
-  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
+  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = rawValue(n).slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
   if (k === 'Tab') return K.advanceTab(n, !!(p.modifiers & 8));
   if (n && (k === 'Backspace' || k === 'Delete')) {
@@ -1884,7 +1923,7 @@ const defaultKey = p => {
     return;
   }
   if (n && isEditable(n) && MOVE[k]) {
-    const r = editRange(n), v = n.value, fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
+    const r = editRange(n), v = rawValue(n), fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
     const back = r.dir === 'backward', anchor = back ? r.end : r.start, head = back ? r.start : r.end;
     let to;
     if (k === 'Home') { to = !mod && $.name(n) === 'textarea' ? v.lastIndexOf('\n', head - 1) + 1 : 0; }

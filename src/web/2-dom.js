@@ -1728,8 +1728,8 @@ class HTMLElement extends Element {
   set innerText(v) {
     replaceAll(this, innerFragment(v));
   }
-  get hidden() { return this.hasAttribute('hidden'); }
-  set hidden(v) { this.toggleAttribute('hidden', !!v); }
+  get hidden() { const v = $.attr(this, 'hidden'); return v === null ? false : lc(v) === 'until-found' ? 'until-found' : true; }
+  set hidden(v) { if (typeof v === 'string' && lc(v) === 'until-found') this.setAttribute('hidden', 'until-found'); else if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }

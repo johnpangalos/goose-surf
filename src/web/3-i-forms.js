@@ -209,6 +209,7 @@ const flawsOf = n => {
   }
   // Radios with no non-empty name do not participate in group validation.
   if (k === 'input' && t === 'radio' && $.attr(n, 'name')) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
+  if (t === 'number' && v === '') s.badInput = !!$.value(n);
   if (k === 'select' || v === '') return s;
   if (k === 'textarea' || TEXTY.includes(t) || t === 'email') {
     if (n[DIRTY]) { const mx = n.maxLength, mn = n.minLength, l = n[EDITED] ? v.length : -1; if (l >= 0) { s.tooLong = mx >= 0 && l > mx; s.tooShort = mn >= 0 && l < mn; } }
@@ -308,9 +309,12 @@ const Control = {
 
 // ------------------------------------------------------- selected text
 const rawValue = K.rawValue = n => {
-  if ($.name(n) === 'input' && n.type === 'email') {
+  const t = $.name(n) === 'input' ? n.type : '';
+  // What is in the field, which need not be a value yet.
+  if (t === 'email' || t === 'number') {
     const v = $.value(n);
-    return v !== null ? v : ($.attr(n, 'value') || '').replace(/[\r\n]/g, '');
+    if (v !== null) return v;
+    if (t === 'email') return ($.attr(n, 'value') || '').replace(/[\r\n]/g, '');
   }
   return n.value;
 };
@@ -445,7 +449,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     if (m === 'on') { const v = $.attr(this, 'value'); return v === null ? 'on' : v; }
     if (m === 'default') return $.attr(this, 'value') || '';
     const v = $.value(this);
-    if (v !== null) return t === 'email' ? sanitize(this, v, t) : v;
+    if (v !== null) return t === 'email' || t === 'number' ? sanitize(this, v, t) : v;
     return sanitize(this, $.attr(this, 'value') || '', t);
   },
   set value(v) {

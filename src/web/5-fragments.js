@@ -139,6 +139,31 @@ const fragmentURL = url => {
     const index = searchable(run);
     return terms.map(term => find(run, index, term)).filter(Boolean);
   };
+  // The ancestor revealing algorithm: opens what keeps a target out of sight,
+  // from the target outwards.
+  const untilFound = n => $.ns(n) === 0 && lc($.attr(n, 'hidden') ?? '') === 'until-found';
+  const revealAncestors = target => {
+    const found = [];
+    for (let n = target; n && $.kind(n) !== 9; n = flatUp(n)) {
+      if ($.kind(n) !== 1) continue;
+      if (untilFound(n)) found.push([n, true]);
+      const p = $.parent(n);
+      if (p && $.kind(p) === 1 && $.ns(p) === 0 && $.name(p) === 'details' && $.attr(p, 'open') === null &&
+          $.kids(p, true).find(c => $.ns(c) === 0 && $.name(c) === 'summary') !== n) found.push([p, false]);
+    }
+    for (const [n, hidden] of found) {
+      if (!$.connected(n)) return;
+      if (hidden) {
+        if (!untilFound(n)) return;
+        fire(n, new Event('beforematch', { bubbles: true }));
+        if (!$.connected(n) || !untilFound(n)) return;
+        n.removeAttribute('hidden');
+      } else {
+        if ($.attr(n, 'open') !== null) return;
+        n.setAttribute('open', '');
+      }
+    }
+  };
   K.revealFragment = ({n, id, range}, force) => {
     if (range) {
       const {sc, so, ec, eo} = range[R];
@@ -150,7 +175,7 @@ const fragmentURL = url => {
         // Center a one-pixel marker at the start of the line.
         return [rect[0], rect[1], rect[2], 1];
       });
-    } else if (n) K.reveal(n, {block:'start'});
+    } else if (n) { revealAncestors(n); K.reveal(n, {block:'start'}); }
     else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   };
 }
