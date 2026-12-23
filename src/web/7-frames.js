@@ -319,7 +319,7 @@ K.frameDue = n => {
 };
 const runJSFrame = (n, code, forceLoad = false) => {
   const initial = !K.frameKey(n);
-  const blocked = !K.inlineAllowed();
+  const blocked = !K.inlineAllowed(n, code, 'script-src-elem');
   if (initial) loadFrame(n, 'about:blank', null, {uncommitted:blocked}, true);
   if (blocked) return;
   const f = frameOf(n);
@@ -834,13 +834,13 @@ let workerSeq = 0;
 class Worker extends EventTarget {
   constructor(u, o = {}) {
     super();
-    const url = new URL(str(u), K.baseURL()), id = ++workerSeq;
+    const url = new URL(trustedString('TrustedScriptURL', u, 'Worker constructor'), K.baseURL()), id = ++workerSeq;
     if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError', `Script at '${url.href}' cannot be accessed.`);
     if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin) fail('SecurityError', `Failed to construct 'Worker': Script at '${url.href}' cannot be accessed from origin '${G.location.origin}'.`);
     hide(this, '_id', id);
     workers.set(id, this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
-    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module' }));
+    $.post('worker', JSON.stringify({ id, url: url.href, text: data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null, name: str(o.name || ''), module: o.type === 'module', csp: K.policyTexts() }));
   }
   postMessage(message, options) { need(1, arguments, "'postMessage' on 'Worker'"); const data = workerRecord(message, options); if (workers.has(this._id)) $.post('workerMessage', JSON.stringify({ id: this._id, data })); }
   terminate() { if (workers.delete(this._id)) $.post('workerGone', JSON.stringify({ id: this._id })); }
@@ -851,7 +851,7 @@ class SharedWorker extends EventTarget {
   constructor(input, options = {}) {
     super();
     need(1,arguments,"'SharedWorker'");
-    const url = new URL(str(input),K.baseURL());
+    const url = new URL(trustedString('TrustedScriptURL', input, 'SharedWorker constructor'),K.baseURL());
     if (url.protocol === 'blob:' && !blobs.has(url.href)) fail('SecurityError','Shared worker script is unavailable');
     if (!/^(blob|data):$/.test(url.protocol) && url.origin !== G.location.origin)
       fail('SecurityError','Shared worker script must be same-origin');
@@ -864,7 +864,7 @@ class SharedWorker extends EventTarget {
     workers.set(id,this);
     const data = url.protocol === 'data:' ? dataURL(url.href) : null;
     const text = data ? unutf8(data.body) : url.protocol === 'blob:' ? unutf8(blobs.get(url.href)[BLOB_BYTES]) : null;
-    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port}));
+    $.post('sharedWorker',JSON.stringify({id,url:url.href,text,name,module:type === 'module',port,csp:K.policyTexts()}));
   }
   get port() { return this._port; }
 }
@@ -984,7 +984,7 @@ K.enterWorker = o => {
     expose('close', () => { K.workerClosing = true; $.dropTimers(); $.post('close', '{}'); });
   }
   expose('importScripts', (...list) => {
-    const urls = list.map(u => { try { return new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
+    const urls = list.map(u => trustedString('TrustedScriptURL', u, 'WorkerGlobalScope importScripts')).map(u => { try { return new URL(u, K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${u}' is invalid.`); } });
     for (const url of urls) {
       const bad = () => fail('NetworkError', `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load.`);
       const startTime = K.now();
@@ -1009,7 +1009,9 @@ K.workerMessage = data => {
   }
 };
 const listening = () => { const l = unheard; unheard = null; l.forEach(data => setTimeout(() => K.workerMessage(data), 0)); };
-K.workerRun = async ({ text, module, url }) => {
+K.workerRun = async ({ text, module, url, csp }) => {
+  policies = [];
+  for (const c of csp || []) addPolicy(c);
   if (url && url !== K.url) { K.url = url; K.setWorkerLocation?.(url); }
   let ran = false;
   try {

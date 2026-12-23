@@ -446,7 +446,7 @@ class TextEvent extends UIEvent {
 Object.defineProperty(TextEvent, 'length', { value: 0, configurable: true });
 tag(TextEvent, 'TextEvent');
 K.newTextEvent = (type, init) => new TextEvent(TEXT_EVENT_KEY, type, init);
-subEvent('SecurityPolicyViolationEvent', Event, {});
+subEvent('SecurityPolicyViolationEvent', Event, { documentURI: '', referrer: '', blockedURI: '', violatedDirective: '', effectiveDirective: '', originalPolicy: '', sourceFile: '', sample: '', disposition: 'enforce', statusCode: 0, lineNumber: 0, columnNumber: 0 });
 // document.createEvent's names for them.
 const CREATABLE = { beforeunloadevent: BeforeUnloadEvent, compositionevent: CompositionEvent, customevent: CustomEvent, devicemotionevent: DeviceMotionEvent, deviceorientationevent: DeviceOrientationEvent, dragevent: DragEvent, event: Event, events: Event, focusevent: FocusEvent, hashchangeevent: HashChangeEvent, htmlevents: Event, keyboardevent: KeyboardEvent, messageevent: MessageEvent, mouseevent: MouseEvent, mouseevents: MouseEvent, storageevent: StorageEvent, svgevents: Event, textevent: TextEvent, touchevent: TouchEvent, uievent: UIEvent, uievents: UIEvent };
 
@@ -486,9 +486,14 @@ const inlineHandler = (node, type) => {
   if (!$.isNode(node) || $.kind(node) !== 1) return null;
   const timing = (type === 'beginEvent' || type === 'repeatEvent' || type === 'endEvent') && $.ns(node) === 1;
   const src = $.attr(node, 'on' + (timing ? type.slice(0,-5) : lc(type)));
-  if (src === null || docInfo(node.ownerDocument) || !K.inlineAllowed()) return null;
+  if (src === null || docInfo(node.ownerDocument)) return null;
   const cache = node[HAND] || hide(node, HAND, {});
   const key = '@' + type;
+  if (!K.inlineAllowed()) {
+    // Reported once for each source.
+    if (K.may('scripts') && cache['!' + key] !== src) { cache['!' + key] = src; K.inlineAllowed(node, src); }
+    return null;
+  }
   if (!cache[key] || cache[key].src !== src) {
     let fn = null;
     try { fn = inlineFunction(node, type, src); } catch (e) { report(e); }
@@ -498,7 +503,7 @@ const inlineHandler = (node, type) => {
 };
 const inlineFunction = (node, type, src) => {
   const body = type === 'error' && (node === G || /^(body|frameset)$/.test($.name(node)));
-  const f = (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`);
+  const f = ownCompile(() => (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`));
   const form = node === G ? null : formOf(node);
   return f(document, form || {}, node === G ? {} : node);
 };
@@ -800,6 +805,8 @@ const ON = ['abort', 'installresult', 'animationend', 'animationiteration', 'ani
 const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' };
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);
+// The content attributes that are event handlers.
+const EVENT_ATTRIBUTES = new Set([...ON, ...ON_TOUCH].map(n => 'on' + n));
 const onHandlers = (proto, names, types = handlerTypes) => {
   const isGlobalProto = proto === G || (K.WorkerGlobalScope && proto === K.WorkerGlobalScope.prototype);
   const isNodeProto = !isGlobalProto && !!G.Node && G.Node.prototype.isPrototypeOf(proto);

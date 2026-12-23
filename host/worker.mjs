@@ -43,7 +43,7 @@ export class Worker {
   #asyncDepth = 0;
   #debugMask;
 
-  constructor(frame, { id, url, text, name, module, service, shared, parent = null }) {
+  constructor(frame, { id, url, text, name, module, service, shared, csp = [], parent = null }) {
     this.#shared = shared;
     this.#service = service;
     this.#parent = parent;
@@ -74,7 +74,7 @@ export class Worker {
         if (matchesTargetFilter(sub.filter, this.info.type)) page.browser.attach(this, sub.wait, session, true);
       }
     }
-    this.#load(text, module);
+    this.#load(text, module, csp);
   }
   get engine() { return this.#engine; }
   get isWaitingForStart() { return this.#waiting.size > 0; }
@@ -86,14 +86,17 @@ export class Worker {
     yield this;
     for (const child of this.workers.values()) yield* child.allWorkers();
   }
-  async #load(text, module) {
+  // A worker from the network has its response's policy, and one from a
+  // data: or blob: URL its creator's.
+  async #load(text, module, csp) {
     if (typeof text !== 'string') {
       const r = await this.#frame.page.network.load(this.#frame, { kind: 'worker', url: this.url });
       if (r.error || r.status >= 400) { this.#tell({ type: 'error', plain: true }); return; }
       if (r.url) this.url = r.url;
+      csp = (r.headers || []).filter(([k]) => k.toLowerCase() === 'content-security-policy').map(([, v]) => v);
       text = this.#frame.page.network.text(this.#frame, r, 'worker');
     }
-    this.#script = { text, module, url: this.url };
+    this.#script = { text, module, url: this.url, csp };
     this.#run();
   }
   #run() {

@@ -113,7 +113,7 @@
     }
     async register(scriptURL,options = {}) {
       need(1,arguments,"'register' on 'ServiceWorkerContainer'");
-      const url = clean(scriptURL,K.baseURL());
+      const url = clean(trustedString('TrustedScriptURL', scriptURL, 'ServiceWorkerContainer register'),K.baseURL());
       const scope = options?.scope === undefined ? clean('./',url) : clean(options.scope,K.baseURL());
       const type = options?.type ?? 'classic';
       if (type !== 'classic' && type !== 'module') throw new TypeError('Invalid worker type');

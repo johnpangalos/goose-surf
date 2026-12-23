@@ -211,6 +211,26 @@ el('HTMLIFrameElement', 'iframe', 'src:u srcdoc name width height allow loading'
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { const s = sheetOf(this); return !!s && s.disabled; }, set disabled(v) { const s = sheetOf(this); if (s) s.disabled = v; } });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { if (!v && this.hasAttribute('disabled')) hide(this, K.ENABLED, true); this.toggleAttribute('disabled', !!v); } });
 el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || !!this[FORCE_ASYNC]; }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
+// The sinks of scripts and frames: each takes what a policy made.
+{
+  const attribute = (C, name, type, content) => Object.defineProperty(C.prototype, name, { configurable: true, enumerable: true,
+    get: Object.getOwnPropertyDescriptor(C.prototype, name).get,
+    set(v) { setStringAttribute(this, content, trustedString(type, v, `${C.name} ${name}`)); } });
+  attribute(G.HTMLScriptElement, 'src', 'TrustedScriptURL', 'src');
+  attribute(G.HTMLIFrameElement, 'srcdoc', 'TrustedHTML', 'srcdoc');
+  const setText = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set;
+  for (const [name, under] of [['text', Node], ['textContent', Node], ['innerText', HTMLElement]]) {
+    const was = Object.getOwnPropertyDescriptor(under.prototype, name === 'text' ? 'textContent' : name);
+    const get = name === 'text' ? Object.getOwnPropertyDescriptor(G.HTMLScriptElement.prototype, 'text').get : was.get;
+    Object.defineProperty(G.HTMLScriptElement.prototype, name, { configurable: true, enumerable: true, get,
+      set(v) {
+        if (!(this instanceof G.HTMLScriptElement)) throw new TypeError('Illegal invocation');
+        const s = trustedString('TrustedScript', v === null && name !== 'text' ? '' : v, `HTMLScriptElement ${name}`);
+        hide(this, SCRIPT_TEXT, s);
+        (name === 'innerText' ? was.set : setText).call(this, s);
+      } });
+  }
+}
 const FORCE_ASYNC = $.symbol('force async');
 const imageInfo = $.symbol('image');
 const imgBoxDim = (el, horiz) => {
@@ -348,6 +368,11 @@ const storageAccess = (doc, method) => new Promise((resolve, reject) => {
   if (!G.isSecureContext || opaque || !K.storageAccessAllowed || (K.inFrame && !K.may('storage-access-by-user-activation'))) fail('NotAllowedError', what + 'Permission denied.');
   resolve();
 });
+// What write() was given: only all TrustedHTML goes past the policy unasked.
+const writtenText = (a, sink) => {
+  const made = a.map(x => trustedData(x, 'TrustedHTML'));
+  return made.every(x => x !== undefined) ? made.join('') : trustedString('TrustedHTML', a.map((x, i) => made[i] ?? str(x)).join(''), sink);
+};
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
@@ -547,11 +572,11 @@ class Document extends Node {
   hasStorageAccess() { return storageAccess(this, 'hasStorageAccess'); }
   requestStorageAccess() { return storageAccess(this, 'requestStorageAccess'); }
   getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
-  write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
-  writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
+  write(...a) { noXML(this); K.write(this, writtenText(a, 'Document write')); }
+  writeln(...a) { noXML(this); K.write(this, writtenText(a, 'Document writeln') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }
   close() { noXML(this); K.close(this); }
-  execCommand(c, ui = false, v = '') { c = lc(c); v = str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); }
+  execCommand(c, ui = false, v = '') { c = lc(c); v = c === 'inserthtml' ? trustedString('TrustedHTML', v, 'Document execCommand') : str(v); noXML(this); return this === document && !!K.execCommand(c, v); } queryCommandSupported(c) { return edits(this, 'Supported', c, false); } queryCommandEnabled(c) { return edits(this, 'Enabled', c, false); } queryCommandState(c) { return edits(this, 'State', c, false); } queryCommandIndeterm(c) { return edits(this, 'Indeterm', c, false); } queryCommandValue(c) { return edits(this, 'Value', c, ''); } exitFullscreen() { return Promise.resolve(); }
   get designMode() { return this[DESIGN] || 'off'; }
   set designMode(v) { v = lc(v); if (v === 'on' || v === 'off') hide(this, DESIGN, v); }
   get bgColor() { return bodyAttr(this, 'bgcolor'); } set bgColor(v) { bodyAttr(this, 'bgcolor', nullStr(v)); }
@@ -599,6 +624,12 @@ class XMLDocument extends Document { constructor() { illegal(); } }
 tag(XMLDocument, 'XMLDocument');
 onHandlers(Document.prototype, [...ON, 'readystatechange', 'visibilitychange', 'fullscreenchange', 'fullscreenerror', 'pointerlockchange', 'pointerlockerror']);
 $.proto(-19, HTMLDocument.prototype);
+Object.defineProperty(Document, 'parseHTMLUnsafe', { writable: true, enumerable: true, configurable: true, value: { parseHTMLUnsafe(html) {
+  need(1, arguments, "'parseHTMLUnsafe' on 'Document'");
+  const d = htmlDocument(trustedString('TrustedHTML', html, 'Document parseHTMLUnsafe'), 'about:blank');
+  declareShadows(d);
+  return d;
+} }.parseHTMLUnsafe });
 const htmlDocument = (html, url) => {
   const was = $.quirks(), d = newDocument(HTMLDocument.prototype, { xml: false, type: 'text/html', url: url || K.url, quirks: false });
   if (html !== null) { const q = $.parse(d, null, html, 0, false); d[DOC].quirks = !!q; $.quirks(was); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); }
@@ -998,12 +1029,8 @@ class Range extends AbstractRange {
   toString() { return rangeTexts(this).map(([n, s, e]) => $.data(n).slice(s, e)).join(''); }
   createContextualFragment(h) {
     need(1, arguments, "'createContextualFragment' on 'Range'");
-    let c = this[R].sc;
-    if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
-    if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(this[R].sc));
-    const f = fragmentFrom(c, str(h));
-    for (const s of $.query(f, 'script', true)) $.setState(s, $.state(s) & ~16);
-    return f;
+    const c = fragmentContext(this);
+    return contextFragment(c, trustedString('TrustedHTML', h, 'Range createContextualFragment'));
   }
   getClientRects() { return rectList(rangeRects(this)); }
   getBoundingClientRect() {
@@ -1012,6 +1039,18 @@ class Range extends AbstractRange {
     return rangeBounds(l);
   }
 }
+const fragmentContext = range => {
+  let c = range[R].sc;
+  if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
+  if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(range[R].sc));
+  return c;
+};
+// Its scripts run when inserted, and are the parser's own.
+const contextFragment = (context, html) => {
+  const f = fragmentFrom(context, html);
+  for (const s of $.query(f, 'script', true)) { $.setState(s, $.state(s) & ~16); hide(s, SCRIPT_TEXT, $.text(s)); }
+  return f;
+};
 const rangeBounds = rects => {
   const l = rects.map(r => new DOMRect(r[0], r[1], r[2], r[3]));
   if (!l.length) return new DOMRect();

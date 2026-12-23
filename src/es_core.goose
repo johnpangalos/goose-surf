@@ -1059,6 +1059,7 @@ root struct Es {
     parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,
     world: i64 = 0,           // world of the CDP call under way
+    codegen_exempt: i64 = 0,  // a debugger evaluation is running
     handle_worlds: i64[>..] = [],
     mod_out: i64[>..] = [],   // see compile_module_source
     rejects: i64[>..] = [],   // promises rejected with nothing handling them yet

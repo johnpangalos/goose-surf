@@ -377,7 +377,11 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
             out(es, "}"); reply_close(es);
             return false;
         }
+        // As a browser's debugger, its evaluations may compile strings.
+        let evaluates = str_eq_ascii(es, m, "Runtime.evaluate") || str_eq_ascii(es, m, "Runtime.callFunctionOn");
+        if evaluates { es.codegen_exempt += 1; }
         cdp_call(es, id, m, param(es, msg, "params"));
+        if evaluates { es.codegen_exempt -= 1; }
     } else if str_eq_ascii(es, t, "fetched") {
         let burst = param_true(es, msg, "burst");
         hook2(es, "fetched", param(es, msg, "id"), param(es, msg, "r"));

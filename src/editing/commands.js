@@ -8123,7 +8123,7 @@ commands.inserthtml = {
 
         // "Let frag be the result of calling createContextualFragment(value)
         // on the active range."
-        var frag = getActiveRange().createContextualFragment(value);
+        var frag = contextFragment(fragmentContext(getActiveRange()), value);
 
         // "Let last child be the lastChild of frag."
         var lastChild = frag.lastChild;

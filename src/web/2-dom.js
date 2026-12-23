@@ -726,8 +726,8 @@ class ShadowRoot extends DocumentFragment {
   get referenceTarget() { return this[SROOT]?.referenceTarget ?? null; }
   set referenceTarget(v) { if (this[SROOT]) this[SROOT].referenceTarget = v === null ? null : str(v); }
   get innerHTML() { return $.html(this, false, htmlScripting(this)); }
-  set innerHTML(v) { setHTML(this, this, v); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
+  set innerHTML(v) { setHTML(this, this, trustedHTML(v, 'ShadowRoot innerHTML')); }
+  setHTMLUnsafe(v) { setHTML(this, this, trustedString('TrustedHTML', v, 'ShadowRoot setHTMLUnsafe')); declareShadows(this); }
   setHTML(v, opts = undefined) {
     need(1, arguments, "'setHTML' on 'ShadowRoot'");
     const f = fragmentFrom(this.host || own2($.create(1, 'body'), docOf(this)), str(v));
@@ -845,17 +845,31 @@ class Attr extends Node {
   get localName() { return this[AINFO].local; }
   get name() { return this[AINFO].name; }
   get value() { const el = this[AOWNER]; if (!el) return $.data(this) || ''; const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); return x ? x.value : ''; }
-  set value(v) { const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
+  set value(v) { const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { v = attributeValue(el, this.namespaceURI, this[AINFO].local, v); const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
   get ownerElement() { return this[AOWNER]; }
   get specified() { return true; }
 }
 tag(Attr, 'Attr');
+// The type of string an attribute takes, if it is a sink: Trusted Types'
+// "get Trusted Type data for attribute". An element's namespace is HTML 0,
+// SVG 1 or MathML 2.
+const attributeSink = (space, element, ns, local) => {
+  if (ns === null && space <= 2 && local[0] === 'o' && local[1] === 'n' && EVENT_ATTRIBUTES.has(local)) return ['TrustedScript', `Element ${local}`];
+  if (space === 0 && element === 'iframe' && ns === null && local === 'srcdoc') return ['TrustedHTML', 'HTMLIFrameElement srcdoc'];
+  if (space === 0 && element === 'script' && ns === null && local === 'src') return ['TrustedScriptURL', 'HTMLScriptElement src'];
+  if (space === 1 && element === 'script' && (ns === null || ns === NS[4]) && local === 'href') return ['TrustedScriptURL', 'SVGScriptElement href'];
+  return null;
+};
+const attributeValue = (el, ns, local, v) => {
+  const sink = attributeSink($.ns(el), $.name(el), ns, local);
+  return sink ? trustedString(sink[0], v, sink[1]) : str(v);
+};
 const isAttr = (a, m) => { if (!$.isNode(a) || $.kind(a) !== 2) throw new TypeError(`Failed to execute '${m}' on 'Element': parameter 1 is not of type 'Attr'.`); };
 const setAttrNode = (el, a) => {
   isAttr(a, 'setAttributeNode');
   if (a[AOWNER] === el) return a;
   if (a[AOWNER]) fail('InUseAttributeError', "Failed to execute 'setAttributeNode' on 'Element': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.");
-  const { name, local, i } = a[AINFO], value = $.data(a) || '', ns = a.namespaceURI;
+  const { name, local, i } = a[AINFO], ns = a.namespaceURI, value = attributeValue(el, ns, local, $.data(a) || '');
   const x = findAttrNS(el, ns, local);
   let was = null;
   if (x) { was = attrNode(el, x); loseAttr(el, i, local, x.value); if (x.name !== name) $.dropAttr(el, i, local); }
@@ -1025,18 +1039,19 @@ class Element extends Node {
     checkElementReceiver(this);
     if (v === undefined) needCount(2, $.argumentCount(), "'setAttribute' on 'Element'");
     n = str(n);
-    v = str(v);
+    v = trustedOrString(v);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
-    setStringAttribute(this, n, v);
+    setStringAttribute(this, n, attributeValue(this, null, n, v));
   }
   setAttributeNS(ns, n, v) {
     checkElementReceiver(this);
     need(3, arguments, "'setAttributeNS' on 'Element'");
     ns = nsArg(ns);
     n = str(n);
-    v = str(v);
+    v = trustedOrString(v);
     const [uri, , local] = extract(ns, n, false);
+    v = attributeValue(this, uri, local, v);
     const x = findAttrNS(this, uri, local);
     putAttr(this, x || { name: n, local, i: attrNs(uri), ns: uri }, v);
   }
@@ -1049,7 +1064,8 @@ class Element extends Node {
     if (!okAttrName(n)) badChar(`Failed to execute 'toggleAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (this.hasAttribute(n)) { if (force !== undefined && force) return true; this.removeAttribute(n); return false; }
     if (force !== undefined && !force) return false;
-    this.setAttribute(n, '');
+    // Toggling an attribute on is not a sink.
+    setStringAttribute(this, htmlNames(this) ? lc(n) : n, '');
     return true;
   }
   hasAttribute(n) { checkElementReceiver(this); need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
@@ -1091,6 +1107,8 @@ class Element extends Node {
   insertAdjacentText(where, t) { need(2, arguments, "'insertAdjacentText' on 'Element'"); adjacent(this, where, textIn(docOf(this), str(t)), 'insertAdjacentText'); }
   insertAdjacentHTML(where, html) {
     need(2, arguments, "'insertAdjacentHTML' on 'Element'");
+    where = str(where);
+    html = trustedString('TrustedHTML', html, 'Element insertAdjacentHTML');
     const w = lc(where), outside = w === 'beforebegin' || w === 'afterend';
     if (!outside && w !== 'afterbegin' && w !== 'beforeend') adjacent(this, where, null, 'insertAdjacentHTML');
     let ctx = outside ? $.parent(this) : this;
@@ -1100,9 +1118,10 @@ class Element extends Node {
     adjacent(this, w, fragmentFrom($.kind(ctx) === 1 ? ctx : null, str(html)), 'insertAdjacentHTML');
   }
   get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false, htmlScripting(this)); }
-  set innerHTML(v) { setHTML(this, this, v); }
+  set innerHTML(v) { setHTML(this, this, trustedHTML(v, 'Element innerHTML')); }
   get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true, htmlScripting(this)); }
   set outerHTML(v) {
+    v = trustedHTML(v, 'Element outerHTML');
     const p = $.parent(this);
     if (!p) return;
     if ($.kind(p) === 9) fail('NoModificationAllowedError', "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document', which is not an element node.");
@@ -1110,7 +1129,7 @@ class Element extends Node {
     replaceNode(p, f, this);
   }
   getHTML(options) { return htmlWith(this, options); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
+  setHTMLUnsafe(v) { setHTML(this, this, trustedString('TrustedHTML', v, 'Element setHTMLUnsafe')); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
   setHTML(v, opts = undefined) {
     need(1, arguments, "'setHTML' on 'Element'");
     const cfg = normalizeSanitizer(opts?.sanitizer);

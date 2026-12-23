@@ -1715,9 +1715,9 @@ const fastEditStyle = e => {
     getPropertyValue(p) { return COMPUTED.get(e, p, ''); },
   };
 };
-const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node',
-  'isAtomicEditChild', 'richDeleteRange', K.ask('editing', {}).text)(
-    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, richDeleteRange);
+const commands = () => editCommands ??= ownCompile(() => new Function('document', 'getSelection', 'getComputedStyle', 'Node',
+  'isAtomicEditChild', 'richDeleteRange', 'contextFragment', 'fragmentContext', K.ask('editing', {}).text)(
+    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, richDeleteRange, contextFragment, fragmentContext));
 const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectall']);
 // A question about a command: an unknown one, or one that fails, answers `or`.
 K.editing = (ask, c, or) => {
