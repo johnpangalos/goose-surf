@@ -1,0 +1,68 @@
+[
+ {
+  "id": "css-mathml-fractions-rows",
+  "title": "MathML Core layout: fractions, spaces, hidden parts and math display",
+  "goal": "MathML Core (W3C, in all big browsers) gives MathML elements their own layout; today Goose Surf lays <math> content out as ordinary inline boxes. Must hold, as geometry seen by getBoundingClientRect: mfrac stacks its first child above the second, both centred horizontally, the fraction only about as wide as the wider one, and it takes part in the line (following content goes to its right, around its middle), nested too; mrow and token elements lie side by side; mspace takes width, height and depth from its attributes (height+depth is the box height) and follows later changes; mphantom is laid out but visibility:hidden in computed style; semantics shows only its first child (annotation has a 0x0 rect); computed display of <math> is 'math', and 'block math' with display=block. Exact font metrics and the MATH table are not required. Scripts, roots and tables are the next task.",
+  "tests": [
+   "rubyAnnotationGeometry",
+   "flowGeometry",
+   "styleChanges",
+   "inlineFragmentBounds"
+  ]
+ },
+ {
+  "id": "css-mathml-scripts-roots",
+  "title": "MathML Core layout: scripts, under/over, roots and tables",
+  "goal": "MathML Core layout of the remaining elements, which Goose Surf today lays out as plain inline boxes. Geometry seen by getBoundingClientRect: msup and msub put the script right of the base, raised resp. lowered; msubsup puts both to the right at the same left edge, superscript above subscript; munder, mover and munderover put scripts below and above the base, centred on it, the element about as wide as the widest child and tall enough for all; mroot puts the index (second child) left of the radicand (first child), raised above its bottom; msqrt lays its children in a row and is wider than them, leaving a few px or more on the left for the radical sign; mtable/mtr/mtd form a table with aligned rows and columns. Exact font metrics are not required. Painting the radical and fraction bar is welcome.",
+  "tests": [
+   "rubyAnnotationGeometry",
+   "flowGeometry",
+   "styleChanges",
+   "inlineFragmentBounds"
+  ]
+ },
+ {
+  "id": "svg-use-symbol-geometry",
+  "title": "A <use> of a <symbol> has a size, bounding box and hit area",
+  "goal": "SVG 2: a use element that references a symbol (or an svg element) establishes a viewport with the use's width and height (percentages refer to the SVG viewport; auto is 100%), placed at x and y; the target's viewBox maps into it keeping the aspect ratio. A symbol without viewBox shows its content at its own size. Today in Goose Surf use.getBBox() of a symbol reference is all zero, even with no viewBox (use of a plain rect works). Must hold: getBBox of the use and of groups around it reports the drawn geometry (with viewBox 0 0 10 10 filled by a rect and width=40 height=30, that is a 30x30 box at x 5), getBoundingClientRect and elementFromPoint agree, and later attribute changes are seen.",
+  "tests": [
+   "svgInterfaces",
+   "svgDimensions",
+   "svgAnimatedGeometry"
+  ]
+ },
+ {
+  "id": "svg-image-foreignobject",
+  "title": "HTML inside <foreignObject> is drawn when an SVG is used as an image",
+  "goal": "An SVG loaded as an image (img with a data: or blob: URL, then canvas drawImage) renders HTML inside foreignObject, as HTML and SVG require of SVG images in secure static mode; html-to-image libraries depend on this. Today Goose Surf draws nothing there. The HTML (XHTML namespace) is styled by the SVG document's own style elements and style attributes, laid out normally (blocks, flex, text) in the foreignObject's x/y/width/height and clipped to it. No scripts run and no external resources load. A canvas that drew such an image from a data: URL without external references stays readable with getImageData, as in Chromium.",
+  "tests": [
+   "svgForeignObject",
+   "svgEmbeddedDrawing",
+   "svgImageSize",
+   "svgImageSubresources",
+   "svgImageLifecycle"
+  ]
+ },
+ {
+  "id": "css-shape-outside-floats",
+  "title": "shape-outside and shape-margin make text wrap a float's shape",
+  "goal": "CSS Shapes 1: line boxes beside a float with shape-outside wrap around the shape rather than the margin box. Today Goose Surf parses the property but lines always use the float's box. Support the basic shapes inset(), circle(), ellipse() and polygon(), the box keywords (margin-box, border-box, padding-box, content-box) and shape-margin, for left and right floats. Each line box uses the shape's extreme edge over the line's height, clipped to the float's margin box; lines where the shape is absent may use the full width. Shape changes relayout. The float's own box and hit area don't change. Image shapes (url, gradients) are not needed.",
+  "tests": [
+   "flowGeometry",
+   "inlineFragmentBounds",
+   "shapeAnimation",
+   "columnFragments"
+  ]
+ },
+ {
+  "id": "css-font-load-network-error",
+  "title": "A font that fails to load from a URL rejects with NetworkError",
+  "goal": "CSS Font Loading: when a FontFace made from url() sources can't be fetched or its data is not a font, load(), the loaded promise and document.fonts.load() reject with a DOMException named NetworkError, and status becomes 'error'. A FontFace made from an ArrayBuffer or view with bad bytes rejects with SyntaxError. Today Goose Surf rejects URL failures with SyntaxError. A second load() of a failed face rejects the same way. The test server answers unknown paths with an HTML page (status 200), which is a failed font too.",
+  "tests": [
+   "fontRanges",
+   "canvasFontCache",
+   "canvasFontDrawAfterLoad",
+   "fontLayerOrder"
+  ]
+ }
+]
