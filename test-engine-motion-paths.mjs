@@ -43,6 +43,18 @@ for (const area of ['view-box', 'fill-box', 'content-box']) {
 }
 drawing('svg along a shape', 'offset-path: url(#way); offset-distance: 150px; offset-rotate: 0deg');
 drawing('svg invalid origin', '', 'transform="rotate(90 100 100)" transform-origin="top 50%"');
+// Boxes that depend on boxes inside of them.
+const turning = (area, body, id = '') => `<g ${id} style="transform-box: ${area}; transform-origin: center; transform: rotate(3deg)">${body}</g>`;
+for (const area of ['fill-box', 'stroke-box']) {
+  const rect = '<rect class="s" x="100" y="100" width="50" height="50" fill="green" stroke="blue" stroke-width="4"/>';
+  let nested = rect;
+  for (let i = 0; i < 38; i++) nested = turning(area, nested);
+  cases.push([`nested ${area}`, page('', `<svg width="300" height="300">${nested}</svg>`)]);
+  cases.push([`${area} used inside itself`, page('', `<svg width="300" height="300">${turning(area, rect + '<use href="#a"/>', 'id="a"')}</svg>`)]);
+}
+cases.push(['uses inside each other', page('', `<svg width="300" height="300">
+  <g id="a"><rect class="s" width="20" height="20" fill="none"/><use href="#b" x="5"/><use href="#b" y="5"/></g>
+  <g id="b" transform="translate(40)"><rect class="s" width="20" height="20" fill="none"/><use href="#a" x="5"/><use href="#a" y="5"/></g></svg>`)]);
 
 const boxes = `[...document.querySelectorAll('.m, .s')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })`;
 const close = (a, b) => Array.isArray(b) ? a.length === b.length && b.every((x, i) => close(a[i], x)) : Math.abs(a - b) <= 1 / 16;

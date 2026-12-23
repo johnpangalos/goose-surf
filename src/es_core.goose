@@ -880,6 +880,8 @@ struct ScrollAnchor {
     reported: f64 = 0.0, pending: bool = false,
 }
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
+// The box an SVG transform goes by, found in a viewport of w by h.
+struct SvgBox { box: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, w: f64 = 0.0, h: f64 = 0.0, done: bool = false }
 struct SvgPan { x: f64, y: f64, scale: f64 }
 struct SvgContext { parent: i64, owner: i64, resource: i64, matrix: f64[6], bounds: Rect }
 struct ScrollExtent { clip: i64, left: f64, top: f64, right: f64, bottom: f64 }
@@ -1295,6 +1297,8 @@ root struct Es {
     jit_live_objs: i64 = -1, jit_live_props: i64 = -1, jit_live_els: i64 = -1,
     jit_live_envs: i64 = -1, jit_live_env_vals: i64 = -1, jit_live_mapents: i64 = -1,
     jit_live_accessors: i64 = -1, jit_live_strs: i64 = -1,
+    svg_boxes: dictionary<i64, SvgBox> = dictionary<i64, SvgBox> {}, svg_boxing: i64 = 0, // node * 2 + whether with strokes -> its box, while some are worked out
+    svg_using: dictionary<i64, i64> = dictionary<i64, i64> {}, // elements shown through <use> at the moment
     svg_motion: dictionary<i64, i64> = dictionary<i64, i64> {}, // node -> sampled x, y, dx, dy, startOffset, class, motion matrix, points, gradient transform, viewBox and filter values
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
     pseudo_motion: bool = false,
