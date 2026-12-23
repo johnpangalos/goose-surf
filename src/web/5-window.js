@@ -1589,6 +1589,15 @@ K.image = (n, force = false) => {
 };
 // ------------------------------------------ Content-Security-Policy
 let policies = [];
+// With a policy from a header, an element in the document keeps its nonce out of
+// the attribute, where a style sheet's selectors could read it.
+let hidesNonces = false;
+K.hideNonce = el => {
+  if (!hidesNonces || !(el instanceof HTMLElement || el instanceof SVGElement || el instanceof MathMLElement)) return;
+  const nonce = el[NONCE] ?? $.attr(el, 'nonce');
+  setStringAttribute(el, 'nonce', '');
+  setNonce(el, nonce);
+};
 const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };
 const sourceAllows = (src, u) => {
   if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
@@ -1614,7 +1623,7 @@ const allowed = (n, kind, url) => {
   for (const p of policies) {
     const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
     if (!name) continue;
-    const list = p.get(name), nonce = n && $.attr(n, 'nonce');
+    const list = p.get(name), nonce = n && (n[NONCE] ?? $.attr(n, 'nonce'));
     if (!n && list.some(s => /^'(nonce-.*|strict-dynamic)'$/.test(s))) continue;
     if (nonce && list.includes(`'nonce-${nonce}'`)) continue;
     if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text: $.text(n) }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
@@ -1810,6 +1819,7 @@ const settleParsed = () => {
     if (!$.connected(n)) continue;
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
+    if ($.attr(n,'nonce')) K.hideNonce(n);
     if ((name === 'animate' || name === 'animateMotion' || name === 'animateTransform' || name === 'set') && $.ns(n) === 1) svgMount(n);
     else if (isPermissionTag(name)) K.permissionAttached(n);
     else if (name === 'link') K.link(n, true);
@@ -2204,7 +2214,7 @@ K.start = (url, html, o) => {
     delete G.ImageTrack;
     delete G.ImageTrackList;
   }
-  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); K.times.domLoading = 0;
+  K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); hidesNonces = policies.length > 0; K.times.domLoading = 0;
   K.times.url = K.url;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;

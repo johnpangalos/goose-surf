@@ -62,6 +62,7 @@ fn tags_init(es: Es&) {
     es.hp_face = atom(es, "face");
     es.hp_is = atom(es, "is");
     es.hp_autofocus = atom(es, "autofocus");
+    es.hp_nonce = atom(es, "nonce");
     camel_init(es, SVG_TAGS, 0);
     camel_init(es, SVG_ATTRS, 1);
 }
@@ -395,7 +396,7 @@ fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
     var dash = false;
     if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
     if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
-       permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
+       permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) || attr_has(es, n, es.hp_nonce) { es.hp_seen.push(n); }
 }
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);
@@ -701,6 +702,7 @@ fn h_foreign_el(es: Es&, name: i64, ns: i64) {
         attr_set(es, n, an, es.hp_av[i]);
         h_attr_ns(es, n, an);
     }
+    if !es.h.frag && (attr_has(es, n, es.hp_autofocus) || attr_has(es, n, es.hp_nonce)) && (es.hp_seen.len == 0 || es.hp_seen[es.hp_seen.len - 1] != n) { es.hp_seen.push(n); }
     h_put(es, n);
     es.hp_stack.push(n);
     if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }

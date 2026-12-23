@@ -46,7 +46,7 @@ el('HTMLDataElement', 'data', 'value');
 el('HTMLPictureElement', 'picture');
 el('HTMLSourceElement', 'source', 'src:u srcset:v sizes media type');
 el('HTMLTrackElement', 'track', 'src:u kind label srclang');
-el('HTMLMapElement', 'map', 'name');
+el('HTMLMapElement', 'map', 'name', { get areas() { return liveOf(this, 'areas', () => $.query(this, 'area', true).filter(a => $.ns(a) === 0)); } });
 el('HTMLAreaElement', 'area', 'alt href:u target');
 el('HTMLObjectElement', 'object', 'data:u type', {
   get contentDocument() { return K.frameDocument(this); },

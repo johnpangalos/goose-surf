@@ -1202,7 +1202,7 @@ root struct Es {
     hp_an: i64[>..] = [],
     hp_av: i64[>..] = [],
     hp_scripting: bool = true,
-    hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1,
+    hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1, hp_nonce: i64 = -1,
     doc_quirks: bool = true,
     doc_lang: i64 = -1,
     slot_pool: i64[>..] = [],

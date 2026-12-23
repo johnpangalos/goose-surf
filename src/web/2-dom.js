@@ -237,10 +237,11 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],[nonce],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
+      if ($.attr(el,'nonce')) K.hideNonce(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
@@ -426,7 +427,7 @@ const cloneNode = (n, deep, d) => {
     return c;
   }
   const c = own2($.clone(n, deep),d);
-  if (treeState.prefixes || treeState.cloneShadows) copyNodeState(n, c, deep, d);
+  if (treeState.prefixes || treeState.cloneShadows || treeState.nonces) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
   return c;
 };
@@ -434,6 +435,7 @@ const cloneNode = (n, deep, d) => {
 // separately, and always take their entire tree, even on a shallow clone.
 const copyNodeState = (source, copy, deep, d) => {
   if (source[PREFIX]) hide(copy, PREFIX, source[PREFIX]);
+  if (source[NONCE] !== undefined) hide(copy, NONCE, source[NONCE]);
   if ($.kind(source) === 1) {
     const shadow = $.shadow(source, false);
     if (shadow && shadow[SROOT]?.clonable) {
@@ -1197,7 +1199,10 @@ mixin(Element, ChildNode);
 mixin(Element, Siblings);
 tag(Element, 'Element');
 unscopable(Element, ...CHILD, ...PARENT, 'slot');
+const NONCE = $.symbol('nonce');
+const setNonce = (el, v) => { treeState.nonces = true; hide(el, NONCE, v); };
 const attrChanged = (el, n, old, v, ns) => {
+  if (!ns && n === 'nonce') setNonce(el, v ?? '');
   if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
   if (!ns && (n === 'popovertarget' || n === 'commandfor') && el[AIM]) delete el[AIM][n];
   if (treeState.editLog && !ns && old !== v && inEdit(el)) treeState.editLog.changes.push({ target: el, name: n, old, value: v });
@@ -1979,7 +1984,7 @@ const reflect = (C, props) => {
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }
 };
-reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint autocapitalize');
+reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b inputMode enterKeyHint autocapitalize');
 for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
   const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
   Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
@@ -2083,6 +2088,7 @@ class MathMLElement extends Element {
   blur() { blurNode(this); }
 }
 tag(MathMLElement, 'MathMLElement');
+for (const c of [SVGElement, MathMLElement]) reflect(c, 'autofocus:b');
 for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
 
 class DOMRectList {
