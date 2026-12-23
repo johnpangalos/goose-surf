@@ -3584,10 +3584,20 @@ fn own_prop(es: Es&, obj: i64, key: i64) -> i64 {
             if at { return es.objs[obj].first + at; }
             return -1;
         }
-        var p: i64 = es.objs[obj].first;
-        while p >= 0 {
-            if es.props[p].key == key { return p; }
-            p = es.props[p].next;
+        let first: i64 = es.objs[obj].first;
+        if first >= 0 {
+            let last: i64 = es.objs[obj].last;
+            if last - first + 1 == (es.objs[obj].count as i64) {
+                for p in first..last + 1 {
+                    if es.props[p].key == key { return p; }
+                }
+            } else {
+                var p: i64 = first;
+                while p >= 0 {
+                    if es.props[p].key == key { return p; }
+                    p = es.props[p].next;
+                }
+            }
         }
     } else {
         hit = pmap_get(es, pkey(obj, key));

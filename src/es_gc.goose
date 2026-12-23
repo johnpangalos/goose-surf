@@ -1100,6 +1100,7 @@ fn gc_drain(es: Es&) {
     let objs_n = es.objs.len;
     let str_min = es.gc_str_min;
     let str_max = es.gc_str_max;
+    let check_strs = str_min <= str_max;
     while es.gc_work.len > 0 || es.gc_tree.len > 0 {
         if es.gc_tree.len > 0 {
             let node = es.gc_tree[es.gc_tree.len - 1];
@@ -1136,7 +1137,7 @@ fn gc_drain(es: Es&) {
             let pvu = o.pv;
             let pvtag = pvu >> 32;
             if pvtag == 0xFFF80006 { gc_mark(es, pv_r(pvu)); }
-            else if pvtag == 0xFFF80004 {
+            else if check_strs && pvtag == 0xFFF80004 {
                 let sr = pv_r(pvu);
                 if sr >= str_min && sr <= str_max && es.gc_strings[sr] { es.gc_strings[sr] = false; }
             }
@@ -1158,17 +1159,29 @@ fn gc_drain(es: Es&) {
             } else {
                 let n = min(o.el_len as i64, o.el_cap as i64);
                 let s0 = o.el_start as i64;
-                for i in n {
-                    let u = es.els[s0 + i];
-                    let tag = u >> 32;
-                    if tag == 0xFFF80006 {
-                        let r = pv_r(u);
-                        if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
-                            es.gc_live[r] = true; es.gc_work.push(r);
+                if check_strs {
+                    for i in n {
+                        let u = es.els[s0 + i];
+                        let tag = u >> 32;
+                        if tag == 0xFFF80006 {
+                            let r = pv_r(u);
+                            if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
+                                es.gc_live[r] = true; es.gc_work.push(r);
+                            }
+                        } else if tag == 0xFFF80004 {
+                            let sr = pv_r(u);
+                            if sr >= str_min && sr <= str_max && es.gc_strings[sr] { es.gc_strings[sr] = false; }
                         }
-                    } else if tag == 0xFFF80004 {
-                        let sr = pv_r(u);
-                        if sr >= str_min && sr <= str_max && es.gc_strings[sr] { es.gc_strings[sr] = false; }
+                    }
+                } else {
+                    for i in n {
+                        let u = es.els[s0 + i];
+                        if (u >> 32) == 0xFFF80006 {
+                            let r = pv_r(u);
+                            if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
+                                es.gc_live[r] = true; es.gc_work.push(r);
+                            }
+                        }
                     }
                 }
             }
@@ -1277,31 +1290,54 @@ fn gc_drain(es: Es&) {
                 for i in min(o.el_len as i64, o.el_cap as i64) { gc_pv(es, es.els[o.el_start + i]); }
             }
         }
-        var p: i64 = o.first;
-        while p >= 0 {
-            let item = es.props[p];
-            let u = item.v;
-            let tag = u >> 32;
-            if tag == 0xFFF80006 {
-                let r = pv_r(u);
-                if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
-                    es.gc_live[r] = true; es.gc_work.push(r);
+        let pf: i64 = o.first;
+        if pf >= 0 {
+            let pl: i64 = o.last;
+            if !check_strs && pl - pf + 1 == (o.count as i64) {
+                for p in pf..pl + 1 {
+                    let item = es.props[p];
+                    let u = item.v;
+                    if (u >> 32) == 0xFFF80006 {
+                        let r = pv_r(u);
+                        if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
+                            es.gc_live[r] = true; es.gc_work.push(r);
+                        }
+                    } else if (item.flags & PF_ACCESSOR) != 0 {
+                        let acc = pv_r(u);
+                        if acc > 0 {
+                            let pair = es.accessors[acc];
+                            gc_mark(es, pair.getter); gc_mark(es, pair.setter);
+                        }
+                    }
                 }
-            } else if tag == 0xFFF80004 {
-                let sr = pv_r(u);
-                if sr >= str_min && sr <= str_max && es.gc_strings[sr] { es.gc_strings[sr] = false; }
-            }
-            if item.key >= str_min && item.key <= str_max && es.gc_strings[item.key] {
-                es.gc_strings[item.key] = false;
-            }
-            if (item.flags & PF_ACCESSOR) != 0 {
-                let acc = pv_r(u);
-                if acc > 0 {
-                    let pair = es.accessors[acc];
-                    gc_mark(es, pair.getter); gc_mark(es, pair.setter);
+            } else {
+                var p: i64 = pf;
+                while p >= 0 {
+                    let item = es.props[p];
+                    let u = item.v;
+                    let tag = u >> 32;
+                    if tag == 0xFFF80006 {
+                        let r = pv_r(u);
+                        if r >= 0 && r < objs_n && !es.gc_live[r] && es.objs[r].cls >= 0 {
+                            es.gc_live[r] = true; es.gc_work.push(r);
+                        }
+                    } else if check_strs && tag == 0xFFF80004 {
+                        let sr = pv_r(u);
+                        if sr >= str_min && sr <= str_max && es.gc_strings[sr] { es.gc_strings[sr] = false; }
+                    }
+                    if check_strs && item.key >= str_min && item.key <= str_max && es.gc_strings[item.key] {
+                        es.gc_strings[item.key] = false;
+                    }
+                    if (item.flags & PF_ACCESSOR) != 0 {
+                        let acc = pv_r(u);
+                        if acc > 0 {
+                            let pair = es.accessors[acc];
+                            gc_mark(es, pair.getter); gc_mark(es, pair.setter);
+                        }
+                    }
+                    p = item.next;
                 }
             }
-            p = item.next;
         }
     }
 }
@@ -1504,10 +1540,17 @@ fn gc_sweep(es: Es&) {
         // Properties append monotonically, so o.last < base_p guarantees
         // every property on this object is pinned in 0..base_p.
         if (es.objs[i].last as i64) >= base_p {
-            var p: i64 = es.objs[i].first;
-            while p >= 0 {
-                if p >= base_p { es.gc_index[p - base_p] = 0; }
-                p = es.props[p].next;
+            let pf: i64 = es.objs[i].first;
+            let pl: i64 = es.objs[i].last;
+            if pf >= 0 && pl - pf + 1 == (es.objs[i].count as i64) {
+                let p0 = if pf >= base_p { pf } else { base_p };
+                for p in p0..pl + 1 { es.gc_index[p - base_p] = 0; }
+            } else {
+                var p: i64 = pf;
+                while p >= 0 {
+                    if p >= base_p { es.gc_index[p - base_p] = 0; }
+                    p = es.props[p].next;
+                }
             }
         }
     }

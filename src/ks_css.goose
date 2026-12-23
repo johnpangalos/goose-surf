@@ -6486,10 +6486,17 @@ struct RuleSlot { gen: i32 = 0, key: i32 = 0, val: i32 = -1, flags: i32 = 0 }
 var rule_idx_gen: i64 = 0;
 var tag_rf_n: i64 = 0;
 var cls_rf_n: i64 = 0;
+var attr_rf_n: i64 = 0;
 var tag_rf_over: bool = false;
 var cls_rf_over: bool = false;
+var attr_rf_over: bool = false;
+var pe_el_univ_head: i64 = -1;
+var pe_before_univ_head: i64 = -1;
+var pe_after_univ_head: i64 = -1;
+var pe_el_pseudo_head: i32[40] = [-1; 40];
 var tag_rf_tab: RuleSlot[1024] = [RuleSlot {}; 1024];
 var cls_rf_tab: RuleSlot[4096] = [RuleSlot {}; 4096];
+var attr_rf_tab: RuleSlot[256] = [RuleSlot {}; 256];
 
 fn rf_put_tag(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
     let k32 = key as! i32;
@@ -6556,6 +6563,40 @@ fn rf_get_cls(rgen: i32, key: i64) -> i64 {
         if cls_rf_tab[s].gen != rgen { return -1; }
         if cls_rf_tab[s].key == k32 { return cls_rf_tab[s].val as i64; }
         s = (s + 1) & 4095;
+    }
+    return -1;
+}
+fn rf_put_attr(rgen: i32, key: i64, idx: i64, impure: bool) -> i64 {
+    let k32 = key as! i32;
+    let fl = if impure { 1 as i32 } else { 0 as i32 };
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 24) & 255;
+    loop {
+        if attr_rf_tab[s].gen != rgen {
+            if attr_rf_n >= 192 { attr_rf_over = true; return -2; }
+            attr_rf_tab[s].gen = rgen;
+            attr_rf_tab[s].key = k32;
+            attr_rf_tab[s].val = idx as! i32;
+            attr_rf_tab[s].flags = fl;
+            attr_rf_n += 1;
+            return -1;
+        }
+        if attr_rf_tab[s].key == k32 {
+            let prev = attr_rf_tab[s].val as i64;
+            attr_rf_tab[s].val = idx as! i32;
+            attr_rf_tab[s].flags = attr_rf_tab[s].flags | fl;
+            return prev;
+        }
+        s = (s + 1) & 255;
+    }
+    return -1;
+}
+fn rf_get_attr(rgen: i32, key: i64) -> i64 {
+    let k32 = key as! i32;
+    var s = (((key & 0x7FFFFFFF) * 2654435761) >> 24) & 255;
+    loop {
+        if attr_rf_tab[s].gen != rgen { return -1; }
+        if attr_rf_tab[s].key == k32 { return attr_rf_tab[s].val as i64; }
+        s = (s + 1) & 255;
     }
     return -1;
 }
@@ -6945,8 +6986,14 @@ fn css_index(es: Es&) {
     let rgen = rule_idx_gen as! i32;
     tag_rf_n = 0;
     cls_rf_n = 0;
+    attr_rf_n = 0;
     tag_rf_over = false;
     cls_rf_over = false;
+    attr_rf_over = false;
+    pe_el_univ_head = -1;
+    pe_before_univ_head = -1;
+    pe_after_univ_head = -1;
+    for pi in 40 { pe_el_pseudo_head[pi] = -1; }
     pe_el_mask = 0;
     pe_line = -1;
     pe_before_mask = 0;
@@ -7101,12 +7148,35 @@ fn css_index(es: Es&) {
             }
         }
         var stored = false;
-        if r.pe < 0 && kind == 1 && what >= 0 {
-            let prev = rf_put_tag(rgen, what, i, subj_impure);
-            if prev != -2 { es.rule_next[i] = prev; stored = true; }
-        } else if r.pe < 0 && kind == 2 && what >= 0 {
-            let prev = rf_put_cls(rgen, what, i, subj_impure);
-            if prev != -2 { es.rule_next[i] = prev; stored = true; }
+        if r.pe < 0 {
+            if kind == 1 && what >= 0 {
+                let prev = rf_put_tag(rgen, what, i, subj_impure);
+                if prev != -2 { es.rule_next[i] = prev; stored = true; }
+            } else if kind == 2 && what >= 0 {
+                let prev = rf_put_cls(rgen, what, i, subj_impure);
+                if prev != -2 { es.rule_next[i] = prev; stored = true; }
+            } else if kind == 4 && what >= 0 {
+                let prev = rf_put_attr(rgen, what, i, subj_impure);
+                if prev != -2 { es.rule_next[i] = prev; stored = true; }
+            } else if kind == 0 {
+                es.rule_next[i] = pe_el_univ_head;
+                pe_el_univ_head = i;
+                stored = true;
+            } else if kind == 5 && what >= 0 && what < 40 {
+                es.rule_next[i] = pe_el_pseudo_head[what] as i64;
+                pe_el_pseudo_head[what] = i as! i32;
+                stored = true;
+            }
+        } else if kind == 0 {
+            if r.pe == W_BEFORE {
+                es.rule_next[i] = pe_before_univ_head;
+                pe_before_univ_head = i;
+                stored = true;
+            } else if r.pe == W_AFTER {
+                es.rule_next[i] = pe_after_univ_head;
+                pe_after_univ_head = i;
+                stored = true;
+            }
         }
         if !stored {
             let key = css_rule_key(r.pe, kind, what);
@@ -7287,13 +7357,31 @@ recursive fn css_scope_match(es: Es&, n: i64, scope_id: i64, ar_root: i64) -> i6
     }
     return -1;
 }
+fn css_attr_cand(es: Es&, pe: i64, rgen: i32, an: i64) {
+    if pe < 0 && an >= 0 {
+        let head = rf_get_attr(rgen, an);
+        if head >= 0 { css_push_chain(es, head); }
+        else if attr_rf_over { css_candidates(es, css_rule_key(pe, 4, an)); }
+    } else { css_candidates(es, css_rule_key(pe, 4, an)); }
+}
+fn css_pseudo_cand(es: Es&, pe: i64, ps: i64) {
+    if pe < 0 && ps >= 0 && ps < 40 {
+        let head = pe_el_pseudo_head[ps] as i64;
+        if head >= 0 { css_push_chain(es, head); }
+    } else { css_candidates(es, css_rule_key(pe, 5, ps)); }
+}
 fn css_match_collect(es: Es&, n: i64, pe: i64) {
     if es.rule_stale { css_index(es); }
     let mask = if pe < 0 { pe_el_mask } else if pe == W_BEFORE { pe_before_mask } else if pe == W_AFTER { pe_after_mask } else { dict_or(es.rule_pes, pe, 0) };
     if mask == 0 { return; }
     let rgen = rule_idx_gen as! i32;
     es.rule_cand.clear();
-    if (mask & 1) != 0 { css_candidates(es, css_rule_key(pe, 0, 0)); }
+    if (mask & 1) != 0 {
+        if pe < 0 { if pe_el_univ_head >= 0 { css_push_chain(es, pe_el_univ_head); } }
+        else if pe == W_BEFORE { if pe_before_univ_head >= 0 { css_push_chain(es, pe_before_univ_head); } }
+        else if pe == W_AFTER { if pe_after_univ_head >= 0 { css_push_chain(es, pe_after_univ_head); } }
+        else { css_candidates(es, css_rule_key(pe, 0, 0)); }
+    }
     if (mask & 2) != 0 {
         let nm = es.nodes[n].name;
         if pe < 0 && nm >= 0 {
@@ -7319,17 +7407,17 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
                         } else { css_candidates(es, css_rule_key(pe, 2, a)); }
                     }
                 }
-                if (mask & (1 << 40)) != 0 { css_candidates(es, css_rule_key(pe, 4, A_CLASS)); }
+                if (mask & (1 << 40)) != 0 { css_attr_cand(es, pe, rgen, A_CLASS); }
             } else if an == A_ID {
                 if !es.doc_quirks && (mask & 8) != 0 {
                     let a = intern(es, es.attrs[a0].val);
                     css_candidates(es, css_rule_key(pe, 3, a));
                 }
-                if (mask & (1 << 41)) != 0 { css_candidates(es, css_rule_key(pe, 4, A_ID)); }
+                if (mask & (1 << 41)) != 0 { css_attr_cand(es, pe, rgen, A_ID); }
             } else if an == A_STYLE {
-                if (mask & (1 << 42)) != 0 { css_candidates(es, css_rule_key(pe, 4, A_STYLE)); }
+                if (mask & (1 << 42)) != 0 { css_attr_cand(es, pe, rgen, A_STYLE); }
             } else if (mask & (1 << 43)) != 0 {
-                css_candidates(es, css_rule_key(pe, 4, an));
+                css_attr_cand(es, pe, rgen, an);
             }
         } else {
             if !es.doc_quirks {
@@ -7354,10 +7442,10 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
                 while a >= 0 {
                     if es.attrs[a].ns == 0 {
                         let an = es.attrs[a].name;
-                        if an == A_CLASS { if (mask & (1 << 40)) != 0 { css_candidates(es, css_rule_key(pe, 4, an)); } }
-                        else if an == A_ID { if (mask & (1 << 41)) != 0 { css_candidates(es, css_rule_key(pe, 4, an)); } }
-                        else if an == A_STYLE { if (mask & (1 << 42)) != 0 { css_candidates(es, css_rule_key(pe, 4, an)); } }
-                        else if (mask & (1 << 43)) != 0 { css_candidates(es, css_rule_key(pe, 4, an)); }
+                        if an == A_CLASS { if (mask & (1 << 40)) != 0 { css_attr_cand(es, pe, rgen, an); } }
+                        else if an == A_ID { if (mask & (1 << 41)) != 0 { css_attr_cand(es, pe, rgen, an); } }
+                        else if an == A_STYLE { if (mask & (1 << 42)) != 0 { css_attr_cand(es, pe, rgen, an); } }
+                        else if (mask & (1 << 43)) != 0 { css_attr_cand(es, pe, rgen, an); }
                     }
                     a = es.attrs[a].next;
                 }
@@ -7367,24 +7455,24 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
     if (mask & 32) != 0 {
         if (mask & (1 << (8 + PS_ROOT))) != 0 {
             let p = es.nodes[n].parent;
-            if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_candidates(es, css_rule_key(pe, 5, PS_ROOT)); }
+            if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_pseudo_cand(es, pe, PS_ROOT); }
         }
         let has_fp = es.forced_pseudo.count > 0;
-        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS)); }
-        if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_VISIBLE)); }
-        if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_FOCUS_WITHIN)); }
-        if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_candidates(es, css_rule_key(pe, 5, PS_HOVER)); }
+        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS); }
+        if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_VISIBLE); }
+        if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_WITHIN); }
+        if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_pseudo_cand(es, pe, PS_HOVER); }
         if has_fp {
-            css_candidates(es, css_rule_key(pe, 5, PS_ACTIVE));
-            css_candidates(es, css_rule_key(pe, 5, PS_VISITED));
-            css_candidates(es, css_rule_key(pe, 5, PS_TARGET));
+            css_pseudo_cand(es, pe, PS_ACTIVE);
+            css_pseudo_cand(es, pe, PS_VISITED);
+            css_pseudo_cand(es, pe, PS_TARGET);
         }
         if (mask & ((1 << (8 + PS_DISABLED)) | (1 << (8 + PS_ENABLED)))) != 0 && is_disableable(es, n) {
-            if (mask & (1 << (8 + PS_DISABLED))) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_DISABLED)); }
-            if (mask & (1 << (8 + PS_ENABLED))) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_ENABLED)); }
+            if (mask & (1 << (8 + PS_DISABLED))) != 0 { css_pseudo_cand(es, pe, PS_DISABLED); }
+            if (mask & (1 << (8 + PS_ENABLED))) != 0 { css_pseudo_cand(es, pe, PS_ENABLED); }
         }
-        if (mask & (1 << (8 + PS_POPOVER))) != 0 && (es.nodes[n].state & 256) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_POPOVER)); }
-        if (mask & (1 << (8 + PS_MODAL))) != 0 && (es.nodes[n].state & 512) != 0 { css_candidates(es, css_rule_key(pe, 5, PS_MODAL)); }
+        if (mask & (1 << (8 + PS_POPOVER))) != 0 && (es.nodes[n].state & 256) != 0 { css_pseudo_cand(es, pe, PS_POPOVER); }
+        if (mask & (1 << (8 + PS_MODAL))) != 0 && (es.nodes[n].state & 512) != 0 { css_pseudo_cand(es, pe, PS_MODAL); }
     }
     if (mask & 64) != 0 {
         let p = es.nodes[n].parent;
