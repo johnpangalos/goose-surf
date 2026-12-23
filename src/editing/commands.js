@@ -4920,6 +4920,31 @@ function isolateLine(block, node, newlines) {
     }
 }
 
+// Is (node, offset) at the start of a line in block?
+function startsLine(block, node, offset) {
+    while (true) {
+        if (node.nodeType == Node.TEXT_NODE ? offset : offset && node.childNodes[offset - 1]) {
+            break;
+        }
+        if (node == block) {
+            return true;
+        }
+        offset = getNodeIndex(node);
+        node = node.parentNode;
+    }
+    if (node.nodeType != Node.TEXT_NODE) {
+        node = node.childNodes[offset - 1];
+        while (node.lastChild && isInlineNode(node)) {
+            node = node.lastChild;
+        }
+        offset = getNodeLength(node);
+    }
+    if (node.nodeType == Node.TEXT_NODE) {
+        return node.data[offset - 1] == "\n" && preservesNewlines(node.parentNode);
+    }
+    return isHtmlElement(node, "br");
+}
+
 // The flags argument is a dictionary that can have blockMerging,
 // stripWrappers, and/or direction as keys.
 function deleteSelection(flags) {
@@ -5056,6 +5081,19 @@ function deleteSelection(flags) {
     || !isAllowedChild("span", endBlock)
     || isHtmlElement(endBlock, ["td", "th"])) {
         endBlock = null;
+    }
+
+    // Deleting whole lines before a nested block leaves that block alone.
+    var wholeLines = false;
+    if (startBlock && endBlock && isAncestor(startBlock, endBlock)
+    && !isHtmlElement(endBlock, "li") && startsLine(startBlock, startNode, startOffset)) {
+        var nested = endBlock;
+        while (nested.parentNode != startBlock) {
+            nested = nested.parentNode;
+        }
+        var nestedAt = getNodeIndex(nested);
+        wholeLines = nestedAt > 0 && startsLine(startBlock, startBlock, nestedAt)
+            && getPosition(startNode, startOffset, startBlock, nestedAt) == "before";
     }
 
     // At a run boundary Delete keeps the upstream caret. Typing can
@@ -5244,6 +5282,15 @@ function deleteSelection(flags) {
     if (startBlock.children.length == 1
     && isCollapsedBlockProp(startBlock.firstChild)) {
         startBlock.removeChild(startBlock.firstChild);
+    }
+
+    if (wholeLines && isInlineNode(endBlock.firstChild) && [].some.call(endBlock.childNodes, isVisible)
+    && !isCollapsedBlockProp(endBlock.firstChild)) {
+        getSelection().collapse(endBlock, 0);
+        getActiveRange().setStart(endBlock, 0);
+        getActiveRange().collapse(true);
+        restoreStatesAndValues(overrides);
+        return;
     }
 
     // Blocks that treat white space differently join only their adjoining
@@ -8245,6 +8292,38 @@ function beforeCollapsedSpaces(node, offset) {
     return offset;
 }
 
+// Collapse range beside outer, or between the halves of outer if there is
+// something on both sides of it.
+function splitAround(range, outer) {
+    var node = range.startContainer, offset = range.startOffset;
+    while (true) {
+        var parent_ = node.parentNode, index = getNodeIndex(node);
+        if (!offset) {
+            offset = index;
+        } else {
+            if (offset < getNodeLength(node)) {
+                if (node.nodeType == Node.TEXT_NODE) {
+                    node.splitText(offset);
+                } else {
+                    var rest = node.cloneNode(false);
+                    rest.removeAttribute("id");
+                    while (node.childNodes.length > offset) {
+                        movePreservingRanges(node.childNodes[offset], rest, -1);
+                    }
+                    parent_.insertBefore(rest, node.nextSibling);
+                }
+            }
+            offset = index + 1;
+        }
+        if (node == outer) {
+            range.setStart(parent_, offset);
+            range.collapse(true);
+            return;
+        }
+        node = parent_;
+    }
+}
+
 commands.inserthtml = {
     preservesOverrides: true,
     action: function(value) {
@@ -8287,6 +8366,25 @@ commands.inserthtml = {
             range.collapse(true);
             container = range.startContainer;
         }
+        var styled = false;
+        // Styled content doesn't take on the style around the caret. Put it
+        // next to the elements that make that style, or between their halves.
+        if (frag.firstElementChild && [].every.call(frag.childNodes, function(node) {
+            return isModifiableElement(node) && !isHtmlElement(node, "a");
+        })) {
+            var outer = null;
+            for (var node = container; node && !isBlockNode(node) && isEditable(node); node = node.parentNode) {
+                if (node.nodeType == Node.ELEMENT_NODE) {
+                    if (!isModifiableElement(node) || isHtmlElement(node, "a")) break;
+                    outer = node;
+                }
+            }
+            if (outer) {
+                splitAround(range, outer);
+                styled = true;
+                container = range.startContainer;
+            }
+        }
         var offset = beforeCollapsedSpaces(container, range.startOffset);
         if (offset != range.startOffset) {
             range.setStart(container, offset);
@@ -8317,7 +8415,15 @@ commands.inserthtml = {
 
         // deleteSelection can install a different live selection from the
         // range retained by the command. Advance both past the paste.
-        range.setStartAfter(lastChild);
+        if (styled) {
+            // What is typed next goes on in the new style.
+            while (lastChild.lastChild && !isAtomicEditChild(lastChild.lastChild)) {
+                lastChild = lastChild.lastChild;
+            }
+            range.setStart(lastChild, getNodeLength(lastChild));
+        } else {
+            range.setStartAfter(lastChild);
+        }
         range.collapse(true);
         getSelection().removeAllRanges();
         getSelection().addRange(range);
