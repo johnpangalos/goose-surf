@@ -4851,6 +4851,75 @@ function preservesNewlines(element) {
     return ["pre", "pre-line", "pre-wrap", "break-spaces"].includes(getComputedStyle(element).whiteSpace);
 }
 
+function whiteSpaceOf(node) {
+    return getComputedStyle(node.nodeType == Node.ELEMENT_NODE ? node : node.parentNode).whiteSpace;
+}
+
+// Is the white-space of this <pre> the one every <pre> starts with?
+function hasDefaultWhiteSpace(element) {
+    if (!isHtmlElement(element, "pre") || element.style.whiteSpace) {
+        return false;
+    }
+    return ![].some.call(document.styleSheets, function(sheet) {
+        try {
+            return [].some.call(sheet.cssRules, function(rule) {
+                return rule.selectorText && rule.style && rule.style.whiteSpace && element.matches(rule.selectorText);
+            });
+        } catch (e) {
+            return false;
+        }
+    });
+}
+
+// Put the end of the line that starts at node at the top level of block, so
+// that the line can move to another block without the rest. With newlines set,
+// a preserved newline ends the line too, and turns into a br.
+function isolateLine(block, node, newlines) {
+    var end = null;
+    for (var next = node; next && isAncestor(block, next); ) {
+        if (isHtmlElement(next, "br")) {
+            end = next;
+            break;
+        }
+        if (next.nodeType == Node.ELEMENT_NODE && isBlockNode(next)) {
+            return;
+        }
+        if (newlines && next.nodeType == Node.TEXT_NODE && next.data.includes("\n")
+        && isEditable(next) && preservesNewlines(next.parentNode)) {
+            var at = next.data.indexOf("\n");
+            if (at + 1 < next.length) {
+                next.splitText(at + 1);
+            }
+            next.deleteData(at, 1);
+            end = document.createElement("br");
+            next.parentNode.insertBefore(end, next.nextSibling);
+            if (!next.length) {
+                next.remove();
+            }
+            break;
+        }
+        next = isAtomicEditChild(next) ? nextNodeDescendants(next) : nextNode(next);
+    }
+    while (end && end.parentNode != block) {
+        var parent_ = end.parentNode;
+        if (!isEditable(parent_)) {
+            return;
+        }
+        if (end.nextSibling) {
+            var rest = parent_.cloneNode(false);
+            rest.removeAttribute("id");
+            while (end.nextSibling) {
+                movePreservingRanges(end.nextSibling, rest, -1);
+            }
+            parent_.parentNode.insertBefore(rest, parent_.nextSibling);
+        }
+        movePreservingRanges(end, parent_.parentNode, getNodeIndex(parent_) + 1);
+        if (!parent_.hasChildNodes()) {
+            parent_.remove();
+        }
+    }
+}
+
 // The flags argument is a dictionary that can have blockMerging,
 // stripWrappers, and/or direction as keys.
 function deleteSelection(flags) {
@@ -5177,6 +5246,33 @@ function deleteSelection(flags) {
         startBlock.removeChild(startBlock.firstChild);
     }
 
+    // Blocks that treat white space differently join only their adjoining
+    // lines, and the line that moves keeps its own white space.
+    var line = endBlock.firstChild;
+    if (isDescendant(startBlock, endBlock)) {
+        line = startBlock;
+        while (line.parentNode != endBlock) {
+            line = line.parentNode;
+        }
+        line = line.nextSibling;
+        while (line && line.nodeType == Node.TEXT_NODE && isWhitespaceNode(line)
+        && line.nextSibling && !isBlockNode(line.nextSibling)) {
+            line = line.nextSibling;
+        }
+    }
+    var textual = line;
+    while (textual && textual.nodeType == Node.ELEMENT_NODE && textual.firstChild && isInlineNode(textual)) {
+        textual = textual.firstChild;
+    }
+    var differ = !betweenItems && Boolean(textual) && isInlineNode(textual)
+        && whiteSpaceOf(textual) != whiteSpaceOf(startBlock);
+    var keepWhiteSpace = differ && !isHtmlElement(startBlock, "pre") && !hasDefaultWhiteSpace(endBlock);
+    if (line && !betweenItems && (differ || isAncestor(startBlock, endBlock) || isDescendant(startBlock, endBlock))) {
+        isolateLine(endBlock, line, differ);
+        line = isDescendant(startBlock, endBlock) ? line : endBlock.firstChild;
+    }
+    var moved = [];
+
     // "If start block is an ancestor of end block:"
     if (isAncestor(startBlock, endBlock)) {
         // "Let reference node be end block."
@@ -5255,6 +5351,9 @@ function deleteSelection(flags) {
 
         // "Record the values of children, and let values be the result."
         var values = recordValues(children);
+        if (keepWhiteSpace) {
+            moved = children.map(function(node) { return [node, whiteSpaceOf(node)] });
+        }
 
         // "While children's first member's parent is not start block, split
         // the parent of children."
@@ -5315,6 +5414,9 @@ function deleteSelection(flags) {
 
         // "Record the values of nodes to move, and let values be the result."
         var values = recordValues(nodesToMove);
+        if (keepWhiteSpace) {
+            moved = nodesToMove.map(function(node) { return [node, whiteSpaceOf(node)] });
+        }
 
         // "For each node in nodes to move, append node as the last child of
         // start block, preserving ranges."
@@ -5344,14 +5446,27 @@ function deleteSelection(flags) {
             // Leading spaces from a preformatted paragraph retain their
             // width when moved into a paragraph that collapses spaces.
             var leading = endBlock.firstChild;
-            if (leading && leading.nodeType == Node.TEXT_NODE && leading.data.startsWith("  ")
+            if (!keepWhiteSpace && leading && leading.nodeType == Node.TEXT_NODE && leading.data.startsWith("  ")
             && /^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(endBlock).whiteSpace)
             && /^(normal|nowrap)$/.test(getComputedStyle(startBlock).whiteSpace)) {
                 var count = leading.data.match(/^ +/)[0].length;
                 leading.replaceData(0, count, canonicalSpaceSequence(count, true, count == leading.length || count % 2 == 1));
             }
-            values = recordValues([].slice.call(endBlock.childNodes));
-            while (endBlock.firstChild) movePreservingRanges(endBlock.firstChild, startBlock, -1);
+            var joining = [].slice.call(endBlock.childNodes);
+            if (differ) {
+                var stop = joining.findIndex(function(node) { return isHtmlElement(node, "br") || isBlockNode(node) });
+                if (stop >= 0 && isHtmlElement(joining[stop], "br")) {
+                    joining[stop].remove();
+                }
+                if (stop >= 0) {
+                    joining.length = stop;
+                }
+            }
+            values = recordValues(joining);
+            if (keepWhiteSpace) {
+                moved = joining.map(function(node) { return [node, whiteSpaceOf(node)] });
+            }
+            joining.forEach(function(node) { movePreservingRanges(node, startBlock, -1) });
             while (!endBlock.hasChildNodes()) {
                 var parent_ = endBlock.parentNode;
                 parent_.removeChild(endBlock);
@@ -5402,6 +5517,28 @@ function deleteSelection(flags) {
 
     // "Restore the values from values."
     restoreValues(values, startBlock);
+
+    moved.forEach(function(entry) {
+        var node = entry[0];
+        if (!node.isConnected || isHtmlElement(node, "br") || !isEditable(node)) {
+            return;
+        }
+        // Write out white space that comes from a class too. The rule may
+        // not match once the content around it changes.
+        if (whiteSpaceOf(node) == entry[1] && (node.nodeType != Node.ELEMENT_NODE || node.style.whiteSpace
+        || whiteSpaceOf(startBlock) == entry[1])) {
+            return;
+        }
+        if (node.nodeType == Node.TEXT_NODE && !node.length) {
+            return;
+        }
+        if (node.nodeType != Node.ELEMENT_NODE) {
+            node = wrap([node], function() { return false }, function() { return document.createElement("span") });
+        }
+        if (node) {
+            node.style.whiteSpace = entry[1];
+        }
+    });
 
     // "If start block has no children, call createElement("br") on the context
     // object and append the result as the last child of start block."
