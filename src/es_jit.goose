@@ -869,6 +869,10 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                         if es.hi_measured > mv { mv = es.hi_measured; }
                         lens[23] = mv;
                     } else {
+                        // Trimming writes these back, so keep what appending changed.
+                        lens[7] = es.proto_ver;
+                        lens[12] = es.dom_ver;
+                        lens[18] = es.element_ver;
                         jit_trim_arenas(es, lens[..]);
                         jit_sync_arenas(es, req[15], lens[..]);
                         synced_pver = es.proto_ver; synced_realms = es.realms.len;
