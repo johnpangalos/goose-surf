@@ -129,29 +129,31 @@ fn svg_bidi(es: Es&, lo: i64, hi: i64) {
     }
     es.ltext.resize(at);
 }
-// How far under where a text is put its letters' baseline is, and how much of
-// that is for the baseline it goes by.
-fn svg_baseline(es: Es&, t: i64, el: i64) -> f64, f64 {
-    let st = es.nodes[el].style;
+// How far under the named baseline the alphabetic one is.
+fn svg_baseline_drop(es: Es&, st: i64, v: i64) -> f64 {
+    if v < 0 { return 0.0; }
     let face = style_face(es, st);
     let size = s_fs(es, st);
     let asc = face_asc(es, face, size);
     let desc = face_desc(es, face, size);
-    var d = 0.0;
-    var v, _w = kept_of(es, st, "dominant-baseline", "dominant-baseline", "dominant-baseline", true);
-    if el != t {
-        let a, _aw = kept_of(es, st, "alignment-baseline", "alignment-baseline", "alignment-baseline", false);
-        if a >= 0 && !str_holds(es, a, "auto") && !str_eq_ascii(es, a, "baseline") { v = a; }
-    }
-    if v >= 0 {
-        if str_holds(es, v, "middle") { d = es.faces[face].xh * size / es.faces[face].upem / 2.0; }
-        else if str_holds(es, v, "central") { d = (asc - desc) / 2.0; }
-        else if str_holds(es, v, "hanging") { d = asc * 0.8; }
-        else if str_holds(es, v, "mathematical") { d = asc * 0.5; }
-        else if str_holds(es, v, "before-edge") || str_holds(es, v, "top") { d = asc; }
-        else if str_holds(es, v, "after-edge") || str_holds(es, v, "bottom") || str_holds(es, v, "ideographic") { d = 0.0 - desc; }
-    }
-    let held = d;
+    if str_holds(es, v, "middle") { return es.faces[face].xh * size / es.faces[face].upem / 2.0; }
+    if str_holds(es, v, "central") { return (asc - desc) / 2.0; }
+    if str_holds(es, v, "hanging") { return asc * 0.8; }
+    if str_holds(es, v, "mathematical") { return asc * 0.5; }
+    if str_holds(es, v, "before-edge") || str_eq_ascii(es, v, "text-top") { return asc; }
+    if str_holds(es, v, "after-edge") || str_eq_ascii(es, v, "text-bottom") || str_holds(es, v, "ideographic") { return 0.0 - desc; }
+    return 0.0;
+}
+// How far under where a text is put its letters' baseline is, and how much of
+// that the positions of the letters don't count: what dominant-baseline says.
+// The letters go by their own alignment-baseline, if they have one.
+fn svg_baseline(es: Es&, el: i64, t: i64) -> f64, f64 {
+    let st = es.nodes[el].style;
+    let v, _w = kept_of(es, st, "dominant-baseline", "dominant-baseline", "dominant-baseline", true);
+    let held = svg_baseline_drop(es, st, v);
+    var d = held;
+    let a, _aw = kept_of(es, st, "alignment-baseline", "alignment-baseline", "alignment-baseline", false);
+    if a >= 0 && !str_holds(es, a, "auto") && !str_eq_ascii(es, a, "baseline") { d = svg_baseline_drop(es, st, a); }
     var p = el;
     while p >= 0 && p != t {
         let ps = es.nodes[p].style;
@@ -244,7 +246,7 @@ fn svg_lay(es: Es&, t: i64) {
         }
         if c.dx != UNSET { x += c.dx; }
         if c.dy != UNSET { y += c.dy; }
-        if c.el != el { el = c.el; down, held = svg_baseline(es, t, el); }
+        if c.el != el { el = c.el; down, held = svg_baseline(es, el, t); }
         es.schars[i].px = x;
         es.schars[i].py = y;
         es.schars[i].down = down;
@@ -605,7 +607,7 @@ fn svg_chars_said(es: Es&, n: i64) -> Val {
         if !svg_under(es, c.el, n) { continue; }
         let a, d = svg_cell(es, c);
         let r = c.turn * D_PI / 180.0;
-        for v in [c.px + m_sin(r) * c.held, c.py - m_cos(r) * c.held, c.adv, c.turn, a, d, c.units as f64] { el_push(es, o, v_num(v)); }
+        for v in [c.px + m_sin(r) * c.held, c.py - m_cos(r) * c.held, c.adv, c.turn, a - c.held, d + c.held, c.units as f64] { el_push(es, o, v_num(v)); }
     }
     es.ktmp.resize(mark);
     return v_obj(o);

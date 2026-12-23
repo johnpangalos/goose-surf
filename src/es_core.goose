@@ -379,6 +379,9 @@ struct RememberedSize {
     inline_size: f64 = -1.0, block_size: f64 = -1.0,
     offscreen: bool = false, placed: bool = false,
     selected: bool = false, next_selected: bool = false,
+    // What contentvisibilityautostatechange last said: 0 nothing yet,
+    // 1 the contents show, 2 they're skipped.
+    told: i32 = 0,
 }
 struct ParserForm { control: i64, owner: i64 }
 struct DNodeExt {

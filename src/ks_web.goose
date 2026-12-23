@@ -109,7 +109,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622;
+    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1666;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -518,6 +518,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "scrollTo", 1454);
     web_fn(es, o, "scrollUpdates", 1609);
     web_fn(es, o, "commitFrameLayout", 1646);
+    web_fn(es, o, "watchesRelevance", 1666);
     web_fn(es, o, "revealContents", 1647);
     web_fn(es, o, "selectionRange", 1649);
     web_fn(es, o, "skipsContents", 1650);

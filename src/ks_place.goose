@@ -4777,6 +4777,14 @@ fn area_wrap(es: Es&, q: const LBox&, w: f64) -> f64 {
     if ws == W_NOWRAP || ws == W_PRE || ws == W_BREAKS_NOWRAP || ws == W_SPACES_NOWRAP { return -1.0; }
     return max(0.0, w);
 }
+// The spinner and search cancel button take space in the inner editor.
+// The latter scales with the font until it reaches 21px.
+fn field_buttons(es: Es&, n: i64, st: i64) -> f64 {
+    let zoom = st_zoom(es,st);
+    if input_type_is(es,n,"number") { return 15.0 * zoom; }
+    if input_type_is(es,n,"search") { return zoom * (4.0 + min(21.0,max(5.0,r0(s_fs(es,st)/zoom*9.0/13.0)))); }
+    return 0.0;
+}
 // Single-line inputs expose their inner editor as the scrollport.
 // Measure password glyphs exactly as painted, never the clear text.
 fn field_layout(es: Es&, b: i64, clip: i64) {
@@ -4803,13 +4811,7 @@ fn field_layout(es: Es&, b: i64, clip: i64) {
         let start = control_text(es,st,v,input_type_is(es,n,"password"));
         var advance = text_width(es,style_face(es,st),s_fs(es,st),s_len(es,st,X_LETTER_SPACING,0.0),start,z.len);
         es.ltext.resize(start);
-        // The spinner and search cancel button take space in the inner
-        // editor. The latter scales with the font until it reaches 21px.
-        if input_type_is(es,n,"number") { advance += 15.0 * st_zoom(es,st); }
-        else if input_type_is(es,n,"search") {
-            let zoom = st_zoom(es,st);
-            advance += zoom * (4.0 + min(21.0,max(5.0,r0(s_fs(es,st)/zoom*9.0/13.0))));
-        }
+        advance += field_buttons(es,n,st);
         sw = max(w,advance);
     }
     let reverse = is_rtl(es, b) != (axis == 2);
@@ -5934,6 +5936,41 @@ fn commit_intrinsic_sizes(es: Es&) {
     es.remembered_sizes.resize(count);
     if dirty { touch_shown(es); }
 }
+// The auto boxes of this document which have started or stopped skipping
+// their contents since it was last asked, as element and skipped pairs. A box
+// that stops being an auto box forgets what it said.
+fn relevance_changes(es: Es&) -> Val {
+    var out: i64 = -1;
+    for i in es.remembered_sizes.len {
+        let entry = es.remembered_sizes[i];
+        let n = entry.node;
+        if entry.doc != es.doc || n >= es.nodes.len || remembered_index(es, n) != i { continue; }
+        let b = es.nodes[n].box;
+        let st = es.nodes[n].style;
+        if !node_connected(es, n) || b < 0 || b >= es.boxes.len || es.boxes[b].node != n || es.boxes[b].kind == BX_INLINE ||
+            st < 0 || s_kw(es, st, X_CONTENT_VISIBILITY) != W_AUTO {
+            es.remembered_sizes[i].told = 0;
+            continue;
+        }
+        // Inside skipped contents nothing is looked at.
+        var hidden = false;
+        var p = flat_up(es, n);
+        while p >= 0 && !hidden {
+            let ps = es.nodes[p].style;
+            hidden = ps >= 0 && skips_size_contents(es, ps, p);
+            p = flat_up(es, p);
+        }
+        if hidden { continue; }
+        let now: i32 = if skips_size_contents(es, st, n) { 2 } else { 1 };
+        if now == entry.told { continue; }
+        es.remembered_sizes[i].told = now;
+        if out < 0 { out = array_new(es); }
+        el_push(es, out, v_node(es, n));
+        el_push(es, out, v_bool(now == 2));
+    }
+    if out < 0 { return v_null(); }
+    return v_obj(out);
+}
 // Read all ResizeObserver sizes from the same layout. CSS dimensions
 // exclude effective zoom. Device pixels span the two snapped content
 // edges relative to the box origin, before applying transforms.
@@ -6138,8 +6175,21 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 }
             }
         }
+        var changes = v_null();
+        if es.realms[root].has_intrinsic_sizes {
+            // The boxes are those of the document laid out last.
+            show_realm(es, root);
+            layout_update(es);
+            changes = relevance_changes(es);
+        }
         show_realm(es, shown);
-        return v_undef(), true;
+        return changes, true;
+    }
+    if id == 1666 {
+        // Whether anything here can skip its contents. Declarations are
+        // only found once the sheets are read.
+        style_now(es);
+        return v_bool(es.realms[realm_now(es)].has_intrinsic_sizes), true;
     }
     if id == 1609 {
         layout_update(es);

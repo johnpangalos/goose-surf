@@ -143,7 +143,7 @@ accent-color ~ auto | <color> ~ auto ~ i
 align-content ~ normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position> ~ normal
 align-items ~ [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> ~ normal
 align-self ~ auto | [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> | anchor-center ~ auto
-alignment-baseline ~ baseline | alphabetic | ideographic | middle | central | mathematical | text-before-edge | text-after-edge | before-edge | after-edge | hanging | text-top | text-bottom ~ baseline
+alignment-baseline ~ baseline | auto | alphabetic | ideographic | middle | central | mathematical | text-before-edge | text-after-edge | before-edge | after-edge | hanging | text-top | text-bottom ~ baseline
 anchor-name ~ none | <dashed-ident># ~ none
 anchor-scope ~ none | all | <dashed-ident># ~ none
 animation-composition ~ [ replace | add | accumulate ]# ~ replace

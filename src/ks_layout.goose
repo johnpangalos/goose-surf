@@ -1099,6 +1099,16 @@ fn list_rows(es: Es&, n: i64) -> i64 {
     if size == 1 { return 1; }
     return 4;
 }
+// The options and group labels a list box has.
+fn list_entries(es: Es&, n: i64) -> i64 {
+    var count: i64 = 0;
+    var c = node_next(es, n, n);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && (es.nodes[c].name == A_OPTION || es.nodes[c].name == A_OPTGROUP) { count += 1; }
+        c = node_next(es, c, n);
+    }
+    return count;
+}
 // What a details element shows: its summary, or one made up for it, and the
 // rest only when it's open.
 recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
@@ -1738,7 +1748,9 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         // The size attribute sets a list box's natural height. It is
         // not an authored height overriding a contained content size.
         if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL && writing_axis(s_kw(es, st, X_WRITING_MODE)) == 0 {
-            let rows = list_rows(es, es.boxes[b].node);
+            var rows = list_rows(es, es.boxes[b].node);
+            // As big as its content, a list box shows everything in it.
+            if rows > 0 && field_content(es, st) { rows = list_entries(es, es.boxes[b].node); }
             if rows > 0 {
                 let contained = sizeless(es, b) & 2 != 0;
                 if contained && contained_length(es, b, true) >= 0.0 { return -1.0; }
@@ -2084,6 +2096,83 @@ fn natural_image(es: Es&, n: i64, st: i64, size: ImageSize) -> f64, f64 {
     let view = object_view(es, st, w, h);
     return view.w, view.h;
 }
+// Does field-sizing say a control is as big as what's in it?
+fn field_content(es: Es&, st0: i64) -> bool {
+    var st = st0;
+    while st >= 0 {
+        let v, _w = kept_of(es, st, "field-sizing", "field-sizing", "field-sizing", false);
+        if v < 0 { return false; }
+        if !str_eq_ascii(es, v, "inherit") { return str_eq_ascii(es, v, "content"); }
+        st = es.styles[st].parent;
+    }
+    return false;
+}
+// What a text control shows: its value, or else its placeholder.
+fn field_text(es: Es&, n: i64) -> i64, bool {
+    let v = control_value(es, n);
+    if es.strs[v].len > 0 { return v, false; }
+    let p = attr_get(es, n, atom(es, "placeholder"));
+    return if p >= 0 { p } else { v }, p >= 0;
+}
+// The widths of the longest line and the longest word of a textarea's text,
+// and how many lines it takes when wrapped at w (less than 0: not wrapped).
+fn area_measure(es: Es&, b: i64, w: f64) -> f64, f64, i64 {
+    let st = es.boxes[b].st;
+    let v, _hint = field_text(es, es.boxes[b].node);
+    // Line breaks of either kind are one newline.
+    let z = es.strs[v];
+    let lo = es.ltext.len;
+    for i in z.len {
+        let c = es.units[z.start + i];
+        if c == 13 { if i + 1 >= z.len || es.units[z.start + i + 1] != 10 { es.ltext.push(10); } }
+        else { es.ltext.push(c); }
+    }
+    let n = es.ltext.len - lo;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var line = 0.0;
+    var word = 0.0;
+    var from: i64 = 0;
+    var from_word: i64 = 0;
+    for i in n + 1 {
+        let c: i64 = if i < n { es.ltext[lo + i] as i64 } else { 10 };
+        if c == 10 || c == 32 || c == 9 {
+            if i > from_word { word = max(word, text_width(es, face, fs, spacing, lo + from_word, i - from_word)); }
+            from_word = i + 1;
+        }
+        if c == 10 {
+            if i > from { line = max(line, text_width(es, face, fs, spacing, lo + from, i - from)); }
+            from = i + 1;
+        }
+    }
+    var rows: i64 = 0;
+    var start: i64 = 0;
+    let wrap = area_wrap(es, es.boxes[b], w);
+    while start <= n {
+        let _end, next = area_line(es, st, lo, start, n, wrap, -1);
+        rows += 1;
+        start = next;
+    }
+    es.ltext.resize(lo);
+    if wrap < 0.0 && area_wrap(es, es.boxes[b], 0.0) < 0.0 { word = line; }
+    // Whole layout units, so that the longest line still fits.
+    return ceil_f(line * 64.0) / 64.0, ceil_f(word * 64.0) / 64.0, rows;
+}
+// The width of an input's text, with room for the caret and its buttons.
+fn input_content_width(es: Es&, n: i64, st: i64) -> f64 {
+    let v, hint = field_text(es, n);
+    let zoom = st_zoom(es, st);
+    var advance = 0.0;
+    let z = es.strs[v];
+    if z.len > 0 {
+        let start = control_text(es, st, v, !hint && input_type_is(es, n, "password"));
+        advance = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), start, z.len);
+        es.ltext.resize(start);
+    }
+    advance = max(zoom, ceil_f(advance * 64.0) / 64.0);
+    return advance + field_buttons(es, n, st);
+}
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = physical_size(es, b);
@@ -2161,6 +2250,11 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if k == 4 { return 13.0 * em + 37.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
         return 20.0 * em + 45.328, max(fs * 1.5, line_height(es, x.st) + 2.0);
     }
+    if x.ctl == CT_TEXT && field_content(es, x.st) { return input_content_width(es, n, x.st), line_height(es, x.st); }
+    if x.ctl == CT_AREA && field_content(es, x.st) {
+        let line, _word, rows = area_measure(es, b, -1.0);
+        return max(st_zoom(es, x.st), line), (rows as f64) * line_height(es, x.st);
+    }
     if x.ctl == CT_TEXT {
         let size = attr_int(es, n, A_SIZE, 20) as f64;
         let a = average_char(es, face, fs);
@@ -2182,7 +2276,13 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
-        let text = if sizeless(es, b) & 1 != 0 { 0.0 } else { select_width(es, n, x.st) };
+        var text = 0.0;
+        if sizeless(es, b) & 1 == 0 {
+            if field_content(es, x.st) {
+                let o = select_shown(es, n);
+                if o >= 0 { text = ceil_f(text_advance(es, x.st, option_text(es, o)) * 64.0) / 64.0; }
+            } else { text = select_width(es, n, x.st); }
+        }
         if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return text, if o == lh { tall } else { o }; }
         return text + 20.0, tall + 2.0;
     }
@@ -2550,6 +2650,11 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
         let fit, _h = svg_auto_size(nw, r);
         return fit + hedge(es, b);
     }
+    // A textarea as big as its text wraps in the room there is.
+    if es.boxes[b].ctl == CT_AREA && cbw >= 0.0 && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+        let _line, word, _rows = area_measure(es, b, -1.0);
+        return min(nw + hedge(es, b), max(word + hedge(es, b), cbw - bx_ml(es, b) - bx_mr(es, b)));
+    }
     return nw + hedge(es, b);
 }
 // What a replaced box's content asks of its width, whatever the width it's given.
@@ -2566,6 +2671,11 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         if h >= 0.0 { return h; }
     }
     let r, border = preferred_ratio(es, b);
+    if r <= 0.0 && es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 2 == 0 &&
+        writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) == 0 {
+        let _line, _word, rows = area_measure(es, b, max(0.0, bw - hedge(es, b)));
+        return (rows as f64) * line_height(es, es.boxes[b].st) + vedge(es, b);
+    }
     let nw, nh = natural_size(es, b);
     if !border && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
         let fit, height = svg_auto_size(nw, r);
@@ -2614,6 +2724,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;
+        if es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+            let _line, word, _rows = area_measure(es, b, -1.0);
+            lo = min(w, word + e);
+        }
         if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) { lo = e; }
     }
     else {
