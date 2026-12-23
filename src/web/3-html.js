@@ -64,10 +64,31 @@ el('HTMLEmbedElement', 'embed', 'src:u type', {
 });
 el('HTMLMenuElement', 'menu');
 el('HTMLCanvasElement', 'canvas');
-const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b muted:b preload', {
+const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b loop:b preload', {
   play() { return K.playMedia(this); },
   pause() { K.pauseMedia(this); },
-  load() { K.media(this,true); },
+  load() { K.media(mediaElement(this, 'load'),true); },
+  get networkState() { return mediaElement(this, 'networkState')[MOVIE]?.network || 0; },
+  get volume() { return mediaElement(this, 'volume')[VOLUME] ?? 1; },
+  set volume(v) {
+    const n = mediaElement(this, 'volume'), volume = asDouble(v, "Failed to set the 'volume' property on 'HTMLMediaElement'");
+    if (volume < 0 || volume > 1) fail('IndexSizeError', `Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (${volume}) is outside the range [0, 1].`);
+    setMediaSetting(n, VOLUME, volume, 1, 'volumechange');
+  },
+  get muted() { return isMuted(mediaElement(this, 'muted')); },
+  set muted(v) {
+    const n = mediaElement(this, 'muted');
+    setMediaSetting(n, MUTED, !!v, isMuted(n), 'volumechange');
+  },
+  get playbackRate() { return mediaElement(this, 'playbackRate')[RATE] ?? 1; },
+  set playbackRate(v) {
+    const n = mediaElement(this, 'playbackRate'), rate = asDouble(v, "Failed to set the 'playbackRate' property on 'HTMLMediaElement'");
+    // The same range as Chromium's: stopped, or from a sixteenth to sixteen.
+    if (rate !== 0 && !(rate >= 0.0625 && rate <= 16)) fail('NotSupportedError', `Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (${rate}) is not in the supported playback range.`);
+    setPlaybackRate(n, rate);
+  },
+  get preservesPitch() { return mediaElement(this, 'preservesPitch')[PITCH] ?? true; },
+  set preservesPitch(v) { hide(mediaElement(this, 'preservesPitch'), PITCH, !!v); },
   canPlayType(type) { need(1,arguments,"'canPlayType' on 'HTMLMediaElement'"); return videoCanPlay(str(type)); },
   get paused() { return !this[MOVIE]?.playing; },
   get currentTime() { return mediaTime(this[MOVIE]); },
@@ -92,6 +113,8 @@ const HTMLMediaElement = el('HTMLMediaElement', '', 'src:u autoplay:b controls:b
   },
 });
 for (const [v,k] of ['HAVE_NOTHING','HAVE_METADATA','HAVE_CURRENT_DATA','HAVE_FUTURE_DATA','HAVE_ENOUGH_DATA'].entries())
+  for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
+for (const [v,k] of ['NETWORK_EMPTY','NETWORK_IDLE','NETWORK_LOADING','NETWORK_NO_SOURCE'].entries())
   for (const o of [HTMLMediaElement,HTMLMediaElement.prototype]) Object.defineProperty(o,k,{value:v,enumerable:true});
 el('HTMLVideoElement', 'video', 'poster:u width:n height:n', {
   requestVideoFrameCallback(callback) {

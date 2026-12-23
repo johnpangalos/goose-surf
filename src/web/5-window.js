@@ -996,11 +996,13 @@ const hashTo = (href, replace, source = null, user = false, explicit = false) =>
   if (K.navigate && href !== K.url) return K.navigate({url:href, type:replace || (!source && !explicit && !K.loadComplete) ? 'replace' : 'push', fragment:true, source, user});
   const old = K.url;
   if (href !== old) writeHistory(href, null, !replace && !K.initialBlank, hist[histAt].navState);
-  K.revealFragment(updateFragmentTarget(href));
+  // popstate fires at once, even for the current fragment; hashchange is a task.
+  fire(G, new PopStateEvent('popstate', { state: null }));
   if (href !== old) queueTask(() => fire(G, new HashChangeEvent('hashchange', { oldURL: old, newURL: href })));
+  K.revealFragment(updateFragmentTarget(K.url));
 };
 class Location { get href() { return K.url; } set href(v) { goTo(v); } assign(u) { goTo(u); } replace(u) { goTo(u, true); } reload() { if (K.inFrame && K.url === 'about:blank') return; if (K.navigate) K.navigate({url:K.url,type:'reload'}); else $.post('reload', '{}'); } toString() { return K.url; } get ancestorOrigins() { return []; } }
-for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p === 'hash') hashTo(u.href); else goTo(u.href); }, configurable: true, enumerable: true });
+for (const p of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']) Object.defineProperty(Location.prototype, p, { get() { return new URL(K.url)[p]; }, set(v) { const u = new URL(K.url); u[p] = v; if (p !== 'hash') goTo(u.href); else if (u.href !== K.url) hashTo(u.href); }, configurable: true, enumerable: true });
 tag(Location, 'Location');
 const location = Object.create(Location.prototype);
 for (const k of Object.getOwnPropertyNames(Location.prototype)) {

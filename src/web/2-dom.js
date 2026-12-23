@@ -1251,9 +1251,10 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
-    else if (t === 'source' && n === 'src' && $.parent(el) instanceof HTMLMediaElement) K.media($.parent(el));
     else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
-    else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
+    // Setting src starts loading afresh; removing it does nothing by itself.
+    else if ((t === 'audio' || t === 'video') && n === 'src') { if (v !== null && $.ns(el) === 0) K.media(el,true); }
+    else if ((t === 'audio' || t === 'video') && n === 'muted') K.mutedAttribute(el, old);
     else if (t === 'video' && n === 'poster' && !el[MOVIE]?.pixels) {
       if (!v && !el[MOVIE]?.movie) $.natural(el, 0, 0);
       K.image(el, true);

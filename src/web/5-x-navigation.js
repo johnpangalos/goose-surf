@@ -278,8 +278,9 @@
       else if (job.fragment) {
         const oldURL = K.url;
         writeHistory(job.url, null, !initial() && job.type==='push');
-        K.revealFragment(updateFragmentTarget(job.url));
+        fire(G,new PopStateEvent('popstate',{state:null}));
         if (oldURL !== job.url) queueTask(() => fire(G,new HashChangeEvent('hashchange',{oldURL,newURL:job.url})));
+        K.revealFragment(updateFragmentTarget(K.url));
       }
       else if (job.type==='reload') {
         // Reloading an empty lazy frame must not race the pending src.
