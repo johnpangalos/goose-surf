@@ -1589,7 +1589,8 @@ K.image = (n, force = false) => {
 };
 // ------------------------------------------ Content-Security-Policy
 let policies = [];
-const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };
+const policyText = new WeakMap(); // each policy as its header wrote it
+const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) { policies.push(d); policyText.set(d, p.trim()); } } };
 const sourceAllows = (src, u) => {
   if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
   if (src === "'self'") return u.origin === new URL(K.url).origin;
@@ -1622,6 +1623,7 @@ const allowed = (n, kind, url) => {
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
     const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
     G.console.error(`Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
+    reportCSPViolation(policyText.get(p), kind, url);
     return false;
   }
   return true;

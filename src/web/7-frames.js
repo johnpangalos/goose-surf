@@ -898,7 +898,7 @@ K.enterWorker = o => {
     'TreeWalker', 'NodeIterator', 'NodeFilter', 'StaticRange', 'AbstractRange', 'CustomElementRegistry',
     'ElementInternals', 'VTTCue', 'VTTRegion', 'TrackEvent', 'XPathResult', 'XPathEvaluator',
     'XPathExpression', 'XSLTProcessor', 'MediaList', 'StyleSheet', 'StyleSheetList', 'ResizeObserver',
-    'IntersectionObserver', 'IntersectionObserverEntry', 'ResizeObserverEntry', 'ResizeObserverSize',
+    'IntersectionObserver', 'IntersectionObserverEntry', 'ResizeObserverEntry', 'ResizeObserverSize', 'CSPViolationReportBody',
     'InputEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'WheelEvent', 'TouchEvent', 'FocusEvent',
     'DragEvent', 'DataTransfer', 'UIEvent', 'CompositionEvent', 'ClipboardEvent', 'AnimationEvent',
     'TransitionEvent', 'HashChangeEvent', 'PageTransitionEvent', 'PopStateEvent', 'StorageEvent',
