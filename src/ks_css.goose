@@ -5524,7 +5524,7 @@ recursive fn sel_simple_pure(es: const Es&, at: i64, is_anc: bool) -> bool {
         let ps = es.sel[at + 1];
         if ps == PS_ROOT || ps == PS_FOCUS || ps == PS_FOCUS_VISIBLE || ps == PS_FOCUS_WITHIN || ps == PS_HOVER ||
             ps == PS_OPEN || ps == PS_LINK || ps == PS_POPOVER || ps == PS_MODAL || ps == PS_NEVER ||
-            ps == PS_ALWAYS || ps == PS_INDETERMINATE || ps == PS_TOOL || ps == PS_REQUIRED || ps == PS_OPTIONAL { return true; }
+            ps == PS_ALWAYS || ps == PS_TOOL || ps == PS_REQUIRED || ps == PS_OPTIONAL { return true; }
         if is_anc && (ps == PS_DISABLED || ps == PS_ENABLED) { return true; }
         return false;
     }

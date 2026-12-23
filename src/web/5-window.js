@@ -110,14 +110,17 @@ Object.setPrototypeOf(Window.prototype, wpProxy);
 const vp = () => $.viewport();
 getter('innerWidth', () => $.viewport(true)[0]); getter('innerHeight', () => $.viewport(true)[1]); getter('outerWidth', () => vp()[0]); getter('outerHeight', () => vp()[1]);
 getter('scrollX', () => vp()[2]); getter('scrollY', () => vp()[3]); getter('pageXOffset', () => vp()[2]); getter('pageYOffset', () => vp()[3]); getter('devicePixelRatio', () => vp()[4]);
-getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!K.left);
+getter('screenX', () => 0); getter('screenY', () => 0); getter('screenLeft', () => 0); getter('screenTop', () => 0); getter('length', () => K.frameCount()); roGetter('closed', () => !!(K.left || K.closing || (localPopup && embedder.popupClosed($.embedder()[1]))));
 getter('event', () => K.currentEvent);
 getter('origin', () => K.originHere()); roGetter('isSecureContext', () => /^(https|wss|file):|^http:\/\/(localhost|127\.|\[::1\]|[^/:]*\.localhost[:/])/.test(/^(about|blob|data):/.test(K.url) ? (embedder ? embedder.siteURL() : K.base || 'https:') : K.url));
 roGetter('frameElement', () => (K.frameParent && !K.left && sameDomain(K.frameParent) ? K.frameParent.elementAt(K.framePlace) : null));
 getter('opener', () => K.opener && !K.gone.has('opener') ?
   (localPopup && !embedder.left ? embedder.window() : windowFor('opener', K.opener)) : null);
 let windowName = '', windowStatus = '';
-getter('name', () => windowName, v => { windowName = str(v); });
+// A popup's name belongs to its browsing context, not to one document.
+// The opener keeps it for popups that share its engine.
+const windowNameNow = () => (localPopup ? embedder.popupName($.embedder()[1]) : windowName);
+getter('name', () => (K.closing ? '' : windowNameNow()), v => { windowName = str(v); if (localPopup) embedder.setPopupName($.embedder()[1], windowName); });
 getter('status', () => windowStatus, v => { windowStatus = str(v); });
 const screenSize = () => (K.frameParent ? K.frameParent.screenSize() : vp());
 K.screenSize = screenSize;
@@ -302,11 +305,22 @@ expose('print', function print() { checkGlobal(this); });
 expose('stop', function stop() { checkGlobal(this); K.stopLoading(); });
 expose('focus', function focus() { checkGlobal(this); K.focusWindow(); });
 expose('blur', function blur() { checkGlobal(this); });
-K.closeTop = () => K.frameParent ? K.frameParent.closeTop() : $.post('close', '{}');
+K.closeTop = () => {
+  if (K.frameParent) return K.frameParent.closeTop();
+  // Only a window another one opened is sure to close.
+  if (K.opener) {
+    if (K.closing) return;
+    K.closing = true;
+    // The host may not have seated this popup yet: ask through its opener.
+    if (localPopup && !embedder.left && embedder.closePopup($.embedder()[1])) return;
+  }
+  $.post('close', '{}');
+};
 expose('close', function () {
   // A child can call its own close method with the popup as receiver.
   if (K.frameParent && this === K.top()) return K.closeTop();
-  $.post('close', '{}');
+  if (K.frameParent) return $.post('close', '{}');
+  K.closeTop();
 });
 // Another page's window, as far as a page in another process can see it.
 const CROSS_SAFE = new Set(['window', 'self', 'frames', 'parent', 'top', 'location', 'closed', 'opener', 'close', 'focus', 'blur', 'postMessage', 'length', 'then', Symbol.toStringTag, Symbol.hasInstance]);
@@ -411,6 +425,18 @@ const windowNamed = id => {
 };
 const popupPlaces = new Map();
 K.popupPlace = slot => popupPlaces.has(slot);
+const popups = new Map(); // id -> { name }
+const popupAt = slot => popups.get(popupPlaces.get(slot));
+K.popupName = slot => popupAt(slot)?.name ?? '';
+K.setPopupName = (slot, name) => { const p = popupAt(slot); if (p) p.name = name; };
+K.popupClosed = slot => K.gone.has(popupPlaces.get(slot));
+K.closePopup = slot => {
+  const id = popupPlaces.get(slot);
+  if (!id) return false;
+  K.gone.add(id);
+  $.post('window', JSON.stringify({ to: id, type: 'close' }));
+  return true;
+};
 const localPopup = !!embedder && embedder.popupPlace($.embedder()[1]);
 K.windowEvent = m => {
   if (m.from && (m.type === 'remote' || m.type === 'closed')) {
@@ -419,6 +445,8 @@ K.windowEvent = m => {
       $.realmGone(slot);
       $.wipe(w);
       windowFor(id,m.url || '',w);
+      // A closed window has no name, and reading it is no error.
+      if (m.type === 'closed') Object.defineProperty(w, 'name', { get: () => '', set() {}, configurable: true });
       popupPlaces.delete(slot);
       break;
     }
@@ -437,7 +465,15 @@ K.windowEvent = m => {
   }
 };
 let windowSeq = 0;
-const named = new Map();
+// The open popup that answers to a name.
+const popupNamed = name => {
+  for (const [id, p] of popups) {
+    if (p.name !== name || K.gone.has(id)) continue;
+    const w = windows.get(id);
+    if (w && !w.closed) return w;
+  }
+  return null;
+};
 expose('open', (u, t, f) => {
   let url;
   try { url = u === undefined || str(u) === '' ? 'about:blank' : new URL(str(u), K.baseURL()).href; } catch { fail('SyntaxError', `Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${u}'.`); }
@@ -446,11 +482,14 @@ expose('open', (u, t, f) => {
   if (t === '_self' || (!K.inFrame && (t === '_top' || t === '_parent'))) { goTo(url,false,null,false,true); return G; }
   if (K.inFrame && (t === '_top' || t === '_parent') && !K.may('top-navigation')) return null;
   if (t === '_top' || t === '_parent') { G[t.slice(1)].location = url; return G[t.slice(1)]; }
-  if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
+  const name = /^_blank$/i.test(t) ? '' : t;
+  const popup = name && popupNamed(name);
+  if (popup) { if (url !== 'about:blank') popup.location = url; return noopener ? null : popup; }
   if (K.frameNamed(t, url)) return K.frameWindow(K.frameNamed(t));
+  if (name && !K.inFrame && name === windowNameNow()) { if (url !== 'about:blank') goTo(url,false,null,false,true); return noopener ? null : G; }
   if (!K.may('popups')) return null;
   const id = `popup:${++windowSeq}`;
-  if (t !== '_blank' && t !== '') named.set(t, id);
+  popups.set(id, { name });
   // A same-origin auxiliary window shares JavaScript objects with the
   // opener. Reserve a place before returning so even the initial blank
   // document is synchronously accessible. The host checks the final URL.
@@ -466,7 +505,7 @@ expose('open', (u, t, f) => {
     popupPlaces.set(slot,id);
     K.realms = K.docs = true;
   }
-  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
+  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot, name }));
   if (slot) {
     const inner = $.realm(slot, G.innerWidth, G.innerHeight);
     inner.start('about:blank','',{opener:K.url,tabHistory:K.tabHistory});
@@ -2333,6 +2372,7 @@ K.start = (url, html, o) => {
   K.isSubframe = !!o.frame;
   if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);
   K.tabHistory = o.tabHistory;
+  if (!embedder && o.windowName) windowName = o.windowName;
   if (K.frameParent) K.historyGroup = K.frameParent.historyGroup;
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
   restoreHistory(o.session, url);

@@ -1043,6 +1043,7 @@ export class Frame {
         hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed, storageAccessAllowed: this.storageAccessAllowed,
         type: mime, charset, originAgentCluster, mediaCluster: this.mediaCluster,
         referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, status, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
+        ...(this.main && page.windowName ? { windowName: page.windowName } : {}),
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
           this.origin !== 'null' && this.origin === this.parent.origin,
         tabHistory:true, histLen:page.tabHistory.steps.length, histIndex:page.tabHistory.at, session,

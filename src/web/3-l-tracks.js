@@ -34,6 +34,40 @@ class TextTrackCue extends EventTarget {
 }
 onHandlers(TextTrackCue.prototype, ['enter', 'exit']);
 tag(TextTrackCue, 'TextTrackCue');
+// WebVTT cue text parsing and DOM construction rules.
+const cueRefs = s => (s.includes('&') ? htmlDocument(`<body><textarea>x${s.replace(/</g, '&lt;')}</textarea>`, 'about:blank').body.firstChild.textContent.slice(1) : s);
+const CUE_TAGS = { c: 'span', i: 'i', b: 'b', u: 'u', ruby: 'ruby', rt: 'rt', v: 'span', lang: 'span' };
+const vttStamp = t => {
+  const two = (n, w = 2) => String(n).padStart(w, '0');
+  const ms = Math.round(t * 1000);
+  return `${two(Math.floor(ms / 3600000))}:${two(Math.floor(ms / 60000) % 60)}:${two(Math.floor(ms / 1000) % 60)}.${two(ms % 1000, 3)}`;
+};
+const cueFragment = text => {
+  const fragment = document.createDocumentFragment(), open = [];
+  const current = () => (open.length ? open[open.length - 1].node : fragment);
+  for (const [token] of text.matchAll(/<[^>]*>?|[^<]+/g)) {
+    if (token[0] !== '<') { current().appendChild(document.createTextNode(cueRefs(token))); continue; }
+    const tag = token.slice(1, token.endsWith('>') ? -1 : undefined);
+    if (tag[0] === '/') {
+      const name = tag.slice(1), top = open[open.length - 1]?.name;
+      if (name === top) open.pop();
+      else if (name === 'ruby' && top === 'rt') open.length -= 2;
+    } else if (/^[0-9]/.test(tag)) {
+      const time = /[\t\n\f\r ]/.test(tag) ? NaN : parseVttTime(tag);
+      if (Number.isFinite(time)) current().appendChild(document.createProcessingInstruction('timestamp', vttStamp(time)));
+    } else {
+      const [, name, classes, rest] = /^([^\t\n\f .]*)((?:\.[^\t\n\f .]*)*)([\s\S]*)$/.exec(tag);
+      if (!Object.hasOwn(CUE_TAGS, name) || (name === 'rt' && open[open.length - 1]?.name !== 'ruby')) continue;
+      const node = document.createElement(CUE_TAGS[name]);
+      const names = classes.split('.').filter(Boolean).join(' ');
+      if (names) node.setAttribute('class', names);
+      if (name === 'v' || name === 'lang') node.setAttribute(name === 'v' ? 'title' : 'lang', cueRefs(rest).replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, ''));
+      current().appendChild(node);
+      open.push({ name, node });
+    }
+  }
+  return fragment;
+};
 const REGION = $.symbol('vtt region');
 const regionOf = t => { if (!t || !t[REGION]) throw new TypeError('Illegal invocation'); return t[REGION]; };
 const pct0100 = (v, m) => { v = asDouble(v, m); if (v < 0 || v > 100) fail('IndexSizeError', `The value provided (${v}) is outside the range [0, 100].`); return v; };
@@ -67,7 +101,7 @@ class VTTCue extends TextTrackCue {
   get line() { return cueOf(this).line; } set line(v) { cueOf(this).line = v === 'auto' ? v : asDouble(v, 'VTTCue'); }
   get position() { return cueOf(this).position; } set position(v) { const c = cueOf(this); if (v !== 'auto') { v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); } c.position = v; }
   get size() { return cueOf(this).size; } set size(v) { const c = cueOf(this); v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); c.size = v; }
-  getCueAsHTML() { const f = document.createDocumentFragment(); f.append(this.text.replace(/<[^>]*>/g, '')); return f; }
+  getCueAsHTML() { return cueFragment(cueOf(this).text); }
 }
 for (const k of Object.keys(CUE_WORDS)) Object.defineProperty(VTTCue.prototype, k, { get() { return cueOf(this)[k]; }, set(v) { const c = cueOf(this); v = str(v); if (CUE_WORDS[k].includes(v)) c[k] = v; }, enumerable: true, configurable: true });
 tag(VTTCue, 'VTTCue');
@@ -99,6 +133,36 @@ const parseVttTime = s => {
   if (!m) return NaN;
   return (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
 };
+// A value a setting does not allow leaves the cue's default. Regions are not supported.
+const vttPercent = s => { const n = /^\d+(?:\.\d+)?%$/.test(s) ? parseFloat(s) : NaN; return n <= 100 ? n : NaN; };
+const applyCueSettings = (cue, settings) => {
+  const c = cue[TRACK];
+  for (const setting of settings.split(/[\t\n\f\r ]+/)) {
+    const colon = setting.indexOf(':');
+    if (colon < 1 || colon === setting.length - 1) continue;
+    const name = setting.slice(0, colon), value = setting.slice(colon + 1);
+    const comma = value.indexOf(','), first = comma < 0 ? value : value.slice(0, comma), second = comma < 0 ? null : value.slice(comma + 1);
+    if (name === 'vertical') {
+      if (value === 'rl' || value === 'lr') c.vertical = value;
+    } else if (name === 'line') {
+      const percent = first.endsWith('%');
+      const n = percent ? vttPercent(first) : /^-?\d+(?:\.\d+)?$/.test(first) ? Number(first) : NaN;
+      if (!Number.isFinite(n) || (second !== null && !CUE_WORDS.lineAlign.includes(second))) continue;
+      c.line = n; c.snapToLines = !percent;
+      if (second !== null) c.lineAlign = second;
+    } else if (name === 'position') {
+      const n = vttPercent(first);
+      if (Number.isNaN(n) || (second !== null && !['line-left', 'center', 'line-right'].includes(second))) continue;
+      c.position = n;
+      if (second !== null) c.positionAlign = second;
+    } else if (name === 'size') {
+      const n = vttPercent(value);
+      if (!Number.isNaN(n)) c.size = n;
+    } else if (name === 'align') {
+      if (CUE_WORDS.align.includes(value)) c.align = value;
+    }
+  }
+};
 const parseWebVTT = (text, track) => {
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   if (!/^WEBVTT(?:[ \t]|$)/.test(lines[0] || '')) return false;
@@ -121,13 +185,14 @@ const parseWebVTT = (text, track) => {
     }
     const timing = lines[i++].split('-->');
     const start = parseVttTime(timing[0]);
-    const rest = (timing[1] || '').trim().split(/[ \t]+/);
-    const end = parseVttTime(rest[0] || '');
+    const [, until = '', settings = ''] = /^[ \t\f]*([0-9:.]*)([\s\S]*)$/.exec(timing[1] || '');
+    const end = parseVttTime(until);
     const body = [];
-    while (i < lines.length && lines[i].trim() !== '') body.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() !== '' && !lines[i].includes('-->')) body.push(lines[i++]);
     if (Number.isFinite(start) && Number.isFinite(end)) {
       const cue = new VTTCue(start, end, body.join('\n'));
       cue.id = id;
+      applyCueSettings(cue, settings);
       track.addCue(cue);
     }
   }

@@ -1352,19 +1352,26 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
     return required;
 }
 
+// Is a control left out of constraint validation?
+fn sel_barred(es: Es&, n: i64) -> bool {
+    let nm = es.nodes[n].name;
+    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
+    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return true; }
+    if nm == A_BUTTON && !is_submit(es, n) { return true; }
+    if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return true; }
+    var p = es.nodes[n].parent;
+    while p >= 0 {
+        if es.nodes[p].kind == NK_ELEMENT && str_eq_ascii(es, es.nodes[p].name, "datalist") { return true; }
+        p = es.nodes[p].parent;
+    }
+    return false;
+}
 // 0 barred from validation, 1 valid, 2 invalid.
 fn sel_control_validity(es: Es&, n: i64) -> i64 {
     let nm = es.nodes[n].name;
     let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
     if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON && !custom { return 0; }
-    if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return 0; }
-    if nm == A_BUTTON && !is_submit(es, n) { return 0; }
-    if nm == A_INPUT_TAG && (input_type_is(es, n, "hidden") || input_type_is(es, n, "reset") || input_type_is(es, n, "button")) { return 0; }
-    var p = es.nodes[n].parent;
-    while p >= 0 {
-        if es.nodes[p].kind == NK_ELEMENT && str_eq_ascii(es, es.nodes[p].name, "datalist") { return 0; }
-        p = es.nodes[p].parent;
-    }
+    if sel_barred(es, n) { return 0; }
     let bits = es.nodes[n].state;
     if nm == A_INPUT_TAG && input_type_is(es, n, "radio") {
         if (bits & NS_INVALID) != 0 || sel_radio_missing(es, n) { return 2; }
@@ -1442,7 +1449,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_READ_ONLY => { return !sel_writable(es, n); },
         PS_PLACEHOLDER => { return is_text_control(es, n) && attr_has(es, n, A_PLACEHOLDER) && es.strs[control_value(es, n)].len == 0; },
         PS_SCOPE => { if scope >= 0 && es.nodes[scope].kind == NK_ELEMENT { return n == scope; } let p = es.nodes[n].parent; return p >= 0 && es.nodes[p].kind == NK_DOCUMENT; },
-        PS_INDETERMINATE => { return (es.nodes[n].state & NS_INDETERMINATE) != 0; },
+        PS_INDETERMINATE => { return sel_indeterminate(es, n); },
         PS_ALWAYS => { return true; },
         PS_TOOL => { return (es.nodes[n].state & 128) != 0; },
         PS_TARGET => {
@@ -1519,20 +1526,136 @@ fn is_submit(es: Es&, n: i64) -> bool {
     }
     return is_el(es, n, A_INPUT_TAG) && (input_type_is(es, n, "submit") || input_type_is(es, n, "image"));
 }
-fn str_number(es: Es&, id: i64) -> f64, bool {
+// The number the digits u[from..to] spell, or -1.
+fn sel_digits(u: const u16[:], from: i64, to: i64) -> i64 {
+    if from < 0 || to > u.len || from >= to || to - from > 9 { return -1; }
+    var v: i64 = 0;
+    for i in from..to {
+        let c = u[i] as! i64;
+        if c < '0' || c > '9' { return -1; }
+        v = v * 10 + c - '0';
+    }
+    return v;
+}
+fn sel_leap(y: i64) -> bool { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+// A date, month, week, time or local date and time as a number in the
+// order of time, or -1 when the string is not one. kind: 1 to 5.
+recursive fn sel_date_key(u: const u16[:], kind: i64) -> i64 {
+    if kind == 4 {
+        if u.len != 5 && u.len != 8 && (u.len < 10 || u.len > 12) { return -1; }
+        let h = sel_digits(u, 0, 2);
+        let m = sel_digits(u, 3, 5);
+        if h < 0 || h > 23 || m < 0 || m > 59 || u[2] != ':' { return -1; }
+        var sec: i64 = 0;
+        var ms: i64 = 0;
+        if u.len > 5 {
+            sec = sel_digits(u, 6, 8);
+            if sec < 0 || sec > 59 || u[5] != ':' { return -1; }
+        }
+        if u.len > 8 {
+            ms = sel_digits(u, 9, u.len);
+            if ms < 0 || u[8] != '.' { return -1; }
+            for _ in u.len..12 { ms *= 10; }
+        }
+        return ((h * 60 + m) * 60 + sec) * 1000 + ms;
+    }
+    if kind == 5 {
+        var at: i64 = -1;
+        for i in u.len { if at < 0 && (u[i] == 'T' || u[i] == ' ') { at = i; } }
+        if at < 0 { return -1; }
+        let day = sel_date_key(u[..at], 1);
+        let clock = sel_date_key(u[at + 1..], 4);
+        if day < 0 || clock < 0 { return -1; }
+        return day * 100000000 + clock;
+    }
+    var dash: i64 = -1;
+    for i in u.len { if dash < 0 && u[i] == '-' { dash = i; } }
+    if dash < 4 { return -1; }
+    let y = sel_digits(u, 0, dash);
+    if y < 1 || y > 275760 { return -1; }
+    if kind == 3 {
+        if u.len != dash + 4 || u[dash + 1] != 'W' { return -1; }
+        let w = sel_digits(u, dash + 2, u.len);
+        // the weekday of 1 January, 0 for Sunday
+        let first = (1 + 5 * ((y - 1) % 4) + 4 * ((y - 1) % 100) + 6 * ((y - 1) % 400)) % 7;
+        let weeks = if first == 4 || (first == 3 && sel_leap(y)) { 53 } else { 52 };
+        if w < 1 || w > weeks { return -1; }
+        return y * 100 + w;
+    }
+    if u.len != dash + (if kind == 2 { 3 } else { 6 }) { return -1; }
+    let m = sel_digits(u, dash + 1, dash + 3);
+    if m < 1 || m > 12 { return -1; }
+    if kind == 2 { return y * 100 + m; }
+    let d = sel_digits(u, dash + 4, u.len);
+    var days = if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 };
+    if m == 2 { days = if sel_leap(y) { 29 } else { 28 }; }
+    if u[dash + 3] != '-' || d < 1 || d > days { return -1; }
+    return y * 10000 + m * 100 + d;
+}
+// A floating-point number as HTML writes one.
+fn sel_number(es: Es&, id: i64) -> f64, bool {
     if id < 0 { return 0.0, false; }
+    let u = str_units(es, id);
+    if u.len == 0 || u[0] == '+' || u[0] != '-' && u[0] != '.' && (u[0] < '0' || u[0] > '9') || u[u.len - 1] < '0' || u[u.len - 1] > '9' { return 0.0, false; }
+    for c in u { if (c < '0' || c > '9') && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E' { return 0.0, false; } }
     let v, ok = to_number(es, v_str(id));
-    return v, ok && v == v && es.strs[id].len > 0;
+    return v, ok && v - v == 0.0;
 }
 // 0 no range, 1 in it, 2 outside.
 fn sel_range(es: Es&, n: i64) -> i64 {
-    if !is_el(es, n, A_INPUT_TAG) || !(input_type_is(es, n, "number") || input_type_is(es, n, "range")) || node_disabled(es, n) || attr_has(es, n, A_READONLY) { return 0; }
-    let lo, has_lo = str_number(es, attr_get(es, n, atom(es, "min")));
-    let hi, has_hi = str_number(es, attr_get(es, n, atom(es, "max")));
-    if !has_lo && !has_hi { return 0; }
-    let v, has = str_number(es, control_value(es, n));
-    if has && ((has_lo && v < lo) || (has_hi && v > hi)) { return 2; }
-    return 1;
+    if !is_el(es, n, A_INPUT_TAG) { return 0; }
+    var kind: i64 = -1;
+    if input_type_is(es, n, "number") { kind = 0; }
+    else if input_type_is(es, n, "date") { kind = 1; }
+    else if input_type_is(es, n, "month") { kind = 2; }
+    else if input_type_is(es, n, "week") { kind = 3; }
+    else if input_type_is(es, n, "time") { kind = 4; }
+    else if input_type_is(es, n, "datetime-local") { kind = 5; }
+    // a range control's value is always brought within its limits
+    let slider = input_type_is(es, n, "range");
+    if kind < 0 && !slider || sel_barred(es, n) { return 0; }
+    if slider { return 1; }
+    let min_at = attr_get(es, n, atom(es, "min"));
+    let max_at = attr_get(es, n, atom(es, "max"));
+    let value = control_value(es, n);
+    if kind == 0 {
+        let lo, has_lo = sel_number(es, min_at);
+        let hi, has_hi = sel_number(es, max_at);
+        if !has_lo && !has_hi { return 0; }
+        let v, has = sel_number(es, value);
+        if has && ((has_lo && v < lo) || (has_hi && v > hi)) { return 2; }
+        return 1;
+    }
+    let lo = if min_at < 0 { -1 } else { sel_date_key(str_units(es, min_at), kind) };
+    let hi = if max_at < 0 { -1 } else { sel_date_key(str_units(es, max_at), kind) };
+    if lo < 0 && hi < 0 { return 0; }
+    let v = sel_date_key(str_units(es, value), kind);
+    if v < 0 { return 1; }
+    // a time's range may wrap past midnight
+    if kind == 4 && lo >= 0 && hi >= 0 && lo > hi { return if v < lo && v > hi { 2 } else { 1 }; }
+    return if (lo >= 0 && v < lo) || (hi >= 0 && v > hi) { 2 } else { 1 };
+}
+// A checkbox set so, a progress bar with no value, or a radio button in a
+// group with none checked.
+fn sel_indeterminate(es: Es&, n: i64) -> bool {
+    if es.nodes[n].ns != 0 { return false; }
+    if es.nodes[n].name == atom(es, "progress") { return !attr_has(es, n, A_VALUE_ATTR); }
+    if !is_el(es, n, A_INPUT_TAG) { return false; }
+    if input_type_is(es, n, "checkbox") { return (es.nodes[n].state & NS_INDETERMINATE) != 0; }
+    if !input_type_is(es, n, "radio") || (es.nodes[n].state & NS_CHECKED) != 0 { return false; }
+    let name = attr_get(es, n, A_NAME_ATTR);
+    if name < 0 || es.strs[name].len == 0 { return true; }
+    let root = node_root(es, n);
+    let form = sel_form_owner(es, n);
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if c != n && is_el(es, c, A_INPUT_TAG) && input_type_is(es, c, "radio") && (es.nodes[c].state & NS_CHECKED) != 0 {
+            let other = attr_get(es, c, A_NAME_ATTR);
+            if other >= 0 && str_eq(es, other, name) && sel_form_owner(es, c) == form { return false; }
+        }
+        c = node_next(es, c, root);
+    }
+    return true;
 }
 fn has_dash(es: const Es&, id: i64) -> bool { for c in str_units(es, id) { if c == '-' { return true; } } return false; }
 // Extract a single pragma/header Content-Language tag (HTML §4.2.5.3).
