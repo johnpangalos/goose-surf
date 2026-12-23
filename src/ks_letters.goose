@@ -361,12 +361,14 @@ recursive fn letter_text(es: const Es&, b: i64) -> i64 {
     return -1;
 }
 // Is a character punctuation, as goes with a first letter?
+// How many units of punctuation are at i, or zero.
+fn letter_mark_span(es: const Es&, i: i64, end: i64) -> i64 {
+    let c, n = char_at(es.units[i..end], 0);
+    return if letter_mark(c) { n } else { 0 };
+}
 fn letter_mark(u: i64) -> bool {
     if u < 128 { return u >= 33 && u <= 47 && u != '$' && u != '+' && u != '-' || u == ':' || u == ';' || u == '?' || u == '@' || u >= 91 && u <= 93 || u == '{' || u == '}'; }
-    if u < 0x2000 { return u == 0xA1 || u == 0xA7 || u == 0xAB || u == 0xB6 || u == 0xB7 || u == 0xBB || u == 0xBF || u == 0x37E || u == 0x387 || u == 0x55A || u == 0x589 || u == 0x5BE || u == 0x60C || u == 0x61B || u == 0x61F; }
-    if u < 0x2060 { return u >= 0x2016 && u <= 0x2027 || u >= 0x2030 && u <= 0x205E && u != 0x203F && u != 0x2040 && u != 0x2044 && u != 0x2052 && u != 0x2054; }
-    if u >= 0x3001 && u <= 0x301F { return u <= 0x3003 || u >= 0x3008 && u <= 0x3011 || u >= 0x3014 && u != 0x301C; }
-    return u >= 0x2045 && u <= 0x2046 || u >= 0x2308 && u <= 0x230B || u >= 0x2768 && u <= 0x2775 || u >= 0x2983 && u <= 0x2998 || u >= 0x2E00 && u <= 0x2E2E || u >= 0xFE10 && u <= 0xFE19 || u >= 0xFE45 && u <= 0xFE47 || u >= 0xFF01 && u <= 0xFF0F && u != 0xFF04 && u != 0xFF0B && u != 0xFF0D || u == 0xFF1A || u == 0xFF1B || u == 0xFF1F || u == 0xFF20 || u >= 0xFF3B && u <= 0xFF3D || u >= 0xFF5F && u <= 0xFF65;
+    return range_at(LETTER_FROM[..], LETTER_TO[..], u) >= 0;
 }
 fn is_joined(u: i64) -> bool { return u >= 0x300 && u <= 0x36F || u >= 0x1AB0 && u <= 0x1AFF || u >= 0x1DC0 && u <= 0x1DFF || u >= 0x20D0 && u <= 0x20FF || u >= 0xFE00 && u <= 0xFE0F || u == 0x200D; }
 // Puts the first letter of a block in a box of its own, as ::first-letter says.
@@ -391,14 +393,14 @@ fn first_letter(es: Es&, b: i64) {
     let end = if xt1 >= 0 { xt1 } else { s.len };
     var i = xt0;
     while i < end && is_css_space(es.units[s.start + i] as i64) { i += 1; }
-    while i < end && letter_mark(es.units[s.start + i] as i64) { i += 1; }
+    while i < end { let n = letter_mark_span(es, s.start + i, s.start + end); if n == 0 { break; } i += n; }
     var letter: i64 = 0;
     if i < end && !is_css_space(es.units[s.start + i] as i64) {
         letter = es.units[s.start + i] as i64;
         i += 1;
         if letter >= 0xD800 && letter < 0xDC00 && i < end { i += 1; }
         while i < end && is_joined(es.units[s.start + i] as i64) { i += 1; }
-        while i < end && letter_mark(es.units[s.start + i] as i64) { i += 1; }
+        while i < end { let n = letter_mark_span(es, s.start + i, s.start + end); if n == 0 { break; } i += n; }
     }
     var own = st;
     let caps = caps_of(es, st);

@@ -18,6 +18,7 @@ import ks_ruby;
 import ks_letters;
 import ks_fallback;
 import ks_hyphen;
+import ks_break_tables;
 import ks_fieldset;
 import ks_vertical;
 import ks_approx;
@@ -3922,6 +3923,20 @@ fn hanging_separator(es: const Es&, b: i64, it: LItem) -> bool {
     return ws == W_NORMAL || ws == W_PRE_LINE || ws == W_NOWRAP;
 }
 // Shared by the text scanner and inline element boundaries.
+// The range that holds a character, or -1.
+fn range_at(from: const u32[:], to: const u32[:], c: i64) -> i64 {
+    var lo: i64 = 0;
+    var hi = from.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if (to[mid] as i64) < c { lo = mid + 1; } else { hi = mid; }
+    }
+    return if lo < from.len && from[lo] as i64 <= c { lo } else { -1 };
+}
+fn break_class(c: i64) -> i64 {
+    let at = range_at(LBC_FROM[..], LBC_TO[..], c);
+    return if at >= 0 { LBC_CLASS[at] as i64 } else { 0 };
+}
 fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
     let how = s_kw(es, st, X_LINE_BREAK);
     if how == W_ANYWHERE { return true; }
@@ -3939,7 +3954,9 @@ fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
     if c == 0x2010 || c == 0x2013 || in_list(c, LB_MARK[..]) { return loose; }
     if (p == 0x2025 || p == 0x2026) && c == p { return loose; }
     if in_list(c, LB_DOT[..]) || in_list(c, LB_AFTER[..]) || in_list(p, LB_BEFORE[..]) { return loose && cjk_lang(es, b); }
-    return true;
+    // Unicode keeps other closing punctuation and characters with a break
+    // after them on the line, and opening punctuation with what follows.
+    return break_class(p) != LBC_OPEN && break_class(c) == 0 || break_class(c) == LBC_OPEN && break_class(p) != LBC_OPEN;
 }
 fn trim_boundary(it: LItem) -> bool {
     return it.k == IT_OPEN || it.k == IT_CLOSE || it.k == IT_ABS || it.k == IT_FLOAT;
@@ -4499,7 +4516,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             }
             var o = u;
             if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
-            if cap { o = upper_unit(u); cap = false; }
+            if cap { if u < 0x24D0 || u > 0x24E9 { o = upper_unit(u); } cap = false; }
             if o >= 0x590 {
                 if o >= 0x620 && o < 0x6E0 { any_arab = true; }
                 if unit_is_bidi(o) { il_has_bidi = true; }
@@ -4510,6 +4527,12 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             if u == 0x2007 || u == 0x202F { break; }
             // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
             if u == 0xF0B || u == 0x1361 || u == 0x200B || (u >= 0x1680 && space_ba(u)) { brk = true; break; }
+            if u >= 0x58A && u != 0x2010 && u != 0x2013 && i < s.len {
+                let high = if i - st0 > 1 { es.units[s.start + i - 2] as i64 } else { 0 };
+                let pair = u >= 0xDC00 && u < 0xE000 && high >= 0xD800 && high < 0xDC00;
+                let cp = if pair { ((high - 0xD800) << 10) + u - 0xDC00 + 0x10000 } else { u };
+                if break_class(cp) == LBC_AFTER && !wrap_mark(es.units[s.start + i] as i64) { brk = true; break; }
+            }
         }
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;

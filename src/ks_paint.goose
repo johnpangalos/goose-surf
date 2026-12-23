@@ -2131,7 +2131,7 @@ fn native_look(es: Es&, b: i64) -> bool {
     if nm == A_SELECT && q.kind != BX_REPL { return false; }
     let btn = nm == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR);
     if !btn && nm != A_SELECT && !(q.kind == BX_REPL && (q.ctl == CT_TEXT || q.ctl == CT_AREA)) { return false; }
-    if s_kw(es, q.st, X_APPEARANCE) == W_NONE { return false; }
+    if s_kw(es, q.st, X_APPEARANCE) == W_NONE || nm != A_SELECT && es.styles[q.st].dressed { return false; }
     var wide = 2.0;
     if nm == A_SELECT || q.ctl == CT_COLOR || q.ctl == CT_AREA { wide = 1.0; }
     let one = wide == 1.0;
@@ -2503,7 +2503,7 @@ fn draw_control(es: Es&, b: i64) {
     let color = s_color_own(es, st);
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
     let w = q.w - hedge(es, b);
-    let bare = s_kw(es, st, X_APPEARANCE) == W_NONE;
+    let bare = s_kw(es, st, X_APPEARANCE) == W_NONE || q.ctl == CT_PROGRESS && es.styles[st].dressed;
     if q.ctl == CT_PERMISSION {
         let size = permission_icon_size(es, st);
         let ix, tx = permission_offsets(es, b, x, w);
@@ -2527,7 +2527,7 @@ fn draw_control(es: Es&, b: i64) {
         }
         return;
     }
-    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE && q.ctl != CT_RANGE && q.ctl != CT_PROGRESS { return; }
+    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE && q.ctl != CT_RANGE && q.ctl != CT_PROGRESS && q.ctl != CT_COLOR { return; }
     if q.ctl == CT_CHECK || q.ctl == CT_RADIO {
         let on = (es.nodes[n].state & NS_CHECKED) != 0;
         let s0 = box_shape(es, b, q.ax, q.ay, q.w, q.h);

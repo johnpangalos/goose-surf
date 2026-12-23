@@ -6422,6 +6422,7 @@ fn style_reset_vals(es: Es&, st: i64, parent: i64, at: i64) {
 }
 fn style_reset(es: Es&, st: i64) {
     es.styles[st].own_color = false;
+    es.styles[st].dressed = false;
     es.styles[st].has_own_kept = false;
     let parent = es.styles[st].parent;
     es.styles[st].kept_mask = if parent >= 0 { es.styles[parent].kept_mask } else { 0 };
@@ -9116,10 +9117,20 @@ fn position_priority(es: Es&, st: i64, p: i64) {
 // Both direct and substituted declarations contribute the same physical
 // longhands to the cascade. Record !important before sampling animations,
 // including when an invalid computed value expanded to unset.
+// CSS UI's properties that disable native appearance. Their logical forms
+// have already become physical ones here.
+fn undresses(p: i64) -> bool {
+    return p >= X_BACKGROUND_COLOR && p <= X_BORDER_BOTTOM_LEFT_RADIUS || p == X_BACKGROUND_IMAGE ||
+        p == X_BACKGROUND_POSITION || p == X_BACKGROUND_SIZE || p == X_BACKGROUND_CLIP ||
+        p == X_BACKGROUND_ORIGIN || p == X_BACKGROUND_ATTACHMENT ||
+        p >= X_BORDER_IMAGE_SOURCE && p <= X_BORDER_IMAGE_REPEAT;
+}
 fn style_longhand(es: Es&, st: i64, d0: i64, d: CssDecl) {
     let p = decl_prop(es, st, d);
     if d.imp && es.css_motion { es.imp_props.push(p); }
     if d.imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+    // The page's own border or background turns off a control's native look.
+    if es.cur_key >= 0x400000000000000 && undresses(p) && !(d.v.k == CV_KW && css_reverts(d.v.s)) { es.styles[st].dressed = true; }
     style_set(es, st, p, d.v);
 }
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
