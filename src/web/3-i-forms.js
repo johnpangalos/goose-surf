@@ -63,7 +63,7 @@ const labelsOf = n => (labelable(n) ? cached(n, 'labels', () => liveList(NodeLis
   return out;
 })) : null);
 const LABELABLE = ['button', 'input', 'meter', 'output', 'progress', 'select', 'textarea'];
-const SELR = $.symbol('selection range'), FOCUSV = $.symbol('value at focus'), VALID = $.symbol('custom validity'), FILES = $.symbol('files'), DIRTY = $.symbol('dirty');
+const SELR = $.symbol('selection range'), FOCUSV = $.symbol('value at focus'), VALID = $.symbol('custom validity'), FILES = $.symbol('files'), DIRTY = $.symbol('dirty'), FIELDS = $.symbol('date and time fields');
 const TEXTY = ['text', 'search', 'url', 'tel', 'password'];
 const DATED = ['date', 'month', 'week', 'time', 'datetime-local'];
 const NUMERIC = [...DATED, 'number', 'range'];
@@ -210,6 +210,8 @@ const flawsOf = n => {
   // Radios with no non-empty name do not participate in group validation.
   if (k === 'input' && t === 'radio' && $.attr(n, 'name')) { const g = radioGroup(n); s.valueMissing = g.some(r => $.attr(r, 'required') !== null) && !g.some(r => r.checked); }
   if (t === 'number' && v === '') s.badInput = !!$.value(n);
+  // A date or time control with only some of its fields filled, or no such day.
+  if (k === 'input' && v === '' && n[FIELDS]?.type === t) s.badInput = n[FIELDS].order.some(x => n[FIELDS].f[x] !== undefined);
   if (k === 'select' || v === '') return s;
   if (k === 'textarea' || TEXTY.includes(t) || t === 'email') {
     if (n[DIRTY]) { const mx = n.maxLength, mn = n.minLength, l = n[EDITED] ? v.length : -1; if (l >= 0) { s.tooLong = mx >= 0 && l > mx; s.tooShort = mn >= 0 && l < mn; } }
@@ -459,6 +461,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
     if (m === 'filename') { if (v === '') { hide(this, FILES, []); syncControl(this); } else fail('InvalidStateError', "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string."); return; }
     if (m !== 'value') { this.setAttribute('value', v); return; }
     const old = rawValue(this), nv = sanitize(this, v, t);
+    if (this[FIELDS]) hide(this, FIELDS, null);
     hide(this, DIRTY, true); if (this[EDITED]) hide(this, EDITED, false);
     if (K.clearControlUndo) K.clearControlUndo(this);
     if (nv !== old) setValue(this, nv); else $.setValue(this, nv);
@@ -633,6 +636,7 @@ const resetControl = c => {
     const old = $.value(c);
     editValueRanges(c, 0, Infinity, 0);
     $.setValue(c, null);
+    if (c[FIELDS]) hide(c, FIELDS, null);
     hide(c, DIRTY, false);
     hide(c, EDITED, false);
     // Resetting to the same value preserves the range and its direction.

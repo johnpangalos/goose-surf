@@ -440,6 +440,7 @@ K.focus = (n, o) => {
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) {
     hide(n, FOCUSV, n.value);
+    if (n[FIELDS]) { n[FIELDS].i = 0; n[FIELDS].text = ''; }
     if (selecting) {
       selecting = null;
       const p = $.parent(n);
@@ -1504,7 +1505,8 @@ const computeDeleteTargetRange = (host, r, back, word) => {
 };
 // Replace [s, e) of a control with text, with beforeinput and input events.
 const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
-  if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
+  // Text is not typed into a date or time control's value.
+  if ($.attr(n, 'readonly') !== null || $.disabled(n) || dated(n)) return false;
   if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (!fromExec && (inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
   // A number field takes only what a floating-point number is made of. Text
@@ -1788,6 +1790,7 @@ const editCommand = (c, v, byKey = false) => { try { return commands().execComma
 let executing = false;
 K.execCommand = (c, v) => {
   const n = $.focus();
+  if (c === 'copy' || c === 'cut' || c === 'paste') return !executing && (c === 'paste' ? pasteClipboard(true) : copySelection(c, true));
   if (n && isEditable(n)) {
     if (c === 'selectall') { selectAll(n); return true; }
     if (c === 'undo') return runHistory(n, false, true);
@@ -1798,9 +1801,6 @@ K.execCommand = (c, v) => {
       const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
       const r = editRange(n);
       switch (c) {
-        case 'copy': if (r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return true;
-        case 'cut': if (!writable || r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return editControl(n, r.start, r.end, '', 'deleteByCut', null, true);
-        case 'paste': if (!writable) return false; return editControl(n, r.start, r.end, K.clip || '', 'insertFromPaste', K.clip || '', true);
         case 'inserttext': return editControl(n, r.start, r.end, v, 'insertText', v, true);
         case 'inserthtml': { const frag = fragmentFrom(document.body || document.documentElement, v); const txt = $.text(frag); return editControl(n, r.start, r.end, txt, 'insertText', txt, true); }
         case 'insertparagraph': return $.name(n) === 'textarea' ? editControl(n, r.start, r.end, '\n', 'insertParagraph', null, true) : false;
@@ -1813,12 +1813,6 @@ K.execCommand = (c, v) => {
   }
   switch (c) {
     case 'selectall': selectAll(n); return true;
-    case 'copy': case 'cut': {
-      if (c === 'cut' && !(theSelection.anchorNode && richHost(theSelection.anchorNode))) return false;
-      defaultKey({ key: c === 'cut' ? 'x' : 'c', modifiers: 2 });
-      return true;
-    }
-    case 'paste': if (K.clip) K.insertText(K.clip); return true;
     case 'undo': return !!n && runHistory(n, false, true);
     case 'redo': return !!n && runHistory(n, true, true);
   }
@@ -1833,6 +1827,205 @@ K.execCommand = (c, v) => {
     if (host && COMMAND_INPUT[c] !== undefined) fire(host, new InputEvent('input', { bubbles: true, composed: true, inputType: COMMAND_INPUT[c], data: c === 'inserttext' ? v : null }));
     return true;
   } finally { executing = false; }
+};
+
+// -------------------------------------------------------------- clipboard
+// One clipboard for a page and its frames: the strings by type, and what
+// clipboard.write() was last given.
+K.clipboard = () => (K.focusOwner.board ??= { data: [], items: [] });
+Object.defineProperty(K, 'clip', {
+  configurable: true,
+  get() { return K.clipboard().data.find(d => d[0] === 'text/plain')?.[1] || ''; },
+  set(v) { const board = K.clipboard(); board.data = [['text/plain', v]]; board.items = []; },
+});
+// Clipboard events go to the edited control, else where the selection starts.
+const clipTarget = () => {
+  const n = $.focus();
+  if (n && isEditable(n)) return n;
+  let t = selRange0()?.startContainer;
+  if (t && $.kind(t) !== 1) t = $.kind(t) === 11 ? $.hostOf(t) : $.parent(t);
+  if (t && $.kind(t) === 11) t = $.hostOf(t);
+  return (t && $.kind(t) === 1 ? t : n) || document.body || document.documentElement;
+};
+// The event, and whether the page left the default to happen. The data can
+// be reached only while the event is dispatched.
+const clipEvent = (type, dt) => {
+  const ok = fire(clipTarget(), new ClipboardEvent(type, { bubbles: true, cancelable: true, composed: true, clipboardData: dt }));
+  const data = dt.items._l.filter(i => i.kind === 'string').map(i => [i.type, i._v]);
+  hide(dt, '_external', true);
+  dt.items._reset([]);
+  return [ok, data];
+};
+const selectedHtml = () => {
+  try { const d = document.createElement('div'); d.append(theSelection.getRangeAt(0).cloneContents()); return d.innerHTML; } catch { return ''; }
+};
+let clipping = false;
+const copySelection = (type, fromExec) => {
+  if (clipping) return false;
+  clipping = true;
+  try {
+    const dt = new DataTransfer(), [ok, data] = clipEvent(type, dt);
+    if (!ok) {
+      if (data.length || dt._cleared) { const board = K.clipboard(); board.data = data; board.items = []; }
+      return true;
+    }
+    const n = $.focus();
+    if (n && isEditable(n)) {
+      const r = editRange(n), text = n.type === 'password' ? '' : rawValue(n).slice(r.start, r.end);
+      if (!text) return true;
+      K.clip = text;
+      if (type === 'cut') editControl(n, r.start, r.end, '', 'deleteByCut', null, fromExec);
+      return true;
+    }
+    const text = theSelection.toString();
+    if (!text) return true;
+    K.clip = text;
+    const html = selectedHtml();
+    if (html) K.clipboard().data.push(['text/html', html]);
+    const host = type === 'cut' && n && richHost(n);
+    if (host) editRich(host, () => { editCommand('delete', ''); }, 'deleteByCut', null, null, fromExec);
+    return true;
+  } finally { clipping = false; }
+};
+const pasteClipboard = fromExec => {
+  if (clipping) return false;
+  clipping = true;
+  try {
+    const dt = new DataTransfer();
+    for (const [type, v] of K.clipboard().data) dt.setData(type, v);
+    hide(dt, '_external', true);
+    if (!clipEvent('paste', dt)[0]) return true;
+    const n = $.focus();
+    let text = K.clip;
+    if (n && isEditable(n)) {
+      if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
+      // A one-line field takes a line break as a space.
+      if ($.name(n) === 'input') text = text.replace(/[\r\n]+$/, '').replace(/\r\n|[\r\n]/g, ' ');
+      const r = editRange(n);
+      if (text) editControl(n, r.start, r.end, text, 'insertFromPaste', text, fromExec);
+      return true;
+    }
+    const h = n && richHost(n);
+    if (h && text) editRich(h, (r, host) => {
+      if (plainHost(host) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
+    }, 'insertFromPaste', null, null, fromExec);
+    return true;
+  } finally { clipping = false; }
+};
+
+// ------------------------------------------------------- select type-ahead
+const typed = { list: null, text: '', at: 0 };
+const typeAhead = (n, ch) => {
+  if ($.disabled(n)) return;
+  const now = K.now();
+  if (typed.list !== n || now - typed.at > 1000) typed.text = '';
+  if (ch === ' ' && !typed.text) return;
+  typed.list = n; typed.at = now;
+  typed.text += ch.toLowerCase();
+  // One letter typed again and again walks through the options it starts.
+  const repeating = [...typed.text].every(c => c === typed.text[0]);
+  const want = repeating ? typed.text[0] : typed.text;
+  const all = optionsOf(n), cur = all.indexOf(selectedOptions(n)[0]);
+  const from = cur < 0 ? 0 : cur + (repeating ? 1 : 0);
+  for (let i = 0; i < all.length; i++) {
+    const o = all[(from + i) % all.length];
+    if ($.disabled(o) || !($.attr(o, 'label') || o.text).replace(/^\s+/, '').toLowerCase().startsWith(want)) continue;
+    const was = chosen(n);
+    if (isList(n)) { pickOption(n, o); K.reveal(o, { block: 'nearest', inline: 'nearest', container: 'nearest' }); }
+    else if (o !== all[cur]) o.selected = true;
+    if (chosen(n) !== was) toggleInput(n);
+    return;
+  }
+};
+
+// ------------------------------------------------ date and time field keys
+// A date or time control is a row of fields, in the order en-US shows them.
+const dated = n => $.name(n) === 'input' && DATED.includes(n.type);
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const LIMITS = { mo: [1, 12], d: [1, 31], w: [1, 53], y: [1, 275760], h: [1, 12], mi: [0, 59], s: [0, 59], ms: [0, 999], ap: [0, 1] };
+const fieldsOf = n => {
+  const t = n.type, value = n.value;
+  let st = n[FIELDS];
+  if (st && st.type === t && st.value === value) return st;
+  const day = /^(\d+)-(\d\d)-(\d\d)/.exec(value), month = /^(\d+)-(\d\d)$/.exec(value), week = /^(\d+)-W(\d\d)$/.exec(value), clock = /(?:^|T)(\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?$/.exec(value);
+  const f = {};
+  if (day) { f.y = +day[1]; f.mo = +day[2]; f.d = +day[3]; }
+  if (month) { f.y = +month[1]; f.mo = +month[2]; }
+  if (week) { f.y = +week[1]; f.w = +week[2]; }
+  const step = t === 'time' || t === 'datetime-local' ? stepOf(n) : null;
+  const ms = !!clock?.[4] || (step !== null && step % 1000 !== 0);
+  const s = ms || !!clock?.[3] || (step !== null && step % 60000 !== 0);
+  if (clock) {
+    f.h = +clock[1] % 12 || 12; f.mi = +clock[2]; f.ap = +clock[1] < 12 ? 0 : 1;
+    if (s) f.s = +(clock[3] || 0);
+    if (ms) f.ms = +(clock[4] || '').padEnd(3, '0');
+  }
+  const date = ['mo', 'd', 'y'], time = ['h', 'mi', ...(s ? ['s'] : []), ...(ms ? ['ms'] : []), 'ap'];
+  const order = t === 'date' ? date : t === 'month' ? ['mo', 'y'] : t === 'week' ? ['w', 'y'] : t === 'time' ? time : [...date, ...time];
+  st = { type: t, value, f, order, i: st && st.type === t ? Math.min(st.i, order.length - 1) : 0, text: '', at: 0 };
+  return hide(n, FIELDS, st);
+};
+const fieldsValue = ({ type, f, order }) => {
+  if (order.some(k => f[k] === undefined)) return '';
+  const clock = () => clockText(((f.h % 12 + 12 * f.ap) * 3600 + f.mi * 60 + (f.s || 0)) * 1000 + (f.ms || 0));
+  if (type === 'time') return clock();
+  const v = type === 'month' ? `${four(f.y)}-${two(f.mo)}` : type === 'week' ? `${four(f.y)}-W${two(f.w)}` : `${four(f.y)}-${two(f.mo)}-${two(f.d)}`;
+  if (Number.isNaN(READ[type === 'datetime-local' ? 'date' : type](v))) return '';
+  return type === 'datetime-local' ? v + 'T' + clock() : v;
+};
+const mutable = n => $.attr(n, 'readonly') === null && !$.disabled(n);
+const commitFields = (n, st) => {
+  const v = fieldsValue(st), was = n.value;
+  st.value = v;
+  $.setValue(n, v);
+  hide(n, DIRTY, true);
+  hide(n, FOCUSV, v);
+  if (v !== was) toggleInput(n); else syncControl(n, true);
+};
+const moveField = (st, by) => {
+  const i = st.i + by;
+  if (i < 0 || i >= st.order.length) return false;
+  st.i = i; st.text = '';
+  return true;
+};
+const fieldChar = (n, ch) => {
+  const st = fieldsOf(n), k = st.order[st.i];
+  if (ch === '/' || ch === ':') { if (st.text) moveField(st, 1); return; }
+  if (!mutable(n)) return;
+  if (K.now() - st.at > 1000) st.text = '';
+  st.at = K.now();
+  const c = ch.toLowerCase();
+  if (k === 'ap') { if (c !== 'a' && c !== 'p') return; st.f.ap = c === 'a' ? 0 : 1; }
+  else if (ch >= '0' && ch <= '9') {
+    const [lo, hi] = LIMITS[k];
+    st.text = /^\d*$/.test(st.text) ? st.text + ch : ch;
+    const x = +st.text, full = st.text.length >= String(hi).length || x * 10 > hi;
+    st.f[k] = x >= lo ? Math.min(x, hi) : full ? lo : undefined;
+    if (full) { st.text = ''; moveField(st, 1); }
+  } else if (st.type === 'month' && k === 'mo' && /^[a-z]$/.test(c)) {
+    st.text = /^[a-z]*$/.test(st.text) ? st.text + c : c;
+    const m = MONTHS.findIndex(name => name.startsWith(st.text));
+    if (m < 0) return;
+    st.f.mo = m + 1;
+  } else return;
+  commitFields(n, st);
+};
+// Whether a key was the control's own.
+const fieldKey = (n, k, p) => {
+  const st = fieldsOf(n);
+  if (k === 'Tab') return !(p.modifiers & 7) && moveField(st, p.modifiers & 8 ? -1 : 1);
+  if (p.modifiers & 7) return false;
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { moveField(st, k === 'ArrowLeft' ? -1 : 1); return true; }
+  const up = k === 'ArrowUp', clear = k === 'Backspace' || k === 'Delete';
+  if (!up && k !== 'ArrowDown' && !clear) return k === 'Home' || k === 'End';
+  if (!mutable(n)) return true;
+  const name = st.order[st.i], [lo, hi] = LIMITS[name], x = st.f[name];
+  st.text = '';
+  if (clear) st.f[name] = undefined;
+  else if (x === undefined) st.f[name] = name === 'y' ? new Date().getFullYear() : name === 'ap' ? 0 : up ? lo : hi;
+  else st.f[name] = lo + (x - lo + (up ? 1 : hi - lo)) % (hi - lo + 1);
+  commitFields(n, st);
+  return true;
 };
 
 // --------------------------------------------------------------- keyboard
@@ -1855,6 +2048,8 @@ const charKey = (p, text) => {
     return;
   }
   if (p.modifiers & 6) return;
+  if ($.name(n) === 'select') { if (!(p.modifiers & 1)) typeAhead(n, text); return; }
+  if (dated(n)) { fieldChar(n, text); return; }
   if (text === ' ' && !isEditable(n) && !richHost(n)) { if (!['button', 'summary', 'select', 'input'].includes($.name(n))) defaultKey(p); return; }
   K.insertText(text);
 };
@@ -1869,9 +2064,16 @@ const defaultKey = p => {
     editRich(richHost(n), () => { editCommand(cmd, ''); }, it, null, null, true);
     return;
   }
-  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = rawValue(n).slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
-  if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
-  if (k === 'Tab') return K.advanceTab(n, !!(p.modifiers & 8));
+  if (mod && (lc(k) === 'c' || lc(k) === 'x')) { copySelection(lc(k) === 'c' ? 'copy' : 'cut', false); return; }
+  if (mod && lc(k) === 'v') { pasteClipboard(false); return; }
+  if (n && dated(n) && fieldKey(n, k, p)) return;
+  if (k === 'Tab') {
+    K.advanceTab(n, !!(p.modifiers & 8));
+    // Going backwards arrives at a date or time control's last field.
+    const to = $.focus();
+    if (p.modifiers & 8 && to && to !== n && dated(to)) { const st = fieldsOf(to); st.i = st.order.length - 1; }
+    return;
+  }
   if (n && (k === 'Backspace' || k === 'Delete')) {
     // Chromium on Linux dispatches the key events without deleting
     // text when Alt or Meta is held.
@@ -2103,7 +2305,7 @@ class DataTransfer {
   get files() { if (!this._files) hide(this, '_files', fileList(this.items._l.filter(i => i.kind === 'file').map(i => i._v))); return this._files; }
   getData(t) { const i = this.items._l.find(x => x.kind === 'string' && x.type === dataType(t)); return i ? i._v : ''; }
   setData(t, v) { if (this._external) return; t = dataType(t); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || i.type !== t)); this.items.add(v, t); }
-  clearData(t) { if (this._external) return; this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
+  clearData(t) { if (this._external) return; if (t === undefined) hide(this, '_cleared', true); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
   setDragImage() {}
 }
 tag(DataTransfer, 'DataTransfer');
