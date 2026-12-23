@@ -1,5 +1,6 @@
 // Print the CSS fragmentation, printing and text trimming references in the rendering selection.
 // Compare each browser to its own rendering of the supplied reference.
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -383,6 +384,87 @@ async function generatedMargins(browser, engine) {
   } finally { await page.close(); }
 }
 
+// Contracts 157633783369: this Chromium PDF/reference pair differs in one
+// scanline under our 96 dpi Poppler harness. This is a pinned observation,
+// not an expected CSS result. Require it exactly, including the white source.
+function chromiumColumnPages(version, ref, test) {
+  assert.equal(version,'159.0.8154.6');
+  assert.equal(ref.length,3);
+  for (const image of [...ref,...test])
+    assert.deepEqual(bands(image,0).slice(0,2),[480,288],'paged column dimensions');
+  const second = Buffer.from(ref[1]);
+  const start = second.length - 480*288*3 + (47*480+56)*3;
+  const end = start + (424-56)*3;
+  assert(second.subarray(start,end).every(byte=>byte===255),'expected white reference row');
+  second.fill(Buffer.from('90ee90','hex'),start,end);
+  const compare = pages => assertSamePages([ref[0],second,ref[2]],pages,'Chromium paged columns');
+  compare(test);
+
+  // Same count with the wrong colour or position must fail, as must a
+  // missing row or a single extra pixel just beyond its right edge.
+  for (const change of [
+    image => { image[start+3] ^= 1; },
+    image => image.copyWithin(start+3,start,end).fill(255,start,start+3),
+    image => image.fill(255,start,end),
+    image => { image[end] ^= 1; },
+  ]) {
+    const wrong = Buffer.from(test[1]);
+    change(wrong);
+    assert.throws(()=>compare([test[0],wrong,test[2]]),/sheet 2 has \d+ differing/);
+  }
+  console.log('Chromium print interop diagnostic',version,'sheet 2 [56,424) y=47 90ee90 vs ffffff');
+}
+
+// After the spanner, the pink column pair crosses a sheet boundary.
+// Its gutter must survive both fragments, as in the independent blocks.
+async function pagedColumns(browser, engine) {
+  const dir = join(root,'css/css-multicol');
+  const name = 'column-balancing-paged-001-print';
+  const source = await readFile(join(dir,name+'.html'),'utf8');
+  assert(source.includes('<link rel="match" href="'+name+'-ref.html">'));
+  const paper = ['5in','3in'];
+  const test = await print(browser,engine,join(dir,name+'.html'),engine+'-columns',source,paper);
+  const ref = await print(browser,engine,join(dir,name+'-ref.html'),engine+'-columns-ref',undefined,paper);
+  // Report the complete pair before the first strict failure. Keep all bytes local.
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const pdfHash = async suffix => digest(await readFile(join(out,engine+'-columns'+suffix+'.pdf')));
+  console.log(engine,name,'test/ref PDF SHA256',await pdfHash(''),await pdfHash('-ref'));
+  for (let i=0;i<Math.max(test.length,ref.length);i++) {
+    const a = test[i], b = ref[i];
+    const describe = img => img && [...bands(img,0).slice(0,2),digest(img)];
+    const row = {sheet:i+1,test:describe(a),ref:describe(b)};
+    if (a && b && row.test[0]===row.ref[0] && row.test[1]===row.ref[1]) {
+      const [w,h] = row.test;
+      const rgb = a.subarray(-w*h*3), want = b.subarray(-w*h*3);
+      const sample = p => [p%w,Math.floor(p/w),rgb.toString('hex',p*3,p*3+3),want.toString('hex',p*3,p*3+3)];
+      let left=w,top=h,right=0,bottom=0,last;
+      row.pixels = 0;
+      for (let p=0;p<w*h;p++) {
+        if (rgb.readUIntBE(p*3,3)===want.readUIntBE(p*3,3)) continue;
+        const x=p%w, y=Math.floor(p/w);
+        row.first ??= sample(p);
+        last=p;
+        left=Math.min(left,x); top=Math.min(top,y);
+        right=Math.max(right,x+1); bottom=Math.max(bottom,y+1);
+        row.pixels++;
+      }
+      if (row.pixels) row.boundsExclusive=[left,top,right,bottom];
+      if (row.pixels>1) row.last=sample(last);
+    }
+    console.log(engine,name,JSON.stringify(row));
+  }
+  assert.equal(test.length,3);
+  if (engine==='chromium') {
+    chromiumColumnPages(browser.version(),ref,test);
+    // The extra green row must not stand in for a real gutter.
+    assert(bands(ref[1],235)[2].some(([,color])=>color==='90ee90'),'missing reference gutter');
+  } else assertSamePages(ref,test,engine+' '+name);
+  for (const sheet of test.slice(1)) {
+    // Sample inside the gap, clear of the central column rule.
+    assert(bands(sheet,235)[2].some(([,color])=>color==='90ee90'),engine+' missing column gutter');
+  }
+}
+
 // CSS2 pagination. The references use forced breaks instead of avoidance.
 async function nestedKeeps(browser, engine) {
   const dir = join(root,'css/CSS2/pagination');
@@ -446,6 +528,7 @@ async function check(browser, engine) {
     await fixedMargins(browser,engine);
     await generatedMargins(browser,engine);
     await nestedKeeps(browser,engine);
+    await pagedColumns(browser,engine);
     for (const [key,source] of Object.entries(fragments)) {
       const sheets = await print(browser, engine, key, engine+'-'+key, source);
       checkFragments(engine, key, sheets);

@@ -1356,8 +1356,19 @@ const splitTop = s => {
   if (start < s.length) out.push(s.slice(start));
   return out;
 };
-const splitList = s => {
-  if (!s.includes(',')) return [s.trim()];
+const trimListItem = s => s.trim();
+// JS trim() also drops identifier characters such as U+1680 and U+FEFF.
+const trimCSSWhitespace = s => {
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  let a = 0, b = s.length;
+  while (a < b && ws(s.charCodeAt(a))) a++;
+  while (a < b && ws(s.charCodeAt(b - 1))) b--;
+  return s.slice(a, b);
+};
+const splitList = s => splitListWith(s, trimListItem);
+const splitTypedList = s => splitListWith(s, trimCSSWhitespace);
+const splitListWith = (s, trim) => {
+  if (!s.includes(',')) return [trim(s)];
   const out = []; let d = 0, q = '', start = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -1365,9 +1376,9 @@ const splitList = s => {
     if (c === '"') q = c;
     else if (c === '(' || c === '[') d++;
     else if (c === ')' || c === ']') d--;
-    else if (c === ',' && !d) { out.push(s.slice(start, i).trim()); start = i + 1; }
+    else if (c === ',' && !d) { out.push(trim(s.slice(start, i))); start = i + 1; }
   }
-  out.push(s.slice(start).trim());
+  out.push(trim(s.slice(start)));
   return out;
 };
 for (const [name, list] of [['corner-shape', CORNERS], ['corner-top-shape', ['top-left', 'top-right']], ['corner-right-shape', ['top-right', 'bottom-right']], ['corner-bottom-shape', ['bottom-left', 'bottom-right']], ['corner-left-shape', ['top-left', 'bottom-left']], ['corner-block-start-shape', ['start-start', 'start-end']], ['corner-block-end-shape', ['end-start', 'end-end']], ['corner-inline-start-shape', ['start-start', 'end-start']], ['corner-inline-end-shape', ['start-end', 'end-end']]]) {
@@ -2230,5 +2241,5 @@ const parseNow = (p, text) => {
 const customText = text => { const s = text.trim(); let d = [], q = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '\\') { i++; continue; } if (q) { if (c === q) q = ''; continue; } if (c === '"' || c === "'") q = c; else if (c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); if (e < 0) return s + '*/'; i = e + 1; } else if (c === '(') d.push(')'); else if (c === '[') d.push(']'); else if (c === '{') d.push('}'); else if (c === ')' || c === ']' || c === '}') d.pop(); } return s + q + d.reverse().join(''); };
 const bad = T => T.some(t => t.t === '!' || (t.t === 'c' && (t.v === ';' || t.v === '!'))) || some(T, t => t.t === '!');
 
-return { PROPS, SHORTS, ALIAS, parse, parseLonghand, peekComputed, baseURL, resolveName, isProperty, initial, splitTop, splitList, four, customText, substitutes, value, pathData, pathValue };
+return { PROPS, SHORTS, ALIAS, parse, parseLonghand, peekComputed, baseURL, resolveName, isProperty, initial, splitTop, splitList, splitTypedList, four, customText, substitutes, value, pathData, pathValue };
 })();

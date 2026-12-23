@@ -2511,6 +2511,21 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         es.b_ext[ext].before_clip = es.cuts[es.cut_m + k].before_clip;
     }
     if z > k {
+        // An outer single column can wrap at sheet boundaries without
+        // moving any content. Keep the inner columns of an already split
+        // text block in that case. The PDF page clip cuts each slice.
+        if es.paginating && es.cut_per_page == 1 && x.kind == BX_BLOCK && x.ifc && !x.vertical_stack &&
+            x.out == 0 && !moved && !positioned && parent >= 0 && in_columns(es, parent) &&
+            lb_sl_n(es, x) > 1 && es.slices[lb_sl(es, x)].w < x.w &&
+            fx == mx && fy == my && ox == nx && oy == ny {
+            var unchanged = true;
+            for j in k..z + 1 {
+                let point = es.cuts[es.cut_m + j];
+                if point.before_clip >= 0 || point.forced || point.trim != 0.0 || point.head != 0.0 || point.foot != 0.0 ||
+                    point.at != point.start || column_y(es, j) != point.start { unchanged = false; break; }
+            }
+            if unchanged { return; }
+        }
         var x0 = mx;
         var x1 = mx;
         var y0 = my;
