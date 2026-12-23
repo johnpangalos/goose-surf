@@ -2888,3 +2888,6 @@ K.viewportZoom = ({x=0, y=0, factor, absolute, touch, read}) => {
   return visual;
 };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };
+// What comes through these is the user's doing: Event Timing measures it.
+K.key = K.userInput(K.key, true);
+for (const name of ['mouse', 'touch', 'insertText', 'composition', 'externalDrag', 'endDrag']) if (K[name]) K[name] = K.userInput(K[name]);

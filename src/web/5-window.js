@@ -203,7 +203,9 @@ let rafSeq = 0, presented = 1;
 K.captureFrame = () => K.rafOn ? presented : 0;
 // A rendering of the document; nothing is rendered while it is held back.
 K.paintTiming = () => {
-  if (K.paintPending() && document.visibilityState === 'visible' && !heldBack()) K.notePaint();
+  if (!(K.paintPending() || K.lcpPending()) || document.visibilityState !== 'visible' || heldBack()) return;
+  if (K.paintPending()) K.notePaint();
+  K.noteLargestPaint();
 };
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
@@ -2086,6 +2088,7 @@ const parse = () => {
 };
 K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
 K.documentChunk = r => {
+  if (r.navTiming) K.times.network = r.navTiming;
   if (!parser.on || r.documentStream !== parser.network) return;
   parser.rest += r.text;
   if (r.end) { parser.network = null; parser.closed = true; }
@@ -2258,8 +2261,10 @@ K.start = (url, html, o) => {
   K.crossOriginIsolated = !!o.crossOriginIsolated;
   K.hidden = o.hidden === undefined && o.frame && embedder ? !!embedder.hidden : !!o.hidden;
   K.tabBlurred = o.tabBlurred === undefined && o.frame && embedder ? !!embedder.tabBlurred : !!o.tabBlurred;
-  originTicks = $.clockTicks();
-  K.url = fragmentURL(url); K.origin = Date.now(); K.sandbox = o.sandbox || null;
+  // A navigated document's time origin is the navigation's start.
+  const sinceNavigation = o.navTiming?.elapsed ?? 0;
+  originTicks = $.clockTicks() - Math.round(sinceNavigation * 10);
+  K.url = fragmentURL(url); K.origin = Date.now() - Math.round(sinceNavigation); K.sandbox = o.sandbox || null;
   if (K.sandbox && embedder) (treeState.sandboxed ??= new WeakMap()).set(G, K);
   K.base = o.base || (o.worker && !/^https?:/.test(K.url) ? o.origin : undefined);
   // Blank and srcdoc documents inherit the creator's live origin.
@@ -2284,6 +2289,7 @@ K.start = (url, html, o) => {
   K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); K.status = o.status; policies = []; if (!K.bypassCSP) for (const c of o.csp || []) addPolicy(c); if (embedder && /^(about|blob):/.test(url)) for (const c of embedder.policyTexts()) addPolicy(c); hidesNonces = policies.length > 0; K.times.domLoading = 0;
   K.times.url = K.url;
   K.times.serverTiming = o.serverTiming;
+  K.times.network = o.navTiming;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;
   if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);

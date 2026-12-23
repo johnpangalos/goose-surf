@@ -171,12 +171,16 @@ function fetched(kind, id, text) {
   if (kind === 7) return reject(Object.assign(new Error('HTTP request failed'), {code:text || 'ECONNREFUSED'}));
   if (kind === 14) return resolve({done:false, value:Buffer.from(text, 'base64')});
   if (kind === 15) {
-    pending.wire.bytes = Number(text);
+    [pending.wire.bytes, pending.wire.payload] = text.split(' ').map(Number);
     return resolve({done:true});
   }
-  const {headers, requestHeaders, status, statusText, noBody, protocol, headerBytes, connectionId, connectionReused} = JSON.parse(text);
+  const {headers, requestHeaders, status, statusText, noBody, protocol, headerBytes, connectionId, connectionReused, times = []} = JSON.parse(text);
   const headersText = protocol === 'h2' ? undefined : `${protocol?.toUpperCase() ?? 'HTTP/1.1'} ${status} ${statusText}\r\n` + headers.map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
   const wire = {protocol, connectionId, connectionReused, headerBytes:headerBytes ?? headersText?.length ?? 0, headersText, rawRequestHeaders:requestHeaders, rawResponseHeaders:headers, bytes:0, framing:0};
+  // The host says how long ago each phase was.
+  const now = performance.now();
+  wire.times = Object.fromEntries(['dnsStart', 'dnsEnd', 'connectStart', 'secureStart', 'connectEnd', 'requestStart']
+    .flatMap((k, i) => typeof times[i] === 'number' ? [[k, now - times[i]]] : []));
   headers.get = k => { const low = k.toLowerCase(); const found = headers.filter(([key]) => key.toLowerCase() === low).map(([, v]) => v); return found.length ? found.join(', ') : null; };
   headers.getSetCookie = () => headers.filter(([k]) => k.toLowerCase() === 'set-cookie').map(([, v]) => v);
   const body = noBody ? {

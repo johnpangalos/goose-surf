@@ -885,6 +885,10 @@ K.enterWorker = o => {
   const name = o.worker.name;
   delete G.SharedWorker;
   delete G.PerformancePaintTiming;
+  delete G.LargestContentfulPaint;
+  delete G.PerformanceEventTiming;
+  delete G.EventCounts;
+  delete G.Performance.prototype.eventCounts;
   // Workers share the window prelude. Remove window-only interfaces
   // before worker code can observe the global, keeping CSS Typed OM values.
   for (const k of [

@@ -1127,6 +1127,16 @@ export class PageNetwork {
           await response.stream?.body?.cancel();
           return fail('net::ERR_ABORTED');
         }
+        // Resource Timing. A navigation always sees its own response; anyone
+        // else needs the timing allow check. Also kept apart from the headers.
+        if ((timingAllowed || kind === 'document') && /^https?:$/.test(target.protocol)) {
+          const base = started * 1000, t = wire?.times ?? {};
+          const at = v => v === undefined ? null : Math.max(0, v - base);
+          last.timing = { base,
+            protocol: response.worker ? '' : response.protocol ?? wire?.protocol ?? 'http/1.1',
+            cache: response.fromDiskCache ? 'cache' : '',
+            marks: [t.dnsStart, t.dnsEnd, t.connectStart, t.secureStart, t.connectEnd, t.requestStart, performance.now()].map(at) };
+        }
         const partial = progress && kind === 'document' && mime === 'text/html' && displayable(last);
         const streams = kind === 'eventsource' || stream;
         // The script engine only needs to know that the opaque response
@@ -1135,10 +1145,10 @@ export class PageNetwork {
         const beginResponse = first => {
           emitReceived();
           if (!streams) return;
-          if (opaqueFetch) return part({more:true, opaque:true, serverTiming:last.serverTiming});
+          if (opaqueFetch) return part({more:true, opaque:true, serverTiming:last.serverTiming, timing:last.timing});
           part({ more:true, status:last.status, statusText:last.statusText,
             headers:kind === 'eventsource' ? response.headers : last.headers, url:hop,
-            redirected:last.redirected, crossed, cors:last.cors, opaque:last.opaque, serverTiming:last.serverTiming,
+            redirected:last.redirected, crossed, cors:last.cors, opaque:last.opaque, serverTiming:last.serverTiming, timing:last.timing,
             cookies:page.context.cookies.forScript(frame.site) });
           if (stream && first?.length) part({ more:true, chunk:first.toString('latin1') });
         };
@@ -1219,6 +1229,17 @@ export class PageNetwork {
         const bodyBytes = wire ? wire.bytes + (get('transfer-encoding') === 'chunked' ? wire.framing : 0) : bytes.length;
         emitNet('Network.dataReceived', { requestId: id, timestamp: performance.now() / 1000,
           dataLength: streams && !response.bytes ? 0 : bytes.length, encodedDataLength: bodyBytes });
+        // The size as received, before content decoding. A stored or
+        // revalidated body keeps the size it first arrived with.
+        const arrived = wire && !response.revalidated;
+        // The native host's count of the bytes received includes chunk framing.
+        const payload = wire?.payload ?? wire?.bytes;
+        if (arrived) this.#encodedSizes.set(bytes, payload);
+        if (last.timing) {
+          const encoded = arrived ? payload : this.#encodedSizes.get(bytes) ?? bytes.length;
+          Object.assign(last.timing, { encoded, decoded: bytes.length, end: performance.now() - last.timing.base,
+            transfer: response.fromDiskCache ? 0 : response.revalidated ? 300 : encoded + 300 });
+        }
         last.bytes = bytes;
         // a document that will not be shown ends as a canceled load
         if (kind === 'document' && !displayable(last)) fail('net::ERR_ABORTED');
@@ -1244,10 +1265,11 @@ export class PageNetwork {
     const r = response || await this.load(frame, { ...o, control: abort, part, body: o.body && Buffer.from(o.body, 'latin1') });
     if (r.error) return { error: r.error };
     if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
-    if (o.stream) return { end: true };
+    if (o.stream) return { end: true, timing: r.timing };
     const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     out.serverTiming = r.serverTiming;
-    if (r.opaque) return { opaque: true, serverTiming: r.serverTiming };
+    out.timing = r.timing;
+    if (r.opaque) return { opaque: true, serverTiming: r.serverTiming, timing: r.timing };
     if (o.kind === 'image') {
       out.mime = r.mime;
       [out.width, out.height] = imageSize(r.bytes, r.mime);
@@ -1282,6 +1304,7 @@ export class PageNetwork {
       cache.entries.delete(oldest);
     }
   }
+  #encodedSizes = new WeakMap(); // body -> its length on the wire
   #remember(id, bytes, mime) {
     const entry = {bytes, mime};
     for (const cache of this.#bodies.values()) {

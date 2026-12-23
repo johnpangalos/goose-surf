@@ -207,6 +207,17 @@ fn v_node(es: Es&, n: i64) -> Val {
     if n < 0 { return v_null(); }
     return v_obj(node_wrap(es, n));
 }
+fn painted_list(es: Es&, larger: f64) -> Val {
+    painted_content(es);
+    var out: Val[>..] = [];
+    for i in painted_found.len {
+        if painted_found[i].area <= larger || es.nodes[painted_found[i].node].kind != NK_ELEMENT { continue; }
+        out.push(v_node(es, painted_found[i].node));
+        out.push(v_num(painted_found[i].area));
+        out.push(v_bool(painted_found[i].image));
+    }
+    return v_obj(array_from_vals(es, out));
+}
 fn node_of(es: const Es&, v: Val) -> i64 {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_NODE { return es.objs[v.r].a; }
     return -1;
@@ -522,6 +533,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "commitFrameLayout", 1646);
     web_fn(es, o, "watchesRelevance", 1666);
     web_fn(es, o, "paintStatus", 1655);
+    web_fn(es, o, "paintedContent", 4923);
     web_fn(es, o, "revealContents", 1647);
     web_fn(es, o, "selectionRange", 1649);
     web_fn(es, o, "skipsContents", 1650);
@@ -2563,6 +2575,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if id == 1654 { name = transition_atom(es); }
         if name < 0 || nd_set_state(es, n, name, truthy(es, a2)) { touch_document(es, n); }
         return v_undef(), true;
+    }
+    if id == 4923 { // paintedContent(larger): [element, area, is a picture] of what shows more than that
+        let r = realm_now(es);
+        if r > 0 { sync_frame_layout(es, r); }
+        if es.realms[r].layout_off || es.realms[r].frame_hidden { return v_obj(array_new(es)), true; }
+        show_realm(es, r);
+        return painted_list(es, a0.n), true;
     }
     if id == 1655 { // paintStatus(): what a rendering of this document shows now
         let r = realm_now(es);

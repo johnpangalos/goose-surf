@@ -10,7 +10,7 @@ GInputStream *http_decode(GInputStream *, const char *);
 
 typedef struct {
     GFilterInputStream parent;
-    guint64 received, left;
+    guint64 received, payload, left;
     gboolean chunked, separator, eof;
 } Http1Body;
 typedef GFilterInputStreamClass Http1BodyClass;
@@ -77,7 +77,7 @@ static gssize read_part(GInputStream *stream, void *out, gsize n, GCancellable *
     if (!b->left) return 0;
     gssize got = g_input_stream_read(in, out, MIN(b->left, n), cancel, error);
     if (!got && !b->eof) { bad_frame(error); return -1; }
-    if (got > 0) { b->left -= got; b->received += got; }
+    if (got > 0) { b->left -= got; b->received += got; b->payload += got; }
     return got;
 }
 static void http1_body_class_init(Http1BodyClass *cls) { G_INPUT_STREAM_CLASS(cls)->read_fn = read_part; }
@@ -98,6 +98,7 @@ struct Http1 {
     char *origin, *context;
     guint connection_id;
     gboolean queued, reusable, reused;
+    gint64 times[6]; // see add_times
 };
 
 static char *trim(char *s) {
@@ -211,6 +212,7 @@ static Result parse_head(Http1 *h, char *head, gsize count) {
     json_object_object_add(response, "headers", headers);
     json_object_object_add(response, "requestHeaders", json_object_get(h->request_headers));
     json_object_object_add(response, "headerBytes", json_object_new_int64(count));
+    add_times(response, h->times);
     GInputStream *stream = G_INPUT_STREAM(g_object_ref(b));
     if (!empty && encoding->len) stream = http_decode(stream, encoding->str);
     h->ready(h->owner, response, stream, NULL);
@@ -314,12 +316,21 @@ static void send_request(Http1 *h) {
     if (length) g_string_append_len(h->request, g_bytes_get_data(h->payload, NULL), length);
     g_clear_pointer(&h->payload, g_bytes_unref);
     GOutputStream *out = g_io_stream_get_output_stream(G_IO_STREAM(h->connection));
+    h->times[5] = g_get_monotonic_time();
     g_output_stream_write_all_async(out, h->request->str, h->request->len, 0, h->cancel, written, h);
     return;
 fail:
     h->ready(h->owner, NULL, NULL, NULL);
 }
 
+static void connecting(GSocketClient *client, GSocketClientEvent event, GSocketConnectable *to,
+                       GIOStream *connection, gpointer data) {
+    Http1 *h = data;
+    if (event == G_SOCKET_CLIENT_RESOLVING) h->times[0] = g_get_monotonic_time();
+    else if (event == G_SOCKET_CLIENT_RESOLVED) h->times[1] = g_get_monotonic_time();
+    else if (event == G_SOCKET_CLIENT_CONNECTING) h->times[2] = g_get_monotonic_time();
+    else if (event == G_SOCKET_CLIENT_CONNECTED) h->times[4] = g_get_monotonic_time();
+}
 static void connected(GObject *source, GAsyncResult *result, gpointer data) {
     static guint next_id;
     Http1 *h = data;
@@ -430,6 +441,7 @@ static gboolean start_exchange(gpointer data) {
     g_socket_client_set_timeout(client, 60);
     g_autoptr(GSocketConnectable) address = !strcmp(host, "localhost") ?
         g_network_address_new_loopback(port) : g_network_address_new(host, port);
+    g_signal_connect(client, "event", G_CALLBACK(connecting), h);
     g_socket_client_connect_async(client, address, h->cancel, connected, h);
     return G_SOURCE_REMOVE;
 }
@@ -470,6 +482,7 @@ Http1 *http1_send(SoupMessage *msg, GBytes *payload, GCancellable *cancel, const
 }
 gboolean http1_queued(Http1 *h) { return h && h->queued; }
 guint64 http1_received(Http1 *h) { return h->body->received; }
+guint64 http1_payload(Http1 *h) { return h->body->payload; }
 void http1_free(Http1 *h, gboolean complete) {
     if (!h) return;
     if (h->queued) g_queue_remove(&pending, h);

@@ -5720,6 +5720,77 @@ recursive fn replaced_contentful(es: Es&, b: i64) -> bool {
     else if attr_has(es, n, atom(es, "value")) { return true; }
     return attr_has(es, n, atom(es, "placeholder"));
 }
+// Largest Contentful Paint: of a box, or a part of one, what is inside the
+// viewport and unclipped.
+fn painted_area(es: const Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> f64 {
+    if !shown_area(es, b, x, y, w, h) { return 0.0; }
+    var x0 = max(x, 0.0);
+    var y0 = max(y, 0.0);
+    var x1 = min(x + w, es.vw);
+    var y1 = min(y + h, es.vh);
+    let c = es.boxes[b].clip;
+    if c > 0 {
+        let a = es.clips[c];
+        x0 = max(x0, a.x0);
+        y0 = max(y0, a.y0);
+        x1 = min(x1, a.x1);
+        y1 = min(y1, a.y1);
+    }
+    return max(x1 - x0, 0.0) * max(y1 - y0, 0.0);
+}
+struct Painted { node: i64, area: f64, image: bool }
+var painted_found: Painted[>..] = [];
+fn add_painted(node: i64, area: f64, image: bool) {
+    if area <= 0.0 { return; }
+    for i in painted_found.len {
+        if painted_found[i].node == node && painted_found[i].image == image {
+            painted_found[i].area += area;
+            return;
+        }
+    }
+    painted_found.push(Painted { node: node, area: area, image: image });
+}
+// The text blocks and pictures that a rendering of the document shows. The
+// text of an element is that of its lines, without the inline boxes' own.
+recursive fn painted_content(es: Es&) {
+    painted_found.resize(0);
+    display_list(es);
+    if es.root_box < 0 { return; }
+    let canvas = canvas_source(es);
+    for i in es.dl.len {
+        let d = es.dl[i];
+        if d.k == 2 {
+            let f = visible_fragment(es, d.f);
+            let q = es.boxes[f.box];
+            if f.k == 2 || q.st < 0 || is_hidden(es, q.st) { continue; }
+            if f.st >= 0 && s_num(es, f.st, X_OPACITY, 1.0) <= 0.0 { continue; }
+            var ink = false;
+            for j in f.s..f.s + f.n {
+                let c = es.ltext[j] as i64;
+                if c != 32 && c != 9 && c != 10 && c != 12 && c != 13 && !is_unseen(c) { ink = true; break; }
+            }
+            if !ink { continue; }
+            let color = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, q.st) };
+            if (color & 255) == 0 && sv(es, q.st, X_TEXT_SHADOW).k != CV_STR { continue; }
+            var p = f.box;
+            while p >= 0 && (es.boxes[p].kind == BX_TEXT || es.boxes[p].kind == BX_INLINE || es.boxes[p].node < 0 || es.boxes[p].anon) {
+                p = es.boxes[p].parent;
+            }
+            if p >= 0 { add_painted(es.boxes[p].node, painted_area(es, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h), false); }
+            continue;
+        }
+        if d.k != 1 { continue; }
+        let q = es.boxes[d.box];
+        if q.st < 0 || q.anon || q.hid || q.node < 0 || is_hidden(es, q.st) { continue; }
+        let area = painted_area(es, d.box, q.ax, q.ay, q.w, q.h);
+        if q.kind == BX_REPL && (es.node_img.get(q.node) || es.node_svg.get(q.node)) {
+            let natural = image_size(es, d.box);
+            add_painted(q.node, if natural.w > 0.0 { min(area, natural.w * natural.h) } else { area }, true);
+        } else if d.box != canvas && d.box != es.root_box && background_kind(es, q.st) == 3 {
+            add_painted(q.node, area, true);
+        }
+    }
+}
 recursive fn paint_status(es: Es&) -> i64 {
     display_list(es);
     if es.root_box < 0 { return 0; }

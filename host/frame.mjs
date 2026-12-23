@@ -797,11 +797,15 @@ export class Frame {
     let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], status = 0, policy = '', refresh, lang = '', serverTiming = [], permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
+    let timing;
+    // The document's network times, counted from the start of the navigation,
+    // and how long ago that was: its time origin.
+    const navTiming = () => timing && { ...timing, base: Math.max(0, timing.base - start), elapsed: performance.now() - start };
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, status, policy, refresh, lang, serverTiming, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, status, policy, refresh, lang, serverTiming, navTiming:navTiming(), permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -830,6 +834,7 @@ export class Frame {
         refresh = header('refresh')[0];
         lang = header('content-language')[0] || '';
         serverTiming = header('server-timing');
+        timing = r.timing;
         permPolicy = header('permissions-policy');
         const coop = (header('cross-origin-opener-policy').pop() || '').split(';')[0].trim().toLowerCase();
         const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
@@ -869,7 +874,8 @@ export class Frame {
           html = '';
         } else {
           const text = decode(bytes, end);
-          if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end});
+          if (end) timing = r.timing;
+          if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end, ...(end ? {navTiming:navTiming()} : {})});
         }
         chunks = [];
       };
@@ -954,7 +960,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], status = 0, policy = '', keep = false, uncommitted = false, refresh, lang = '', serverTiming = [], permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], status = 0, policy = '', keep = false, uncommitted = false, refresh, lang = '', serverTiming = [], navTiming, permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -1027,6 +1033,7 @@ export class Frame {
         ...(refresh ? { refresh } : {}),
         ...(lang ? { lang } : {}),
         ...(serverTiming.length ? { serverTiming } : {}),
+        ...(navTiming ? { navTiming } : {}),
         toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),

@@ -20,7 +20,7 @@ K.settled = () => {
   if (!G.document) return;
   // Until content has shown, a change needs a rendering even if no script
   // and no screenshot asks for one.
-  if (K.paintPending()) {
+  if (K.paintPending() || K.lcpPending()) {
     const state = `${$.renderVersion(true)} ${K.readyState}`;
     if (state !== paintSeen) { paintSeen = state; K.frameSoon(); }
   }

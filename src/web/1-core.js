@@ -726,7 +726,7 @@ const isClosedRoot = n => $.isNode(n) && isShadow(n) && n.mode === 'closed';
 const isClosed = n => !!K.shadows && isClosedRoot(n);
 K.PARENT = $.symbol('event parent');
 // Dispatch a browser-generated event.
-const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
+const fire = (target, ev) => { ev[EV].trusted = true; return K.timedDispatch ? K.timedDispatch(target, ev) : dispatch(target, ev); };
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
 
 const listOf = (t, key) => {
