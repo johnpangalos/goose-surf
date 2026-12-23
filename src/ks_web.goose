@@ -2771,8 +2771,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         },
         1433 => { return v_int(es.nodes[n].state), true; },
         1434 => {
-            es.nodes[n].state = a1.n as! u16;
-            if (es.nodes[n].state & (NS_XML_DOC as u16)) != 0 { es.has_xml_docs = true; }
+            es.nodes[n].state = a1.n as! u32;
+            if (es.nodes[n].state & (NS_XML_DOC as u32)) != 0 { es.has_xml_docs = true; }
             touch_document(es, n);
             return v_undef(), true;
         },

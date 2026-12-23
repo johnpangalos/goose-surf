@@ -54,6 +54,7 @@ const docOf = n => {
 };
 const isXML = d => (d[DOC] ? !!d[DOC].xml : d === G.document ? !!K.mainXML : /^(text\/xml|application\/xml|[^;]*\+xml)$/i.test(d.contentType || ''));
 const XML_OWNER = 32768; // NS_XML_DOC, independent of :tool-form-active.
+const MEDIA_MUTED = 262144; // NS_MEDIA_MUTED: audio and video with the muted attribute
 const markXML = (n, d) => {
   const state = $.state(n), next = isXML(d) ? state | XML_OWNER : state & ~XML_OWNER;
   if (state !== next) $.setState(n,next);
@@ -1217,6 +1218,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
+    else if ((t === 'audio' || t === 'video') && n === 'muted') { const s = $.state(el); $.setState(el, v === null ? s & ~MEDIA_MUTED : s | MEDIA_MUTED); }
     else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {
       const coState = x => x === null ? 0 : lc(x) === 'use-credentials' ? 2 : 1;
       const rpState = x => x !== null && /^(no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url)$/i.test(x) ? lc(x) : '';
