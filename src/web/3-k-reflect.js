@@ -84,9 +84,19 @@ for (const [n, s] of Object.entries({
 for (const c of ['Link', 'Script', 'Style']) tokens(G[`HTML${c}Element`], 'blocking', 'blocking', ['render']);
 tokens(G.HTMLMediaElement, 'controlsList', 'controlslist', ['nodownload', 'nofullscreen', 'noremoteplayback']);
 Object.defineProperty(G.HTMLInputElement.prototype, 'size', { configurable: true, enumerable: true, get: Object.getOwnPropertyDescriptor(G.HTMLInputElement.prototype, 'size').get, set(v) { v = toULong(v); if (v === 0) fail('IndexSizeError', "Failed to set the 'size' property on 'HTMLInputElement': The value provided is 0, which is an invalid size."); this.setAttribute('size', v > 2147483647 ? 20 : v); } });
+// The form controls that take autocapitalize and autocorrect from their form owner.
+const AUTO_INHERITING = new Set(['button', 'fieldset', 'input', 'output', 'select', 'textarea']);
+const usedAutocorrect = e => {
+  const tag = $.ns(e) === 0 ? $.name(e) : '';
+  if (tag === 'input' && ['url', 'email', 'password'].includes(inputType($.attr(e, 'type')))) return false;
+  let v = $.attr(e, 'autocorrect');
+  if (v === null && AUTO_INHERITING.has(tag)) { const f = formOf(e); if (f) v = $.attr(f, 'autocorrect'); }
+  return v === null || lc(v) !== 'off';
+};
 Object.defineProperties(HTMLElement.prototype, {
   tabIndex: { configurable: true, enumerable: true, get() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }, set(v) { this.setAttribute('tabindex', toLong(v)); } },
   translate: { configurable: true, enumerable: true, get() { for (let e = this; e && $.kind(e) === 1; e = $.parent(e)) { const v = $.ns(e) === 0 ? $.attr(e, 'translate') : null; if (v === null) continue; const l = lc(v); if (l === 'yes' || l === '') return true; if (l === 'no') return false; } return true; }, set(v) { this.setAttribute('translate', v ? 'yes' : 'no'); } },
+  autocorrect: { configurable: true, enumerable: true, get() { return usedAutocorrect(this); }, set(v) { this.setAttribute('autocorrect', v ? 'on' : 'off'); } },
   nonce: { configurable: true, enumerable: true, get() { const h = this[NONCE], a = $.attr(this, 'nonce'); return h && h.attr === a ? h.value : a || ''; }, set(v) { hide(this, NONCE, { attr: $.attr(this, 'nonce'), value: str(v) }); } },
   accessKeyLabel: { configurable: true, enumerable: true, get() { const k = this.accessKey; return [...k].length === 1 ? `Alt+${k.toUpperCase()}` : ''; } },
   outerText: { configurable: true, enumerable: true, get() { return this.innerText; }, set(v) {
