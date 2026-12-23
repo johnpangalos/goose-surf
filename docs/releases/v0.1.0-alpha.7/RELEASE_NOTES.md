@@ -20,7 +20,7 @@ On pinned WPT, `css-gaps` went from 111 to 382 passing tests out of 608, and `cs
 
 ### Known limits
 
-- Gap rules in grid and flex containers that are split across columns are often missing or misplaced.
+- 60 `css-gaps` tests that Chromium passes still fail, mostly for grid and flex containers that are split across columns.
 - `:visited` colors are not supported.
 
 Use this prerelease only with trusted local pages and clients. See the [alpha 2 scorecard](https://github.com/mewhhaha/goose-surf/tree/v0.1.0-alpha.7/docs/releases/v0.1.0-alpha.2/README.md) for the latest full compatibility matrix.
