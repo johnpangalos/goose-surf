@@ -573,7 +573,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1, details_content: i32 = -1 }
 struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -4136,6 +4136,7 @@ fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x <
 fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
 fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].first_line; }
 fn st_backdrop(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].backdrop; }
+fn st_details_content(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].details_content; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
 fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } es.style_ext[st_ext_at(es, st)].full = v as i32; }

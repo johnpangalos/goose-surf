@@ -8,7 +8,7 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
     return internalsAria(n, k) ?? v;
   };
   const hidden = n => attr(n, 'aria-hidden') === 'true' || attr(n, 'inert') !== null ||
-    $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden';
+    $.style(n, 'display') === 'none' || $.style(n, 'visibility') === 'hidden' || K.shutContent(n);
   const children = n => {
     if ($.kind(n) === 1) {
       if (isPermissionTag($.name(n)) && $.ns(n) === 0) return [];

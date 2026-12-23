@@ -5025,6 +5025,7 @@ fn inner_table_parent(es: const Es&, n: i64) -> bool {
     return pd == W_TABLE || pd == W_INLINE_TABLE || pd == W_TABLE_ROW_GROUP || pd == W_TABLE_HEADER_GROUP || pd == W_TABLE_FOOTER_GROUP || pd == W_TABLE_ROW;
 }
 recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
+    if in_shut_details(es, n) { return; }
     let d = es.nodes[n];
     if is_text(d.kind) {
         if st < 0 || s_kw(es, st, X_VISIBILITY) != W_VISIBLE { return; }
@@ -5163,29 +5164,29 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         else if d.name == A_OPTION { t.in_select = 0; }
     }
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = false; }
-    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && !attr_has(es, n, A_OPEN) {
-        var c: i64 = d.first;
-        while c >= 0 {
-            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY {
-                inner_walk(es, c, kst, t);
-                break;
-            }
-            c = es.nodes[c].next;
-        }
-    } else {
-        var c: i64 = d.first;
-        if es.inner_sel {
-            let dsh = nd_shadow(es, n);
-            if dsh >= 0 { c = es.nodes[dsh].first; }
-        }
-        while c >= 0 {
-            inner_walk(es, c, kst, t);
-            c = es.nodes[c].next;
-        }
+    var c: i64 = d.first;
+    if es.inner_sel {
+        let dsh = nd_shadow(es, n);
+        if dsh >= 0 { c = es.nodes[dsh].first; }
+    }
+    while c >= 0 {
+        inner_walk(es, c, kst, t);
+        c = es.nodes[c].next;
     }
     t.in_select = old_sel;
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = old_row; }
     if brk > 0 { inner_block(t, brk); }
+}
+// Whether the content of a details element with style st is not shown.
+fn details_shut(es: const Es&, st: i64) -> bool {
+    let cs = if st < 0 { -1 } else { st_details_content(es, st) };
+    return cs >= 0 && (s_kw(es, cs, X_DISPLAY) == W_NONE || s_kw(es, cs, X_CONTENT_VISIBILITY) == W_HIDDEN);
+}
+// Whether n is in the content a details element does not show.
+fn in_shut_details(es: const Es&, n: i64) -> bool {
+    let p = es.nodes[n].parent;
+    if p < 0 || es.nodes[p].kind != NK_ELEMENT || es.nodes[p].ns != 0 || es.nodes[p].name != A_DETAILS { return false; }
+    return details_shut(es, es.nodes[p].style) && n != details_summary(es, p);
 }
 fn has_prev_cell(es: const Es&, n: i64) -> bool {
     var p = prev_el(es, es.nodes[n].prev);
@@ -5198,6 +5199,11 @@ fn inner_text(es: Es&, n: i64) -> i64 {
     layout_update(es);
     let st = es.nodes[n].style;
     if st < 0 || s_kw(es, st, X_DISPLAY) == W_NONE { return text_content(es, n); }
+    var up = n;
+    while up >= 0 {
+        if in_shut_details(es, up) { return text_content(es, n); }
+        up = flat_up(es, up);
+    }
     let u0 = es.units.len;
     if inner_ignored(es, n) { return str_from_tail(es, u0); }
     var t = InnerT { u0: u0 };
@@ -5604,6 +5610,7 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
 // The style of element n or its pseudo-element, or -1.
 fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
     if str_eq_ascii(es, name, "backdrop") && st_backdrop(es, st) >= 0 { return st_backdrop(es, st); }
+    if str_eq_ascii(es, name, "details-content") && st_details_content(es, st) >= 0 { return st_details_content(es, st); }
     let key = st * 65536 + name;
     let had = dict_or(es.style_pes, key, -1);
     if had >= 0 { return had; }

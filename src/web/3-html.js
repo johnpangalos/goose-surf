@@ -1294,7 +1294,7 @@ const textRun = (root = document, visible = false, editing = false) => {
     const atom = editing && isAtomicEditChild(n);
     if (!atom && UNSEEN.includes($.name(n))) return;
     const d = $.style(n, 'display');
-    if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
+    if (d === 'none' || visible && ($.style(n, 'content-visibility') === 'hidden' || K.shutContent(n))) return;
     starts.set(n, text.length);
     if (atom) {
       list.push({ n, at: text.length, len: 1, text: false, atom: true });

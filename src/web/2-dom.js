@@ -1166,6 +1166,7 @@ class Element extends Node {
     if (checkOp && parseFloat($.style(this, 'opacity')) === 0) return false;
     for (let cur = this, first = true; cur; cur = flatUp(cur), first = false) {
       if ($.kind(cur) !== 1) continue;
+      if (K.shutContent(cur)) return false;
       if (!first) {
         const cv = $.style(cur, 'content-visibility');
         if (cv === 'hidden') return false;

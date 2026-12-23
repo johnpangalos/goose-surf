@@ -331,6 +331,12 @@ const isFirstSummary = n => {
   for (let c = $.first(p); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && $.name(c) === 'summary') return c === n;
   return false;
 };
+// Whether n is in the content a details element does not show.
+K.shutContent = n => {
+  const p = $.parent(n);
+  if (!p || $.kind(p) !== 1 || $.ns(p) !== 0 || $.name(p) !== 'details' || isFirstSummary(n)) return false;
+  return $.style(p, 'content-visibility', '::details-content') === 'hidden' || $.style(p, 'display', '::details-content') === 'none';
+};
 K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
   if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;

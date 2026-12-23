@@ -1129,8 +1129,33 @@ recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
         es.boxes[t].anon = true;
         box_fixup(es, b);
     }
+    let cs = if es.nodes[n].style < 0 { -1 } else { st_details_content(es, es.nodes[n].style) };
+    if cs < 0 {
+        if open { build_details_content(es, n, sum, pb, st); }
+        return;
+    }
+    // The rest is in the box of ::details-content.
+    let d = s_kw(es, cs, X_DISPLAY);
+    if d == W_NONE { return; }
+    if d == W_CONTENTS {
+        if open { build_details_content(es, n, sum, pb, cs); }
+        return;
+    }
+    let b = box_new(es, pb, n, cs, BX_BLOCK);
+    box_kind(es, b, cs, d);
+    es.pseudo_boxes.insert(cs, b);
+    if s_kw(es, cs, X_CONTENT_VISIBILITY) != W_HIDDEN {
+        let bef = st_before(es, cs);
+        if bef >= 0 { build_pseudo(es, n, b, bef, 1); }
+        build_details_content(es, n, sum, b, cs);
+        let aft = st_after(es, cs);
+        if aft >= 0 { build_pseudo(es, n, b, aft, 2); }
+    }
+    box_fixup(es, b);
+}
+recursive fn build_details_content(es: Es&, n: i64, sum: i64, pb: i64, st: i64) {
     var c = es.nodes[n].first;
-    while c >= 0 && open {
+    while c >= 0 {
         if c != sum { build_node(es, c, pb, st); }
         c = es.nodes[c].next;
     }

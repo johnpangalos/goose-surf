@@ -153,7 +153,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-inline-size:min-content}\n");
-    b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
+    b.append("details::details-content{display:block;content-visibility:hidden}details[open]::details-content{content-visibility:visible}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");
     b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
@@ -5173,7 +5173,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             if c == qbody {}
             else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 {
                 let nm = es.nodes[c].name;
-                let pe_ok = (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
+                let pe_ok = nm != A_DETAILS && (pe_before_mask == 0 || (pe_before_tag >= 0 && nm != pe_before_tag)) &&
                     (pe_after_mask == 0 || (pe_after_tag >= 0 && nm != pe_after_tag));
                 if pe_ok && !is_disableable(es, c) && !rf_tag_impure(rgen, nm) {
                     var ok_attr = false;
@@ -5256,7 +5256,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             let f = es.nodes[c].first;
             if f >= 0 && (es.nodes[f].kind == NK_ELEMENT || es.nodes[f].next >= 0) {
                 var csig: i64 = 0;
-                if el_sh_active && csh < 0 {
+                if el_sh_active && csh < 0 && !(es.nodes[c].ns == 0 && es.nodes[c].name == A_DETAILS) {
                     if hit_csig >= 0 { csig = hit_csig; }
                     else {
                         let base_sig = if parent_sig > 0 { parent_sig } else if es.nodes[n].kind == NK_DOCUMENT { 1 } else { 0 };
@@ -5977,8 +5977,20 @@ fn style_element(es: Es&, n: i64) {
     var pn = style_parent(es, n);
     if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
     var parent: i64 = -1;
-    if pn >= 0 { parent = es.nodes[pn].style; }
+    if pn >= 0 {
+        parent = es.nodes[pn].style;
+        // A details element's content inherits from ::details-content.
+        if parent >= 0 && es.nodes[n].parent == pn && es.nodes[pn].ns == 0 && es.nodes[pn].name == A_DETAILS && n != details_summary(es, pn) {
+            let cs = st_details_content(es, parent);
+            if cs >= 0 { parent = cs; }
+        }
+    }
     style_under(es, n, parent);
+}
+fn details_summary(es: const Es&, n: i64) -> i64 {
+    var c = es.nodes[n].first;
+    while c >= 0 && !(es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY) { c = es.nodes[c].next; }
+    return c;
 }
 // The parent row identifies the entire inherited cascade, including variables.
 // Hash only to find candidates. Validate the ordered rules, their cascade
@@ -6125,6 +6137,15 @@ fn style_under(es: Es&, n: i64, parent: i64) {
     if es.ua_sheet >= 0 && es.act.len > 0 {
         if es.rule_stale { css_index(es); }
         let nm = es.nodes[n].name;
+        if nm == A_DETAILS && es.nodes[n].ns == 0 {
+            let cs = style_pseudo(es, st, n, atom(es, "details-content"), true);
+            let x = st_ext_at(es, st);
+            es.style_ext[x].details_content = cs as! i32;
+            let cb = style_pseudo(es, cs, n, atom(es, "details-content::before"), false);
+            st_set_before(es, cs, cb);
+            let ca = style_pseudo(es, cs, n, atom(es, "details-content::after"), false);
+            st_set_after(es, cs, ca);
+        }
         var b: i64 = -1;
         if pe_before_mask != 0 && (pe_before_tag < 0 || nm == pe_before_tag) { b = style_pseudo(es, st, n, W_BEFORE, false); }
         st_set_before(es, st, b);

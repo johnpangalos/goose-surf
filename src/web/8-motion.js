@@ -560,7 +560,7 @@ const lengthParts = t => {
 };
 // Filter functions pair up; what one list lacks is the other's doing nothing.
 const FILTER_REST = { brightness: '1', contrast: '1', saturate: '1', opacity: '1', grayscale: '0', sepia: '0', invert: '0', 'hue-rotate': '0deg', blur: '0px', 'drop-shadow': 'rgba(0, 0, 0, 0) 0px 0px 0px' };
-const filterList = t => {
+const filterFunctions = t => {
   if (t === 'none') return [];
   const out = [];
   for (const m of t.matchAll(/([a-z-]+)\(((?:[^()]|\([^()]*\))*)\)/gi)) {
@@ -591,7 +591,7 @@ const filterList = t => {
   return out;
 };
 const mixFilter = (a, b, p, accumulate = false) => {
-  const x = filterList(a), y = filterList(b);
+  const x = filterFunctions(a), y = filterFunctions(b);
   if (!x || !y) return null;
   const n = Math.max(x.length, y.length), out = [];
   for (let i = 0; i < n; i++) {
@@ -976,6 +976,9 @@ const computedPaint = (el, pe, prop, text) => {
     if (text === 'inherit') return el.parentElement ? COMPUTED.position(el.parentElement, '') : '0% 0%';
     return COMPUTED.position(el, pe, /^(?:initial|unset)$/i.test(text) ? '0% 0%' : text);
   }
+  // Filter lengths mix in pixels.
+  if (text && (prop === 'filter' || prop === 'backdrop-filter') && /\(\s*[^()]*(?:\d(?:[a-z]*(?:em|ex|ch|ic|lh)|r?cap|[sld]?v[a-z]+|cq[a-z]+|pt|pc|in|cm|mm|q)\b|(?:calc|min|max|clamp)\()/i.test(text))
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
   // Paints mix as colors, however they are written.
   if (text && (prop === 'fill' || prop === 'stroke') && !/^rgba?\([\d., ]*\)$/.test(text)) {
     const value = COMPUTED.computeFor(el, pe, prop, text) || text;
@@ -1182,6 +1185,8 @@ const mix = (prop, a, b, p) => {
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
+// normal spacing is a zero length when it mixes with another value.
+const spacingValue = (prop, v) => v === 'normal' && (prop === 'letter-spacing' || prop === 'word-spacing') ? '0px' : v;
 const mixed = (prop, a, b, p) => {
   if (a === b) {
     if (a === 'Infinitypx') return '3.35544e+07px';
@@ -1189,6 +1194,8 @@ const mixed = (prop, a, b, p) => {
     return a;
   }
   if (prop === 'fit-tolerance') return mixUnitToken(a, b, p, true);
+  a = spacingValue(prop, a);
+  b = spacingValue(prop, b);
   // Anchor distances depend on the current containing block and tree
   // scope. Keep both queries live until layout resolves the length.
   if ((a.includes('anchor(') || b.includes('anchor(') || a.includes('anchor-size(') || b.includes('anchor-size(')) &&
@@ -1998,6 +2005,8 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     if (ra && rb && ra.auto === rb.auto) return (ra.auto ? 'auto ' : '') + round(ra.r * rb.r, 6) + ' / 1';
     return extra;
   }
+  base = spacingValue(k, base);
+  extra = spacingValue(k, extra);
   const numbers = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const x = numbers.exec(base), y = numbers.exec(extra);
   if (x && y && x[2] === y[2]) {
@@ -2114,7 +2123,7 @@ const frameValue = (target, p, text) => {
   if (p === 'background-size') return COMPUTED.computeFor(target, '', p, text) || text;
   if (p === 'transform') return text.replace(/\btranslate\(([^,()]+),\s*0(?:px)?\)/gi, 'translate($1)');
   if ((p === 'filter' || p === 'backdrop-filter') && text.includes('drop-shadow(')) {
-    const parts = filterList(text);
+    const parts = filterFunctions(text);
     if (parts && parts.length) return parts.map(([fn, value]) => fn + '(' + value + ')').join(' ');
   }
   return text;
