@@ -6,6 +6,7 @@
 import ks_paint;
 import ks_svg;
 import ks_bidi;
+import ks_filter;
 
 const CV_SOLID: i64 = 0;
 const CV_LINEAR: i64 = 1;
@@ -386,6 +387,83 @@ fn cv_blur(es: Es&, w: i64, h: i64, sigma: f64) {
             cov[y * w + x] = s / total;
         }
     }
+}
+// filterBitmap(bitmap, ops): the functions of ctx.filter on its pixels, in
+// order: 0 sigma blurs; 1, three rows [r, g, b, offset] and a factor for
+// alpha maps colours; 2 x y sigma r g b a puts a shadow below.
+fn cv_filter(es: Es&, img: i64, list: Val) {
+    es.cv_num.clear();
+    let f, len = cv_read(es, list);
+    let m = es.imgs[img];
+    let w = m.w; let h = m.h; let n = w * h;
+    if n < 1 { return; }
+    let before = es.fpx.len;
+    let at = fx_new(es, n);
+    for i in n {
+        let p = m.at + i * 4;
+        let a = (es.ipix[p + 3] as f64) / 255.0;
+        for j in 3 { es.fpx[at + i * 4 + j] = ((es.ipix[p + j] as f64) / 255.0 * a) as f32; }
+        es.fpx[at + i * 4 + 3] = a as f32;
+    }
+    var i = f;
+    while i < f + len {
+        let kind = es.cv_num[i] as! i64;
+        if kind == 0 {
+            let sigma = es.cv_num[i + 1];
+            fx_blur(es, at, w, h, sigma, sigma);
+            i += 2;
+        } else if kind == 1 {
+            for p in n {
+                let q = at + p * 4;
+                let a = es.fpx[q + 3] as f64;
+                var c: f64[3] = [0.0; 3];
+                if a > 0.0 { for j in 3 { c[j] = min(1.0, (es.fpx[q + j] as f64) / a); } }
+                let na = a * es.cv_num[i + 13];
+                for j in 3 {
+                    let r = i + 1 + j * 4;
+                    let v = es.cv_num[r] * c[0] + es.cv_num[r + 1] * c[1] + es.cv_num[r + 2] * c[2] + es.cv_num[r + 3];
+                    es.fpx[q + j] = (max(0.0, min(1.0, v)) * na) as f32;
+                }
+                es.fpx[q + 3] = na as f32;
+            }
+            i += 14;
+        } else {
+            // the offset is kept within reach of the picture
+            let dx = max(-(w as f64), min(w as f64, es.cv_num[i + 1]));
+            let dy = max(-(h as f64), min(h as f64, es.cv_num[i + 2]));
+            let sigma = es.cv_num[i + 3];
+            let sh = fx_new(es, n);
+            let ox = floor(dx) as! i64; let oy = floor(dy) as! i64;
+            let tx = dx - (ox as f64); let ty = dy - (oy as f64);
+            for y in h { for x in w {
+                var s = 0.0;
+                for ky in 2 { for kx in 2 {
+                    let px = x - ox - kx; let py = y - oy - ky;
+                    if px < 0 || py < 0 || px >= w || py >= h { continue; }
+                    let share = (if kx == 0 { 1.0 - tx } else { tx }) * (if ky == 0 { 1.0 - ty } else { ty });
+                    s += share * (es.fpx[at + (py * w + px) * 4 + 3] as f64);
+                } }
+                let a = s * es.cv_num[i + 7];
+                let q = sh + (y * w + x) * 4;
+                for j in 3 { es.fpx[q + j] = (es.cv_num[i + 4 + j] * a) as f32; }
+                es.fpx[q + 3] = a as f32;
+            } }
+            if sigma > 0.0 { fx_blur(es, sh, w, h, sigma, sigma); }
+            fx_over(es, sh, at, n);
+            for k in n * 4 { let v = es.fpx[sh + k]; es.fpx[at + k] = v; }
+            es.fpx.resize(sh, 0.0);
+            i += 8;
+        }
+    }
+    for p in n {
+        let q = at + p * 4;
+        let a = es.fpx[q + 3] as f64;
+        let to = m.at + p * 4;
+        if a < 0.001 { put_px(es, to, 0, 0, 0, 0); continue; }
+        put_px(es, to, clamp8((es.fpx[q] as f64) / a * 255.0), clamp8((es.fpx[q + 1] as f64) / a * 255.0), clamp8((es.fpx[q + 2] as f64) / a * 255.0), clamp8(a * 255.0));
+    }
+    es.fpx.resize(before, 0.0);
+    bitmap_written(es, img, 0, h);
 }
 // draw(image, path, paint, stops, clips, shadow): fills a path. clips: one
 // list for each, [rule, path...]. shadow: [x, y, blur, r, g, b, a] or none.
@@ -1165,6 +1243,10 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         }
         es.fa.clear();
         return fresh_text_result(es, str_from_tail(es, u0)), true;
+    }
+    if id == 4554 { // filterBitmap(bitmap, ops)
+        cv_filter(es, a0.n as! i64, a1);
+        return v_undef(), true;
     }
     if id == 1656 { // written(bitmap): the revision of its pixels
         let m = es.imgs[a0.n as! i64];
