@@ -1,6 +1,7 @@
 // The absolute pass over the box tree (positions, clips, scrolling), the
 // display list, hit testing, and the natives and queries built on them.
 import ks_layout;
+import ks_offset;
 
 const SF_POS: i64 = 1;
 const SF_XFORM: i64 = 2;
@@ -171,7 +172,10 @@ fn transform_matrix(es: Es&, b: i64) {
     tm_reset(es);
     var x = es.boxes[b];
     if content_transform(es, x.st) { x.w -= hedge(es, b); x.h -= vedge(es, b); }
-    if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
+    if es.styles[x.st].parts {
+        transform_parts(es, x.st, x.w, x.h);
+        offset_box(es, b, es.boxes[b].w, es.boxes[b].h);
+    }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, x.st, x.w, x.h); }
 }
 // What the properties that each make part of a transform say, into es.tm, for
@@ -981,6 +985,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 }
             }
         }
+        if own && es.styles[st].parts { offset_note(es, b, cb, ax, ay); }
         if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
     }
@@ -5643,6 +5648,26 @@ fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
     es.style_pes.insert(key, ps);
     return ps;
 }
+// A view transition's old and new pictures are in its image pair, and that is
+// in its group: each inherits from the one it is in.
+recursive fn transition_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
+    let s = es.strs[name];
+    var open: i64 = 0;
+    while open < s.len && es.units[s.start + open] as i64 != '(' { open += 1; }
+    var within: const u8[:] = "";
+    if pe_starts(es, name, "view-transition-old(") || pe_starts(es, name, "view-transition-new(") { within = "view-transition-image-pair"; }
+    else if pe_starts(es, name, "view-transition-image-pair(") { within = "view-transition-group"; }
+    var up = st;
+    if within.len > 0 {
+        let u0 = es.units.len;
+        units_ascii(es, within);
+        for i in open..s.len { let c = es.units[s.start + i]; es.units.push(c); }
+        let outer = intern(es, str_from_tail(es, u0));
+        up = transition_style(es, st, n, outer);
+        if up < 0 { up = st; }
+    }
+    return cached_pseudo_style(es, up, n, name);
+}
 fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     style_now(es);
     if n < 0 { return -1; }
@@ -5682,6 +5707,14 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
             let blank = style_new(es, n, base);
             es.style_pes.insert(key, blank);
             return blank;
+        }
+        let t = es.strs[pe];
+        var from = t.start;
+        while from < t.start + t.len && es.units[from] as i64 == ':' { from += 1; }
+        if t.start + t.len - from > 16 {
+            let name = atom_units(es, es.units[from..t.start + t.len]);
+            // the pictures of a view transition have their own styles
+            if pe_starts(es, name, "view-transition-") { return transition_style(es, st, n, name); }
         }
         if has_ascii_end(es, pe, "before") { return style_bare(es, st, W_BEFORE); }
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }

@@ -847,7 +847,12 @@ const kept = (el, p, pe, plain) => {
   if (p === 'text-combine-upright' && text && /\(/.test(text)) return 'none';
   if (hit && hit[0] === 'all' && /^revert/.test(text)) text = 'unset';
   if (text === 'unset' || text === 'revert' || text === 'revert-layer' || text === 'revert-rule') text = d.inherited ? 'inherit' : 'initial';
-  if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
+  if (text === 'inherit') {
+    // A view transition's old and new pictures are in its image pair, which is in its group.
+    const of = pe && /^view-transition-(old|new|image-pair)\(/.exec(pe);
+    if (of) return get(el, p, `view-transition-${of[1] === 'image-pair' ? 'group' : 'image-pair'}${pe.slice(pe.indexOf('('))}`);
+    const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe);
+  }
   if (text === null || text === 'initial') return initial(el, p, pe);
   if (plain && lc(text) === 'currentcolor') return 'currentcolor';
   const useExact = !pe && !plain && hit?.[0] === p && (p === 'perspective-origin' || hit[1].includes('.') && dimensional.test(hit[1]));

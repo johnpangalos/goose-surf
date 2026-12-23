@@ -536,6 +536,40 @@ fn sp_types(es: Es&, sp: SelP&) -> i64 {
 }
 // A document's state while a view transition is active; its types are the others.
 fn transition_atom(es: Es&) -> i64 { return atom(es, "\x01view-transition"); }
+// Does the ::view-transition-*() a rule names, rule, take in the one asked
+// for, want: the same kind, its name or *, and classes the name has? The
+// document doc has a state for each class of each name.
+fn vt_pe_takes(es: Es&, doc: i64, rule: i64, want: i64) -> bool {
+    let r = es.strs[rule];
+    let w = es.strs[want];
+    var open: i64 = 0;
+    while open < w.len && es.units[w.start + open] as i64 != '(' { open += 1; }
+    if open + 1 >= r.len || open >= w.len { return false; }
+    for i in open + 1 { if es.units[r.start + i] != es.units[w.start + i] { return false; } }
+    let lo = r.start + open + 1;
+    let hi = r.start + r.len - 1;
+    let nlo = w.start + open + 1;
+    let nhi = w.start + w.len - 1;
+    var at = lo;
+    while at < hi && es.units[at] as i64 != '.' { at += 1; }
+    if at > lo && !(at == lo + 1 && es.units[lo] as i64 == '*') {
+        if at - lo != nhi - nlo { return false; }
+        for i in at - lo { if es.units[lo + i] != es.units[nlo + i] { return false; } }
+    }
+    while at < hi {
+        var e = at + 1;
+        while e < hi && es.units[e] as i64 != '.' { e += 1; }
+        let u0 = es.units.len;
+        units_ascii(es, "\x02vt:");
+        for i in nlo..nhi { let c = es.units[i]; es.units.push(c); }
+        units_ascii(es, " ");
+        for i in at + 1..e { let c = es.units[i]; es.units.push(c); }
+        let state = intern(es, str_from_tail(es, u0));
+        if doc < 0 || !nd_has_state(es, doc, state) { return false; }
+        at = e;
+    }
+    return true;
+}
 // Does the root element's document have an active view transition, of one of
 // the types in the list at off if there is one?
 fn sel_transition(es: Es&, n: i64, off: i64) -> bool {
@@ -712,6 +746,25 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         let from = sp.pos;
                         sp_skip_paren(es, sp);
                         if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
+                        // which of the transition's pictures is part of the name
+                        if pe_starts(es, nm, "view-transition-") {
+                            var lo = from;
+                            var hi = sp.pos - 1;
+                            while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
+                            while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
+                            let u0 = es.units.len;
+                            units_add(es, nm);
+                            units_ascii(es, "(");
+                            for i in lo..hi {
+                                let c = es.units[i];
+                                es.units.push(c);
+                                // * counts for nothing, a class as a class does
+                                if es.units[i] as i64 == '.' { spec += 1000; }
+                            }
+                            units_ascii(es, ")");
+                            if es.units[lo] as i64 == '*' || es.units[lo] as i64 == '.' { spec -= 1; }
+                            target = intern(es, str_from_tail(es, u0));
+                        }
                     }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }

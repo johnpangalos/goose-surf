@@ -3317,7 +3317,7 @@ const dispatchMotion = () => {
   }
   for (const {a, type, elapsed} of events) {
     const st = a[MOTION], css = st.kind === 'css';
-    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
+    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || st.transitionPseudo || '', elapsedTime:elapsed / 1000 };
     if (css) init.animationName = st.name;
     else init.propertyName = st.name;
     fire(st.target, css ? new AnimationEvent(type, init) : new TransitionEvent(type, init));

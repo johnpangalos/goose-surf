@@ -847,6 +847,8 @@ struct GAbs {
 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
+// Where b's containing block is from where b itself was laid out.
+struct OffsetRef { dx: f64 = 0.0, dy: f64 = 0.0, cb: i64 = -1 }
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, w: f64 = 1.0 }
 // A box's whole transform in three dimensions (by columns), from the outermost
 // box that it's in one space with (up: its parent's, or -1). That is in what's
@@ -1315,6 +1317,7 @@ root struct Es {
     hit_all: bool = false,
     hits: i64[>..] = [],
     tforms: TForm[>..] = [],
+    offset_refs: dictionary<i64, OffsetRef> = dictionary<i64, OffsetRef> {}, // box -> where its containing block is, for offset-path
     cur_tf: i64 = -1,
     form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0,
     scene: i64 = -1, scene_now: i64 = -1, planes: i64[>..] = [], plane_z: f64[>..] = [], plane_at: i64[>..] = [], dl2: DItem[>..] = [],
@@ -1343,7 +1346,8 @@ root struct Es {
     named_rules: CssNamedRule[>..] = [],
     // the rules in es.act by what they ask of an element: the first with a
     // key, and for each rule the next
-    rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], vt_pes: i64[>..] = [], // the ::view-transition-*() the rules name
+    rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     rule_stale: bool = true,
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked

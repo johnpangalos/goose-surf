@@ -160,6 +160,11 @@ fn ua_css(b: u8[>..]&) {
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");
     b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
     b.append("::backdrop{display:block;position:fixed;inset:0}\n");
+    b.append(":root{view-transition-name:root}\n");
+    b.append(":active-view-transition::view-transition-group(*){animation-name:-ua-view-transition-group-anim;animation-duration:0.25s;animation-fill-mode:both}\n");
+    b.append(":active-view-transition::view-transition-image-pair(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
+    b.append(":active-view-transition::view-transition-old(*){animation-name:-ua-view-transition-fade-out;animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
+    b.append(":active-view-transition::view-transition-new(*){animation-name:-ua-view-transition-fade-in;animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit}\n");
     b.append("dialog::backdrop{background-color:rgba(0,0,0,.1)}\n");
     b.append("[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:.25em;overflow:auto;color:canvastext;background-color:canvas}\n");
     b.append("[popover]:not(:popover-open):not(dialog[open]){display:none}\n");
@@ -182,6 +187,7 @@ fn css_init(es: Es&) {
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
+    es.keep_bits.insert(atom(es, "offset-path"), 8);
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
@@ -5576,6 +5582,7 @@ fn css_index(es: Es&) {
     es.rule_first.clear();
     es.rule_next.clear();
     es.rule_pes.clear();
+    es.vt_pes.clear();
     es.rule_next.resize(es.act.len, -1);
     rule_idx_gen += 1;
     let rgen = rule_idx_gen as! i32;
@@ -5657,6 +5664,7 @@ fn css_index(es: Es&) {
             bit = bit | (1 << (8 + what));
         }
         let prev = dict_or(es.rule_pes, r.pe, 0);
+        if prev == 0 && r.pe >= 0 && pe_starts(es, r.pe, "view-transition-") { es.vt_pes.push(r.pe); }
         let mask = prev | bit;
         es.rule_pes.insert(r.pe, mask);
         if r.pe < 0 {
@@ -5785,12 +5793,11 @@ recursive fn css_scope_match(es: Es&, n: i64, scope_id: i64, ar_root: i64) -> i6
     }
     return -1;
 }
-fn css_match_collect(es: Es&, n: i64, pe: i64) {
-    if es.rule_stale { css_index(es); }
+// The rules filed under pseudo-element pe that may match n, onto es.rule_cand.
+fn css_gather(es: Es&, n: i64, pe: i64) {
     let mask = if pe < 0 { pe_el_mask } else if pe == W_BEFORE { pe_before_mask } else if pe == W_AFTER { pe_after_mask } else { dict_or(es.rule_pes, pe, 0) };
     if mask == 0 { return; }
     let rgen = rule_idx_gen as! i32;
-    es.rule_cand.clear();
     if (mask & 1) != 0 { css_candidates(es, css_rule_key(pe, 0, 0)); }
     if (mask & 2) != 0 {
         let nm = es.nodes[n].name;
@@ -5893,6 +5900,14 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             }
         }
     }
+}
+fn css_match_collect(es: Es&, n: i64, pe: i64) {
+    if es.rule_stale { css_index(es); }
+    es.rule_cand.clear();
+    if es.vt_pes.len > 0 && pe >= 0 && pe_starts(es, pe, "view-transition-") {
+        let doc = es.nodes[n].parent as i64;
+        for i in es.vt_pes.len { let r = es.vt_pes[i]; if vt_pe_takes(es, doc, r, pe) { css_gather(es, n, r); } }
+    } else { css_gather(es, n, pe); }
     if es.rule_cand.len == 0 { return; }
     let root = if cur_style_root >= 0 { cur_style_root } else { node_root(es, n) };
     let host = nd_shadow(es, n);
@@ -5921,7 +5936,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             }
             else if ar.root != root && ar.root != host { continue; }
         }
-        if r.pe != pe { continue; }
+        if r.pe != pe && !(es.vt_pes.len > 0 && r.pe >= 0 && pe >= 0 && pe_starts(es, pe, "view-transition-") && vt_pe_takes(es, es.nodes[n].parent as i64, r.pe, pe)) { continue; }
         var sc_root: i64 = -1;
         if r.scope >= 0 {
             sc_root = css_scope_match(es, n, r.scope, ar.root);
@@ -7501,6 +7516,11 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
             return;
         }
         if bits == 5 { es.has_text_trim = true; }
+        if bits == 8 {
+            // as translate does, but none leaves the box as it was
+            if text >= 0 && !str_eq_ascii(es, text, "none") && !str_eq_ascii(es, text, "initial") && !str_eq_ascii(es, text, "unset") { es.styles[st].parts = true; }
+            return;
+        }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }
 }

@@ -194,7 +194,8 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
   if (!$.isNode(el) || $.kind(el) !== 1) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
   const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
   // Only the pseudo-element name is ASCII case-insensitive.
-  const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
+  const paren = /^(highlight|view-transition-[a-z-]+)\(/i.exec(name);
+  const pe = paren ? lc(paren[1]) + name.slice(paren[1].length) : lc(name);
   return COMPUTED.style(el, pe);
 });
 Object.defineProperty(G, 'getComputedStyle', { enumerable: true });

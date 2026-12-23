@@ -227,6 +227,7 @@ fn svg_transform(es: Es&, n: i64, st: i64) {
     if es.styles[st].parts {
         es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         transform_parts(es, st, es.svg_w, es.svg_h);
+        offset_transform(es, st, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, es.svg_w, es.svg_h, []);
         pm_mul(es, es.tm[0], es.tm[1], es.tm[2], es.tm[3], es.tm[4], es.tm[5]);
     }
     let v = sv(es, st, X_TRANSFORM);
