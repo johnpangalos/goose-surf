@@ -277,18 +277,26 @@ const releaseDecoder = s => {
   else if (s.decoder) $.video(null,s.decoder);
   s.decoder = 0;
 };
-const stopMovie = s => {
+// :playing, :paused and :seeking are read from the element's state bits.
+const showMediaState = (n,s) => {
+  const was = $.state(n);
+  const now = (was & ~(65536|131072)) | (s.playing ? 65536 : 0) | (s.seeking ? 131072 : 0);
+  if (now !== was) $.setState(n,now);
+};
+const stopMovie = (n,s) => {
   clearTimeout(s.timer);
   s.time = mediaTime(s);
   s.clock = null;
   s.playing = false;
+  showMediaState(n,s);
   releaseDecoder(s);
 };
 const rejectPlays = (pending,name) => {
   for (const p of pending.splice(0)) p.reject(new DOMException('Playback interrupted',name));
 };
 const failMedia = (n,s,code) => {
-  stopMovie(s);
+  s.seeking = false;
+  stopMovie(n,s);
   s.error = {code, message:code === 3 ? 'Video decode failed' : 'Unsupported media source'};
   rejectPlays(s.pending,'NotSupportedError');
   fireSimple(n,'error');
@@ -366,7 +374,7 @@ const nextFrame = (n,s) => {
     mediaCues(n,true);
     if (t >= duration) {
       if (n.loop && s.playing) { seekMedia(n,0); return; }
-      stopMovie(s);
+      stopMovie(n,s);
       s.ended = true;
       fireSimple(n,'timeupdate');
       fireSimple(n,'pause');
@@ -401,11 +409,13 @@ const seekMedia = (n,time) => {
   s.time = Math.min(s.time,s.movie.duration);
   if (s.seeking) return;
   s.seeking = true;
+  showMediaState(n,s);
   queueTask(() => {
     if (n[MOVIE] !== s) return;
     fireSimple(n,'seeking');
     if (n[MOVIE] !== s) return;
     s.seeking = false;
+    showMediaState(n,s);
     if (!showVideoFrame(n,s,s.time)) { failMedia(n,s,3); return; }
     if (!s.playing) releaseDecoder(s);
     s.started = true;
@@ -423,6 +433,7 @@ K.playMedia = n => {
     K.syncTextTracks(n);
     if (s.ended) seekMedia(n,0);
     s.playing = true;
+    showMediaState(n,s);
     queueTask(() => { if (n[MOVIE] === s) fireSimple(n,'play'); });
     if (!s.ready) queueTask(() => { if (n[MOVIE] === s && !s.ready) fireSimple(n,'waiting'); });
   }
@@ -432,7 +443,7 @@ K.playMedia = n => {
 K.pauseMedia = n => {
   const s = n[MOVIE];
   if (!s?.playing) return;
-  stopMovie(s);
+  stopMovie(n,s);
   const pending = s.pending.splice(0);
   queueTask(() => {
     if (n[MOVIE] === s) fireSimple(n,'pause');
@@ -525,7 +536,8 @@ K.media = (n,force = false) => {
   if ($.connected(n)) s.attached = true;
   if (!force && (s.key === key || (s.movie && s.child && src === null))) return;
   if (force || (s.key && s.key !== '[]')) {
-    stopMovie(s);
+    s.seeking = false;
+    stopMovie(n,s);
     cancelLoad(s.request);
     settleMedia(s);
     rejectPlays(s.pending,'AbortError');
