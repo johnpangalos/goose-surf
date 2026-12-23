@@ -23,6 +23,10 @@ const specification=new Map([
 ]);
 const cases=[
   ['GET replaces the old query',`<form action="/result?old=1">${field}<button id="s" name="submit" value="save">Save</button></form>`,'s'],
+  ['GET leaves the original action URL unchanged','<form action="/result?old=1"><input name="q" value="one"><input name="q" value="two"></form>',null,
+    "const original=new URL(form.getAttribute('action'),document.baseURI);const before=original.href;",false,
+    "if(original.search!=='?old=1'||original.href!==before)throw Error('GET mutated the original URL');"],
+  ['GET replaces an uncached long query','<form action="/result?old='+'a'.repeat(513)+'"><input name="q" value="long"></form>'],
   ['submitter overrides action and method',`<form action="/unused">${field}<button id="s" formaction="/result" formmethod="POST" name="submit" value="save">Save</button></form>`,'s'],
   ['plain-text POST normalizes newlines',`<form method="post" action="/result" enctype="text/plain">${field}</form>`],
   ['multipart POST including an empty file',`<form method="post" action="/result" enctype="multipart/form-data">${field}<input type="file" name="upload"></form>`],
@@ -32,9 +36,9 @@ const cases=[
   ['missing action uses document URL, not base URL',`<base href="/other/"><form>${field}</form>`],
   ['submit bypasses validation and lacks a submitter',`<form method="post" action="/result"><input name="required" required><button name="button" value="yes">Save</button></form>`,null,'',true],
 ];
-const expression=([,body,button,hook,legacy])=>`(()=>{document.getElementById('box').innerHTML=${JSON.stringify(body)};
+const expression=([,body,button,hook,legacy,after])=>`(()=>{document.getElementById('box').innerHTML=${JSON.stringify(body)};
   const form=document.querySelector('form');${hook||''}
-  ${legacy?'form.submit()':button?`form.requestSubmit(document.getElementById(${JSON.stringify(button)}))`:'form.requestSubmit()'};})()`;
+  ${legacy?'form.submit()':button?`form.requestSubmit(document.getElementById(${JSON.stringify(button)}))`:'form.requestSubmit()'};${after||''}})()`;
 const steps=cases.flatMap((c,i)=>[{t:'commit',url,html,metrics:{width:240,height:120,deviceScaleFactor:1}},
   {t:'cdp',id:i+1,method:'Runtime.evaluate',params:{expression:expression(c),returnByValue:true}}]);
 const msgs=execFileSync(join(root,'out/ks-engine'),[join(root,'out/assets')],{cwd:root,env:{},

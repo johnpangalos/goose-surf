@@ -3,6 +3,9 @@ const TRACK = $.symbol('text track');
 const indexed = (cls, list) => {
   const o = cls === TextTrackList ? Reflect.construct(EventTarget, [], cls) : Object.create(cls.prototype);
   hide(o, TRACK, list);
+  // The indexed proxy reads hidden slots from its target. Install the
+  // listener map there before EventTarget methods run on the public proxy.
+  if (cls === TextTrackList) hide(o, LIST, new Map());
   return new Proxy(o, {
     get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? t[TRACK][k] : Reflect.get(t, k, o)),
     has: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? k in t[TRACK] : k in t),
