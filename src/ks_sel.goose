@@ -1129,29 +1129,33 @@ fn node_classes(es: Es&, n: i64) -> i64, i64 {
 // tells most selectors that need one up there that it isn't
 const BL_WORDS: i64 = 16;
 fn bl_bit(a: i64) -> i64 { return ((a * 40503) / 7) % 1024; }
+fn bl_set(es: Es&, at: i64, a: i64) {
+    if a < 0 { return; }
+    let b = bl_bit(a);
+    let idx = at + (b >> 6);
+    es.bl_bits[idx] = es.bl_bits[idx] | (1 << (b & 63));
+}
 fn bl_push(es: Es&, n: i64) {
     let lv = es.bl_nodes.len;
     es.bl_nodes.push(n);
     for k in BL_WORDS { var w: i64 = 0; if lv > 0 { w = es.bl_bits[(lv - 1) * BL_WORDS + k]; } es.bl_bits.push(w); }
     let at = lv * BL_WORDS;
-    var names: i64[24] = [0; 24];
-    var m: i64 = 0;
-    names[0] = es.nodes[n].name;
-    m = 1;
-    let id = attr_get(es, n, A_ID);
-    if id >= 0 { names[1] = intern(es, id); m = 2; }
-    let c0, cn = node_classes(es, n);
-    for k in cn { if m < 24 { names[m] = es.cls_pool[c0 + k]; m += 1; } }
-    for k in m {
-        if names[k] < 0 { continue; }
-        let b = bl_bit(names[k]);
-        let w = es.bl_bits[at + b / 64];
-        es.bl_bits[at + b / 64] = w | (1 << (b % 64));
+    bl_set(es, at, es.nodes[n].name);
+    var attr = es.nodes[n].attr;
+    while attr >= 0 {
+        if es.attrs[attr].ns == 0 {
+            let an = es.attrs[attr].name;
+            bl_set(es, at, an + 131071);
+            if an == A_ID { bl_set(es, at, intern(es, es.attrs[attr].val)); }
+        }
+        attr = es.attrs[attr].next;
     }
+    let c0, cn = node_classes(es, n);
+    for k in cn { bl_set(es, at, es.cls_pool[c0 + k]); }
 }
 // Make the filter be of what is above n. False when it can't be.
 fn bl_ready(es: Es&, n: i64) -> bool {
-    if es.doc_quirks { return false; }
+    if es.doc_quirks || es.svg_motion.count > 0 { return false; }
     if es.bl_ver != es.dom_ver { es.bl_nodes.resize(0); es.bl_bits.resize(0); es.bl_ver = es.dom_ver; }
     let p = es.nodes[n].parent;
     let lv = es.bl_nodes.len;
@@ -1188,6 +1192,32 @@ fn sel_needs(es: Es&, c: i64) -> i64 {
                 if kind == SK_CLASS { a = es.sel[s + 1]; }
                 else if kind == SK_ID { a = intern(es, es.sel[s + 1]); }
                 else if kind == SK_TAG && es.sel[s + 1] == es.sel[s + 2] && es.sel[s + 1] >= 0 { a = es.sel[s + 1]; }
+                else if kind == SK_ATTR {
+                    let d = es.sel[s + 4];
+                    if (d & AS_ANY) == 0 && d / 256 == es.sel[s + 1] && es.sel[s + 1] >= 0 { a = es.sel[s + 1] + 131071; }
+                } else if kind == SK_IS {
+                    let l = es.sel[s + 1];
+                    if es.sel[l] == 1 {
+                        let ic = es.sel[l + 1];
+                        if es.sel[ic + 2] == 1 {
+                            let isim = es.sel[ic + 4];
+                            for ik in es.sel[ic + 5] {
+                                if cnt >= 5 { break; }
+                                let is_ = isim + ik * 5;
+                                let ikind = es.sel[is_];
+                                var ia: i64 = -1;
+                                if ikind == SK_CLASS { ia = es.sel[is_ + 1]; }
+                                else if ikind == SK_ID { ia = intern(es, es.sel[is_ + 1]); }
+                                else if ikind == SK_TAG && es.sel[is_ + 1] == es.sel[is_ + 2] && es.sel[is_ + 1] >= 0 { ia = es.sel[is_ + 1]; }
+                                else if ikind == SK_ATTR {
+                                    let id = es.sel[is_ + 4];
+                                    if (id & AS_ANY) == 0 && id / 256 == es.sel[is_ + 1] && es.sel[is_ + 1] >= 0 { ia = es.sel[is_ + 1] + 131071; }
+                                }
+                                if ia >= 0 { packed = packed | (bl_bit(ia) << (cnt * 10)); cnt += 1; }
+                            }
+                        }
+                    }
+                }
                 if a >= 0 && cnt < 5 { packed = packed | (bl_bit(a) << (cnt * 10)); cnt += 1; }
             }
         }

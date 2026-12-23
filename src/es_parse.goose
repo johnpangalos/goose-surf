@@ -312,11 +312,6 @@ root struct Ps {
     tdepths: i64[>..] = [],
     no_in: bool = false,
     allow_using: bool = false,
-    id_hash: u64[256] = [0; 256],
-    id_start: i32[256] = [-1; 256],
-    id_len: i32[256] = [0; 256],
-    id_atom: i32[256] = [-1; 256],
-    id_kw: u8[256] = [0; 256],
 }
 
 // Byte classification table for fast lexer dispatch:
@@ -707,12 +702,15 @@ fn lex_ident(p: Ps&, es: Es&) {
             if a >= 0 { p.tok.sv = a; return; }
         }
         let sl = p.s[start..q];
-        let slot = ((h ^ (h >> 11)) & 255) as i64;
-        let cs = p.id_start[slot] as i64;
-        if cs >= 0 && (p.id_len[slot] as i64) == n && p.id_hash[slot] == h && p.s[cs..cs + n] == sl {
-            p.tok.kw = p.id_kw[slot];
-            p.tok.sv = p.id_atom[slot] as i64;
-            return;
+        let slot = ((h ^ (h >> 11)) & 1023) as i64;
+        let gen = es.parse_id_gen;
+        if es.parse_id_g[slot] == gen && (es.parse_id_len[slot] as i64) == n && es.parse_id_hash[slot] == h {
+            let cs = es.parse_id_start[slot] as i64;
+            if p.s[cs..cs + n] == sl {
+                p.tok.kw = es.parse_id_kw[slot];
+                p.tok.sv = es.parse_id_atom[slot] as i64;
+                return;
+            }
         }
         let kw = ident_kw(sl);
         p.tok.kw = kw;
@@ -723,11 +721,12 @@ fn lex_ident(p: Ps&, es: Es&) {
             else { sv = atom(es, sl); }
         }
         p.tok.sv = sv;
-        p.id_hash[slot] = h;
-        p.id_start[slot] = start as i32;
-        p.id_len[slot] = n as i32;
-        p.id_atom[slot] = sv as i32;
-        p.id_kw[slot] = kw;
+        es.parse_id_g[slot] = gen;
+        es.parse_id_hash[slot] = h;
+        es.parse_id_start[slot] = start as i32;
+        es.parse_id_len[slot] = n as i32;
+        es.parse_id_atom[slot] = sv as i32;
+        es.parse_id_kw[slot] = kw;
         return;
     }
     var escaped = false;
@@ -3032,6 +3031,12 @@ recursive fn parse_export(p: Ps&, es: Es&, pos: i64) -> i64 {
 // Parse a whole script. Returns the function record index of the script.
 fn parse_script(p: Ps&, es: Es&, flags: i64) -> i64 {
     if es.ascii1_atom[97] < 0 { init_lex_atoms(es); }
+    if es.parse_id_gen >= 0x7FFFFFFF {
+        for i in 1024 { es.parse_id_g[i] = 0; }
+        es.parse_id_gen = 1;
+    } else {
+        es.parse_id_gen += 1;
+    }
     let fi = p.funcs.len;
     p.funcs.push(FnRec { flags: FN_SCRIPT | flags, src_start: p.base, src_end: p.base + p.s.len });
     p.in_func_flags = flags & (FN_ASYNC | FN_MODULE);

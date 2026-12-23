@@ -315,6 +315,7 @@ fn gc_text(es: Es&) {
             for i in es.boxes.len { gc_keep_text(es, es.boxes[i].txt); }
             for c in es.cssi { gc_keep_text(es, c.url); gc_keep_text(es, c.source); }
             for d in es.decls { gc_keep_text(es, d.base); gc_css_value(es, d.v); }
+            for b in es.lazy_decls { if b.d0 < 0 { gc_keep_text(es, b.text); gc_keep_text(es, b.base); } }
             for v in es.cvals { gc_css_value(es, v); }
             for v in es.css_base { gc_css_value(es, v); }
             for v in es.css_base_was { gc_css_value(es, v); }
@@ -1855,7 +1856,10 @@ fn gc_declarations(es: Es&) {
     es.gc_index.clear();
     es.gc_index.resize(es.decls.len + 1, -1);
     for r in es.rules {
-        for j in r.dn { es.gc_index[r.d0 + j] = 0; }
+        if r.d0 >= 0 { for j in r.dn { es.gc_index[r.d0 + j] = 0; } }
+    }
+    for b in es.lazy_decls {
+        if b.d0 >= 0 { for j in b.dn { es.gc_index[b.d0 + j] = 0; } }
     }
     var live: i64[>..] = [];
     for a in es.attrs {
@@ -1882,7 +1886,8 @@ fn gc_declarations(es: Es&) {
     }
     es.gc_index[es.decls.len] = n;
     es.decls.resize(n);
-    for i in es.rules.len { es.rules[i].d0 = es.gc_index[es.rules[i].d0] as i32; }
+    for i in es.rules.len { if es.rules[i].d0 >= 0 { es.rules[i].d0 = es.gc_index[es.rules[i].d0] as i32; } }
+    for i in es.lazy_decls.len { if es.lazy_decls[i].d0 >= 0 { es.lazy_decls[i].d0 = es.gc_index[es.lazy_decls[i].d0] as i32; } }
     es.shared_styles.clear();
     es.shared_at.clear();
     es.shared_rules.clear();

@@ -544,6 +544,7 @@ struct VTok { t: i64, a: f64 = 0.0, s: i64 = -1, lo: i64 = 0, hi: i64 = 0, part:
 // flow: it names a side by the direction text flows in.
 struct CssDecl { prop: i16, name: i32, v: CVal, imp: bool, flow: bool = false, base: i32 = -1 }
 struct CssRule { sel: i32, spec: i32, pe: i32, d0: i32, dn: i32, media: i32, layer: i32, cont: i32 = -1, scope: i32 = -1, need: i64 = 0 }
+struct CssLazyBody { text: i32, base: i32, lo: i32, hi: i32, d0: i32 = -1, dn: i32 = 0, quirks: bool = false }
 // The condition of an @container rule, and the one it is in.
 struct CssCont { text: i64, up: i64 }
 // An @scope rule: optional start/end selector lists, enclosing scope and sheet owner node.
@@ -1358,6 +1359,8 @@ root struct Es {
     vt: VTok[>..] = [],
     decls: CssDecl[>..] = [],
     rules: CssRule[>..] = [],
+    lazy_decls: CssLazyBody[>..] = [],
+    cur_sheet_text: i64 = -1,
     sheets: CssSheet[>..] = [],
     have_quirks_css: bool = false,
     sheet_by_str: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1615,6 +1618,13 @@ root struct Es {
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     ascii1_atom: i32[128] = [-1; 128], kw_atom: i32[52] = [-1; 52],
+    parse_id_gen: u32 = 0,
+    parse_id_g: u32[1024] = [0; 1024],
+    parse_id_hash: u64[1024] = [0; 1024],
+    parse_id_start: i32[1024] = [0; 1024],
+    parse_id_len: i32[1024] = [0; 1024],
+    parse_id_atom: i32[1024] = [-1; 1024],
+    parse_id_kw: u8[1024] = [0; 1024],
     falls: dictionary<i64, i64> = dictionary<i64, i64> {}, falls_asked: dictionary<i64, i64> = dictionary<i64, i64> {}, fall_list: FileFace[>..] = [], file_faces: FileFace[>..] = [], emojis: Emoji[>..] = [], emoji_at: dictionary<i64, i64> = dictionary<i64, i64> {}, feats_used: bool = false,
     feats_lang: bool = false,
     feat_of: dictionary<i64, i64> = dictionary<i64, i64> {}, feat_faces: dictionary<i64, i64> = dictionary<i64, i64> {}, caps_st: dictionary<i64, i64> = dictionary<i64, i64> {},
