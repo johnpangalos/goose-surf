@@ -266,7 +266,7 @@ const supportsText = (text, rule) => {
     if (t.l === 'font-tech') return t.a.length === 1 && /^(features-opentype|color-colrv0|variations|color-svg|features-aat)$/.test(t.a[0].l);
     if (t.l === 'font-format') return t.a.length === 1 && /^(opentype|truetype|woff)$/.test(t.a[0].l);
     if (t.l === 'named-feature') return t.a.length === 1 && t.a[0].t === 'i' && t.a[0].l === 'single-axis-scroll-container';
-    if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property|function)$/.test(t.a[0].l);
+    if (t.l === 'at-rule') return t.a.length === 1 && t.a[0].t === '@' && /^(media|supports|import|namespace|font-face|font-palette-values|font-feature-values|keyframes|-webkit-keyframes|layer|page|container|property|function|scope|starting-style|position-try|counter-style|view-transition)$/.test(t.a[0].l);
     return false;
   };
   const cond = T => {
