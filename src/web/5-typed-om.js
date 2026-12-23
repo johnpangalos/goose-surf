@@ -492,10 +492,18 @@ const reifyOne = (p, text, computed) => {
 const OPAQUE_WORDS = new Set(['font-family', 'transition-property', 'vertical-align', 'will-change']);
 const OPAQUE_NUMBERS = new Set(['aspect-ratio', 'border-image-slice', 'border-image-width', 'border-image-outset', 'rotate', 'scale', 'translate', 'object-position', 'vertical-align']);
 const hasVar = text => CSSV.some(tokenize(text), CSSP.substitutes);
+// JS trim() also drops identifier characters such as U+1680 and U+FEFF.
+const trimCSSWhitespace = s => {
+  const ws = c => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+  let a = 0, b = s.length;
+  while (a < b && ws(s.charCodeAt(a))) a++;
+  while (a < b && ws(s.charCodeAt(b - 1))) b--;
+  return s.slice(a, b);
+};
 const reify = (p, text, computed) => {
   if (p.startsWith('--') || hasVar(text)) return [unparsed(text)];
   if (!CSSP.PROPS.has(p)) { const T = tokenize(text); return [T.length === 1 && T[0].t === 'i' && CSSV.WIDE.has(T[0].l) ? keyword(T[0].v) : opaque(p, text)]; }
-  return (isList(p) ? CSSP.splitList(text) : [text]).map(t => reifyOne(p, t, computed));
+  return (isList(p) ? CSSP.splitList(text, trimCSSWhitespace) : [text]).map(t => reifyOne(p, t, computed));
 };
 const propArg = (p, what) => { const n = p.startsWith('--') ? p : lc(p); if (n.startsWith('--') ? n.length > 2 : CSSP.isProperty(n)) return n; throw new TypeError(`Failed to execute ${what}: Invalid propertyName: ${p}`); };
 const parseValue = (p, text, what) => {

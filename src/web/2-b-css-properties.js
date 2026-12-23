@@ -1356,8 +1356,9 @@ const splitTop = s => {
   if (start < s.length) out.push(s.slice(start));
   return out;
 };
-const splitList = s => {
-  if (!s.includes(',')) return [s.trim()];
+const trimListItem = s => s.trim();
+const splitList = (s, trim = trimListItem) => {
+  if (!s.includes(',')) return [trim(s)];
   const out = []; let d = 0, q = '', start = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -1365,9 +1366,9 @@ const splitList = s => {
     if (c === '"') q = c;
     else if (c === '(' || c === '[') d++;
     else if (c === ')' || c === ']') d--;
-    else if (c === ',' && !d) { out.push(s.slice(start, i).trim()); start = i + 1; }
+    else if (c === ',' && !d) { out.push(trim(s.slice(start, i))); start = i + 1; }
   }
-  out.push(s.slice(start).trim());
+  out.push(trim(s.slice(start)));
   return out;
 };
 for (const [name, list] of [['corner-shape', CORNERS], ['corner-top-shape', ['top-left', 'top-right']], ['corner-right-shape', ['top-right', 'bottom-right']], ['corner-bottom-shape', ['bottom-left', 'bottom-right']], ['corner-left-shape', ['top-left', 'bottom-left']], ['corner-block-start-shape', ['start-start', 'start-end']], ['corner-block-end-shape', ['end-start', 'end-end']], ['corner-inline-start-shape', ['start-start', 'end-start']], ['corner-inline-end-shape', ['start-end', 'end-end']]]) {
