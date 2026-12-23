@@ -87,6 +87,14 @@ Object.defineProperty(G.HTMLInputElement.prototype, 'size', { configurable: true
 Object.defineProperties(HTMLElement.prototype, {
   tabIndex: { configurable: true, enumerable: true, get() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }, set(v) { this.setAttribute('tabindex', toLong(v)); } },
   translate: { configurable: true, enumerable: true, get() { for (let e = this; e && $.kind(e) === 1; e = $.parent(e)) { const v = $.ns(e) === 0 ? $.attr(e, 'translate') : null; if (v === null) continue; const l = lc(v); if (l === 'yes' || l === '') return true; if (l === 'no') return false; } return true; }, set(v) { this.setAttribute('translate', v ? 'yes' : 'no'); } },
+  // The used autocorrection state: a form control with no attribute of its own takes its form owner's.
+  autocorrect: { configurable: true, enumerable: true, get() {
+    const name = $.name(this);
+    if (name === 'input' && ['url', 'email', 'password'].includes(lc($.attr(this, 'type') ?? ''))) return false;
+    let v = $.attr(this, 'autocorrect');
+    if (v === null && ['button', 'fieldset', 'input', 'output', 'select', 'textarea'].includes(name)) { const f = formOf(this); if (f) v = $.attr(f, 'autocorrect'); }
+    return v === null || lc(v) !== 'off';
+  }, set(v) { this.setAttribute('autocorrect', v ? 'on' : 'off'); } },
   nonce: { configurable: true, enumerable: true, get() { const h = this[NONCE], a = $.attr(this, 'nonce'); return h && h.attr === a ? h.value : a || ''; }, set(v) { hide(this, NONCE, { attr: $.attr(this, 'nonce'), value: str(v) }); } },
   accessKeyLabel: { configurable: true, enumerable: true, get() { const k = this.accessKey; return [...k].length === 1 ? `Alt+${k.toUpperCase()}` : ''; } },
   outerText: { configurable: true, enumerable: true, get() { return this.innerText; }, set(v) {
