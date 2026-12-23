@@ -1226,19 +1226,38 @@ fn wire_string(es: Es&, text: const u16[:]) -> i64 {
 }
 fn json_string_esc(es: Es&, p: JsonP&, start: i64) -> i64, bool {
     var out: u16[>..] = [];
+    let s = p.s;
+    let base = if s >= 0 { es.strs[s].start } else { 0 };
     if p.pos > start {
-        if p.s >= 0 {
-            let base = es.strs[p.s].start;
+        if s >= 0 {
             out.append(es.units[base + start..base + p.pos]);
         } else {
             out.append(es.wire_text[start..p.pos]);
         }
     }
-    while p.pos < p.len {
-        let c = json_unit(es, p.s, p.pos);
+    let len = p.len;
+    while p.pos < len {
+        let run0 = p.pos;
+        var c: i64 = 0;
+        if s >= 0 {
+            while p.pos < len {
+                c = es.units[base + p.pos] as i64;
+                if c == 34 || c == 92 || c < 32 { break; }
+                p.pos += 1;
+            }
+            if p.pos > run0 { out.append(es.units[base + run0..base + p.pos]); }
+        } else {
+            while p.pos < len {
+                c = es.wire_text[p.pos] as i64;
+                if c == 34 || c == 92 || c < 32 { break; }
+                p.pos += 1;
+            }
+            if p.pos > run0 { out.append(es.wire_text[run0..p.pos]); }
+        }
+        if p.pos >= len { break; }
         if c == 34 {
             p.pos += 1;
-            if p.s < 0 && out.len > 128 && !es.gc_host { return wire_string(es, out[..]), true; }
+            if s < 0 && out.len > 128 && !es.gc_host { return wire_string(es, out[..]), true; }
             if es.gc_host || es.gc_floor > 0 {
                 let ustart = es.units.len;
                 es.units.append(out[..]);
@@ -1247,34 +1266,30 @@ fn json_string_esc(es: Es&, p: JsonP&, start: i64) -> i64, bool {
             return str_new_units(es, out[..]), true;
         }
         if c < 32 { json_err(es, p); return A_EMPTY, false; }
-        if c == 92 {
-            p.pos += 1;
-            if p.pos >= p.len { break; }
-            let e = json_unit(es, p.s, p.pos);
-            p.pos += 1;
-            if e == 34 { out.push(34); }
-            else if e == 92 { out.push(92); }
-            else if e == 47 { out.push(47); }
-            else if e == 98 { out.push(8); }
-            else if e == 102 { out.push(12); }
-            else if e == 110 { out.push(10); }
-            else if e == 114 { out.push(13); }
-            else if e == 116 { out.push(9); }
-            else if e == 117 {
-                var v: i64 = 0;
-                for k in 4 {
-                    if p.pos >= p.len { json_err(es, p); return A_EMPTY, false; }
-                    let d = digit_val(json_unit(es, p.s, p.pos));
-                    if d < 0 || d > 15 { json_err(es, p); return A_EMPTY, false; }
-                    v = v * 16 + d;
-                    p.pos += 1;
-                }
-                out.push(v as! u16);
-            } else { p.pos -= 1; json_err(es, p); return A_EMPTY, false; }
-            continue;
-        }
-        out.push(c as! u16);
         p.pos += 1;
+        if p.pos >= len { break; }
+        let e = if s >= 0 { es.units[base + p.pos] as i64 } else { es.wire_text[p.pos] as i64 };
+        p.pos += 1;
+        if e == 34 { out.push(34); }
+        else if e == 92 { out.push(92); }
+        else if e == 47 { out.push(47); }
+        else if e == 98 { out.push(8); }
+        else if e == 102 { out.push(12); }
+        else if e == 110 { out.push(10); }
+        else if e == 114 { out.push(13); }
+        else if e == 116 { out.push(9); }
+        else if e == 117 {
+            var v: i64 = 0;
+            for k in 4 {
+                if p.pos >= len { json_err(es, p); return A_EMPTY, false; }
+                let h = if s >= 0 { es.units[base + p.pos] as i64 } else { es.wire_text[p.pos] as i64 };
+                let d = digit_val(h);
+                if d < 0 || d > 15 { json_err(es, p); return A_EMPTY, false; }
+                v = v * 16 + d;
+                p.pos += 1;
+            }
+            out.push(v as! u16);
+        } else { p.pos -= 1; json_err(es, p); return A_EMPTY, false; }
     }
     json_err(es, p);
     return A_EMPTY, false;

@@ -929,7 +929,7 @@ root struct Es {
     gc_base_props: i64 = 0, gc_base_accessors: i64 = 1, gc_base_els: i64 = 0, gc_base_envs: i64 = 0, gc_base_env_vals: i64 = 0,
     gc_base_maptabs: i64 = 0, gc_base_mapents: i64 = 0, map_rehashed: bool = false,
     gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
-    gc_strings: bool[>..] = [], gc_text_size: i64 = 0,
+    gc_strings: bool[>..] = [], gc_str_min: i64 = 1, gc_str_max: i64 = 0, gc_text_size: i64 = 0,
     gc_units_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
@@ -1583,7 +1583,7 @@ root struct Es {
     band_px: f64 = 0.0, band_py: f64 = 0.0,
     band_sig: u64[128] = [0; 128], band_prev_sig: u64[128] = [0; 128], band_dirty: bool[128] = [false; 128],
     band_dl_lo: i32[128] = [0; 128], band_dl_hi: i32[128] = [0; 128],
-    band_ranges: u32[>..] = [],
+    band_ranges: u32[>..] = [], strip_cur: i64 = -1,
     tile_band_slot: i32[>..] = [], tile_rows: BandTileRow[>..] = [], tile_bits: u8[>..] = [],
     // A transform or group opacity can change without altering a layer's
     // own pixels. Record the last change inside each such group on the same

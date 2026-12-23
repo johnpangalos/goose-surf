@@ -328,7 +328,24 @@ fn code_operand(es: const Es&, pc: i64) -> i64 {
 // A function's code, from mark on, is done: move it and its places to es.
 fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     let start = es.code.len;
-    for i in mark..c.code.len { code_push(es, c.code[i]); }
+    let count = c.code.len - mark;
+    if count > 0 {
+        let end_pc = start + count;
+        es.code.resize(end_pc, 0);
+        var pos = start;
+        for i in mark..c.code.len {
+            if (pos & 255) == 0 { es.wide_base.push(es.wide_code.len as i32); }
+            let v = c.code[i];
+            if v >= 0 && v < CODE_WIDE {
+                es.code[pos] = v as! u16;
+            } else {
+                let off = es.wide_code.len - es.wide_base[pos >> 8];
+                es.code[pos] = (CODE_WIDE + off) as! u16;
+                es.wide_code.push(v as i32);
+            }
+            pos += 1;
+        }
+    }
     // Nested functions finish first. Publish only this function's operands,
     // in the same order as the now permanent instruction stream.
     var first = c.refs.len;
@@ -336,10 +353,17 @@ fn code_done(c: Cs&, es: Es&, mark: i64, marks: i64) -> i64 {
     for i in first..c.refs.len { es.script_refs.push((start + c.refs[i] - mark) as i32); }
     c.refs.resize(first, 0);
     c.code.resize(mark, 0);
-    for i in marks..c.mark_pc.len {
-        if es.quiet_tmpls == 0 { break; }
-        es.mark_pc.push(start + c.mark_pc[i] - mark);
-        es.mark_pos.push(c.base + c.mark_pos[i]);
+    let mcount = c.mark_pc.len - marks;
+    if es.quiet_tmpls != 0 && mcount > 0 {
+        let m0 = es.mark_pc.len;
+        es.mark_pc.resize(m0 + mcount, 0);
+        es.mark_pos.resize(m0 + mcount, 0);
+        let pc_delta = start - mark;
+        let base = c.base;
+        for j in mcount {
+            es.mark_pc[m0 + j] = c.mark_pc[marks + j] + pc_delta;
+            es.mark_pos[m0 + j] = base + c.mark_pos[marks + j];
+        }
     }
     c.mark_pc.resize(marks, 0);
     c.mark_pos.resize(marks, 0);
@@ -3355,7 +3379,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     if (fr.flags & (FN_ASYNC | FN_GEN)) == 0 { want = want | 1; }
     if !arrow { want = want | 2; }
     if !mod_body && fr.expr < 0 { want = want | 4; }
-    let finfo = if want != 0 { fn_scan_info(p, fi, A_ARGUMENTS, want) } else { 0 };
+    let finfo: i64 = (fr.scan as i64) & want;
     let s = push_scope(c, true, true);
     c.scopes[s].arrow = arrow;
     if (fr.flags & (FN_ASYNC | FN_GEN)) == 0 && (finfo & 1) == 0 { c.scopes[s].flat_ok = true; }

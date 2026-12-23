@@ -256,6 +256,7 @@ struct FnRec {
     src_end: i64 = 0,
     fields: i64 = -1,   // class node for constructors needing field init
     length: i64 = 0,
+    scan: u8 = 0,       // bit 0: may capture, bit 1: refs arguments, bit 2: var/func decl
 }
 
 // Member kinds within classes.
@@ -303,6 +304,7 @@ root struct Ps {
     err_msg: u8[>..] = [],
     err_pos: i64 = 0,
     in_func_flags: i64 = 0,
+    fn_scan: u8 = 0,
     strict: bool = false,   // inherited by nested code, including parameter expressions
     ub: u16[>..] = [],
     raw: u16[>..] = [],
@@ -1259,13 +1261,14 @@ fn binding_ident(p: Ps&, es: Es&) -> i64 {
     next(p, es);
     let id = node(p, N_IDENT, pos);
     p.nodes[id].a = a as i32;
+    if a == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
     return id;
 }
 
 // Snapshot of lexer state for lookahead.
-struct LexState { pos: i64, tok: Tok, prev_end: i64 }
-fn save(p: const Ps&) -> LexState { return LexState { pos: p.pos, tok: p.tok, prev_end: p.prev_end }; }
-fn restore(p: Ps&, s: LexState) { p.pos = s.pos; p.tok = s.tok; p.prev_end = s.prev_end; }
+struct LexState { pos: i64, tok: Tok, prev_end: i64, fn_scan: u8 }
+fn save(p: const Ps&) -> LexState { return LexState { pos: p.pos, tok: p.tok, prev_end: p.prev_end, fn_scan: p.fn_scan }; }
+fn restore(p: Ps&, s: LexState) { p.pos = s.pos; p.tok = s.tok; p.prev_end = s.prev_end; p.fn_scan = s.fn_scan; }
 
 // Fast peek: can the next token after p.pos be '=>' without a newline?
 // Returns 1 = yes, 0 = no, -1 = fallback to save/next/restore.
@@ -1446,6 +1449,7 @@ recursive fn parse_assign(p: Ps&, es: Es&) -> i64 {
     let pos = p.tok.start;
     // yield
     if in_gen(p) && is_kw_code(p, KW_YIELD) {
+        p.fn_scan = p.fn_scan | 1;
         next(p, es);
         let id = node(p, N_YIELD, pos);
         if eat(p, es, P_STAR) {
@@ -1582,6 +1586,8 @@ recursive fn parse_arrow(p: Ps&, es: Es&, pos: i64, flags: i64) -> i64 {
     let fi = p.funcs.len;
     p.funcs.push(FnRec { flags: flags | FN_ARROW, src_start: pos + p.base });
     let saved = p.in_func_flags;
+    let saved_scan = p.fn_scan;
+    p.fn_scan = 0;
     // Parameters are parsed in the enclosing context except await/yield rules.
     p.in_func_flags = (saved & ~(FN_ASYNC | FN_GEN | FN_MODULE | FN_STATIC_BLOCK)) | (flags & FN_ASYNC);
     let mark = p.stk.len;
@@ -1607,6 +1613,9 @@ recursive fn parse_arrow(p: Ps&, es: Es&, pos: i64, flags: i64) -> i64 {
         p.funcs[fi].expr = e;
         p.funcs[fi].flags = p.funcs[fi].flags | FN_EXPR_BODY;
     }
+    let child_scan = p.fn_scan;
+    p.funcs[fi].scan = child_scan;
+    p.fn_scan = saved_scan | 1 | (child_scan & 2);
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
@@ -1763,7 +1772,7 @@ recursive fn parse_unary(p: Ps&, es: Es&) -> i64 {
                 }
             }
             if op == 203 && (p.in_func_flags & FN_MODULE) != 0 { p.tla = true; }
-            if op == 203 { return node2(p, N_AWAIT, pos, x, -1); }
+            if op == 203 { p.fn_scan = p.fn_scan | 1; return node2(p, N_AWAIT, pos, x, -1); }
             return node2(p, N_UNARY, pos, op, x);
         }
     }
@@ -2017,6 +2026,8 @@ recursive fn parse_method(p: Ps&, es: Es&, pos: i64, flags: i64, name: i64) -> i
     let fi = p.funcs.len;
     p.funcs.push(FnRec { flags: flags | FN_METHOD, name: name, src_start: pos + p.base });
     let saved = p.in_func_flags;
+    let saved_scan = p.fn_scan;
+    p.fn_scan = 0;
     p.in_func_flags = flags;
     expect(p, es, P_LPAREN);
     let mark = p.stk.len;
@@ -2027,6 +2038,8 @@ recursive fn parse_method(p: Ps&, es: Es&, pos: i64, flags: i64, name: i64) -> i
     let tmp_9 = param_length(p, ps, pn);
     p.funcs[fi].length = tmp_9;
     parse_function_body(p, es, fi);
+    p.funcs[fi].scan = p.fn_scan;
+    p.fn_scan = saved_scan | 1;
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
@@ -2102,6 +2115,7 @@ recursive fn parse_object(p: Ps&, es: Es&) -> i64 {
             // shorthand
             let ident = node(p, N_IDENT, key_pos);
             p.nodes[ident].a = key_atom as i32;
+            if key_atom == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
             p.nodes[pr].b = ident as i32;
             p.nodes[pr].f = PF_SHORTHAND as i32;
             if is_p(p, P_ASSIGN) {
@@ -2137,6 +2151,8 @@ recursive fn parse_function_expr(p: Ps&, es: Es&, pos: i64, flags: i64, decl: bo
     if decl { fl = fl | FN_DECL; }
     p.funcs.push(FnRec { flags: fl, name: name, src_start: pos + p.base });
     let saved = p.in_func_flags;
+    let saved_scan = p.fn_scan;
+    p.fn_scan = 0;
     p.in_func_flags = fl;
     expect(p, es, P_LPAREN);
     let mark = p.stk.len;
@@ -2147,6 +2163,8 @@ recursive fn parse_function_expr(p: Ps&, es: Es&, pos: i64, flags: i64, decl: bo
     let tmp_15 = param_length(p, ps, pn);
     p.funcs[fi].length = tmp_15;
     parse_function_body(p, es, fi);
+    p.funcs[fi].scan = p.fn_scan;
+    p.fn_scan = saved_scan | 1 | (if decl { 4 as u8 } else { 0 as u8 });
     p.in_func_flags = saved;
     p.funcs[fi].src_end = p.prev_end + p.base;
     let id = node(p, N_FUNC, pos);
@@ -2222,8 +2240,12 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
                 // static block
                 let fi = p.funcs.len;
                 p.funcs.push(FnRec { flags: FN_METHOD, src_start: mpos + p.base });
+                let saved_scan = p.fn_scan;
+                p.fn_scan = 0;
                 p.in_func_flags = FN_METHOD | FN_STATIC_BLOCK;
                 parse_function_body(p, es, fi);
+                p.funcs[fi].scan = p.fn_scan;
+                p.fn_scan = saved_scan | 1;
                 p.in_func_flags = saved;
                 p.funcs[fi].src_end = p.prev_end + p.base;
                 let fnode = node(p, N_FUNC, mpos);
@@ -2281,8 +2303,12 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
             if eat(p, es, P_ASSIGN) {
                 let fi = p.funcs.len;
                 p.funcs.push(FnRec { flags: FN_METHOD | FN_FIELD_INIT | FN_EXPR_BODY, src_start: p.tok.start + p.base });
+                let saved_scan = p.fn_scan;
+                p.fn_scan = 0;
                 p.in_func_flags = FN_METHOD;
                 let e = parse_assign(p, es);
+                p.funcs[fi].scan = p.fn_scan;
+                p.fn_scan = saved_scan | 1;
                 p.in_func_flags = saved;
                 p.funcs[fi].expr = e;
                 p.funcs[fi].src_end = p.prev_end + p.base;
@@ -2309,6 +2335,7 @@ recursive fn parse_class(p: Ps&, es: Es&, decl: bool) -> i64 {
     expect(p, es, P_RBRACE);
     let s, n = take_list(p, mark);
     let id = node(p, N_CLASS, pos);
+    p.fn_scan = p.fn_scan | 1;
     p.strict = prev_strict;
     p.nodes[id].a = name as i32;
     p.nodes[id].b = sup as i32;
@@ -2436,6 +2463,7 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
         next(p, es);
         let id = node(p, N_IDENT, pos);
         p.nodes[id].a = a as i32;
+        if a == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
         return id;
     }
     if t == T_EOF { ps_error(p, "Unexpected end of input"); }
@@ -2465,6 +2493,7 @@ recursive fn parse_var_ex(p: Ps&, es: Es&, kind: i64, pos: i64, in_for: bool) ->
         if !eat(p, es, P_COMMA) { break; }
     }
     let s, n = take_list(p, mark);
+    if kind == 0 { p.fn_scan = p.fn_scan | 4; }
     return node3(p, N_VAR, pos, kind, s, n);
 }
 
@@ -2693,6 +2722,7 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 let obj = parse_expression(p, es);
                 expect(p, es, P_RPAREN);
                 let body = parse_statement(p, es);
+                p.fn_scan = p.fn_scan | 1;
                 return node2(p, N_WITH, pos, obj, body);
             }
             if kw == KW_IMPORT || kw == KW_EXPORT {
@@ -2891,7 +2921,7 @@ fn export_local(p: Ps&, name: i64, local: i64, pos: i64) {
     let x = node(p, N_IDENT, pos);
     p.nodes[x].a = local as i32;
     p.exps.push(ExportRec { name: name, get: p.funcs.len });
-    p.funcs.push(FnRec { flags: FN_ARROW | FN_EXPR_BODY, expr: x, src_start: pos + p.base, src_end: pos + p.base });
+    p.funcs.push(FnRec { flags: FN_ARROW | FN_EXPR_BODY, expr: x, src_start: pos + p.base, src_end: pos + p.base, scan: if local == A_ARGUMENTS { 2 } else { 0 } });
 }
 fn export_pattern(p: Ps&, id: i64) {
     let n = p.nodes[id];
@@ -3019,5 +3049,6 @@ fn parse_script(p: Ps&, es: Es&, flags: i64) -> i64 {
     let s, n = take_list(p, mark);
     p.funcs[fi].body = s;
     p.funcs[fi].nbody = n;
+    p.funcs[fi].scan = p.fn_scan;
     return fi;
 }

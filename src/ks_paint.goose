@@ -4350,13 +4350,29 @@ fn pixel_sample(es: const Es&, m: Img, u0: f64, v0: f64, kx: f64, ky: f64) -> i6
 }
 // Paint the document rectangle at (x, y) onto a w x h pixel buffer.
 recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
+    let sc = if !es.in_layer { es.strip_cur } else { -1 };
     var i = lo;
     while i < hi {
         let d = es.dl[i];
-        if d.k == 3 { paint_group(es, d.box, i + 1, d.f); i = d.f; continue; }
-        if d.k == 4 { paint_effects(es, d.box, i + 1, d.f); i = d.f; continue; }
+        let next_i = if d.k == 3 || d.k == 4 { d.f as i64 } else { i + 1 };
+        if sc >= 0 {
+            let rng = es.band_ranges[i];
+            if rng == 0xFFFFFFFF { i = next_i; continue; }
+            let s0 = (rng & 65535) as i64;
+            let s1 = (rng >> 16) as i64;
+            if sc < s0 || sc > s1 { i = next_i; continue; }
+        }
+        if d.k == 3 {
+            let saved = es.strip_cur;
+            es.strip_cur = -1;
+            paint_group(es, d.box, i + 1, d.f);
+            es.strip_cur = saved;
+            i = next_i;
+            continue;
+        }
+        if d.k == 4 { paint_effects(es, d.box, i + 1, d.f); i = next_i; continue; }
         paint_item(es, d);
-        i += 1;
+        i = next_i;
     }
 }
 // Colour and opacity filters keep pixels at their original coordinates.
@@ -7738,61 +7754,23 @@ fn strip_sub_safe(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_rows: i64, n_
     return true;
 }
 
-fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
-    if es.print || w <= 0 || h < 1024 || w > 8192 || w * h <= 1398101 || w * h * 3 < 524288 ||
-       x != floor(x) || y != floor(y) || es.sel_lo.len > 0 || es.hi_spans.len > 0 {
-        return false;
-    }
-    display_list(es);
-    if es.any_blend || es.dl.len == 0 { return false; }
-    var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
-    let under = es.under as f64;
-    es.canvas_box = -1;
-    var grouped = false;
-    if es.root_box >= 0 {
-        let c = canvas_source(es);
-        let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
-        if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
-        if (col & 255) > 0 { es.canvas_box = c; }
-        grouped = es.canvas_box >= 0 && canvas_in_effects(es);
-        if !grouped && (col & 255) > 0 {
-            let a = ((col & 255) as f64) / 255.0;
-            var out_: i64 = 0;
-            for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((under + (v - under) * a + 0.5) as! i64); }
-            bg = out_ * 256 + 255;
-        }
-    }
-    if grouped { return false; }
-    if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR { return false; }
-    if es.root_box >= 0 && (es.icb.w < es.vw || es.icb.h < es.vh) {
-        let tx, ty = viewport_tracks(es, es.boxes[es.root_box].st);
-        if tx > 0.0 || ty > 0.0 { return false; }
-    }
-    let stride = 3 * w;
-    let row_stride = stride + 1;
-    let rows = band_rows(stride);
-    let strip_bands = max(1, min(22, 528 / rows));
-    let strip_rows = rows * strip_bands;
-    let n_strips = (h + strip_rows - 1) / strip_rows;
-    if n_strips < 2 || n_strips > 256 { return false; }
-
-    var strip_lo: i32[256] = [0; 256];
-    var strip_hi: i32[256] = [0; 256];
-    let dl_n = es.dl.len as! i32;
-    for s in n_strips { strip_lo[s] = dl_n; strip_hi[s] = 0; }
-    es.band_ranges.clear();
-    es.band_ranges.resize(es.dl.len, 0xFFFFFFFF);
-
-    var i: i64 = 0;
-    while i < es.dl.len {
+recursive fn strip_mark_range(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_rows: i64, n_strips: i64,
+        top_level: bool, strip_lo: i32[:], strip_hi: i32[:]) -> bool, i64, i64 {
+    var min_s = n_strips;
+    var max_s: i64 = -1;
+    var i = lo;
+    while i < hi {
         let d = es.dl[i];
         var next_i = i + 1;
         var iy0: i64 = 0;
         var iy1: i64 = h;
+        var s0: i64 = n_strips;
+        var s1: i64 = -1;
         if d.k == 1 {
             let q = es.boxes[d.box];
             let st = q.st;
-            if q.anon || q.hid || (st >= 0 && is_hidden(es, st)) {
+            let special = q.ctl == CT_GENERATED || (q.ctl == CT_MARK && q.kind == BX_REPL);
+            if (!special && (q.anon || q.hid)) || (st >= 0 && is_hidden(es, st)) {
                 i = next_i;
                 continue;
             }
@@ -7847,9 +7825,8 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
             }
         } else if d.k == 3 {
             next_i = d.f as i64;
-            if !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
-                es.band_ranges.clear();
-                return false;
+            if top_level && !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
+                return false, 0, -1;
             }
             let ti = bx_tf(es, d.box);
             if ti < 0 { i = next_i; continue; }
@@ -7863,40 +7840,122 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
             iy1 = (ceil_f(o.y + o.h - y) as! i64) + 8;
         } else if d.k == 4 {
             next_i = d.f as i64;
-            if !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
-                es.band_ranges.clear();
-                return false;
+            if top_level && !strip_sub_safe(es, i, next_i, y, h, strip_rows, n_strips) {
+                return false, 0, -1;
             }
             let q = es.boxes[d.box];
-            let gx0, gy0, gx1, gy1 = items_bounds(es, i + 1, next_i, -1);
+            let spread = q.st >= 0 && filter_has_spread(es, q.st, X_FILTER);
             var by0 = q.ay - 8.0;
             var by1 = q.ay + q.h + 8.0;
-            if gx1 > gx0 && gy1 > gy0 {
-                by0 = min(by0, gy0 - 8.0);
-                by1 = max(by1, gy1 + 8.0);
-            }
-            if q.st >= 0 && filter_has_spread(es, q.st, X_FILTER) {
+            if spread {
                 by0 -= 150.0;
                 by1 += 150.0;
             }
             iy0 = floor(by0 - y) as! i64;
             iy1 = ceil_f(by1 - y) as! i64;
+            let ok, cs0, cs1 = strip_mark_range(es, i + 1, next_i, y, h, strip_rows, n_strips, false, strip_lo, strip_hi);
+            if !ok { return false, 0, -1; }
+            if cs1 >= cs0 {
+                if spread {
+                    s0 = max(0, cs0 - 1);
+                    s1 = min(n_strips - 1, cs1 + 1);
+                } else {
+                    s0 = cs0;
+                    s1 = cs1;
+                }
+            }
+        } else if d.k == 5 {
+            let q = es.boxes[d.box];
+            if q.st >= 0 && is_hidden(es, q.st) { i = next_i; continue; }
+            iy0 = 0;
+            iy1 = h;
+        } else if d.k == DL_OUTLINE {
+            let q = es.boxes[d.box];
+            let st = q.st;
+            if q.anon || q.hid || (st >= 0 && is_hidden(es, st)) { i = next_i; continue; }
+            if q.ext >= 0 && es.b_ext[q.ext].copies_n > 0 {
+                iy0 = 0; iy1 = h;
+            } else {
+                let ow = if st >= 0 { abs_f(s_len(es, st, X_OUTLINE_OFFSET, 0.0)) + s_len(es, st, X_OUTLINE_WIDTH, 3.0) + 16.0 } else { 16.0 };
+                iy0 = floor(q.ay - ow - y) as! i64;
+                iy1 = ceil_f(q.ay + q.h + ow - y) as! i64;
+            }
         } else {
-            es.band_ranges.clear();
-            return false;
+            return false, 0, -1;
         }
         if iy1 > 0 && iy0 < h {
-            let s0 = max(0, iy0 / strip_rows);
-            let s1 = min(n_strips - 1, (min(h, iy1) - 1) / strip_rows);
+            let is0 = max(0, iy0 / strip_rows);
+            let is1 = min(n_strips - 1, (min(h, iy1) - 1) / strip_rows);
+            if is0 < s0 { s0 = is0; }
+            if is1 > s1 { s1 = is1; }
+        }
+        if s1 >= s0 {
             es.band_ranges[i] = (s0 as! u32) | ((s1 as! u32) << 16);
-            let i32_cur = i as! i32;
-            let i32_next = next_i as! i32;
-            for s in s0..s1 + 1 {
-                if i32_cur < strip_lo[s] { strip_lo[s] = i32_cur; }
-                strip_hi[s] = i32_next;
+            if s0 < min_s { min_s = s0; }
+            if s1 > max_s { max_s = s1; }
+            if top_level {
+                let i32_cur = i as! i32;
+                let i32_next = next_i as! i32;
+                for s in s0..s1 + 1 {
+                    if i32_cur < strip_lo[s] { strip_lo[s] = i32_cur; }
+                    strip_hi[s] = i32_next;
+                }
             }
         }
         i = next_i;
+    }
+    return true, min_s, max_s;
+}
+
+fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
+    if es.print || w <= 0 || h < 1024 || w > 8192 || w * h <= 1398101 || w * h * 3 < 524288 ||
+       x != floor(x) || y != floor(y) || es.sel_lo.len > 0 || es.hi_spans.len > 0 {
+        return false;
+    }
+    display_list(es);
+    if es.any_blend || es.dl.len == 0 { return false; }
+    var bg = (es.under << 24) | (es.under << 16) | (es.under << 8) | 255;
+    let under = es.under as f64;
+    es.canvas_box = -1;
+    var grouped = false;
+    if es.root_box >= 0 {
+        let c = canvas_source(es);
+        let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
+        if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
+        if (col & 255) > 0 { es.canvas_box = c; }
+        grouped = es.canvas_box >= 0 && canvas_in_effects(es);
+        if !grouped && (col & 255) > 0 {
+            let a = ((col & 255) as f64) / 255.0;
+            var out_: i64 = 0;
+            for s in 3 { let v = ((col >> (24 - s * 8)) & 255) as f64; out_ = out_ * 256 + ((under + (v - under) * a + 0.5) as! i64); }
+            bg = out_ * 256 + 255;
+        }
+    }
+    if grouped { return false; }
+    if es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR { return false; }
+    if es.root_box >= 0 && (es.icb.w < es.vw || es.icb.h < es.vh) {
+        let tx, ty = viewport_tracks(es, es.boxes[es.root_box].st);
+        if tx > 0.0 || ty > 0.0 { return false; }
+    }
+    let stride = 3 * w;
+    let row_stride = stride + 1;
+    let rows = band_rows(stride);
+    let strip_bands = max(1, min(22, 528 / rows));
+    let strip_rows = rows * strip_bands;
+    let n_strips = (h + strip_rows - 1) / strip_rows;
+    if n_strips < 2 || n_strips > 256 { return false; }
+
+    var strip_lo: i32[256] = [0; 256];
+    var strip_hi: i32[256] = [0; 256];
+    let dl_n = es.dl.len as! i32;
+    for s in n_strips { strip_lo[s] = dl_n; strip_hi[s] = 0; }
+    es.band_ranges.clear();
+    es.band_ranges.resize(es.dl.len, 0xFFFFFFFF);
+
+    let ok, _ms0, _ms1 = strip_mark_range(es, 0, es.dl.len, y, h, strip_rows, n_strips, true, strip_lo[..], strip_hi[..]);
+    if !ok {
+        es.band_ranges.clear();
+        return false;
     }
 
     clear_png_bands(es);
@@ -7952,22 +8011,12 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
         es.cm_for = -1;
         es.fb_clean_bg = if (bg & 255) == 255 { bg } else { -1 };
 
-        var k = strip_lo[si] as i64;
+        let lo = strip_lo[si] as i64;
         let hi = strip_hi[si] as i64;
-        while k < hi {
-            let rng = es.band_ranges[k];
-            let d = es.dl[k];
-            let next_k = if d.k == 3 || d.k == 4 { d.f as i64 } else { k + 1 };
-            if rng != 0xFFFFFFFF {
-                let s0 = (rng & 65535) as i64;
-                let s1 = (rng >> 16) as i64;
-                if si >= s0 && si <= s1 {
-                    if d.k == 3 { paint_group(es, d.box, k + 1, d.f); }
-                    else if d.k == 4 { paint_effects(es, d.box, k + 1, d.f); }
-                    else { paint_item(es, d); }
-                }
-            }
-            k = next_k;
+        if lo < hi {
+            es.strip_cur = si;
+            paint_range(es, lo, hi);
+            es.strip_cur = -1;
         }
         es.fb_clean_bg = -1;
 

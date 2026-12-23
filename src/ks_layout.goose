@@ -899,7 +899,9 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
        !lay_has_ruby && es.styles[st].extra < 0 &&
        nd_shadow(es, c) < 0 && s_kw(es, st, X_POSITION) != W_ABSOLUTE && s_kw(es, st, X_POSITION) != W_FIXED &&
        s_kw(es, st, X_FLOAT) == W_NONE && sv(es, st, X_CONTENT).k != CV_STR {
-        if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
+        if es.realms[es.shown].has_intrinsic_sizes &&
+           (es.styles[st].has_intrinsic || s_kw(es, st, X_CONTENT_VISIBILITY) == W_AUTO ||
+            (es.remembered_sizes.len > 0 && es.nodes[c].ext >= 0)) { track_intrinsic_sizes(es, c, st); }
         let b = box_new(es, pb, c, st, BX_INLINE);
         es.boxes[b].inl = true;
         es.nodes[c].box = b as i32;
@@ -932,7 +934,9 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         if !all_inl { box_fixup(es, b); }
         return;
     }
-    if es.realms[es.shown].has_intrinsic_sizes { track_intrinsic_sizes(es, c, st); }
+    if es.realms[es.shown].has_intrinsic_sizes &&
+       (es.styles[st].has_intrinsic || s_kw(es, st, X_CONTENT_VISIBILITY) == W_AUTO ||
+        (es.remembered_sizes.len > 0 && es.nodes[c].ext >= 0)) { track_intrinsic_sizes(es, c, st); }
     if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) && !is_el(es, c, A_BUTTON) &&
         !(is_el(es, c, A_LEGEND) && pb >= 0 && is_el(es, es.boxes[pb].node, A_FIELDSET)) {
         if pb < 0 { return; }

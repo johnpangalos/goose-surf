@@ -5821,7 +5821,6 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
     var pn = style_parent(es, c);
     if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[c].parent == pn { let s = slot_of(es, c); if s >= 0 { pn = s; } }
     if pn < 0 || es.nodes[pn].style != mb.parent { return false; }
-    if es.anim_watch.count > 0 && es.anim_watch.contains(c) { return false; }
     let slot = dict_or(es.css_slot, c, -1);
     let is_held = slot >= 0 && es.css_held[slot];
     if is_held && (es.motion_values.len > 0 && motion_destination(es, mb.parent as i64) >= 0) { return false; }
@@ -5883,6 +5882,11 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
         }
         es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
         es.decls.resize(m);
+        let row = (es.styles[st].values as i64) / NX;
+        if row >= 0 && row < style_row_cache.len {
+            style_row_cache[row].sgen = 0;
+            style_row_cache[row].lgen = 0;
+        }
     } else {
         es.raster_motion.remove(c);
         es.raster_ver = -1;
@@ -7473,7 +7477,6 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         if parent >= 0 && es.nodes[n].ns == 0 && !es.matched_starting && !node_has_pseudo_over(es, n) &&
            es.tops.len == 0 && es.forced_pseudo.count == 0 && es.anchors.len == 0 && es.funcs.count == 0 &&
            es.css_over.count > 0 && es.css_over.contains(n) &&
-           !(es.anim_watch.count > 0 && es.anim_watch.contains(n)) &&
            !(es.motion_values.len > 0 && motion_destination(es, parent) >= 0) {
             mb_base = style_clone_for_motion(es, st, n);
             for q in es.imp_props {
