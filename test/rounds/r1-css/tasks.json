@@ -1,0 +1,69 @@
+[
+ {
+  "id": "css-svg-paint-animation",
+  "title": "SVG paint properties and background-position interpolate in animations",
+  "goal": "CSS Transitions, CSS Animations and Web Animations must interpolate by computed value (Web Animations: keyframe values are computed before they are combined; SVG 2; CSS Backgrounds 3): fill and stroke colors written any way (named, hex, rgb, hsl), mixed as for the color property; stroke-dashoffset written as a unitless number or a length; and background-position (lengths, percentages, keywords such as left/center/bottom, comma-separated layer lists). Today element.animate({fill: ['red','blue']}) halfway reports rgb(0, 0, 255) instead of rgb(128, 0, 128), stroke-dashoffset from '0' to '10' reports 0px instead of 5px, and background-position does not move at all. These are the common SVG icon, line-drawing and sprite/shimmer effects. getComputedStyle during the animation shows the in-between value. fill or stroke of none or url() stays discrete (flips at 50%). rgb() colors and px lengths already work for fill, stroke and stroke-dashoffset. Look in src/web for the code that interpolates other properties.",
+  "tests": [
+   "paintInterpolation",
+   "gradientInterpolation",
+   "svgPathAnimation",
+   "cssKeyframes"
+  ]
+ },
+ {
+  "id": "css-svg-computed-units",
+  "title": "Computed stroke lengths serialize in px, and lists with commas",
+  "goal": "getComputedStyle must serialize the SVG stroke lengths as browsers do (SVG 2 and CSSOM, computed <length-percentage>): stroke-width and stroke-dashoffset always as absolute lengths with 'px' (or a percentage), including when written as a unitless number (stroke-width: 3 or the presentation attribute stroke-width=\"3\") or in em; stroke-dasharray as a comma-and-space separated list of such lengths ('5px, 10px'), 'none' when none, whether written with spaces or commas. Calc expressions resolve to a px length. The specified value in element.style keeps what CSSOM says (element.style.strokeWidth = '3' stays '3'). Today Goose Surf reports '3' for computed stroke-width and '5 10' for stroke-dasharray.",
+  "tests": [
+   "svgPaintCascade",
+   "variablePresentationStroke",
+   "svgInterfaces"
+  ]
+ },
+ {
+  "id": "canvas-draw-svg-image",
+  "title": "Canvas drawImage paints SVG images",
+  "goal": "An HTMLImageElement whose source is an SVG document (data: or blob: URL, or a served image/svg+xml file) must be drawn by CanvasRenderingContext2D.drawImage, createPattern and createImageBitmap(img), per the HTML standard's 'image argument' rules. Today it loads with the right naturalWidth and naturalHeight but draws nothing (all pixels transparent). At least rect, circle, ellipse, line, polygon, polyline, path, groups, transforms, viewBox scaling (also when the drawImage size differs from the image size), fill, stroke and stroke-width given as attributes, style attributes or a <style> element inside the SVG, fill=none, opacity, and linearGradient fills referenced by url(#id) must paint. Default fill is black. Scripts in the SVG must not run. The canvas stays origin-clean for data: and blob: sources, so getImageData and toDataURL keep working. Text inside the SVG is not required.",
+  "tests": [
+   "svgImageSize",
+   "svgImageLifecycle",
+   "svgImageSubresources",
+   "canvasCodec",
+   "imageTextLifetime"
+  ]
+ },
+ {
+  "id": "canvas-filter",
+  "title": "CanvasRenderingContext2D.filter is applied to drawing",
+  "goal": "The canvas 2D 'filter' attribute (HTML standard, Filter Effects 1 <filter-value-list>) must affect what fillRect, fill, stroke, fillText and drawImage paint: blur(), brightness(), contrast(), drop-shadow(), grayscale(), hue-rotate(), invert(), opacity(), saturate() and sepia(), applied in order, with the matrices and defaults of Filter Effects 1. Assigning an invalid value is ignored (the getter keeps the previous value, 'none' at first); 'none' turns it off; save(), restore() and reset() carry it like other state. OffscreenCanvas does the same. Today the value is stored as any string and nothing is filtered. url() filters are not required.",
+  "tests": [
+   "canvasSize",
+   "canvasTextDirection",
+   "webgl",
+   "canvasCodec"
+  ]
+ },
+ {
+  "id": "css-font-family-serialization",
+  "title": "font-family values serialize with quotes where browsers keep them",
+  "goal": "CSSOM serialization of font-family (CSS Fonts 4 and CSSOM: a <family-name> given as a string is serialized as a double-quoted string when it is not a sequence of identifiers that reads back the same; generic keywords stay unquoted) must match Chromium in element.style.fontFamily, element.style.cssText, the font shorthand, CSSOM rule cssText and getComputedStyle. A name with spaces, digits at the start of a word or punctuation, or one equal to a generic or CSS-wide keyword, stays quoted: 'Segoe UI' and \"Segoe UI\" both serialize as \"Segoe UI\" with double quotes, \"serif\" stays \"serif\" (it is a font's name, not the generic), a single plain word such as \"Arial\" may serialize without quotes, and an unquoted sequence such as Times New Roman serializes as \"Times New Roman\". Today Goose Surf drops the quotes ('a b, c' for '\"a b\", c'), so pages that split or compare computed font lists, or copy them to canvas ctx.font, get different or invalid values. The default font of the page is not part of this task.",
+  "tests": [
+   "fontFamilyOverrides",
+   "canvasFontCache",
+   "fontLayerOrder",
+   "inspectFonts",
+   "styleSources"
+  ]
+ },
+ {
+  "id": "css-img-attr-aspect-ratio",
+  "title": "img width and height attributes set the aspect ratio before the image loads",
+  "goal": "Per the HTML standard's rendering section, the width and height attributes of img (also video and input type=image, and source inside picture for its img) map to 'aspect-ratio: auto w / h' as a presentational hint. So an img with width=\"20\" height=\"10\" styled 'width: 40px; height: auto' (the usual responsive-image reset, often with max-width: 100%) is 20px high even while it has no src, is still loading or failed to load; the same for width:auto with a given height. Today the free dimension comes out as 0, so pages that measure layout before images load are wrong. Once an image with its own size has loaded, its natural ratio wins ('auto'). Author CSS aspect-ratio overrides the hint. A zero or non-numeric attribute gives no ratio; with one attribute only there is none. getComputedStyle(img).aspectRatio shows 'auto 20 / 10'.",
+  "tests": [
+   "svgImageSize",
+   "imageSourceReplacement",
+   "fractionalBoxes",
+   "flowGeometry"
+  ]
+ }
+]
