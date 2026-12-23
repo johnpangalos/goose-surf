@@ -24,6 +24,7 @@ import ks_vertical;
 import ks_approx;
 import ks_damage;
 import ks_gaps;
+import ks_math;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -36,6 +37,7 @@ const BX_TEXT: i64 = 8;
 const BX_BR: i64 = 9;
 const BX_REPL: i64 = 10;    // replaced element or form control
 const BX_COL: i64 = 11;     // table column or group of them
+const BX_MATH: i64 = 12;    // a formula or a part of one, other than text
 
 const CT_IMG: i64 = 1; const CT_TEXT: i64 = 2; const CT_CHECK: i64 = 3; const CT_RADIO: i64 = 4;
 const CT_SELECT: i64 = 5; const CT_AREA: i64 = 6; const CT_BUTTON: i64 = 7; const CT_PROGRESS: i64 = 8;
@@ -407,6 +409,9 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.form3.clear();
     es.ginfo.clear();
     es.gap_boxes.clear();
+    es.math_marks.clear();
+    es.math_fits.clear();
+    es.math_dom = -1;
     es.gap_edges.clear();
     es.gap_cells.clear();
     es.gsz.clear();
@@ -637,6 +642,7 @@ fn build_tops(es: Es&, r: i64) {
 fn box_new(es: Es&, parent: i64, node: i64, st: i64, kind: i64) -> i64 {
     let id = es.boxes.len;
     es.boxes.push(blank_box);
+    es.math_dom = -1;
     es.boxes[id].node = node as i32;
     es.boxes[id].st = st as i32;
     es.boxes[id].kind = kind as u8;
@@ -813,6 +819,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
     else if d == W_INLINE_GRID || d == W_INLINE_GRID_LANES { k = BX_GRID; inl = true; }
     else if d == W_TABLE { k = BX_TABLE; }
     else if d == W_INLINE_TABLE { k = BX_TABLE; inl = true; }
+    else if d == W_MATH || d == W_BLOCK_MATH { if !math_holds_text(es, es.boxes[b].node) { k = BX_MATH; } inl = d == W_MATH; }
     else if d == W_TABLE_ROW { k = BX_ROW; }
     else if d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP { k = BX_GROUP; }
     // Fieldsets and buttons generate block containers even for table
@@ -831,7 +838,7 @@ fn box_kind(es: Es&, b: i64, st: i64, d: i64) {
         let f = float_side(es, b, X_FLOAT);
         if f == W_LEFT { es.boxes[b].out = 1; } else if f == W_RIGHT { es.boxes[b].out = 2; }
         let p = es.boxes[b].parent;
-        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID) { es.boxes[b].out = 0; }
+        if es.boxes[b].out != 0 && p >= 0 && (es.boxes[p].kind == BX_FLEX || es.boxes[p].kind == BX_GRID || es.boxes[p].kind == BX_MATH) { es.boxes[b].out = 0; }
     }
 }
 recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
@@ -1017,11 +1024,14 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         es.boxes[b].ctl = ctl as u8;
         return;
     }
+    // A space has no boxes in it.
+    if es.boxes[b].kind == BX_MATH && math_node(es, c) == MG_SPACE { return; }
     if disp == W_TABLE_CELL {
         bx_set_cspan(es, b, attr_int(es, c, A_COLSPAN, 1));
         bx_set_rspan(es, b, attr_int(es, c, A_ROWSPAN, 1));
         let rs = attr_get(es, c, A_ROWSPAN);
         if rs >= 0 && str_eq_ascii(es, rs, "0") { bx_set_rspan(es, b, 0); }
+        if es.nodes[c].ns == 2 { let across = atom(es, "columnspan"); bx_set_cspan(es, b, attr_int(es, c, across, 1)); }
     }
     if is_el(es, c, A_OPTGROUP) && in_select(es, c) {
         group_caption(es, c, b, st);
@@ -1328,6 +1338,13 @@ fn split_edges(es: const Es&, b: i64) -> bool, bool {
 // Settle what kind of content a finished box has, wrapping stray children.
 fn box_fixup(es: Es&, b: i64) {
     let k = es.boxes[b].kind;
+    if es.has_math && k == BX_BLOCK && !es.boxes[b].anon && math_tag(es, b) == MG_CELL && is_cell(es, b) {
+        // The contents of a cell are a row of their own.
+        let row = box_new(es, -1, -1, es.boxes[b].st, BX_MATH);
+        es.boxes[row].anon = true;
+        math_children(es, b, row);
+        return;
+    }
     if lay_has_ruby && (k == BX_BLOCK || k == BX_INLINE) {
         if k == BX_BLOCK && ruby_in(es, b) { ruby_fixup(es, b, false); }
         else if !ruby_in(es, b) && !ruby_rtc(es, b) { ruby_fixup(es, b, true); }
@@ -1378,7 +1395,7 @@ fn box_fixup(es: Es&, b: i64) {
         if es.any_letter { first_letter(es, b); }
         let fl_pe = atom(es, "first-line");
         if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 &&
-                es.nodes[es.boxes[b].node].style == es.boxes[b].st {
+                es.nodes[es.boxes[b].node].style == es.boxes[b].st && math_token(es, b) == MG_ROW {
             let fst = st_first_line(es, es.boxes[b].st);
             if fst >= 0 {
                 let ext = bx_ext_at(es, b);
@@ -1401,6 +1418,7 @@ fn box_fixup(es: Es&, b: i64) {
         }
         return;
     }
+    if k == BX_MATH { math_children(es, b, b); return; }
     if k == BX_FLEX && !es.boxes[b].anon {
         let d = s_kw(es, es.boxes[b].st, X_DISPLAY);
         if d == W_WEBKIT_BOX || d == W_INLINE_WEBKIT_BOX { wrap_parts(es, b); wrap_runs(es, b, 0); return; }
@@ -1427,6 +1445,21 @@ fn order_children(es: Es&, b: i64) {
         }
     }
     es.ktmp.resize(mark);
+}
+// Only elements are laid out in a formula. Move those of b to `to`, and drop
+// the text between them.
+fn math_children(es: Es&, b: i64, to: i64) {
+    var c = es.boxes[b].first;
+    es.boxes[b].first = -1;
+    es.boxes[b].last = -1;
+    if to != b { box_append(es, b, to); }
+    while c >= 0 {
+        let next = es.boxes[c].next;
+        es.boxes[c].next = -1;
+        let n = es.boxes[c].node;
+        if c != to && es.boxes[c].kind != BX_TEXT && n >= 0 && n != es.boxes[b].node { box_append(es, to, c); }
+        c = next;
+    }
 }
 fn box_order(es: const Es&, b: i64) -> f64 { if es.boxes[b].anon || es.boxes[b].kind == BX_TEXT { return 0.0; } return s_num(es, es.boxes[b].st, X_ORDER, 0.0); }
 fn box_fixup_block(es: Es&, b: i64) {
@@ -2801,6 +2834,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     var lo = 0.0;
     var hi = 0.0;
     if k == BX_TABLE { return table_intrinsic(es, b); }
+    if k == BX_MATH { return math_intrinsic(es, b); }
+    if es.has_math && math_operator_box(es, b) { let w = math_op_width(es, b); if w >= 0.0 { return w, w; } }
     if k == BX_BLOCK && es.boxes[b].ifc {
         let mark = es.items.len;
         es.il_ws = true;
@@ -3087,6 +3122,17 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
     else {
         lay_new(es, b, bw, bh, cbh, bfc);
+        if es.has_math && !es.boxes[b].anon {
+            let kind = math_token(es, b);
+            if kind != MG_ROW { math_trim(es, b, cbh); }
+            if kind == MG_OP { math_shape(es, b, cbh); }
+            else if es.boxes[b].kind == BX_TABLE && math_node(es, es.boxes[b].node) == MG_TABLE {
+                // The middle of a table is on the math axis.
+                let base = es.boxes[b].h / 2.0 + math_measure(es, es.boxes[b].st, MC_AXIS);
+                bx_set_b0(es, b, base);
+                bx_set_b1(es, b, base);
+            }
+        }
         // A scroll container exports baselines within its border box,
         // even if the corresponding lines overflow the scrollport.
         if bfc && !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_OVF_VISIBLE) == 0 && scrolls(es, b, X_OVERFLOW_Y) {
@@ -3332,6 +3378,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     else if kind == BX_FLEX { content = lay_flex(es, b, cw, ch, cbh); }
     else if kind == BX_GRID { content = lay_grid(es, b, cw, ch); }
+    else if kind == BX_MATH { content = lay_math(es, b, cw, ch); }
     else if kind == BX_TABLE { content = lay_table(es, b, cw, ch); }
     else if bfc && !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.styles[st].cols) && in_columns(es, b) { content = lay_columns(es, b, cw, ch, cbh); }
     else if ifc { content = lay_inline(es, b, cw, ch); }
@@ -4482,6 +4529,19 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             es.il_ws = false;
         }
         if !fell { return; }
+    }
+    if tt == W_MATH_AUTO {
+        // A variable of one letter is in italics of its own.
+        let k, c = math_letter(es, es.units[s.start..s.start + s.len]);
+        if c > 0 && face_gid(es, face_for(es, face, c), c) != 0 {
+            let at = es.ltext.len;
+            if c >= 0x10000 { es.ltext.push((0xD800 + ((c - 0x10000) >> 10)) as! u16); es.ltext.push((0xDC00 + ((c - 0x10000) & 1023)) as! u16); }
+            else { es.ltext.push(c as! u16); }
+            let n = es.ltext.len - at;
+            es.items.push(LItem { k: IT_WORD, box: b, s: at, n: n, d0: k, dn: 1, w: line_width(es, orient, face, fs, sp, at, n), wrap: wrap });
+            es.il_ws = false;
+            return;
+        }
     }
     let use_dictionary = wrap && wb != W_BREAK_ALL && !anywhere &&
         (wb == W_NORMAL || wb < 0 || !str_eq_ascii(es, wb, "manual"));

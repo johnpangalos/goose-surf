@@ -14,6 +14,8 @@ const cases=[
   ['foster parenting','div','<table>text<tr><td>cell</table>tail'],
   ['implied endings','div','<p>A<p>B<ul><li>X<li>Y</ul>'],
   ['formatting reconstruction','div','<b><i>both</b>italic</i>plain'],
+  ['nesting past the depth limit','flat','<div>'.repeat(700)+'<p>deep<b>bold'],
+  ['tables past the depth limit','flat','<div>'.repeat(520)+'<table>text<tr><td>cell</table>tail'],
   ['template contents','template','<p>Inert <strong>markup</strong>'],
   ['raw textarea text','textarea','&amp;<b>text</b>'],
   ['SVG HTML integration','div','<svg><foreignObject><p>HTML</p></foreignObject><linearGradient id="a"/></svg>'],
@@ -45,8 +47,9 @@ const inspect=(context,markup)=>{
     return {root:dump(root),type:d.contentType,top:[...d.childNodes].map(n=>[n.nodeName,n.nodeType]),
       text:root.textContent,ancestry};
   }
-  const element=document.createElement(context);
+  const element=document.createElement(context==='flat'?'div':context);
   element.innerHTML=markup;
+  if(context==='flat')return element.innerHTML;
   return [...(element.content?.childNodes??element.childNodes)].map(dump);
 };
 const expressions=cases.map(([,context,source])=>'('+inspect.toString()+')('+JSON.stringify(context)+','+JSON.stringify(source)+')');

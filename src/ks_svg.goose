@@ -1144,7 +1144,7 @@ recursive fn svg_el(es: Es&, n: i64, depth: i64) {
 // The resource elements themselves are never directly rendered.
 fn svg_conditions(es: Es&, n: i64) -> bool {
     let ext = attr_get(es, n, atom(es, "requiredExtensions"));
-    if ext >= 0 && !str_eq_ascii(es, ext, "http://www.w3.org/1999/xhtml") { return false; }
+    if ext >= 0 && !str_eq_ascii(es, ext, "http://www.w3.org/1999/xhtml") && !str_eq_ascii(es, ext, "http://www.w3.org/1998/Math/MathML") { return false; }
     let lang = attr_get(es, n, atom(es, "systemLanguage"));
     if lang < 0 { return true; }
     let s = es.strs[lang];

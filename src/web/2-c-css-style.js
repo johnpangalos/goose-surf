@@ -1223,6 +1223,7 @@ const get = (el, name, pe, plain) => {
   if (p === 'display' && pe === 'first-line') return 'inline';
   if (p === 'display' && pe === 'first-letter') return $.style(el, 'float', pe) === 'none' ? 'inline' : 'block';
   if (p === 'display' && !plain) {
+    if (!pe && $.ns(el) === 2) { const v = $.style(el, p); if (v === 'math' || v === 'block math') return v; }
     const blockified = /^(absolute|fixed)$/.test($.style(el, 'position', pe)) || $.style(el, 'float', pe) !== 'none';
     const inl = !pe && $.attr(el, 'style') ? DECLS.get(inlineBlock(el)[0](), 'display') : '';
     const d = inl && (inl.includes(' ') || inl === 'math' || inl === 'run-in' || inl === 'grid-lanes' || inl === 'inline-grid-lanes' || inl === 'ruby-base') ? inl : kept(el, p, pe);

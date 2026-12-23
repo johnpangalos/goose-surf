@@ -300,8 +300,13 @@ fn h_place(es: Es&, target: i64) -> i64, i64 {
     if k == HT_TEMPLATE { return template_content(es, target), -1; }
     return target, -1;
 }
+// Past this many open elements new ones become siblings of the current one
+// instead of children, as in Chromium, so that a page can't nest without end.
+const H_MAX_OPEN: i64 = 512;
 fn h_put(es: Es&, n: i64) {
-    let p, b = h_place(es, h_top(es));
+    let place, b = h_place(es, h_top(es));
+    var p = place;
+    if es.hp_stack.len > H_MAX_OPEN && es.nodes[p].parent >= 0 && b < 0 { p = es.nodes[p].parent; }
     let f = es.h.form;
     if f >= 0 && !es.h.frag && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 &&
        !attr_has(es, n, A_FORM) {
@@ -366,10 +371,13 @@ fn h_text_units(es: Es&, lo: i64, hi: i64) {
     let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
     node_insert(es, p, t, b);
 }
+// The first MathML element brings the browser's rules for them.
+fn math_seen(es: Es&) { if !es.has_math { es.has_math = true; es.sd_full = true; } }
 fn h_new(es: Es&, name: i64, ns: i64) -> i64 {
     if name == A_P && ns == 0 { es.h.saw_p = true; }
     let n = node_new(es, NK_ELEMENT, name);
     es.nodes[n].ns = ns as i32;
+    if ns == 2 { math_seen(es); }
     return n;
 }
 // The element for the start tag at hand.

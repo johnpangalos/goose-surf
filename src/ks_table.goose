@@ -82,6 +82,15 @@ fn table_info(es: Es&, b: i64) -> i64 {
         }
         c = x.next;
     }
+    if s_kw(es, es.boxes[b].st, X_TABLE_LAYOUT) != W_FIXED {
+        // Columns at the end that no cell starts in are not there.
+        var most = n;
+        for i in t.cells..t.cells + t.cells_n { most = max(most, es.tcells[i].c + 1); }
+        if most < t.nc {
+            t.nc = most;
+            for i in t.cells..t.cells + t.cells_n { es.tcells[i].cs = min(es.tcells[i].cs, most - es.tcells[i].c); }
+        }
+    }
     t.nc = max(t.nc, n);
     for i in n..t.nc { es.tcols.push(-1); es.tcols.push(-1); }
     es.tinfo.push(t);
