@@ -710,7 +710,7 @@ fn read_decimal(t: const u8[:]) -> f64 {
     }
     return v;
 }
-fn axis_of(es: const Es&, f: const Face&, a: i64) -> f64 { return if f.at_axes >= 0 && a < 64 { es.var_coords[f.at_axes + a] } else { 0.0 }; }
+fn axis_of(es: const Es&, f: const Face&, a: i64) -> f64 { return if f.at_axes >= 0 && a < axis_count(es, f.fvar) { es.var_coords[f.at_axes + a] } else { 0.0 }; }
 // Where a value is between the least and most axis i goes to: -1 to 1.
 fn axis_place(es: const Es&, f: const Face&, i: i64, w: f64) -> f64 {
     let e = axis_at(es, f.fvar, i);
@@ -828,6 +828,7 @@ fn glyph_vary(es: Es&, face: i64, g: i64, n: i64, ends: i64) -> bool {
     let t = f.gvar;
     if t <= 0 || g >= fu16(es, t + 12) { return false; }
     let axes = fu16(es, t + 4);
+    if f.fvar <= 0 || axes != fu16(es, f.fvar + 8) { return false; }
     let shared = t + fu32(es, t + 8);
     let long = (fu16(es, t + 14) & 1) != 0;
     let base = t + fu32(es, t + 16);

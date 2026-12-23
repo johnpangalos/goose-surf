@@ -6,7 +6,9 @@ import { capturePairs, pixelDiff } from './tools/compare-layout.mjs';
 // which of its glyphs and colours show.
 const root = process.env.WPT_SRC;
 assert(root, 'Set WPT_SRC to the pinned Web Platform Tests');
-const file = path => `url(data:font/ttf;base64,${readFileSync(`${root}/css/css-fonts/${path}`).toString('base64')})`;
+const read = path => readFileSync(`${root}/css/css-fonts/${path}`);
+const link = font => `url(data:font/ttf;base64,${font.toString('base64')})`;
+const file = path => link(read(path));
 const weights = n => file(`variations/resources/csstest-weights-${n}-kerned.ttf`);
 const roboto = file('support/fonts/RobotoExtremo-VF.subset.ttf');
 const inter = file('support/fonts/Inter-VF.subset.ttf');
@@ -38,6 +40,14 @@ for (const axes of ['normal', '"wght" 700', '"wght" 250, "wdth" 75', '"XXXX" 3']
   page(`axes ${axes}`, face('v', roboto, vary) + face('v2', inter, vary), line(`font-family: v; font-variation-settings: ${axes.replaceAll('"', "'")}`, 'RABab') +
     line(`font-family: v2; font-weight: 800; font-variation-settings: ${axes.replaceAll('"', "'")}`, 'RABab'));
 page('axes of the rule', face('v', roboto, `${vary}; font-variation-settings: "wght" 800`), line('font-family: v; font-weight: 200', 'RAB'));
+// The table that moves the points can claim more axes than the font has.
+for (const axes of [0, 64, 65535]) {
+  const font = read('support/fonts/RobotoExtremo-VF.subset.ttf');
+  const tables = Array.from({ length: font.readUInt16BE(4) }, (_, i) => 12 + i * 16);
+  const gvar = tables.find(at => font.toString('latin1', at, at + 4) === 'gvar');
+  font.writeUInt16BE(axes, font.readUInt32BE(gvar + 8) + 4);
+  page(`gvar with ${axes} axes`, face('v', link(font), vary), line('font-family: v; font-weight: 800', 'RABab'));
+}
 // Chromium's hinter makes the letters of other angles a pixel wider or narrower.
 for (const style of ['italic', 'oblique', 'oblique 15deg', 'oblique 20deg'])
   page(`style ${style}`, face('s', slanted[0], 'font-style: oblique 0deg 20deg') + face('i', slanted[1]),
