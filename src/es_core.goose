@@ -1311,6 +1311,9 @@ root struct Es {
     doc_h: f64 = 0.0,
     rect_flat: bool = false, // rectangles come as they are before transforms
     rect_out: f64[>..] = [],
+    // hit testing for elementsFromPoint: go on past a hit, noting every node
+    hit_all: bool = false,
+    hits: i64[>..] = [],
     tforms: TForm[>..] = [],
     cur_tf: i64 = -1,
     form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0,

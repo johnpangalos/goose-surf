@@ -688,22 +688,17 @@ const DocumentOrShadow = {
   elementsFromPoint(x, y) {
     if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal();
     need(2, arguments, "'elementsFromPoint' on 'Document'");
-    const out = [];
-    let cur = K.hitTest(x, y);
-    const first = cur;
-    while (cur) {
-      if ($.kind(cur) === 1 && (cur === first || !K.shadows || $.rects(cur).length > 0)) {
-        const t = retarget(cur, this);
-        if (t && $.kind(t) === 1 && out[out.length - 1] !== t) out.push(t);
-      }
-      if (K.shadows) {
-        const s = slotFor(cur, true);
-        if (s) { cur = s; continue; }
-      }
-      const p = $.parent(cur);
-      cur = p || ($.kind(cur) === 11 ? $.hostOf(cur) : null);
-    }
-    return out;
+    x = +x;
+    y = +y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("Failed to execute 'elementsFromPoint' on 'Document': The provided double value is non-finite.");
+    const size = $.viewport(true);
+    if (!(x >= 0 && y >= 0 && x < size[0] && y < size[1]) || ($.kind(this) === 9 && !this.defaultView)) return [];
+    const out = new Set();
+    const add = n => { const t = retarget(n, this); if (t && $.kind(t) === 1) out.add(t); };
+    for (const hit of $.hits(x, y)) if ($.style(hit, 'display', '') !== 'contents') add(hit);
+    // The root ends the list, whether or not its box is here.
+    if (document.documentElement) add(document.documentElement);
+    return [...out];
   },
   getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return $.kind(this) === 9 && !this.defaultView ? null : G.getSelection(); },
   get adoptedStyleSheets() { if (!$.isNode(this) || ($.kind(this) !== 9 && !($.kind(this) === 11 && $.hostOf(this)))) throw new TypeError('Illegal invocation'); return this[ADOPTED] || adopt(this, []); },

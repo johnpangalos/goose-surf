@@ -3542,6 +3542,7 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
     var y = vy + es.doc_sy;
     var tf: i64 = -1;
     var seen = true;
+    var first: i64 = -1;
     var i = es.dl.len - 1;
     while i >= start {
         let d = es.dl[i];
@@ -3663,7 +3664,10 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         if inert_at(es, b) || outside_clip_path(es, b, vx + es.doc_sx, vy + es.doc_sy) { continue; }
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
-            if s >= 0 { return s, 0; }
+            if s >= 0 {
+                if !es.hit_all { return s, 0; }
+                if first < 0 { first = s; }
+            }
             if !inside { continue; }
         }
         if s_kw(es, q.st, X_VISIBILITY) == W_HIDDEN || s_kw(es, q.st, X_VISIBILITY) == W_COLLAPSE || s_kw(es, q.st, X_POINTER_EVENTS) == W_NONE { continue; }
@@ -3676,7 +3680,12 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             n = es.boxes[p].node;
             p = es.boxes[p].parent;
         }
-        if n >= 0 {
+        if n >= 0 && es.hit_all {
+            // Rows and row groups are not hit themselves, only their cells.
+            if d.k != 2 && (q.kind == BX_ROW || q.kind == BX_GROUP) { continue; }
+            es.hits.push(n);
+            if first < 0 { first = n; }
+        } else if n >= 0 {
             let st = es.nodes[n].style;
             if st >= 0 {
                 if st_before(es, st) == q.st { return n, 1; }
@@ -3686,7 +3695,23 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
             return n, 0;
         }
     }
-    return -1, 0;
+    return first, 0;
+}
+// Collects in es.hits every node with a box under the point, topmost first.
+fn hit_all_at(es: Es&, vx: f64, vy: f64) {
+    display_list(es);
+    es.hits.clear();
+    if es.realms[es.shown].layout_off {
+        var n = rough_hit(es, vx + es.doc_sx, vy + es.doc_sy);
+        while n >= 0 {
+            if es.nodes[n].kind == NK_ELEMENT { es.hits.push(n); }
+            n = es.nodes[n].parent;
+        }
+        return;
+    }
+    es.hit_all = true;
+    let _node, _pseudo = hit_range(es, vx, vy, 0);
+    es.hit_all = false;
 }
 
 // ------------------------------------------------------------------ queries
@@ -6259,6 +6284,12 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             return v_obj(pair), true;
         }
         return v_node(es, n), true;
+    }
+    if id == 5765 {
+        hit_all_at(es, a0.n, a1.n);
+        let list = array_new(es);
+        for i in es.hits.len { el_push(es, list, v_node(es, es.hits[i])); }
+        return v_obj(list), true;
     }
     if id == 1476 {
         let candidate = node_of(es, a0);

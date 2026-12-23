@@ -167,9 +167,20 @@ const list = (T, o) => {
   return out.join(', ');
 };
 const forgiving = (T, o) => { if (!T.length) return ''; return splitComma(T).map(p => complex(p, o)).filter(s => s !== null).join(', '); };
+const amp = T => T.some(t => isC(t, '&') || (t.a && amp(t.a)));
+// A rule nested in a style rule has relative selectors, written with the & they stand for.
+const absolute = T => {
+  const out = [];
+  for (const p of splitComma(T)) {
+    const s = complex(p, { ...T.o, nested: true });
+    if (s === null) return null;
+    out.push(p[0].t === 'c' && '>+~'.includes(p[0].v) || !amp(p) ? '& ' + s : s);
+  }
+  return out.join(', ');
+};
 return {
   // The canonical text of a selector list, or null when it's invalid.
-  text(s, o = {}) { const T = tokenize(s); return T.some(t => t.t === '!') ? null : list(T, o); },
+  text(s, o = {}) { const T = tokenize(s); if (T.some(t => t.t === '!')) return null; T.o = o; return o.relate ? absolute(T) : list(T, o); },
   complex: (s, o = {}) => complex(tokenize(s), o),
 };
 })();
@@ -326,7 +337,7 @@ mix(CSSGroupingRule, groupOf);
 tag(CSSGroupingRule, 'CSSGroupingRule');
 class CSSStyleRule extends CSSGroupingRule {
   get selectorText() { return this[RU].sel; }
-  set selectorText(v) { const s = SELECT.text(str(v), { nested: !!this[RU].parent, ns: namespaces(this) }); if (s !== null) { this[RU].sel = s; ruleChanged(this); } }
+  set selectorText(v) { const s = SELECT.text(str(v), { nested: inStyle(this[RU].parent), relate: underStyle(this[RU].parent), ns: namespaces(this) }); if (s !== null) { this[RU].sel = s; ruleChanged(this); } }
   get style() { return this[RU].style(); }
   set style(v) { Reflect.set(this.style, 'cssText', v); }
   get styleMap() { const d = this[RU]; return d.map2 || (d.map2 = declaredMap(() => d.decls, () => ruleChanged(this))); }
@@ -499,6 +510,8 @@ const oneRule = (text, parent, sheet) => {
   return null;
 };
 const inStyle = p => { for (; p; p = p[RU].parent) if (p instanceof CSSStyleRule || p instanceof CSSScopeRule) return true; return false; };
+// Whether selectors there are relative to a style rule: a nearer @scope takes its place.
+const underStyle = p => { for (; p; p = p[RU].parent) { if (p instanceof CSSStyleRule) return true; if (p instanceof CSSScopeRule) break; } return false; };
 const inFunction = p => { for (; p; p = p[RU].parent) if (p instanceof CSSFunctionRule) return true; return false; };
 const fnDescClean = map => {
   const out = new Map();
@@ -801,7 +814,7 @@ const makeRule = (head, body, parent, sheet, before) => {
   const base = { parent: parent || null, sheet };
   if (head[0] !== '@') {
     if (body === null || parent instanceof CSSPageRule || (parent && inFunction(parent))) return null;
-    const styled = parent && inStyle(parent), sel = SELECT.text(head, { nested: !!styled, ns: namespaces(sheet || parent) });
+    const styled = parent && inStyle(parent), sel = SELECT.text(head, { nested: !!styled, relate: underStyle(parent), ns: namespaces(sheet || parent) });
     if (sel === null) return null;
     const r = newRule(CSSStyleRule, { ...base, type: 1, sel, text() { return this.sel + styleText2(this); } });
     nestedBody(r, body, true);

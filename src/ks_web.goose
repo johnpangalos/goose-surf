@@ -509,6 +509,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "framePoints", 1622);
     web_fn(es, o, "offset", 1529);
     web_fn(es, o, "hit", 1451);
+    web_fn(es, o, "hits", 5765);
     web_fn(es, o, "caretAt", 1567);
     web_fn(es, o, "thrownAt", 1569);
     web_fn(es, o, "feedLines", 1570);

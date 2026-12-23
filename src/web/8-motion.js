@@ -966,8 +966,19 @@ const geometryPlan = (prop, a, b) => {
 // zero shadows of the corresponding type. Inset and outer shadows cannot
 // interpolate with one another, even if other pairs in the list match.
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
+const positionProperty = p => p === 'object-position' || p === 'offset-anchor' || p === 'offset-position';
 const strokeLength = p => p === 'stroke-width' || p === 'stroke-dashoffset' || p === 'stroke-dasharray';
 const computedPaint = (el, pe, prop, text) => {
+  // A position mixes as two offsets from the top left, keywords as percentages.
+  if (text && positionProperty(prop)) {
+    const wide = lc(text);
+    if (wide === 'inherit') {
+      const from = pe ? el : el.parentElement;
+      return from ? COMPUTED.underlying(from, prop, '') : computedPaint(el, pe, prop, 'initial');
+    }
+    if (wide === 'initial' || wide === 'unset') text = CSSP.PROPS.get(prop).initial;
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
+  }
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
   if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
@@ -1332,7 +1343,7 @@ const mixed = (prop, a, b, p) => {
     }
     return `rect(${out.join(', ')})`;
   }
-  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position') {
+  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position' || positionProperty(prop)) {
     return mixRepeatableList(prop, a, b, p, prop.endsWith('-size'));
   }
   if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(prop)) {
@@ -1972,6 +1983,11 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
   if (individual(k)) {
     const plan = individualPlan(k, base, extra, true);
     return plan ? plan(1) : extra;
+  }
+  if (positionProperty(k)) {
+    const x = CSSP.splitTop(base), y = CSSP.splitTop(extra);
+    const axes = x.length === 2 && y.length === 2 && x.map((v, i) => coordinatePlan(v, y[i], false, true));
+    return axes && axes.every(Boolean) ? axes[0](1) + ' ' + axes[1](1) : extra;
   }
   if (k === 'text-decoration-inset') {
     const plan = insetPlan(target, pe, base, extra, true);

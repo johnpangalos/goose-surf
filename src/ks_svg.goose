@@ -2193,15 +2193,23 @@ fn svg_hit(es: Es&, n: i64, b: i64, x: f64, y: f64) -> i64 {
 recursive fn svg_hit_kids(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     if svg_is(es, n, "switch") {
         let child = svg_switch_child(es, n);
-        return if child >= 0 { svg_hit_el(es, child, x, y, depth) } else { -1 };
+        let h = if child >= 0 { svg_hit_el(es, child, x, y, depth) } else { -1 };
+        if es.hit_all && h >= 0 && h == child { es.hits.push(h); }
+        return h;
     }
+    var first: i64 = -1;
     var c = es.nodes[n].last;
     while c >= 0 {
         let h = svg_hit_el(es, c, x, y, depth);
-        if h >= 0 { return h; }
+        if h >= 0 {
+            if !es.hit_all { return h; }
+            // a group's own hits are already noted
+            if h == c { es.hits.push(h); }
+            if first < 0 { first = h; }
+        }
         c = es.nodes[c].prev;
     }
-    return -1;
+    return first;
 }
 // A place on the page in es.pm's units.
 fn pm_in(es: const Es&, x: f64, y: f64) -> f64, f64, bool {
@@ -2219,6 +2227,7 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     svg_transform(es, n, st);
     let mine = es.pm;
     var hit: i64 = -1;
+    let noted = es.hits.len;
     let a, b, ok = pm_in(es, x, y);
     let pe = s_kw(es, st, X_POINTER_EVENTS);
     if !ok { es.pm = m; return -1; }
@@ -2232,9 +2241,12 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
             let target, _pseudo = hit_range(es, px - es.doc_sx, py - es.doc_sy, from);
             es.dl.resize(from);
             hit = target;
-            if hit < 0 && pe != W_NONE && !is_hidden(es, st) {
+            if (hit < 0 || es.hit_all) && pe != W_NONE && !is_hidden(es, st) {
                 let lx, ly, inside = tf_back(t, x, y);
-                if inside && lx >= 0.0 && ly >= 0.0 && lx < es.boxes[root].w && ly < es.boxes[root].h { hit = n; }
+                if inside && lx >= 0.0 && ly >= 0.0 && lx < es.boxes[root].w && ly < es.boxes[root].h {
+                    // under its contents, it is listed after them
+                    if hit < 0 { hit = n; } else { es.hits.push(n); }
+                }
             }
         }
     }
@@ -2251,6 +2263,8 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
             else { hit = svg_hit_el(es, t, x, y, depth + 1); }
             svg_return(es, t);
             es.svg_w = ow; es.svg_h = oh;
+            // what a use shows is not in the document
+            es.hits.resize(noted);
             if hit >= 0 { hit = n; }
         }
     }
@@ -2279,7 +2293,7 @@ recursive fn svg_hit_el(es: Es&, n: i64, x: f64, y: f64, depth: i64) -> i64 {
     if hit >= 0 && s_kw(es, st, X_CLIP_PATH) != W_NONE {
         let r = svg_bbox(es, n, depth);
         let at = es.cv_cov.len;
-        if svg_clip_value(es, n, st, r, ClipTarget { point: true, x: x, y: y }) && es.cv_cov[at] == 0.0 { hit = -1; }
+        if svg_clip_value(es, n, st, r, ClipTarget { point: true, x: x, y: y }) && es.cv_cov[at] == 0.0 { hit = -1; es.hits.resize(noted); }
         es.cv_cov.resize(at);
     }
     es.pm = m;
