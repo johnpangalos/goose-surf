@@ -907,6 +907,7 @@ K.enterWorker = o => {
     'CanvasRenderingContext2D', 'Location', 'History', 'Storage', 'Navigation', 'NavigationTransition',
     'NavigationHistoryEntry', 'NavigationActivation', 'NavigateEvent', 'NavigationPrecommitController',
     'NavigationDestination', 'NavigationCurrentEntryChangeEvent', 'PageSwapEvent', 'PageRevealEvent',
+    'CSPViolationReportBody',
   ]) delete G[k];
   if (G.Performance) { delete G.Performance.prototype.timing; delete G.Performance.prototype.navigation; }
   if (G.XMLHttpRequest) delete G.XMLHttpRequest.prototype.responseXML;
