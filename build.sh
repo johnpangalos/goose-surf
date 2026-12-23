@@ -190,7 +190,8 @@ fi
 "$cc" "${arch_flags[@]}" -O2 -w -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fstack-protector-strong -fPIE -c src/native/es_jit.c -o out/es-jit.o
 mkdir -p out/assets/fonts
 # A client can request this standalone scene player through CDP.
-build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-max-pages 2048 -O2 -o out/scene.wasm
+# Hosts write and read its slices directly, so keep them in one memory.
+build_phase "goose-to-wasm/scene" "$goosew" src/scene_host.goose --target wasm-direct --wasm-fixed-regions --wasm-max-pages 2048 -O2 -o out/scene.wasm
 python3 tools/scene-wasm.py out/scene.wasm out/assets/scene_host.wasm
 cp fonts/*.ttf out/assets/fonts/
 cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/assets/
