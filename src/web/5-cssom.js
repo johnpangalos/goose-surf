@@ -240,6 +240,10 @@ const indexed = (o, items) => new Proxy(o, {
 });
 const mediaList = (text, changed) => { let l = mediaQueries(text); const o = Object.create(MediaList.prototype); hide(o, ML, { get: () => l, set(v) { l = v; if (changed) changed(); } }); return indexed(o, () => l); };
 // CSS.supports(condition)
+// The at-rules the engine takes somewhere: at the top of a sheet, in @page or
+// in @font-feature-values. css_at_known in ks_css.goose has the same names.
+const AT_RULES = new Set(('media supports import namespace layer container scope starting-style keyframes -webkit-keyframes font-face page property function '
+  + 'counter-style position-try view-transition font-palette-values font-feature-values annotation ornaments stylistic swash styleset character-variant').split(' '));
 const ODD_PSEUDO = /::-webkit-(?!(?:scrollbar|slider|file-upload-button|inner-spin-button|outer-spin-button|calendar-picker-indicator|search|details-marker|progress|meter|input-placeholder|resizer|media|datetime|date-and-time|color-swatch|textfield|text-fill|clear-button|box))/i;
 const supportsText = (text, rule) => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
@@ -266,7 +270,7 @@ const supportsText = (text, rule) => {
     if (t.l === 'font-tech') return t.a.length === 1 && /^(features-opentype|color-colrv0|variations|color-svg|features-aat)$/.test(t.a[0].l);
     if (t.l === 'font-format') return t.a.length === 1 && /^(opentype|truetype|woff)$/.test(t.a[0].l);
     if (t.l === 'named-feature') return t.a.length === 1 && t.a[0].t === 'i' && t.a[0].l === 'single-axis-scroll-container';
-    if (t.l === 'at-rule') return t.a.length >= 1 && t.a[0].t === '@' && /^(media|supports|import|font-face|keyframes|layer|namespace|page|container|property|function)$/.test(t.a[0].l);
+    if (t.l === 'at-rule') return t.a.length === 1 && t.a[0].t === '@' && (AT_RULES.has(t.a[0].l) || MARGINS.test(t.a[0].l));
     return false;
   };
   const cond = T => {
@@ -1000,7 +1004,7 @@ const lowered = text => {
   if (!/@supports/i.test(text)) return text;
   let out = '', at = 0, m;
   const top = /^(?:\s+|\/\*[^]*?\*\/|@(?:charset|import|namespace|layer)[^{;]*;)*/i.exec(text)[0] || true;
-  const re = /@supports(?=[\s(])/gi;
+  const re = /@supports(?=[\s(]|\/\*)/gi;
   while ((m = re.exec(text))) {
     // the condition goes up to a brace outside brackets
     let i = m.index + 9, d = 0;

@@ -3346,7 +3346,7 @@ fn css_media_query(es: Es&, lo: i64, hi: i64) -> bool {
 // and inline if() conditions. A style query can run while its variables
 // are still being resolved, including across nested if() expressions.
 struct CssCond {
-    inline_if: bool = false, style: bool = false, anchored: bool = false, known: bool = true,
+    inline_if: bool = false, style: bool = false, anchored: bool = false, supports: bool = false, known: bool = true,
     st: i64 = -1, vars: i64 = -1
 }
 recursive fn css_media_cond(es: Es&, sp: SelP&) -> i64 {
@@ -3387,8 +3387,42 @@ recursive fn css_condition(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     }
     return -1;
 }
+// Is what is in the parentheses of at-rule() the name of an at-rule the engine
+// takes, and nothing else? AT_RULES in 5-cssom.js has the same names.
+fn css_at_known(es: Es&, lo: i64, hi: i64) -> bool {
+    var sp = SelP { pos: lo, end: hi };
+    sp_ws(es, sp);
+    if sp_unit(es, sp, 0) != '@' { return false; }
+    sp.pos += 1;
+    let n = sp_ident(es, sp, true);
+    sp_ws(es, sp);
+    if n < 0 || sp.pos < hi { return false; }
+    let s = es.strs[n];
+    let all: const u8[:] = " media supports import namespace layer container scope starting-style keyframes -webkit-keyframes font-face page property function counter-style position-try view-transition font-palette-values font-feature-values annotation ornaments stylistic swash styleset character-variant top-left-corner top-left top-center top-right top-right-corner bottom-left-corner bottom-left bottom-center bottom-right bottom-right-corner left-top left-middle left-bottom right-top right-middle right-bottom ";
+    var i: i64 = 0;
+    while i + s.len + 1 < all.len {
+        if all[i] == ' ' && all[i + 1 + s.len] == ' ' {
+            var same = true;
+            for k in s.len { if es.units[s.start + k] as i64 != all[i + 1 + k] as i64 { same = false; break; } }
+            if same { return true; }
+        }
+        i += 1;
+    }
+    return false;
+}
+// supports() in an inline if(): a declaration, or a condition.
+recursive fn css_if_supports(es: Es&, lo: i64, hi: i64) -> i64 {
+    var sp = SelP { pos: css_skip(es, lo, hi), end: hi };
+    let start = sp.pos;
+    let w = sp_ident(es, sp, true);
+    sp_ws(es, sp);
+    if w >= 0 && sp_unit(es, sp, 0) == ':' { return css_yes(css_supports_part(es, start, hi)); }
+    sp.pos = start;
+    return css_yes(css_condition(es, sp, CssCond { supports: true }) == 1);
+}
 recursive fn css_cond_part(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     sp_ws(es, sp);
+    let part = sp.pos;
     var func = false;
     var fname: i64 = -1;
     if sp_unit(es, sp, 0) != '(' { fname = sp_ident(es, sp, true); func = fname >= 0; }
@@ -3396,11 +3430,16 @@ recursive fn css_cond_part(es: Es&, sp: SelP&, ctx: CssCond) -> i64 {
     let close = css_scan(es, sp.pos + 1, sp.end, ')', -1, -1);
     var inner = SelP { pos: sp.pos + 1, end: close };
     sp.pos = min(close + 1, sp.end);
+    if ctx.supports {
+        if !func { return css_if_supports(es, inner.pos, close); }
+        if str_eq_ascii(es, fname, "at-rule") { return css_yes(css_at_known(es, inner.pos, close)); }
+        return css_yes(css_supports(es, part, sp.pos));
+    }
     if func {
         if ctx.style || ctx.anchored { return 2; }
         if ctx.inline_if {
             if str_eq_ascii(es, fname, "style") { return cq_style(es, inner.pos, close, ctx); }
-            if str_eq_ascii(es, fname, "supports") { return css_yes(css_supports_part(es, inner.pos, close)); }
+            if str_eq_ascii(es, fname, "supports") { return css_if_supports(es, inner.pos, close); }
             if str_eq_ascii(es, fname, "media") {
                 sp_ws(es, inner);
                 let start = inner.pos;
