@@ -56,7 +56,7 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     if (it === null || typeof it !== 'object') throw new TypeError('Result of the Symbol.iterator method is not an object');
     return { it, next: it.next };
   };
-  const object = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Iterator.prototype method called on incompatible receiver'); };
+  const object = (o, what = 'Iterator.prototype method called on incompatible receiver') => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError(what); };
   adds(proto, {
     map(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); return lazy(this, walk(r, function* (v, i) { yield fn(v, i); })); },
     filter(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); return lazy(this, walk(r, function* (v, i) { if (fn(v, i)) yield v; })); },
@@ -89,6 +89,40 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     some(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return false; const v = s.value; if (sure(this, () => fn(v, i))) { shut(this); return true; } } },
     every(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return true; const v = s.value; if (!sure(this, () => fn(v, i))) { shut(this); return false; } } },
     find(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return undefined; const v = s.value; if (sure(this, () => fn(v, i))) { shut(this); return v; } } },
+    // a matching value closes the iterator, whose return() must give an object
+    includes(searchElement, skippedElements = undefined) {
+      object(this);
+      const toSkip = skippedElements === undefined ? 0 : skippedElements;
+      sure(this, () => {
+        if (toSkip !== Infinity && toSkip !== -Infinity && !Number.isInteger(toSkip)) throw new TypeError('skippedElements must be an integral number');
+        if (toSkip < 0) throw new RangeError('skippedElements must not be negative');
+      });
+      const r = direct(this);
+      for (let skipped = 0; ;) {
+        const s = step(r);
+        if (s.done) return false;
+        const v = s.value;
+        if (skipped < toSkip) skipped++;
+        else if (v === searchElement || (v !== v && searchElement !== searchElement)) {
+          const f = this.return;
+          if (f !== undefined && f !== null) object(f.call(this), 'Iterator result is not an object');
+          return true;
+        }
+      }
+    },
+    join(separator) {
+      object(this);
+      const sep = separator === undefined ? ',' : sure(this, () => `${separator}`);
+      const r = direct(this);
+      let out = '';
+      for (let first = true; ; first = false) {
+        const s = step(r);
+        if (s.done) return out;
+        const v = s.value;
+        if (!first) out += sep;
+        if (v !== undefined && v !== null) out += sure(this, () => `${v}`);
+      }
+    },
   });
   const wrapped = Object.create(proto);
   adds(wrapped, {

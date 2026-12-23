@@ -299,6 +299,17 @@
     fromEpochNanoseconds(ns) { return new Instant(ns); },
   });
 
+  // Date.prototype.toTemporalInstant; getTime checks that the receiver is a Date
+  const { getTime } = G.Date.prototype;
+  Object.defineProperty(G.Date.prototype, 'toTemporalInstant', {
+    value: { toTemporalInstant() {
+      const t = getTime.call(this);
+      if (t !== t) throw new RangeError('Invalid time value');
+      return new Instant(BigInt(t) * 1000000n);
+    } }.toTemporalInstant,
+    writable: true, configurable: true, enumerable: false,
+  });
+
   const makePlainDate = (y, m, d, cal, cachedFields = null) => {
     const o = Object.create(PlainDate.prototype);
     hide(o, TEMPORAL, { kind: 'PlainDate', y, m, d, calendar: cal, fields: cachedFields });
@@ -506,6 +517,257 @@
       if (s.calendar !== 'iso8601' && s.calendar !== resolvedCal) throw new RangeError('Mismatched calendar in ZonedDateTime.prototype.toLocaleString');
       return dtf.format(new Instant(s.ns));
     },
+  });
+
+  // -- parsing, arithmetic and rounding
+  const extend = (target, methods) => {
+    for (const k of Object.keys(methods)) Object.defineProperty(target, k, { value: methods[k], writable: true, configurable: true, enumerable: false });
+  };
+  const optionsOf = o => {
+    if (o === undefined) return {};
+    if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Temporal options must be an object');
+    return o;
+  };
+  const choice = (o, key, allowed, fallback) => {
+    const v = o[key];
+    if (v === undefined) return fallback;
+    const s = `${v}`;
+    if (!allowed.includes(s)) throw new RangeError(`Invalid ${key} option: ${s}`);
+    return s;
+  };
+  const overflowOf = o => choice(o, 'overflow', ['constrain', 'reject'], 'constrain');
+  const DAY_NS = 86400000000000n;
+  const UNIT_NS = [DAY_NS, 3600000000000n, 60000000000n, 1000000000n, 1000000n, 1000n, 1n]; // DUR_KEYS from days on
+  const timeNsOf = rec => DUR_KEYS.slice(4).reduce((sum, k, i) => sum + BigInt(rec[k]) * UNIT_NS[i + 1], 0n);
+
+  const DURATION_STRING = /^([+-])?P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(T(?:(\d+)(?:[.,](\d{1,9}))?H)?(?:(\d+)(?:[.,](\d{1,9}))?M)?(?:(\d+)(?:[.,](\d{1,9}))?S)?)?$/i;
+  const durationFrom = item => {
+    if (item !== null && (typeof item === 'object' || typeof item === 'function')) {
+      const s = item[TEMPORAL];
+      if (s?.kind === 'Duration') return new Duration(...DUR_KEYS.map(k => s.rec[k]));
+      const rec = {};
+      let any = false;
+      for (const k of [...DUR_KEYS].sort()) {
+        const v = item[k];
+        if (v !== undefined) any = true;
+        rec[k] = toIntegral(v, 0);
+      }
+      if (!any) throw new TypeError('Missing Temporal.Duration fields');
+      return new Duration(...DUR_KEYS.map(k => rec[k]));
+    }
+    if (typeof item !== 'string') throw new TypeError('Temporal.Duration must be a string or an object');
+    const m = DURATION_STRING.exec(item);
+    const bad = () => new RangeError('Invalid Temporal.Duration string: ' + item);
+    if (!m || m.slice(2, 6).concat(m[7], m[9], m[11]).every(v => v === undefined) || (m[6] && m[6].length === 1)) throw bad();
+    const [, sign, years, months, weeks, days, , h, hf, mi, mif, sec, secf] = m;
+    // only the smallest unit present may have a fraction
+    if ((hf !== undefined && (mi !== undefined || sec !== undefined)) || (mif !== undefined && sec !== undefined)) throw bad();
+    const frac = f => BigInt((f || '').padEnd(9, '0'));
+    const rest = frac(hf) * 3600n + frac(mif) * 60n + frac(secf); // in nanoseconds
+    const values = [years, months, weeks, days, h].map(v => Number(v || 0));
+    values.push(
+      mi !== undefined ? Number(mi) : Number(rest / 60000000000n),
+      sec !== undefined ? Number(sec) : Number(rest / 1000000000n % 60n),
+      Number(rest / 1000000n % 1000n), Number(rest / 1000n % 1000n), Number(rest % 1000n));
+    return new Duration(...values.map(v => sign === '-' && v ? -v : v));
+  };
+
+  // months and years count in the calendar; weeks and days are the same in all of them
+  const addToDate = (date, rec, days, overflow) => {
+    let { y, m, d } = date;
+    const cal = date.calendar;
+    if (rec.years || rec.months) {
+      const iso = cal === 'iso8601' || cal === 'gregory';
+      const from = calFields(cal, y, m, d);
+      let year = from.year + rec.years;
+      // a lunisolar month keeps its code across years, not its number
+      let month = iso || !rec.years ? from.month : calResolve(cal, year, undefined, from.monthCode, 1).month;
+      month += rec.months;
+      const monthsIn = v => iso ? 12 : calResolve(cal, v, 1, undefined, 1).monthsInYear;
+      if (Math.abs(year) > 300000 || Math.abs(rec.months) > 7000000) throw new RangeError('ISO date out of range');
+      while (month < 1) month += monthsIn(--year);
+      while (month > monthsIn(year)) month -= monthsIn(year++);
+      const to = calResolve(cal, year, month, undefined, from.day);
+      if (overflow === 'reject' && to.day !== from.day) throw new RangeError('Invalid date');
+      y = to.isoYear; m = to.isoMonth; d = to.isoDay;
+    }
+    const total = daysFromCivil(y, m, d) + rec.weeks * 7 + days;
+    if (!(total >= MIN_DAY && total <= MAX_DAY)) throw new RangeError('ISO date out of range');
+    const t = new Date(total * DAY_MS);
+    return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
+  };
+
+  const MODES = ['ceil', 'floor', 'expand', 'trunc', 'halfCeil', 'halfFloor', 'halfExpand', 'halfTrunc', 'halfEven'];
+  const roundNs = (value, step, mode) => {
+    let q = value / step;
+    const rem = value - q * step;
+    if (rem === 0n) return value;
+    const up = value > 0n, away = up ? 1n : -1n;
+    const twice = 2n * (rem < 0n ? -rem : rem);
+    let out;
+    if (mode === 'ceil') out = up;
+    else if (mode === 'floor') out = !up;
+    else if (mode === 'expand') out = true;
+    else if (mode === 'trunc') out = false;
+    else if (twice !== step) out = twice > step;
+    else out = mode === 'halfExpand' || (mode === 'halfCeil' && up) || (mode === 'halfFloor' && !up) || (mode === 'halfEven' && q % 2n !== 0n);
+    if (out) q += away;
+    return q * step;
+  };
+  const unitOf = (o, key) => {
+    const v = o[key];
+    if (v === undefined || (key === 'largestUnit' && `${v}` === 'auto')) return -1;
+    const s = `${v}`;
+    const i = DUR_KEYS.findIndex(k => s === k || s === k.slice(0, -1));
+    if (i < 0) throw new RangeError(`Invalid ${key}: ${s}`);
+    return i;
+  };
+  extend(Duration, { from(item) { return durationFrom(item); } });
+  extend(Duration.prototype, {
+    round(roundTo) {
+      const { rec } = slotOf(this, 'Duration');
+      if (roundTo === undefined) throw new TypeError('Missing rounding options');
+      const o = typeof roundTo === 'string' ? { smallestUnit: roundTo } : optionsOf(roundTo);
+      let largest = unitOf(o, 'largestUnit');
+      const hasLargest = o.largestUnit !== undefined;
+      const relativeTo = o.relativeTo;
+      let increment = o.roundingIncrement === undefined ? 1 : Math.trunc(Number(o.roundingIncrement));
+      if (!(increment >= 1 && increment <= 1e9)) throw new RangeError('Invalid roundingIncrement');
+      const mode = choice(o, 'roundingMode', MODES, 'halfExpand');
+      let smallest = unitOf(o, 'smallestUnit');
+      if (smallest < 0 && !hasLargest) throw new RangeError('round needs a smallestUnit or a largestUnit');
+      if (smallest < 0) smallest = 9;
+      const present = DUR_KEYS.findIndex(k => rec[k] !== 0);
+      const existing = present < 0 ? 9 : present;
+      if (largest < 0) largest = Math.min(existing, smallest);
+      if (largest > smallest) throw new RangeError('largestUnit is smaller than smallestUnit');
+      const limit = [0, 0, 0, 0, 24, 60, 60, 1000, 1000, 1000][smallest];
+      if (limit && (increment >= limit || limit % increment)) throw new RangeError('Invalid roundingIncrement');
+      // Years, months and weeks need a relativeTo to have a length, as do days
+      // in a time zone; rounding against one is not supported.
+      if (existing < 3 || largest < 3) throw new RangeError('Rounding calendar units is not supported without a fixed length');
+      if (relativeTo !== undefined && (relativeTo?.[TEMPORAL]?.kind === 'ZonedDateTime' || relativeTo?.timeZone !== undefined || /\[(?!!?u-ca=)/.test(String(relativeTo))))
+        throw new RangeError('A zoned relativeTo is not supported');
+      let left = roundNs(BigInt(rec.days) * DAY_NS + timeNsOf(rec), UNIT_NS[smallest - 3] * BigInt(increment), mode);
+      const values = [0, 0, 0];
+      for (let i = 3; i < 10; i++) {
+        if (i < largest) { values.push(0); continue; }
+        const n = left / UNIT_NS[i - 3];
+        left -= n * UNIT_NS[i - 3];
+        values.push(Number(n));
+      }
+      return new Duration(...values);
+    },
+  });
+
+  const datePlus = (self, durationLike, options, sign) => {
+    const s = slotOf(self, 'PlainDate');
+    const rec = slotOf(durationFrom(durationLike), 'Duration').rec;
+    const overflow = overflowOf(optionsOf(options));
+    const by = {};
+    for (const k of DUR_KEYS) by[k] = sign * rec[k] || 0;
+    const to = addToDate(s, by, by.days + Number(timeNsOf(by) / DAY_NS), overflow);
+    checkIsoDate(to.y, to.m, to.d);
+    return makePlainDate(to.y, to.m, to.d, s.calendar);
+  };
+  extend(PlainDate.prototype, {
+    add(durationLike, options = undefined) { return datePlus(this, durationLike, options, 1); },
+    subtract(durationLike, options = undefined) { return datePlus(this, durationLike, options, -1); },
+  });
+
+  // the wall-clock time of an instant in its zone
+  const localOf = s => {
+    const wall = s.ns + BigInt(offsetAt(s.timeZone, floorDivMs(s.ns))) * 1000000n;
+    const ms = floorDivMs(wall), rem = Number(wall - BigInt(ms) * 1000000n);
+    const t = new Date(ms);
+    return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes(), s: t.getUTCSeconds(), ms: t.getUTCMilliseconds(), us: Math.floor(rem / 1000), ns: rem % 1000, calendar: s.calendar };
+  };
+  const wallNs = t => BigInt(daysFromCivil(t.y, t.m, t.d)) * DAY_NS + BigInt(((t.h * 60 + t.mi) * 60 + t.s) * 1000 + t.ms) * 1000000n + BigInt(t.us * 1000 + t.ns);
+  // the instants that show this wall-clock time, and the offsets around it
+  const instantsAt = (tz, wall) => {
+    const at = ns => BigInt(offsetAt(tz, floorDivMs(ns))) * 1000000n;
+    const before = at(wall - DAY_NS), after = at(wall + DAY_NS);
+    const found = (before === after ? [before] : [before, after]).map(off => wall - off).filter(ns => at(ns) === wall - ns).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    return { found, before, after };
+  };
+  const instantFor = (tz, wall, disambiguation) => {
+    const { found, before, after } = instantsAt(tz, wall);
+    if (found.length === 1) return found[0];
+    if (disambiguation === 'reject') throw new RangeError('Ambiguous or nonexistent wall-clock time');
+    if (found.length) return found[disambiguation === 'later' ? found.length - 1 : 0];
+    return wall - (disambiguation === 'earlier' ? after : before);
+  };
+
+  extend(ZonedDateTime, {
+    from(item, options = undefined) {
+      const isObject = item !== null && typeof item === 'object';
+      let t, tz, cal, offset = null, exact = false, toMinute = false;
+      const own = isObject ? item[TEMPORAL] : null;
+      if (isObject && own?.kind !== 'ZonedDateTime') {
+        if (item.timeZone === undefined) throw new TypeError('Missing time zone');
+        tz = checkZone(item.timeZone);
+        const date = PlainDate.from(item)[TEMPORAL];
+        const hasTime = k => toInt(item[k], 0);
+        t = { y: date.y, m: date.m, d: date.d, h: hasTime('hour'), mi: hasTime('minute'), s: hasTime('second'), ms: hasTime('millisecond'), us: hasTime('microsecond'), ns: hasTime('nanosecond') };
+        cal = date.calendar;
+        if (item.offset !== undefined) {
+          if (typeof item.offset !== 'string') throw new TypeError('offset must be a string');
+          const m = /^([+-])([01]\d|2[0-3])(?::?([0-5]\d)(?::?([0-5]\d)(?:[.,](\d{1,9}))?)?)?$/.exec(item.offset);
+          if (!m) throw new RangeError('Invalid offset: ' + item.offset);
+          offset = (m[1] === '-' ? -1n : 1n) * (BigInt((+m[2] * 60 + +(m[3] || 0)) * 60 + +(m[4] || 0)) * 1000000000n + BigInt((m[5] || '').padEnd(9, '0')));
+        }
+      } else if (!isObject) {
+        if (typeof item !== 'string') throw new TypeError('Temporal.ZonedDateTime must be a string or an object');
+        const p = parseISO(item);
+        if (!p || p.tz === null) throw new RangeError('Invalid Temporal.ZonedDateTime string');
+        tz = checkZone(p.tz);
+        cal = p.cal;
+        t = { y: p.y, m: p.mo, d: p.d, h: p.h, mi: p.mi, s: p.sec, ms: p.ms, us: p.us, ns: p.ns };
+        exact = p.offStr === 'Z' || p.offStr === 'z';
+        offset = p.offNs;
+        toMinute = !!p.offStr && /^[+-]\d\d(:?\d\d)?$/.test(p.offStr);
+      }
+      const o = optionsOf(options);
+      const disambiguation = choice(o, 'disambiguation', ['compatible', 'earlier', 'later', 'reject'], 'compatible');
+      const useOffset = choice(o, 'offset', ['prefer', 'use', 'ignore', 'reject'], 'reject');
+      const overflow = overflowOf(o);
+      if (own?.kind === 'ZonedDateTime') return new ZonedDateTime(own.ns, own.timeZone, own.calendar);
+      if (overflow === 'reject' && isObject && toInt(item.day, NaN) !== calFields(cal, t.y, t.m, t.d).day) throw new RangeError('Invalid date');
+      checkIsoDateTime(t.y, t.m, t.d, t.h, t.mi, t.s, t.ms, t.us, t.ns);
+      const wall = wallNs(t);
+      let ns;
+      if (exact || (offset !== null && useOffset === 'use')) ns = wall - (exact ? 0n : offset);
+      else if (offset !== null && useOffset !== 'ignore') {
+        const minute = 60000000000n;
+        ns = instantsAt(tz, wall).found.find(i => wall - i === offset || (toMinute && (wall - i + (wall - i < 0n ? -minute : minute) / 2n) / minute * minute === offset));
+        if (ns === undefined) {
+          if (useOffset === 'reject') throw new RangeError('The offset does not match the time zone');
+          ns = instantFor(tz, wall, disambiguation);
+        }
+      } else ns = instantFor(tz, wall, disambiguation);
+      return new ZonedDateTime(ns, tz, cal);
+    },
+  });
+  const zonedPlus = (self, durationLike, options, sign) => {
+    const s = slotOf(self, 'ZonedDateTime');
+    const rec = slotOf(durationFrom(durationLike), 'Duration').rec;
+    const overflow = overflowOf(optionsOf(options));
+    const by = {};
+    for (const k of DUR_KEYS) by[k] = sign * rec[k] || 0;
+    let ns = s.ns;
+    // the date moves on the wall clock, the time along the time line
+    if (by.years || by.months || by.weeks || by.days) {
+      const local = localOf(s);
+      ns = instantFor(s.timeZone, wallNs({ ...local, ...addToDate(local, by, by.days, overflow) }), 'compatible');
+    }
+    return new ZonedDateTime(ns + timeNsOf(by), s.timeZone, s.calendar);
+  };
+  extend(ZonedDateTime.prototype, {
+    add(durationLike, options = undefined) { return zonedPlus(this, durationLike, options, 1); },
+    subtract(durationLike, options = undefined) { return zonedPlus(this, durationLike, options, -1); },
+    toPlainDate() { const t = localOf(slotOf(this, 'ZonedDateTime')); return makePlainDate(t.y, t.m, t.d, t.calendar); },
+    toPlainTime() { const t = localOf(slotOf(this, 'ZonedDateTime')); return new PlainTime(t.h, t.mi, t.s, t.ms, t.us, t.ns); },
+    toPlainDateTime() { const t = localOf(slotOf(this, 'ZonedDateTime')); return new PlainDateTime(t.y, t.m, t.d, t.h, t.mi, t.s, t.ms, t.us, t.ns, t.calendar); },
   });
 
   const Temporal = Object.create(Object.prototype);
