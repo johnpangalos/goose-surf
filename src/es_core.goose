@@ -671,6 +671,7 @@ struct BoxExt {
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
+    gaps: i32 = -1,                   // of es.gap_boxes, for a grid or flex container with lines in its gaps
     sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
     flex_offset: f32 = 0.0,          // item border relative to its distributed row start
     flex_blank: f32 = 0.0,           // preceding stretch or fractional gap left at a forced break
@@ -843,6 +844,15 @@ struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, tra
 struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
+// Where the tracks of a grid, or the lines and items of a flex container are,
+// for the lines drawn between them. Edges count from the start of the content
+// box, in the directions the container lays out in: for a grid the start and
+// end of each column, then of each row; for a flex container the edges of each
+// line, how many items it has, and the edges of those.
+const GAP_GRID: i64 = 0;
+const GAP_ROW: i64 = 1;    // a flex container, by the direction of its lines
+const GAP_COLUMN: i64 = 2;
+struct GapBox { kind: i64, x: f64, y: f64, w: f64, h: f64, turn: i64, rtl: bool, nc: i64 = 0, nr: i64 = 0, at: i64, cells: i64 }
 struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
     // Grid area offsets for absolute boxes. Relative items use r and d
@@ -1506,7 +1516,8 @@ root struct Es {
     flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
     cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
-    has_text_trim: bool = false,
+    has_text_trim: bool = false, has_gap_rules: bool = false,
+    gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -4272,6 +4283,9 @@ fn bx_imh(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { re
 fn bx_cdy(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].cdy; }
 fn bx_cspan(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 1; } return es.b_ext[x].cspan; }
 fn bx_marker(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].marker; }
+fn lb_gaps(es: const Es&, q: const LBox&) -> i64 { return if q.ext < 0 { -1 } else { es.b_ext[q.ext].gaps }; }
+// Are lines drawn between its columns or items?
+fn lb_ruled(es: const Es&, q: const LBox&) -> bool { return lb_cr_n(es, q) > 0 || lb_gaps(es, q) >= 0; }
 fn bx_grid(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].grid; }
 fn bx_tf(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].tf; }
 fn bx_ln_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].ln_n; }

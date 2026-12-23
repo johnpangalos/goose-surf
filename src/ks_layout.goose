@@ -23,6 +23,7 @@ import ks_fieldset;
 import ks_vertical;
 import ks_approx;
 import ks_damage;
+import ks_gaps;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -404,6 +405,9 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.tforms.clear();
     es.form3.clear();
     es.ginfo.clear();
+    es.gap_boxes.clear();
+    es.gap_edges.clear();
+    es.gap_cells.clear();
     es.gsz.clear();
     es.gabs.clear();
     es.try_values.clear();
@@ -7218,6 +7222,8 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var assigned = 0.0;
     let split = distribute && es.lane_h > 0.0 && !wrap_rev;
     var residue = 0.0;
+    let gaps = wants_gaps(es, b);
+    let lanes = es.gap_lines.len;
     var ln: i64 = 0;
     while ln < lines {
         let l = ln;
@@ -7233,9 +7239,12 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         } else if stretch_lines { if lines == 1 && !wraps { lc = lc + extra; } else { lc += extra / (lines as f64); } }
         flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch, metrics, split, residue);
         if split { residue = lc - metrics.size + step - floor(cstep * 64.0) / 64.0; }
+        if gaps { let at = if way.flip { cross - cpos - lc } else { cpos }; es.gap_lines.push(at); es.gap_lines.push(at + lc); }
         cpos += lc + xgap + step;
         ln += 1;
     }
+    if gaps && lines > 0 { flex_gaps(es, b, mark, end, row, lanes, cw, max(ch, if row { cross } else { extent })); }
+    es.gap_lines.resize(lanes);
     // A row shares break-before and break-after across its items.
     // The last item of each parallel column can also force a break
     // after the container. Keep those edges in visual order.

@@ -202,6 +202,7 @@ fn css_init(es: Es&) {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
     }
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
+    for w in [atom(es, "rule"), atom(es, "column-rule"), atom(es, "row-rule"), atom(es, "rule-style"), atom(es, "column-rule-style"), atom(es, "row-rule-style"), atom(es, "-webkit-column-rule"), atom(es, "-webkit-column-rule-style")] { es.keep_bits.insert(w, 11); }
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
     es.keep_bits.insert(atom(es, "scroll-snap-type"), 9);
@@ -9228,6 +9229,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
             es.style_ext[ext].alignment = align as i32;
             return;
         }
+        if bits == 11 { es.has_gap_rules = true; return; }
         if bits == 5 { es.has_text_trim = true; }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }

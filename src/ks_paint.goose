@@ -9,6 +9,7 @@ import ks_vp8enc;
 import ks_draw;
 import ks_border;
 import ks_shapes;
+import ks_gaps;
 import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
@@ -4067,6 +4068,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     else if vertical_caps { draw_decor(es, d.box, q.ax + cap_left, q.ay, q.w - cap_left - cap_right, q.h, false, false); }
     else { draw_decor(es, d.box, q.ax, q.ay + top, q.w, q.h - top - bottom, false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
+    if lb_gaps(es, q) >= 0 { draw_gaps(es, d.box, lb_gaps(es, q)); }
     if q.kind == BX_REPL {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
@@ -5577,7 +5579,7 @@ fn project_layer_flat(fb: u8[:], la: u8[:], src: const u8[:], tags: const u8[:],
 fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let q = es.boxes[b]; let st = q.st;
     if q.kind != BX_BLOCK || q.anon || q.hid || q.node < 0 || lb_marker(es, q) >= 0 || b == es.canvas_box ||
-       lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 || lb_cap_t(es, q) != 0.0 || lb_cap_b(es, q) != 0.0 || q.w <= 0.0 || q.h <= 0.0 ||
+       lb_ruled(es, q) || lb_sl_n(es, q) > 0 || lb_cap_t(es, q) != 0.0 || lb_cap_b(es, q) != 0.0 || q.w <= 0.0 || q.h <= 0.0 ||
        lb_bt(es, q) != 0.0 || lb_bl(es, q) != 0.0 || lb_br(es, q) != 0.0 || lb_bb(es, q) != 0.0 || is_hidden(es, st) ||
        s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
        sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR || native_look(es, b) || legend_of(es, b) >= 0 ||
@@ -6500,7 +6502,7 @@ fn release_raster(es: Es&) {
 fn plain_canvas(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
     let st = q.st;
-    if q.kind != BX_BLOCK || q.anon || q.node < 0 || lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 ||
+    if q.kind != BX_BLOCK || q.anon || q.node < 0 || lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 ||
         lb_bt(es, q) != 0.0 || lb_bl(es, q) != 0.0 || lb_br(es, q) != 0.0 || lb_bb(es, q) != 0.0 ||
         (es.nodes[q.node].name != A_HTML && es.nodes[q.node].name != A_BODY) ||
         s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
@@ -6603,7 +6605,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 }
             }
             if q.node < 0 || es.nodes[q.node].box != b || es.css_over.contains(q.node) ||
-               lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 ||
+               lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 ||
                q.kind == BX_REPL || native_look(es, b) || legend_of(es, b) >= 0 { return false; }
             let edge = if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE { 150.0 } else { 4.0 };
             x = q.ax - edge; y = q.ay - edge; x1 = q.ax + q.w + edge; y1 = q.ay + q.h + edge;
@@ -7153,7 +7155,7 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
         if d.k == 1 {
             let b = es.boxes[d.box];
             if (b.kind == BX_REPL && (b.ctl == CT_MARK || b.node < 0 || !es.node_img.contains(b.node))) ||
-                lb_marker(es, b) >= 0 || lb_cr_n(es, b) != 0 || lb_sl_n(es, b) != 0 {
+                lb_marker(es, b) >= 0 || lb_ruled(es, b) || lb_sl_n(es, b) != 0 {
                 es.span_failed = true;
                 break;
             }
@@ -7397,7 +7399,7 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
         if d.k == 1 {
             let q = es.boxes[d.box];
             let st = q.st;
-            if lb_marker(es, q) >= 0 || lb_sl_n(es, q) != 0 || lb_cr_n(es, q) != 0 ||
+            if lb_marker(es, q) >= 0 || lb_sl_n(es, q) != 0 || lb_ruled(es, q) ||
                 q.ctl == CT_MARK || q.ctl == CT_GENERATED {
                 es.band_ranges.clear(); return false;
             }
@@ -7854,7 +7856,7 @@ recursive fn strip_mark_range(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_r
                     }
                     if sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR { edge = max(edge, 150.0); }
                 }
-                if q.ctl == CT_MARK || q.ctl == CT_GENERATED || lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 {
+                if q.ctl == CT_MARK || q.ctl == CT_GENERATED || lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 {
                     edge = max(edge, 64.0);
                 }
                 iy0 = floor(by0 - edge - y) as! i64;
