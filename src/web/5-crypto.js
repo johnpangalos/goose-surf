@@ -102,6 +102,7 @@ const hostSupportsCrypto = (host, op, name) => {
   if (!host.keys) return false;
   if (name === 'HKDF' || name === 'PBKDF2') return true;
   if (['ECDSA', 'ECDH', 'ED25519', 'X25519', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
+  if (name === 'RSA-OAEP') return /^(generateKey|importKey|exportKey|encrypt|decrypt)$/.test(op);
   return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
 };
 class SubtleCrypto {
@@ -261,6 +262,7 @@ class SubtleCrypto {
         return true;
       }
       if (operationName === 'encrypt' || operationName === 'decrypt') {
+        if (name === 'RSA-OAEP') return obj?.label === undefined || isBuf(obj.label);
         if (name === 'AES-CBC') return !!obj && isBuf(obj.iv) && bufLen(obj.iv) === 16;
         if (name === 'AES-CTR') {
           if (!obj || !isBuf(obj.counter) || bufLen(obj.counter) !== 16) return false;

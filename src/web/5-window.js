@@ -614,23 +614,37 @@ const makeStorage = kind => {
     getOwnPropertyDescriptor: (t, k) => (typeof k === 'symbol' ? (k === STORE_LOCAL ? undefined : Reflect.getOwnPropertyDescriptor(t, k)) : m.has(k) ? { value: m.get(k), enumerable: true, configurable: true, writable: true } : undefined),
   }));
 };
+// Chromium's limit for one origin's area, at two bytes a UTF-16 code unit.
+const STORAGE_QUOTA = 10 * 1024 * 1024 / 2; // code units
+// The code units an area holds. The count stays on the map, which documents
+// share; whatever else writes to the map drops it.
+const storageUsed = m => {
+  if (m.used === undefined) { let n = 0; for (const [k, v] of m) n += k.length + v.length; m.used = n; }
+  return m.used;
+};
 class Storage {
   get length() { return this._m.size; }
   key(i) { return [...this._m.keys()][i] ?? null; }
   getItem(k) { k = str(k); return this._m.has(k) ? this._m.get(k) : null; }
   setItem(k, v) {
     k = str(k); v = str(v);
-    if (this._m.get(k) === v) return;
+    const old = this._m.get(k);
+    if (old === v) return;
+    const more = old === undefined ? k.length + v.length : v.length - old.length;
+    const used = storageUsed(this._m) + more;
+    if (more > 0 && used > STORAGE_QUOTA) fail('QuotaExceededError', `Failed to execute 'setItem' on 'Storage': Setting the value of '${k}' exceeded the quota.`);
     this._m.set(k, v);
+    this._m.used = used;
     this._save(k, v);
   }
-  removeItem(k) { k = str(k); if (this._m.delete(k)) this._save(k, null); }
-  clear() { if (this._m.size) { this._m.clear(); this._save(null, null); } }
+  removeItem(k) { k = str(k); if (this._m.delete(k)) { this._m.used = undefined; this._save(k, null); } }
+  clear() { if (this._m.size) { this._m.clear(); this._m.used = undefined; this._save(null, null); } }
   _save(key, value) { if (this[STORE_LOCAL]) $.post('storage', JSON.stringify({ kind: this[STORE_LOCAL], key, value })); }
 }
 K.storageNow = ({kind, key, oldValue, newValue, url, apply, entries}) => {
   if (apply) {
     const items = K.stores[kind];
+    items.used = undefined;
     if (entries) {
       items.clear();
       for (const [k,v] of entries) items.set(k,v);
@@ -1128,7 +1142,7 @@ K.sheets = 0; // stylesheets scripts wait for
 const PRELOAD_KIND = { style: 'stylesheet', script: 'script', image: 'image', font: 'font', fetch: 'fetch' };
 const PRELOAD_CSP = { style: 'style', script: 'script', image: 'img', font: 'font', fetch: 'connect' };
 const preloaded = new Map(); // kind\0url -> { result, waiters }
-const PRELOADED = $.symbol('preloaded'), PREFETCHED = $.symbol('prefetched');
+const PRELOADED = $.symbol('preloaded'), MODULE_PRELOADED = $.symbol('module preloaded'), PREFETCHED = $.symbol('prefetched');
 K.link = (n, parsed) => {
   const rels = lc($.attr(n, 'rel') || '').split(/\s+/).filter(Boolean);
   if (rels.includes('stylesheet')) {
@@ -1180,6 +1194,27 @@ K.link = (n, parsed) => {
     // What the URL itself holds is there at once.
     if (inline) { let body = null; try { body = decodeURIComponent(inline[2]); if (inline[1]) body = G.atob(body); } catch {} if (body !== null) { got({ status: 200, body, url }); return; } }
     loadURL({ kind: 'stylesheet', url, method: 'GET', headers: [], body: null }, got);
+    return;
+  }
+  // The module goes into the module map, to be run by whatever imports it.
+  if (rels.includes('modulepreload')) {
+    const h = $.attr(n, 'href'), as = lc($.attr(n, 'as') || ''), media = $.attr(n, 'media');
+    if (!h || !$.connected(n) || (media && !$.media(media))) return;
+    const sig = as + '\0' + h;
+    if (n[MODULE_PRELOADED] === sig) return;
+    hide(n, MODULE_PRELOADED, sig);
+    let url;
+    try { url = new URL(h, K.baseURL()).href; } catch { return; }
+    K.pending++;
+    const done = ok => queueTask(() => {
+      if (n[MODULE_PRELOADED] === sig) fireSimple(n, ok ? 'load' : 'error');
+      K.settle();
+    }, 'fetch');
+    // Only a script-like destination can be preloaded as a module.
+    if (!/^(|script|audioworklet|paintworklet|serviceworker|sharedworker|worker)$/.test(as)) { done(false); return; }
+    const m = fetchModule(url, undefined, $.attr(n, 'integrity') || '');
+    // A module that does not parse was still fetched.
+    Promise.resolve(m.loaded).then(() => done(!m.failure?.fetch));
     return;
   }
   if (rels.includes('preload')) {
@@ -2309,6 +2344,7 @@ K.start = (url, html, o) => {
     const restore = localPopup && kind === 'sessionStorage' && o.sessionStorage;
     if (restore) s._m.clear();
     if (!embedder || restore) for (const [k, v] of (o[kind] || [])) s._m.set(k, v);
+    s._m.used = undefined;
     hide(s, STORE_LOCAL, kind);
     Object.defineProperty(Object.getPrototypeOf(s), STORE_LOCAL, { value: '', writable: true, configurable: true });
   }

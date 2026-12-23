@@ -121,7 +121,7 @@ const fillModule = (m, text, type, essence = '') => {
     m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
   } catch (e) { m.failure = { e }; }
 };
-const fetchModule = (url, type) => {
+const fetchModule = (url, type, integrity = '') => {
   type = type ?? undefined;
   if (type !== undefined && type !== '%source' && type !== 'json' && type !== 'text' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
@@ -129,7 +129,7 @@ const fetchModule = (url, type) => {
   if (m) return m;
   if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
   moduleMap.set(key, m = newModule(url));
-  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null }, r => {
+  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null, integrity }, r => {
     const essence = mimeEssence(r.headers);
     if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type, essence);
     done();

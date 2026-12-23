@@ -413,6 +413,43 @@ static GBytes *signature(json_object *obj, EVP_PKEY *key, gboolean verify,
     return result;
 }
 
+// RSAES-OAEP with one digest for the label and for MGF1.
+static GBytes *oaep(json_object *obj, EVP_PKEY *key, gboolean encrypt,
+                    const guchar *data, gsize n) {
+    const EVP_MD *hash = digest_of(obj);
+    int modulus = EVP_PKEY_get_size(key);
+    // A ciphertext is exactly as long as the modulus.
+    if (!hash || !EVP_PKEY_is_a(key, "RSA") || modulus <= 0 || (!encrypt && n != (gsize)modulus))
+        return NULL;
+    gsize ln;
+    g_autofree guchar *label = decode(obj, "label", &ln);
+    if (ln > G_MAXINT) return NULL;
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
+    g_autofree guchar *out = g_malloc(modulus);
+    size_t size = modulus;
+    GBytes *result = NULL;
+    if (!ctx || (encrypt ? EVP_PKEY_encrypt_init(ctx) : EVP_PKEY_decrypt_init(ctx)) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_oaep_md(ctx, hash) <= 0 ||
+        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, hash) <= 0) goto end;
+    if (ln) {
+        // The context takes ownership of the copy.
+        unsigned char *copy = OPENSSL_memdup(label, ln);
+        if (!copy || EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, copy, (int)ln) <= 0) {
+            OPENSSL_free(copy);
+            goto end;
+        }
+    }
+    if (!n) data = (const guchar *)"";
+    if ((encrypt ? EVP_PKEY_encrypt(ctx, out, &size, data, n)
+                 : EVP_PKEY_decrypt(ctx, out, &size, data, n)) > 0)
+        result = binary_result(out, size);
+end:
+    OPENSSL_cleanse(out, modulus);
+    EVP_PKEY_CTX_free(ctx);
+    return result;
+}
+
 // The x coordinate of the shared point, as wide as the curve's field.
 static GBytes *agreement(json_object *obj, EVP_PKEY *key) {
     EVP_PKEY *peer = read_der(obj, "peer", FALSE);
@@ -557,6 +594,8 @@ static GBytes *asymmetric(json_object *obj, const guchar *input, gsize n) {
         }
     } else if (!strcmp(op, "sign") || !strcmp(op, "verify")) {
         result = signature(obj, key, !strcmp(op, "verify"), input, n);
+    } else if (!strcmp(op, "encrypt") || !strcmp(op, "decrypt")) {
+        result = oaep(obj, key, !strcmp(op, "encrypt"), input, n);
     } else if (!strcmp(op, "derive") && !strcmp(type, "EC")) {
         result = agreement(obj, key);
     }

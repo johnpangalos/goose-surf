@@ -16,6 +16,7 @@ function nativeKeyOperation(context, {method, args}) {
     return /^SHA-(1|256|384|512)$/.test(hash) ? {hash} : {error:unsupported};
   };
   const asymmetricNames = {ECDSA:'ECDSA', ECDH:'ECDH', 'RSASSA-PKCS1-V1_5':'RSASSA-PKCS1-v1_5', 'RSA-PSS':'RSA-PSS',
+    'RSA-OAEP':'RSA-OAEP',
     ED25519:'Ed25519', X25519:'X25519'};
   const isEc = name => name === 'ECDSA' || name === 'ECDH';
   // The curves of RFC 8037, whose keys are 32 bytes and name their own curve.
@@ -23,7 +24,10 @@ function nativeKeyOperation(context, {method, args}) {
   const agrees = name => name === 'ECDH' || name === 'X25519';
   // What the two halves of a pair may be used for.
   const usesOf = name => agrees(name) ? {public:[], private:['deriveKey','deriveBits']} :
+    name === 'RSA-OAEP' ? {public:['encrypt','wrapKey'], private:['decrypt','unwrapKey']} :
     {public:['verify'], private:['sign']};
+  // The "use" that a JWK of this algorithm may carry.
+  const jwkUse = name => agrees(name) || name === 'RSA-OAEP' ? 'enc' : 'sig';
   const curves = {'P-256':32, 'P-384':48, 'P-521':66};
   const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
   const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : isOkp(algorithm.name) ? 'OKP' : 'RSA';
@@ -44,7 +48,8 @@ function nativeKeyOperation(context, {method, args}) {
   };
   const rsaAlgorithm = (name, hash, info) =>
     ({name, modulusLength:info.bits, publicExponent:{b:atob(info.e)}, hash:{name:hash}});
-  const rsaJwkName = (name, hash) => (name === 'RSA-PSS' ? 'PS' : 'RS') + hash.slice(4);
+  const rsaJwkName = (name, hash) => name === 'RSA-OAEP' ? (hash === 'SHA-1' ? name : name + '-' + hash.slice(4)) :
+    (name === 'RSA-PSS' ? 'PS' : 'RS') + hash.slice(4);
 
   function generatePair(alg, name, extractable, usages) {
     const params = {op:'generate'};
@@ -108,10 +113,11 @@ function nativeKeyOperation(context, {method, args}) {
     if (jwk) {
       const ops = jwk.key_ops;
       if (jwk.kty !== params.type || (jwk.ext === false && extractable) ||
-          (usages.length && jwk.use !== undefined && jwk.use !== (agrees(name) ? 'enc' : 'sig')) ||
+          (usages.length && jwk.use !== undefined && jwk.use !== jwkUse(name)) ||
           (ops !== undefined && (!Array.isArray(ops) || new Set(ops).size !== ops.length ||
             usages.some(u => !ops.includes(u)) ||
-            (jwk.use === 'sig' && ops.some(u => u !== 'sign' && u !== 'verify'))))) return invalid;
+            (jwk.use === 'sig' && ops.some(u => u !== 'sign' && u !== 'verify')) ||
+            (jwk.use === 'enc' && ops.some(u => u === 'sign' || u === 'verify'))))) return invalid;
       params.format = 'parts';
       if (okp) {
         // RFC 8037 names both; only signature keys have an algorithm.
@@ -209,6 +215,17 @@ function nativeKeyOperation(context, {method, args}) {
     if (method === 'verify') params.sig = btoa(data.b);
     const result = run({method:'asymmetric', ...params});
     if (method === 'verify') return result === 'yes' || result === 'no' ? {value:result === 'yes'} : operation;
+    return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
+  }
+
+  // RSAES-OAEP: the public key encrypts and the private key decrypts.
+  function oaep(alg, key, data) {
+    if (alg.label !== undefined && typeof alg.label?.b !== 'string')
+      return fail('TypeError','The label must be a buffer source');
+    if (key.type !== (method === 'encrypt' ? 'public' : 'private'))
+      return fail('InvalidAccessError','Wrong key type for this operation');
+    const result = run({method:'asymmetric', op:method, type:'RSA', private:key.type === 'private', key:key.bytes,
+      bits:Number(key.algorithm.hash.name.slice(4)), label:btoa(alg.label?.b ?? ''), input:btoa(data.b)});
     return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
   }
 
@@ -369,6 +386,7 @@ function nativeKeyOperation(context, {method, args}) {
     if (!encoded || encoded[0] !== '+') return operation;
     return derived({b:atob(encoded.slice(1))});
   }
+  if (key.algorithm.name === 'RSA-OAEP' && (method === 'encrypt' || method === 'decrypt')) return oaep(alg, key, data);
   if (key.type === 'public' || key.type === 'private') return signOrVerify(alg, key, data, message);
   const params = {key:key.bytes, input:btoa((method === 'verify' ? message : data).b)};
   if (key.algorithm.name === 'HMAC') {
