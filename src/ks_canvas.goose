@@ -984,7 +984,7 @@ fn cv_text(es: Es&, text: i64, families: i64, font: Val, matrix: Val, images: Va
                 while j < es.segs.len { x0 = min(x0, es.segs[j]); x1 = max(x1, es.segs[j]); y0 = min(y0, es.segs[j + 1]); y1 = max(y1, es.segs[j + 1]); j += 2; }
             }
         }
-        pen += adv_px(es, shown, g, c, gsize) + sp;
+        pen += adv_px(es, shown, g, c, gsize) + letter_gap(es, lo + i - used, lo + i, lo + s.len, sp);
         if c == 32 { pen += wsp; }
         if measure {
             // Carets can land inside a ligature. Also return the shaped
