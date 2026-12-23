@@ -12623,6 +12623,29 @@ T.focusAndAccessKey = async ({ page }) => {
     return [afterFocus, fr.contentDocument.activeElement.tagName];
   }), [['fr', 'adopted'], 'BODY']);
 };
+T.textTrackListListeners = async ({page}) => {
+  const calls = await page.evaluate(() => {
+    const video = document.createElement('video'), list = video.textTracks;
+    const other = document.createElement('video').textTracks;
+    const seen = [];
+    function record(e) {
+      seen.push([e.type, this === list, e.target === list, e.currentTarget === list]);
+    }
+    list.addEventListener('change', record, {once:true});
+    other.dispatchEvent(new Event('change'));
+    video.textTracks.dispatchEvent(new Event('change'));
+    list.dispatchEvent(new Event('change'));
+    list.addEventListener('addtrack', record);
+    list.removeEventListener('addtrack', record);
+    list.dispatchEvent(new Event('addtrack'));
+    list.onremovetrack = record;
+    list.dispatchEvent(new Event('removetrack'));
+    list.onremovetrack = null;
+    list.dispatchEvent(new Event('removetrack'));
+    return seen;
+  });
+  assert.deepEqual(calls, [['change',true,true,true],['removetrack',true,true,true]]);
+};
 T.timedTextEvents = async ({page}) => {
   await page.goto(base + '/two');
   const result = await page.evaluate(async () => {
