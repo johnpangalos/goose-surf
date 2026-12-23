@@ -48,12 +48,13 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     } finally { if (!done) shut(r.it); }
   };
   const count = (it, n, what) => sure(it, () => { const x = Number(n); if (x !== x) throw new RangeError(`${String(n)} must be positive`); const i = Math.trunc(x); if (i < 0) throw new RangeError(`${String(n)} must be positive`); return i; });
+  const isObject = v => v !== null && (typeof v === 'object' || typeof v === 'function');
   const flat = v => {
-    if (v === null || typeof v !== 'object') throw new TypeError(`${String(v)} is not an object`);
+    if (!isObject(v)) throw new TypeError(`${String(v)} is not an object`);
     const f = v[Symbol.iterator];
     if (f === undefined || f === null) return { it: v, next: v.next };
     const it = f.call(v);
-    if (it === null || typeof it !== 'object') throw new TypeError('Result of the Symbol.iterator method is not an object');
+    if (!isObject(it)) throw new TypeError('Result of the Symbol.iterator method is not an object');
     return { it, next: it.next };
   };
   const object = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Iterator.prototype method called on incompatible receiver'); };
@@ -95,7 +96,113 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     next() { const r = this[STATE]; return r.next.call(r.it); },
     return() { const it = this[STATE].it, f = it.return; return f === undefined || f === null ? { value: undefined, done: true } : f.call(it); },
   });
+  // joint iteration: closes every record, last first; the first error wins
+  const closeAll = (open, failed, error) => {
+    for (const r of open.splice(0).reverse()) {
+      try {
+        const f = r.it.return;
+        if (f !== undefined && f !== null && !isObject(f.call(r.it)) && !failed) throw new TypeError('Iterator return() result is not an object');
+      } catch (e) { if (!failed) { failed = true; error = e; } }
+    }
+    if (failed) throw error;
+  };
+  // runs `f`; a failure closes what is open
+  const guard = (open, f) => { try { return f(); } catch (e) { return closeAll(open, true, e); } };
+  const zipOptions = options => {
+    if (options !== undefined && !isObject(options)) throw new TypeError(`${String(options)} is not an object`);
+    let mode = options === undefined ? undefined : options.mode;
+    if (mode === undefined) mode = 'shortest';
+    if (mode !== 'shortest' && mode !== 'longest' && mode !== 'strict') throw new TypeError(`Invalid mode ${String(mode)}`);
+    const padding = mode === 'longest' && options !== undefined ? options.padding : undefined;
+    if (padding !== undefined && !isObject(padding)) throw new TypeError('padding is not an object');
+    return { mode, padding };
+  };
+  const zipped = (iters, padding, mode, finish) => {
+    const open = iters.slice();
+    const drop = r => open.splice(open.indexOf(r), 1);
+    // one step of `r`; a record that ends or throws is no longer open
+    const advance = (r, wanted) => {
+      let done, value;
+      try { const s = step(r); done = !!s.done; if (!done && wanted) value = s.value; } catch (e) { drop(r); closeAll(open, true, e); }
+      if (done) drop(r);
+      return { done, value };
+    };
+    const uneven = () => closeAll(open, true, new TypeError('Iterators end at different times'));
+    return lazy({ return() { closeAll(open); } }, (function* () {
+      if (!iters.length) return;
+      for (;;) {
+        const results = [];
+        for (let i = 0; i < iters.length; i++) {
+          const r = iters[i];
+          if (r === null) { results.push(padding[i]); continue; }
+          const s = advance(r, true);
+          if (!s.done) { results.push(s.value); continue; }
+          if (mode === 'shortest') { closeAll(open); return; }
+          if (mode === 'strict') {
+            if (i !== 0) uneven();
+            for (let k = 1; k < iters.length; k++) if (!advance(iters[k], false).done) uneven();
+            return;
+          }
+          if (!open.length) return;
+          iters[i] = null;
+          results.push(padding[i]);
+        }
+        let resumed = false;
+        try { yield finish(results); resumed = true; } finally { if (!resumed) closeAll(open); }
+      }
+    })());
+  };
   adds(Iterator, {
+    zip(iterables, options = undefined) {
+      if (!isObject(iterables)) throw new TypeError(`${String(iterables)} is not an object`);
+      const { mode, padding: given } = zipOptions(options);
+      const method = callable(iterables[Symbol.iterator], 'Symbol.iterator'), source = method.call(iterables);
+      if (!isObject(source)) throw new TypeError('Result of the Symbol.iterator method is not an object');
+      const input = { it: source, next: source.next }, iters = [];
+      for (;;) {
+        let done, value;
+        guard(iters, () => { const s = step(input); done = !!s.done; if (!done) value = s.value; });
+        if (done) break;
+        try { iters.push(flat(value)); } catch (e) { closeAll([input, ...iters], true, e); }
+      }
+      const padding = [];
+      if (mode === 'longest') {
+        const open = iters.slice();
+        guard(open, () => {
+          let pad = null;
+          if (given !== undefined) {
+            const it = callable(given[Symbol.iterator], 'Symbol.iterator').call(given);
+            if (!isObject(it)) throw new TypeError('Result of the Symbol.iterator method is not an object');
+            pad = { it, next: it.next };
+          }
+          for (let i = 0; i < iters.length; i++) {
+            let value;
+            if (pad) { const s = step(pad); if (s.done) pad = null; else value = s.value; }
+            padding.push(value);
+          }
+          if (pad) closeAll([pad]);
+        });
+      }
+      return zipped(iters, padding, mode, results => results);
+    },
+    zipKeyed(iterables, options = undefined) {
+      if (!isObject(iterables)) throw new TypeError(`${String(iterables)} is not an object`);
+      const { mode, padding: given } = zipOptions(options);
+      const keys = [], iters = [];
+      guard(iters, () => {
+        for (const key of Reflect.ownKeys(iterables)) {
+          const d = Reflect.getOwnPropertyDescriptor(iterables, key);
+          if (d === undefined || !d.enumerable) continue;
+          const value = iterables[key];
+          if (value === undefined) continue;
+          keys.push(key);
+          iters.push(flat(value));
+        }
+      });
+      const open = iters.slice();
+      const padding = guard(open, () => keys.map(k => mode === 'longest' && given !== undefined ? given[k] : undefined));
+      return zipped(iters, padding, mode, results => { const o = Object.create(null); for (let i = 0; i < keys.length; i++) o[keys[i]] = results[i]; return o; });
+    },
     from(o) {
       if (typeof o !== 'string' && (o === null || (typeof o !== 'object' && typeof o !== 'function'))) throw new TypeError(`${String(o)} is not an object`);
       const f = o[Symbol.iterator], it = f === undefined || f === null ? o : f.call(o);
