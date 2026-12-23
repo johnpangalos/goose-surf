@@ -794,14 +794,14 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
+    let crossed = false, imageResponse, html = '', mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lang = '', serverTiming = [], permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
+      this.commit({ url: final, html, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lang, serverTiming, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -828,6 +828,7 @@ export class Frame {
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
         lang = header('content-language')[0] || '';
+        serverTiming = header('server-timing');
         permPolicy = header('permissions-policy');
         const coop = (header('cross-origin-opener-policy').pop() || '').split(';')[0].trim().toLowerCase();
         const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
@@ -952,7 +953,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
+  commit({ url, html, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lang = '', serverTiming = [], permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -1024,6 +1025,7 @@ export class Frame {
       opts: {
         ...(refresh ? { refresh } : {}),
         ...(lang ? { lang } : {}),
+        ...(serverTiming.length ? { serverTiming } : {}),
         toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),

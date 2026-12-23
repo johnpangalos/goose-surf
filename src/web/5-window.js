@@ -199,6 +199,10 @@ let frameSteps = [];
 let rafSeq = 0, presented = 1;
 // A positive number identifies a completed frame with a successor due.
 K.captureFrame = () => K.rafOn ? presented : 0;
+// A rendering of the document; nothing is rendered while it is held back.
+K.paintTiming = () => {
+  if (K.paintPending() && document.visibilityState === 'visible' && !heldBack()) K.notePaint();
+};
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
   if (K.readyState === 'complete' || !document.head) return false;
@@ -2222,6 +2226,7 @@ K.start = (url, html, o) => {
   }
   K.offline = !!o.offline; K.referrer = o.referrer || ''; K.userAgent = o.userAgent; K.touchPoints = o.touch | 0; if (K.touchPoints) touchHandlers(); K.opener = o.opener; K.bypassCSP = !!o.bypassCSP; if (embedder) K.docs = true; if (embedder && /^about:/.test(url)) { if (!o.base) K.base = embedder.baseURL(); for (const [k, v] of embedder.cookies()) cookies.set(k, v); K.userAgent = embedder.userAgent; K.referrer = o.referrer || embedder.url; } if (o.frame) K.enterFrame(o.frame); if (o.worker) { K.enterWorker(o); return; } K.serviceClient(o.service); policies = []; for (const c of o.csp || []) addPolicy(c); hidesNonces = policies.length > 0; K.times.domLoading = 0;
   K.times.url = K.url;
+  K.times.serverTiming = o.serverTiming;
   K.localLoad = o.frame?.localLoad;
   K.isSubframe = !!o.frame;
   if (o.frame?.sight) K.setFrameSight?.(o.frame.sight);

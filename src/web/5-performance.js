@@ -45,6 +45,56 @@ entryFields(PerformanceMark, ['detail']);
 tag(PerformanceMark, 'PerformanceMark');
 const entryClass = (name, fields, base = PerformanceEntry) => { const C = { [name]: class extends base { constructor() { illegal(); } } }[name]; entryFields(C, fields); tag(C, name); return C; };
 const PerformanceMeasure = entryClass('PerformanceMeasure', ['detail']);
+// https://w3c.github.io/server-timing/
+const PerformanceServerTiming = (() => {
+  const SERVER = $.symbol('server timing');
+  class PerformanceServerTiming {
+    constructor() { illegal(); }
+    toJSON() { if (!this?.[SERVER]) throw new TypeError('Illegal invocation'); return { name: this.name, duration: this.duration, description: this.description }; }
+  }
+  for (const k of ['name', 'duration', 'description']) Object.defineProperty(PerformanceServerTiming.prototype, k, { get: { [k]() { if (!this?.[SERVER]) throw new TypeError('Illegal invocation'); return this[SERVER][k]; } }[k], enumerable: true, configurable: true });
+  tag(PerformanceServerTiming, 'PerformanceServerTiming');
+  // The values of the Server-Timing fields, as entries.
+  K.serverTiming = values => {
+    const s = (values || []).join(','), list = [];
+    let i = 0;
+    const read = re => { re.lastIndex = i; const m = re.exec(s); if (m) i = re.lastIndex; return m; };
+    const space = () => read(/[ \t]*/y);
+    const word = () => { space(); const m = read(/[!#$%&'*+.^_`|~0-9A-Za-z-]+/y); space(); return m?.[0]; };
+    // What can't be read, up to the next delimiter.
+    const skip = re => read(re);
+    while (i < s.length) {
+      const name = word();
+      if (name !== undefined) {
+        const params = new Map();
+        while (s[i] === ';') {
+          i++;
+          const key = word()?.toLowerCase();
+          let value = '';
+          if (s[i] === '=') {
+            i++;
+            space();
+            const quoted = read(/"((?:\\.|[^"\\])*)"/y);
+            value = quoted ? quoted[1].replace(/\\(.)/g, '$1') : word() ?? '';
+          }
+          if (key !== undefined && !params.has(key)) params.set(key, value);
+          skip(/[^;,]*/y);
+        }
+        const entry = Object.create(PerformanceServerTiming.prototype), dur = Number(params.get('dur') || 0);
+        hide(entry, SERVER, { name, duration: Number.isFinite(dur) ? dur : 0, description: params.get('desc') ?? '' });
+        list.push(entry);
+      }
+      skip(/(?:"(?:\\.|[^"\\])*"?|[^,"])*/y);
+      i++;
+    }
+    return Object.freeze(list);
+  };
+  return PerformanceServerTiming;
+})();
+
+// https://w3c.github.io/paint-timing/
+const PerformancePaintTiming = entryClass('PerformancePaintTiming', ['paintTime', 'presentationTime']);
+Object.defineProperty(PerformancePaintTiming.prototype, 'toJSON', { value: entryToJSON(PerformancePaintTiming), writable: true, enumerable: true, configurable: true });
 const PerformanceResourceTiming = entryClass('PerformanceResourceTiming', ['initiatorType', 'deliveryType', 'nextHopProtocol', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'finalResponseHeadersStart', 'firstInterimResponseStart', 'responseStart', 'responseEnd', 'workerRouterEvaluationStart', 'workerCacheLookupStart', 'workerMatchedRouterSource', 'workerFinalRouterSource', 'transferSize', 'encodedBodySize', 'decodedBodySize', 'responseStatus', 'renderBlockingStatus', 'contentType', 'contentEncoding', 'serverTiming']);
 Object.defineProperty(PerformanceResourceTiming.prototype, 'toJSON', { value: entryToJSON(PerformanceResourceTiming), writable: true, enumerable: true, configurable: true });
 const PerformanceNavigationTiming = entryClass('PerformanceNavigationTiming', ['unloadEventStart', 'unloadEventEnd', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'type', 'redirectCount', 'criticalCHRestart', 'notRestoredReasons', 'confidence'], PerformanceResourceTiming);
@@ -79,7 +129,7 @@ const drainResourceOverflow = () => {
 };
 const initiators = new Map([['stylesheet','link'],['image','img'],['xhr','xmlhttprequest'],
   ['font','css'],['script','script'],['module','script'],['fetch','fetch']]);
-const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize) => {
+const publishResource = (name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize, serverTiming) => {
   const deferred = overflowPending || resourceCount >= resourceLimit;
   const scheduleDrain = deferred && !overflowPending;
   const queued = deferred && resourceOverflow.length < RESOURCE_OVERFLOW_LIMIT;
@@ -95,7 +145,7 @@ const publishResource = (name, initiatorType, startTime, responseStart, response
     finalResponseHeadersStart:0, firstInterimResponseStart:0,
     workerRouterEvaluationStart:0, workerCacheLookupStart:0,
     workerMatchedRouterSource:'', workerFinalRouterSource:'',
-    responseStatus, decodedBodySize, deliveryType:'', nextHopProtocol:'', serverTiming:[],
+    responseStatus, decodedBodySize, deliveryType:'', nextHopProtocol:'', serverTiming: K.serverTiming(serverTiming),
     renderBlockingStatus:'non-blocking', contentType:'', contentEncoding:'',
     transferSize:0, encodedBodySize:0, requestStart:0,
     workerStart:0, redirectStart:0, redirectEnd:0, domainLookupStart:0, domainLookupEnd:0,
@@ -113,13 +163,15 @@ K.recordResource = (initiatorType, name, startTime, r) => {
   const responseEnd = Math.max(startTime, K.now());
   const origin = pageOrigin();
   const local = !r?.opaque && !r?.redirected && origin !== 'null' && name.startsWith(origin + '/');
-  publishResource(name, initiatorType, startTime, responseEnd, responseEnd, local, local ? (r?.status || 0) : 0, local ? (r?.decodedLength || r?.body?.length || 0) : 0);
+  publishResource(name, initiatorType, startTime, responseEnd, responseEnd, local, local ? (r?.status || 0) : 0, local ? (r?.decodedLength || r?.body?.length || 0) : 0, r?.serverTiming);
 };
 K.timeResource = (kind, name, done) => {
   if (!initiators.has(kind) || !/^https?:/i.test(name)) return done;
   const startTime = K.now(), initiatorType = initiators.get(kind);
-  let responseStart = 0, responseStatus = 0, decodedBodySize = 0, local = false;
+  let responseStart = 0, responseStatus = 0, decodedBodySize = 0, local = false, serverTiming;
   return r => {
+    // The host leaves this out where the timing allow check fails.
+    serverTiming ??= r.serverTiming;
     if (r.status !== undefined) {
       responseStart = Math.max(startTime,K.now());
       const origin = pageOrigin();
@@ -132,7 +184,7 @@ K.timeResource = (kind, name, done) => {
     if (local && r.chunk) decodedBodySize += r.chunk.length;
     if (r.more === undefined && !r.error) {
       const responseEnd = Math.max(startTime,responseStart,K.now());
-      publishResource(name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize);
+      publishResource(name, initiatorType, startTime, responseStart, responseEnd, local, responseStatus, decodedBodySize, serverTiming);
     }
     done(r);
   };
@@ -171,7 +223,7 @@ class PerformanceObserverEntryList {
   getEntriesByName(name, type = undefined) { if (!this?.[PERF]) throw new TypeError('Illegal invocation'); need(1, arguments, "'getEntriesByName' on 'PerformanceObserverEntryList'"); return picked(this[PERF], str(name), type === undefined ? type : str(type)); }
 }
 tag(PerformanceObserverEntryList, 'PerformanceObserverEntryList');
-const WINDOW_ENTRY_TYPES = Object.freeze(['mark', 'measure', 'navigation', 'resource']);
+const WINDOW_ENTRY_TYPES = Object.freeze(['mark', 'measure', 'navigation', 'paint', 'resource']);
 const WORKER_ENTRY_TYPES = Object.freeze(['mark', 'measure', 'resource']);
 const supportedTypes = () => (G.document ? WINDOW_ENTRY_TYPES : WORKER_ENTRY_TYPES);
 class PerformanceObserver {
@@ -217,6 +269,21 @@ class PerformanceObserver {
 Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { get() { return supportedTypes(); }, enumerable: true, configurable: true });
 tag(PerformanceObserver, 'PerformanceObserver');
 
+// Asked at each rendering of the document until it has shown content. The
+// engine has no time of presentation to report.
+let contentShown = 0;
+const paintEntry = (name, at) => K.entry('PerformancePaintTiming', { name, entryType: 'paint', startTime: at, duration: 0, paintTime: at, presentationTime: null });
+K.paintPending = () => contentShown < 3;
+K.notePaint = () => {
+  if (contentShown === 3) return;
+  const now = $.paintStatus();
+  if (!(now & ~contentShown)) return;
+  const at = K.now();
+  if (!(contentShown & 1)) paintEntry('first-paint', at);
+  if (now & 2) paintEntry('first-contentful-paint', at);
+  contentShown |= now;
+};
+
 K.times = {}; // milestones of this document, in milliseconds after its start
 const TIMINGS = ['navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd'];
 const PERF_TIMING = $.symbol('perf timing'), PERF_NAV = $.symbol('perf nav'), PERF_CONF = $.symbol('perf confidence');
@@ -251,7 +318,7 @@ const navigationEntry = () => {
   const times = K.times;
   if (times.navigation) return times.navigation;
   const entry = madeEntry(PerformanceNavigationTiming, {
-    name: times.url ?? K.url, entryType: 'navigation', startTime: 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: [],
+    name: times.url ?? K.url, entryType: 'navigation', startTime: 0, initiatorType: 'navigation', deliveryType: '', nextHopProtocol: 'http/1.1', type: K.activationType === 'reload' ? 'reload' : K.activationType === 'traverse' ? 'back_forward' : 'navigate', renderBlockingStatus: 'non-blocking', responseStatus: 200, redirectCount: 0, serverTiming: K.serverTiming(times.serverTiming),
     finalResponseHeadersStart: 0, firstInterimResponseStart: 0, workerRouterEvaluationStart: 0, workerCacheLookupStart: 0, workerMatchedRouterSource: '', workerFinalRouterSource: '', contentType: '', contentEncoding: '',
     criticalCHRestart: 0, notRestoredReasons: null, confidence: confidenceObject,
     ...Object.fromEntries(['unloadEventStart', 'unloadEventEnd', 'workerStart', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].map(k => [k, 0])),

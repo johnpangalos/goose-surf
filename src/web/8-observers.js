@@ -3,7 +3,7 @@
 // what watches how much of them shows.
 const WATCH = $.symbol('watch');
 const sizeWatchers = new Set(), sightWatchers = new Set();
-let frameSeen = -1, frameTimer = false;
+let frameSeen = -1, frameTimer = false, paintSeen = '';
 K.frameSoon = () => {
   if (frameTimer || K.rafOn) return;
   frameTimer = true;
@@ -18,6 +18,12 @@ K.settled = () => {
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
   if (!G.document) return;
+  // Until content has shown, a change needs a rendering even if no script
+  // and no screenshot asks for one.
+  if (K.paintPending()) {
+    const state = `${$.renderVersion(true)} ${K.readyState}`;
+    if (state !== paintSeen) { paintSeen = state; K.frameSoon(); }
+  }
   const watched = K.lastMouse || K.anchoring || K.hasSnap || permissionControls.size || sizeWatchers.size || sightWatchers.size || K.hasSightFrames?.();
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
@@ -836,6 +842,7 @@ K.frame = () => {
   K.syncFrameSights?.();
   if (permissionControls.size) K.checkPermissionControls();
   K.snapCheck?.();
+  if (inFrame || !K.rafOn) K.paintTiming();
   if (K.lastMouse) K.rehit();
   if (K.anchoring) {
     const updates = $.scrollUpdates();

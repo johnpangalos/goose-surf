@@ -675,6 +675,8 @@ export class PageNetwork {
           ?? CASES.get(low) ?? k;
       };
       let hop = url, redirected = null, redirectHasExtraInfo = false, crossed = false, droppedBody = false, prevInterceptionId = null;
+      // The timing allow check of every response on the way here.
+      let timingAllowed = true;
       const firstFrom = kind === 'document' ? frame.navigationSource : (sourceSite || frame.site);
       let fetchSite = kind === 'document' && (!firstFrom || !/^https?:/.test(firstFrom)) ? 'none' : 'same-origin';
       for (let n = 0; n <= MAX_REDIRECTS; n++) {
@@ -1034,6 +1036,8 @@ export class PageNetwork {
           await response.stream?.body?.cancel();
           return fail('net::ERR_FAILED');
         }
+        timingAllowed &&= (target.origin === origin && !tainted) || response.headers.some(([k, v]) =>
+          k.toLowerCase() === 'timing-allow-origin' && v.split(',').some(x => x.trim() === '*' || x.trim() === sent));
         const locations = response.headers.filter(([x]) => x.toLowerCase() === 'location');
         if ([301, 302, 303, 307, 308].includes(response.status) && locations.length && redirect !== 'manual') {
           await response.stream?.body?.cancel();
@@ -1114,6 +1118,9 @@ export class PageNetwork {
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
         const last = { status: response.status, statusText: response.statusText, headers: response.headers.filter(([k]) => !/^set-cookie/i.test(k)), url: hop, bytes, type: get('content-type'), mime, disposition: get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
+        // Kept apart from the headers, which an opaque response doesn't show.
+        const serverTiming = timingAllowed ? response.headers.filter(([k]) => k.toLowerCase() === 'server-timing').map(([, v]) => v) : [];
+        if (serverTiming.length) last.serverTiming = serverTiming;
         // Once the response is a download, enforce the active sandbox
         // before consuming any of the attachment body or caching it.
         if (kind === 'document' && !displayable(last) && !frame.allows('downloads')) {
@@ -1128,10 +1135,10 @@ export class PageNetwork {
         const beginResponse = first => {
           emitReceived();
           if (!streams) return;
-          if (opaqueFetch) return part({more:true, opaque:true});
+          if (opaqueFetch) return part({more:true, opaque:true, serverTiming:last.serverTiming});
           part({ more:true, status:last.status, statusText:last.statusText,
             headers:kind === 'eventsource' ? response.headers : last.headers, url:hop,
-            redirected:last.redirected, crossed, cors:last.cors, opaque:last.opaque,
+            redirected:last.redirected, crossed, cors:last.cors, opaque:last.opaque, serverTiming:last.serverTiming,
             cookies:page.context.cookies.forScript(frame.site) });
           if (stream && first?.length) part({ more:true, chunk:first.toString('latin1') });
         };
@@ -1239,7 +1246,8 @@ export class PageNetwork {
     if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
     if (o.stream) return { end: true };
     const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
-    if (r.opaque) return { opaque: true };
+    out.serverTiming = r.serverTiming;
+    if (r.opaque) return { opaque: true, serverTiming: r.serverTiming };
     if (o.kind === 'image') {
       out.mime = r.mime;
       [out.width, out.height] = imageSize(r.bytes, r.mime);

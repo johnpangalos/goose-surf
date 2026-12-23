@@ -842,6 +842,7 @@ const watches = K.watches = embedder?.watches || {
 };
 const {observers, pending:pendingObservers, slots:slotsSignalled} = watches;
 const ownObservers = new Set();
+const MUTATION = $.symbol('mutation record');
 // Records are exposed in the callback realm, or in the method's realm
 // when the caller takes them before the microtask checkpoint.
 const mutationList = queue => {
@@ -849,7 +850,9 @@ const mutationList = queue => {
   for (const r of queue) {
     if (Object.getPrototypeOf(r.addedNodes) !== NodeList.prototype) r.addedNodes = nodeList([...r.addedNodes]);
     if (Object.getPrototypeOf(r.removedNodes) !== NodeList.prototype) r.removedNodes = nodeList([...r.removedNodes]);
-    list.push(Object.setPrototypeOf(r, MutationRecord.prototype));
+    const record = Object.create(MutationRecord.prototype);
+    hide(record, MUTATION, r);
+    list.push(record);
   }
   return list;
 };
@@ -955,6 +958,8 @@ class MutationObserver {
 }
 tag(MutationObserver, 'MutationObserver');
 class MutationRecord { constructor() { illegal(); } }
+for (const k of ['type', 'target', 'addedNodes', 'removedNodes', 'previousSibling', 'nextSibling', 'attributeName', 'attributeNamespace', 'oldValue'])
+  Object.defineProperty(MutationRecord.prototype, k, { get: { [k]() { if (!this?.[MUTATION]) throw new TypeError('Illegal invocation'); return this[MUTATION][k]; } }[k], enumerable: true, configurable: true });
 tag(MutationRecord, 'MutationRecord');
 
 // ------------------------------------------------------------- node lists

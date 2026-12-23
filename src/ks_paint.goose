@@ -5650,6 +5650,126 @@ fn plain_canvas(es: Es&, b: i64) -> bool {
     return b == es.canvas_box || (s_color(es, st, X_BACKGROUND_COLOR) & 255) == 0;
 }
 
+// Paint Timing: what would the document show now? 0 nothing but the default
+// background, 1 something, 3 contentful (text, a picture, a canvas, drawing).
+// https://w3c.github.io/paint-timing/
+fn shown_area(es: const Es&, b: i64, x: f64, y: f64, w: f64, h: f64) -> bool {
+    // Some of it has to be in the area that can be scrolled to, and unclipped.
+    if w <= 0.0 || h <= 0.0 || x + w <= 0.0 || y + h <= 0.0 { return false; }
+    let c = es.boxes[b].clip;
+    if c > 0 {
+        let a = es.clips[c];
+        if a.x1 <= a.x0 || a.y1 <= a.y0 || x >= a.x1 || y >= a.y1 || x + w <= a.x0 || y + h <= a.y0 { return false; }
+    }
+    var p = b;
+    while p >= 0 {
+        let st = es.boxes[p].st;
+        if st >= 0 && s_num(es, st, X_OPACITY, 1.0) <= 0.0 { return false; }
+        p = es.boxes[p].parent;
+    }
+    return true;
+}
+recursive fn background_kind(es: Es&, st: i64) -> i64 {
+    if sv(es, st, X_BACKGROUND_IMAGE).k != CV_STR { return 0; }
+    var found: i64 = 0;
+    for k in list_len(es, st, X_BACKGROUND_IMAGE) {
+        let mark = es.vt.len;
+        let lo, hi = list_at(es, st, X_BACKGROUND_IMAGE, k);
+        css_tokens(es, lo, hi);
+        if es.vt.len == mark { continue; }
+        let tok = es.vt[mark];
+        es.vt.resize(mark);
+        let pic = pic_of(es, tok, false, st, sv(es, st, X_BACKGROUND_IMAGE).source);
+        if pic.k == 1 || pic.k == 2 { return 3; }
+        if pic.k == 3 { found = 1; }
+    }
+    return found;
+}
+fn decorated(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    return lb_bt(es, q) > 0.0 || lb_br(es, q) > 0.0 || lb_bb(es, q) > 0.0 || lb_bl(es, q) > 0.0 ||
+        s_kw(es, q.st, X_OUTLINE_STYLE) != W_NONE || sv(es, q.st, X_BOX_SHADOW).k == CV_STR;
+}
+fn drawing_has_shape(es: Es&, root: i64) -> bool {
+    let shapes = [atom(es, "path"), atom(es, "rect"), atom(es, "circle"), atom(es, "ellipse"), atom(es, "line"),
+        atom(es, "polygon"), atom(es, "polyline"), atom(es, "text"), atom(es, "image"), atom(es, "use"), atom(es, "foreignObject")];
+    var c = node_next(es, root, root);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT { for name in shapes { if es.nodes[c].name == name { return true; } } }
+        c = node_next(es, c, root);
+    }
+    return false;
+}
+recursive fn replaced_contentful(es: Es&, b: i64) -> bool {
+    let q = es.boxes[b];
+    let n = q.node;
+    if content_is_image(es, q.st) { return content_picture(es, q.st).k != 0; }
+    if n < 0 { return false; }
+    if es.node_img.get(n) || es.node_svg.get(n) { return true; }
+    if es.nodes[n].ns == 1 { return drawing_has_shape(es, n); }
+    if q.ctl == CT_BUTTON || q.ctl == CT_SELECT || q.ctl == CT_FILE { return true; }
+    if q.ctl != CT_TEXT && q.ctl != CT_AREA { return false; }
+    let value = nd_value(es, n);
+    if value >= 0 { if es.strs[value].len > 0 { return true; } }
+    else if attr_has(es, n, atom(es, "value")) { return true; }
+    return attr_has(es, n, atom(es, "placeholder"));
+}
+recursive fn paint_status(es: Es&) -> i64 {
+    display_list(es);
+    if es.root_box < 0 { return 0; }
+    var found: i64 = 0;
+    let canvas = canvas_source(es);
+    let under = es.boxes[canvas].st;
+    if s_num(es, es.boxes[es.root_box].st, X_OPACITY, 1.0) > 0.0 {
+        let col = s_color(es, under, X_BACKGROUND_COLOR);
+        if (col & 255) > 0 && (col >> 8) != 0xffffff { found = 1; }
+        found = max(found, background_kind(es, under));
+    }
+    for i in es.dl.len {
+        if found == 3 { break; }
+        let d = es.dl[i];
+        if d.k == 2 {
+            let f = visible_fragment(es, d.f);
+            let q = es.boxes[f.box];
+            if q.st < 0 || is_hidden(es, q.st) { continue; }
+            if f.st >= 0 && s_num(es, f.st, X_OPACITY, 1.0) <= 0.0 { continue; }
+            if !shown_area(es, f.box, q.ax + f.x, q.ay + f.y, f.w, f.h) { continue; }
+            if f.k == 2 {
+                if f.st >= 0 { if (s_color(es, f.st, X_BACKGROUND_COLOR) & 255) > 0 { found = max(found, 1); } }
+                else if (s_color(es, q.st, X_BACKGROUND_COLOR) & 255) > 0 || decorated(es, f.box) { found = max(found, 1); }
+                if f.st < 0 { found = max(found, background_kind(es, q.st)); }
+                continue;
+            }
+            var ink = false;
+            for j in f.s..f.s + f.n {
+                let c = es.ltext[j] as i64;
+                if c != 32 && c != 9 && c != 10 && c != 12 && c != 13 && !is_unseen(c) { ink = true; break; }
+            }
+            if !ink { continue; }
+            let color = if f.st >= 0 { first_line_color(es, f.box, f.st) } else { s_color_own(es, q.st) };
+            if (color & 255) > 0 || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { found = 3; }
+            continue;
+        }
+        if d.k != 1 && d.k != DL_OUTLINE { continue; }
+        let q = es.boxes[d.box];
+        if q.st < 0 || q.anon || q.hid || is_hidden(es, q.st) { continue; }
+        if !shown_area(es, d.box, q.ax, q.ay, q.w, q.h) { continue; }
+        if d.k == DL_OUTLINE { found = max(found, 1); continue; }
+        if q.ctl == CT_GENERATED || (q.ctl == CT_MARK && q.kind == BX_REPL) { found = 3; continue; }
+        if d.box != canvas && d.box != es.root_box {
+            if (s_color(es, q.st, X_BACKGROUND_COLOR) & 255) > 0 { found = max(found, 1); }
+            found = max(found, background_kind(es, q.st));
+        }
+        if decorated(es, d.box) || lb_marker(es, q) >= 0 { found = max(found, 1); }
+        if q.kind == BX_REPL {
+            // Controls that the engine draws itself.
+            if q.ctl == CT_CHECK || q.ctl == CT_RADIO || q.ctl == CT_RANGE || q.ctl == CT_PROGRESS || q.ctl == CT_COLOR { found = max(found, 1); }
+            if replaced_contentful(es, d.box) { found = 3; }
+        }
+    }
+    return found;
+}
+
 fn ink_overlap(a: InkRect, b: InkRect) -> bool {
     return a.x < b.end && b.x < a.end && a.y < b.bottom && b.y < a.bottom;
 }

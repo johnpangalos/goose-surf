@@ -519,6 +519,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "scrollUpdates", 1609);
     web_fn(es, o, "commitFrameLayout", 1646);
     web_fn(es, o, "watchesRelevance", 1666);
+    web_fn(es, o, "paintStatus", 1655);
     web_fn(es, o, "revealContents", 1647);
     web_fn(es, o, "selectionRange", 1649);
     web_fn(es, o, "skipsContents", 1650);
@@ -2546,6 +2547,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if id == 1654 { name = transition_atom(es); }
         if name < 0 || nd_set_state(es, n, name, truthy(es, a2)) { touch_document(es, n); }
         return v_undef(), true;
+    }
+    if id == 1655 { // paintStatus(): what a rendering of this document shows now
+        let r = realm_now(es);
+        if r > 0 { sync_frame_layout(es, r); }
+        if es.realms[r].layout_off || es.realms[r].frame_hidden { return v_int(0), true; }
+        show_realm(es, r);
+        return v_int(paint_status(es)), true;
     }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {
