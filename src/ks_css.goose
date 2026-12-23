@@ -6426,7 +6426,7 @@ fn style_reset_vals(es: Es&, st: i64, parent: i64, at: i64) {
 }
 fn style_reset(es: Es&, st: i64) {
     es.styles[st].own_color = false;
-    es.styles[st].dressed = false;
+    es.styles[st].dressed = 0;
     es.styles[st].has_own_kept = false;
     let parent = es.styles[st].parent;
     es.styles[st].kept_mask = if parent >= 0 { es.styles[parent].kept_mask } else { 0 };
@@ -8942,7 +8942,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
                 var k = r.dn - 1;
                 while k >= 0 {
                     let d = es.decls[r.d0 + k];
-                    if d.imp && d.prop >= 0 && decl_prop(es, st, d) == p && !(d.v.k == CV_KW && css_reverts(d.v.s)) { style_set(es, st, p, d.v); return; }
+                    if d.imp && d.prop >= 0 && decl_prop(es, st, d) == p && !(d.v.k == CV_KW && css_reverts(d.v.s)) { style_dress(es, st, p, true); style_set(es, st, p, d.v); return; }
                     k -= 1;
                 }
             }
@@ -8986,7 +8986,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
             }
             if found {
                 if v.k == CV_KW && css_reverts(v.s) { how = v.s; key = k; }
-                else { style_set(es, st, p, v); return; }
+                else { style_dress(es, st, p, k >= 0x400000000000000); style_set(es, st, p, v); return; }
             }
         }
         i -= 1;
@@ -9121,20 +9121,30 @@ fn position_priority(es: Es&, st: i64, p: i64) {
 // Both direct and substituted declarations contribute the same physical
 // longhands to the cascade. Record !important before sampling animations,
 // including when an invalid computed value expanded to unset.
-// CSS UI's properties that disable native appearance. Their logical forms
-// have already become physical ones here.
-fn undresses(p: i64) -> bool {
-    return p >= X_BACKGROUND_COLOR && p <= X_BORDER_BOTTOM_LEFT_RADIUS || p == X_BACKGROUND_IMAGE ||
-        p == X_BACKGROUND_POSITION || p == X_BACKGROUND_SIZE || p == X_BACKGROUND_CLIP ||
-        p == X_BACKGROUND_ORIGIN || p == X_BACKGROUND_ATTACHMENT ||
-        p >= X_BORDER_IMAGE_SOURCE && p <= X_BORDER_IMAGE_REPEAT;
+// The bit in Style.dressed of each of CSS UI's properties that disable native
+// appearance, 0 for others. Their logical forms are already physical here.
+fn dress_bit(p: i64) -> i32 {
+    if p < X_BACKGROUND_COLOR || p > X_BORDER_IMAGE_REPEAT { return 0; }
+    if p <= X_BORDER_BOTTOM_LEFT_RADIUS { return (1 << (p - X_BACKGROUND_COLOR)) as i32; }
+    if p >= X_BORDER_IMAGE_SOURCE { return (1 << (17 + p - X_BORDER_IMAGE_SOURCE)) as i32; }
+    let rest = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUND_SIZE, X_BACKGROUND_CLIP, X_BACKGROUND_ORIGIN, X_BACKGROUND_ATTACHMENT];
+    for i in rest.len { if rest[i] == p { return (1 << (22 + i)) as i32; } }
+    return 0;
+}
+// Whether p's value so far is the page's own.
+fn style_dress(es: Es&, st: i64, p: i64, own: bool) {
+    let bit = dress_bit(p);
+    if bit == 0 { return; }
+    let was = es.styles[st].dressed;
+    es.styles[st].dressed = if own { was | bit } else { was & ~bit };
 }
 fn style_longhand(es: Es&, st: i64, d0: i64, d: CssDecl) {
     let p = decl_prop(es, st, d);
     if d.imp && es.css_motion { es.imp_props.push(p); }
     if d.imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
     // The page's own border or background turns off a control's native look.
-    if es.cur_key >= 0x400000000000000 && undresses(p) && !(d.v.k == CV_KW && css_reverts(d.v.s)) { es.styles[st].dressed = true; }
+    // Reverting it takes that back, unless style_revert finds an earlier one.
+    if es.cur_key >= 0x400000000000000 { style_dress(es, st, p, !(d.v.k == CV_KW && css_reverts(d.v.s))); }
     style_set(es, st, p, d.v);
 }
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {

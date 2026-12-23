@@ -75,7 +75,14 @@ fn outside_picture(es: Es&, st: i64, tok: VTok, source: i64, r: Rect, threshold:
     if pic.k != 1 && pic.k != 3 { return false; }
     var g = Grad { k: 0, rep: false, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 };
     let page = turn_rect(turn, r);
-    if pic.k == 3 { g = grad_parse(es, tok, page.w, page.h, st); if es.gstops.len == 0 { return false; } }
+    if pic.k == 3 {
+        // Layout is in CSS pixels, whatever scale was painted at last.
+        let scale = es.p_s;
+        es.p_s = 1.0;
+        g = grad_parse(es, tok, page.w, page.h, st);
+        es.p_s = scale;
+        if es.gstops.len == 0 { return false; }
+    }
     let m = if pic.k == 1 { es.imgs[pic.img] } else { Img { w: 1, h: 1, at: 0, room: 0 } };
     let kx = m.w as f64 / page.w; let ky = m.h as f64 / page.h;
     let least = threshold * 255.0;

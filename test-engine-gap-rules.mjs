@@ -34,6 +34,10 @@ for (const wrap of ['wrap', 'nowrap']) {
       column-height: 80px; column-wrap: ${wrap}; column-fill: ${fill}; ${rules} }`, items(9))]);
   }
 }
+for (const show of ['', 'normal', 'all', 'around', 'between']) {
+  cases.push([`few columns ${show}`, page(`main { columns: 3; column-gap: 20px; height: 80px; column-fill: auto;
+    ${rules} ${show && `column-rule-visibility-items: ${show}`} }`, items(1))]);
+}
 for (const side of ['left', 'right']) {
   for (const shape of ['circle(50%)', 'ellipse(40% 30%)', 'inset(20px 10px)',
     'polygon(0 0, 100% 0, 50% 100%, 0 100%)', 'margin-box']) {

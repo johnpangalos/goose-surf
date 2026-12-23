@@ -578,7 +578,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
 struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
-struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false, dressed: bool = false }
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false, dressed: i32 = 0 }
 struct MotionBase { style: i32 = -1, parent: i32 = -1, rule_gen: i32 = -1, imp_mask: u8 = 0, moving: bool = false, easing: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, parent_feat: i32 = -1, start: i32, count: i32, inl: i64 = 0, template: Style }
 

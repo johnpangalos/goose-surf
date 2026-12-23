@@ -265,8 +265,11 @@ fn gap_rules(es: Es&, st: i64, cols: bool, vals: f64[>..]&) -> GapRules {
     for i in s.at..s.at + s.head + s.auto + s.tail { let k = vals[i] as! i64; if k != W_NONE && k != W_HIDDEN { r.on = true; } }
     let stop = gap_word(es, st, "rule-break", if cols { "column-rule-break" } else { "row-rule-break" }, "none", "intersection");
     r.stop = if stop == 1 { BREAK_NONE } else if stop == 2 { BREAK_CROSSING } else { BREAK_NORMAL };
-    let show = gap_word(es, st, "rule-visibility-items", if cols { "column-rule-visibility-items" } else { "row-rule-visibility-items" }, "around", "between");
+    let own = if cols { "column-rule-visibility-items" } else { "row-rule-visibility-items" };
+    let show = gap_word(es, st, "rule-visibility-items", own, "around", "between");
     r.show = [SHOW_NORMAL, SHOW_AROUND, SHOW_BETWEEN, SHOW_ALL][show];
+    // Both words come out as 3 above.
+    if show == 3 && gap_word(es, st, "rule-visibility-items", own, "normal", "all") == 1 { r.show = SHOW_NORMAL; }
     for i in 4 { r.insets[i] = gap_inset(es, st, cols, i >= 2, i % 2 == 1); }
     return r;
 }
