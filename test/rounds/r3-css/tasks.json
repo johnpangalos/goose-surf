@@ -1,0 +1,69 @@
+[
+ {
+  "id": "css-offset-path-geometry",
+  "title": "offset-path: path() moves the box by offset-distance, offset-rotate and offset-anchor",
+  "goal": "CSS Motion Path (drafts.fxtf.org/motion-1, Baseline). Today offset-path, offset-distance, offset-rotate and offset-anchor parse and compute but never move anything: getBoundingClientRect() of an element with offset-path: path(\"M 0 0 L 100 0\") is its plain layout box (search offset in src/web/8-motion.js, 2-c-css-style.js). It must be transformed as the standard says: the anchor point (offset-anchor, auto = transform-origin) is placed on the path at offset-distance (length or percentage of the path length; clamped on an open path, wrapped on a closed one ending in Z) and rotated per offset-rotate (auto follows the tangent, reverse adds 180deg, an angle alone is fixed, 'auto 90deg' adds). path() coordinates start at the element's own layout position (the top left of its border box), for static, relative and absolute boxes alike, as in Chromium, so left, top and margins move the path with the box. This applies to geometry APIs, hit testing and painting, composes with translate/rotate/scale/transform in the standard order, follows later style changes and animations of offset-distance, and leaves layout of other boxes unchanged. Removing offset-path restores the box. Only path() is needed here.",
+  "tests": [
+   "motionTransforms",
+   "motionLayout",
+   "clipHitTesting",
+   "animatedTransforms",
+   "composedTransform"
+  ]
+ },
+ {
+  "id": "css-offset-path-shapes",
+  "title": "offset-path: ray() and basic shapes, with offset-position",
+  "goal": "CSS Motion Path (drafts.fxtf.org/motion-1). Builds on moving boxes along offset-path: path() (the task before this one; if that is not there, do what of it this needs). offset-path: ray(<angle>), circle(), ellipse(), inset() and polygon() must move the element's box too, in geometry APIs, hit testing and painting; today none does. ray() starts at offset-position in the containing block (normal means its center, as in Chromium; a position is used as given) and goes at the angle (0deg up, 90deg right); offset-distance is a length or a percentage of the ray length (default size closest-side); offset-rotate auto follows the ray. Basic shapes use the containing block as reference box. As in Chromium, circle() and ellipse() start at their rightmost point and run clockwise; polygon() starts at its first vertex; inset() at its top left corner, clockwise. Shapes are closed paths, so distances wrap. offset-anchor and offset-rotate work as for path().",
+  "tests": [
+   "motionTransforms",
+   "motionLayout",
+   "svgMotionPath",
+   "clipHitTesting"
+  ]
+ },
+ {
+  "id": "css-view-transition-animations",
+  "title": "View transitions run default animations on their pseudo-elements and wait for them",
+  "goal": "CSS View Transitions 1 (drafts.csswg.org/css-view-transitions-1, Baseline). Today document.startViewTransition() finishes right after ready: the ::view-transition-group/old/new pseudo-elements have no animations, document.getAnimations() is empty, and an animation the page starts with document.documentElement.animate(..., {pseudoElement: '::view-transition-new(root)'}) is not waited for (see src/web/8-view-transition.js). Required: after ready, each captured name has the UA's default CSS animations (names starting -ua-view-transition-, duration 0.25s) on ::view-transition-old(name) and ::view-transition-new(name), listed by document.getAnimations() and documentElement.getAnimations({subtree:true}) with effect.pseudoElement set, controllable like any animation (pause, finish). getComputedStyle(documentElement, '::view-transition-old(root)') reports animationName and animationDuration. Page style rules for these pseudo-elements (animation, animation-duration, animation: none) override the defaults. finished resolves, and :active-view-transition stops matching, only when no animation on the transition's pseudo-elements is still pending or running (paused counts as not finished), including page-started ones; then those animations are gone. skipTransition() ends it at once.",
+  "tests": [
+   "animationLifecycle",
+   "pseudoAnimations",
+   "cssKeyframes",
+   "frameAnimations"
+  ]
+ },
+ {
+  "id": "css-position-interpolation",
+  "title": "object-position and other position properties interpolate from keywords",
+  "goal": "CSS Values 4 'position' interpolation (drafts.csswg.org/css-values-4/#combine-positions): positions are computed to a pair of offsets from the top left (keywords become percentages) and interpolate component-wise, mixing lengths and percentages as calc(). Today object-position, offset-anchor, offset-position and perspective-origin jump or show the end value in a Web Animation or CSS transition: halfway from '0 0' to 'right bottom', getComputedStyle reports '100% 100%' instead of '50% 50%'. Halfway from '10px 10px' to 'center' is 'calc(25% + 5px) calc(25% + 5px)'. Cover CSS animations, transitions and element.animate, including four-value forms such as 'right 10px bottom 20%'. background-position and mask-position already work; keep them so. perspective-origin's computed value is in px for a rendered box, so interpolate accordingly.",
+  "tests": [
+   "paintInterpolation",
+   "inheritedTransitions",
+   "cssKeyframes",
+   "gridInterpolation"
+  ]
+ },
+ {
+  "id": "css-nesting-serialization",
+  "title": "Nested style rules serialize their relative selectors with &",
+  "goal": "CSS Nesting (drafts.csswg.org/css-nesting-1) and CSSOM: a nested style rule's selector is a relative selector that is absolutized with &, and selectorText / cssText serialize it that way, as Chromium does. Today '.a { > b {} + e, ~ f {} g, & h {} :hover {} i {} }' keeps '> b', '+ e, ~ f', 'g, & h', ':hover', 'i'; wanted: '& > b', '& + e, & ~ f', '& g, & h', '& :hover', '& i'. A complex selector that already contains & anywhere (also inside :is()) is left as written ('.d &', ':is(&) l', '&:focus'). The same holds for rules inside nested @media/@supports/@container, for insertRule() on a style rule and on nested group rules, and after setting selectorText on a nested rule. Top-level rules and rules directly scoped by @scope do not get &. The parent's cssText contains the new forms. Matching and specificity must not change. Indentation of nested group rules in cssText is not part of this task.",
+  "tests": [
+   "cssConditions",
+   "styleSources",
+   "matchedStyles",
+   "styleSheetLifetime"
+  ]
+ },
+ {
+  "id": "css-elements-from-point",
+  "title": "elementsFromPoint lists only elements whose boxes are under the point",
+  "goal": "CSSOM View (drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint): the list holds every element that has a box hit at the point, topmost first, then the root element; an ancestor is in the list only if its own box contains the point. Today every ancestor of a hit element is listed: for a 10px tall div with an overflowing 50px tall child, elementsFromPoint at y=30 gives child, parent, body, html; wanted: child, html. The same for body when its content is absolutely positioned or floated and body has no height there, and for ShadowRoot.elementsFromPoint. Ancestors that do contain the point stay, in order. elementFromPoint results must not change. display:contents elements have no box; keep what Chromium does for them.",
+  "tests": [
+   "clipHitTesting",
+   "pointerRouting",
+   "framePointerOrder",
+   "clicks"
+  ]
+ }
+]
