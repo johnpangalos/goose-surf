@@ -1652,7 +1652,7 @@ root struct Es {
     band_px: f64 = 0.0, band_py: f64 = 0.0,
     band_sig: u64[128] = [0; 128], band_prev_sig: u64[128] = [0; 128], band_dirty: bool[128] = [false; 128],
     band_dl_lo: i32[128] = [0; 128], band_dl_hi: i32[128] = [0; 128],
-    band_ranges: u32[>..] = [], strip_cur: i64 = -1,
+    band_ranges: u32[>..] = [], strip_cur: i64 = -1, captured: bool = false,
     tile_band_slot: i32[>..] = [], tile_rows: BandTileRow[>..] = [], tile_bits: u8[>..] = [],
     // A transform or group opacity can change without altering a layer's
     // own pixels. Record the last change inside each such group on the same

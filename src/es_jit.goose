@@ -3,6 +3,7 @@
 import es_vm;
 import es_typed;
 
+const HAS_VECTORS = true;  // Clang compiles this build
 extern fn es_jit_set_arenas_a(
     objs: Obj[:], props: Prop[:], els: u64[:],
     envs: Env[:], env_vals: u64[:], accessors: Accessor[:]

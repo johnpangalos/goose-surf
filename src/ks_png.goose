@@ -93,11 +93,34 @@ fn adler_rgb_repeat(state: i64, r: i64, g: i64, b: i64, pixels: i64) -> i64 {
     let ns2 = (s2 + 3 * p_mod * s1 + 3 * tri * t + p_mod * w1) % 65521;
     return (ns2 << 16) | ns1;
 }
+var sum_wide: bool = false;  // the compiler turns simple loops into vectors
 fn adler_acc(data: const u8[:], s1_in: i64, s2_in: i64) -> i64, i64 {
     let n = data.len;
     var s1 = s1_in;
     var s2 = s2_in;
     var k: i64 = 0;
+    if sum_wide {
+        // Weigh each byte by its distance from the end of its block. Written this
+        // way the compiler sums many bytes at once, and a block of 4,096 bytes
+        // stays below 2^32 even if they are all 255. The AOT compiler sums
+        // one at a time here, so it is better off with the loops below.
+        while k < n {
+            let e = min(n, k + 4096);
+            let size = e - k;
+            var sum: u32 = 0;
+            var weighted: u32 = 0;
+            var left = size as! u32;
+            for c in data[k..e] {
+                sum += c as u32;
+                weighted += (c as u32) * left;
+                left -= 1;
+            }
+            s2 += size * s1 + (weighted as i64);
+            s1 += sum as i64;
+            k = e;
+        }
+        return s1, s2;
+    }
     // Process 16 little-endian u64 words (128 bytes) as 8 independent pairs.
     // Every 16-bit lane stays <= 57120 (prefixes) and <= 40800 (weights) even on all-0xFF.
     while k + 128 <= n {
