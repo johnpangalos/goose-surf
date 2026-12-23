@@ -34,6 +34,7 @@ const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
 const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED: i64 = 34;
+const PS_PLAYING: i64 = 35; const PS_PAUSED: i64 = 36; const PS_MUTED: i64 = 37; const PS_SEEKING: i64 = 38;
 
 var ever_parsed_host: bool = false;
 
@@ -310,11 +311,29 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "invalid") { return PS_INVALID; }
     if str_eq_ascii(es, n, "visited") { return PS_VISITED; }
     if str_eq_ascii(es, n, "fullscreen")
-        || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
+        || str_eq_ascii(es, n, "autofill") { return PS_NEVER; }
+    if str_eq_ascii(es, n, "playing") { return PS_PLAYING; }
+    if str_eq_ascii(es, n, "paused") { return PS_PAUSED; }
+    if str_eq_ascii(es, n, "muted") { return PS_MUTED; }
+    if str_eq_ascii(es, n, "seeking") { return PS_SEEKING; }
+    // Media states this browser never enters.
+    if str_eq_ascii(es, n, "buffering") || str_eq_ascii(es, n, "stalled") || str_eq_ascii(es, n, "volume-locked") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
     if str_eq_ascii(es, n, "target") { return PS_TARGET; }
     if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") || str_eq_ascii(es, n, "current") { return PS_NEVER; }
     return -1;
+}
+fn sel_media(es: const Es&, n: i64) -> bool {
+    return es.nodes[n].ns == 0 && (es.nodes[n].name == A_VIDEO || str_eq_ascii(es, es.nodes[n].name, "audio"));
+}
+// `muted` reflects the content attribute, so the attribute is the state.
+fn sel_has_muted(es: const Es&, n: i64) -> bool {
+    var a: i64 = es.nodes[n].attr;
+    while a >= 0 {
+        if str_eq_ascii(es, es.attrs[a].name, "muted") { return true; }
+        a = es.attrs[a].next;
+    }
+    return false;
 }
 fn is_pseudo_el(es: const Es&, n: i64) -> bool {
     return str_eq_ascii(es, n, "before") || str_eq_ascii(es, n, "after") || str_eq_ascii(es, n, "first-line") || str_eq_ascii(es, n, "first-letter");
@@ -1062,7 +1081,7 @@ fn is_css_space(c: i64) -> bool { return c == 32 || c == 9 || c == 10 || c == 13
 fn sel_attr(es: const Es&, n: i64, lower: i64, op: i64, val: i64, d: i64) -> bool {
     // Connected nodes follow their current document, even after adoption.
     let html = es.nodes[n].ns == 0 && (!es.has_xml_docs ||
-        (es.nodes[node_root(es, n)].state & (NS_XML_DOC as u16)) == 0);
+        (es.nodes[node_root(es, n)].state & (NS_XML_DOC as u32)) == 0);
     var name = lower;
     if !html { name = d / 256; }
     let ci = (d & AS_FOLD) != 0 || ((d & AS_HTML) != 0 && html);
@@ -1210,7 +1229,7 @@ recursive fn sel_nth(es: Es&, n: i64, a: i64, b: i64, kind: i64, of: i64, scope:
 }
 fn is_disableable(es: const Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
-    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET || (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0);
+    return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET || (es.nodes[n].state & (NS_FORM_ASSOC as u32)) != 0);
 }
 fn node_disabled(es: const Es&, n: i64) -> bool {
     if !is_disableable(es, n) { return false; }
@@ -1313,7 +1332,7 @@ fn sel_radio_missing(es: Es&, n: i64) -> bool {
 // 0 barred from validation, 1 valid, 2 invalid.
 fn sel_control_validity(es: Es&, n: i64) -> i64 {
     let nm = es.nodes[n].name;
-    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0;
+    let custom = (es.nodes[n].state & (NS_FORM_ASSOC as u32)) != 0;
     if nm != A_INPUT_TAG && nm != A_TEXTAREA && nm != A_SELECT && nm != A_BUTTON && !custom { return 0; }
     if node_disabled(es, n) || (nm == A_TEXTAREA || nm == A_INPUT_TAG || custom) && attr_has(es, n, A_READONLY) { return 0; }
     if nm == A_BUTTON && !is_submit(es, n) { return 0; }
@@ -1413,6 +1432,10 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DEFINED => { return es.nodes[n].ns != 0 || !has_dash(es, nm) || es.protos.contains(nm); },
         PS_POPOVER => { return (es.nodes[n].state & 256) != 0; },
         PS_MODAL => { return (es.nodes[n].state & 512) != 0; },
+        PS_PLAYING => { return sel_media(es, n) && (es.nodes[n].state & NS_PLAYING) != 0; },
+        PS_PAUSED => { return sel_media(es, n) && (es.nodes[n].state & NS_PLAYING) == 0; },
+        PS_MUTED => { return sel_media(es, n) && sel_has_muted(es, n); },
+        PS_SEEKING => { return sel_media(es, n) && (es.nodes[n].state & NS_SEEKING) != 0; },
         PS_DEFAULT => { return sel_default(es, n); },
         PS_IN_RANGE => { return sel_range(es, n) == 1; },
         PS_OUT_RANGE => { return sel_range(es, n) == 2; },

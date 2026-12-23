@@ -405,7 +405,7 @@ struct DNodeExt {
 struct DNode {
     kind: u8 = 0,
     sdirty: u8 = 0,      // 1: it and what's under it need styles again; 2: and have them
-    state: u16 = 0,      // NS_* bits
+    state: u32 = 0,      // NS_* bits
     name: i32 = -1,      // atom: local name
     ns: i32 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
     parent: i32 = -1,
@@ -435,6 +435,8 @@ const NS_INDETERMINATE: i64 = 32;
 const NS_FORM_ASSOC: i64 = 64;
 const NS_DOM_IMAGE: i64 = 16384; // SVG image loaded by the DOM rather than the CSS image cache
 const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML document
+const NS_PLAYING: i64 = 65536; // media element whose paused is false
+const NS_SEEKING: i64 = 131072;
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
 struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
