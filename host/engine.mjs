@@ -209,7 +209,7 @@ export class Engine {
   }
   #write(message) {
     if (this.#exited) return;
-    if (message.t === 'commit' && message._rawHtml) {
+    if ((message.t === 'commit' || message.t === 'enter') && message._rawHtml) {
       const { html: _h, _rawHtml, ...crest } = message;
       if (this.#process.writeCommitHtmlRaw &&
           this.#process.writeCommitHtmlRaw(JSON.stringify(crest), _rawHtml.bytes, !!message.opts?.documentStream)) return;
@@ -229,14 +229,16 @@ export class Engine {
         this.#process.writeLine(JSON.stringify({ ...env, r: { ...rest, body: mat } }));
         return;
       }
-      if (message.id === -1 && r.documentStream !== undefined && r._rawBytes &&
-          message.place === undefined && !message.burst) {
-        if (this.#process.writeDocumentStreamRaw &&
+      if (message.id === -1 && r.documentStream !== undefined && r._rawBytes) {
+        if (message.place === undefined && !message.burst &&
+            this.#process.writeDocumentStreamRaw &&
             this.#process.writeDocumentStreamRaw(r.documentStream, r._rawBytes.bytes, !!r.end)) return;
         const text = new TextDecoder('utf-8').decode(r._rawBytes);
-        if (text.length >= 256 && this.#process.writeDocumentStream &&
+        if (message.place === undefined && !message.burst && text.length >= 256 &&
+            this.#process.writeDocumentStream &&
             this.#process.writeDocumentStream(r.documentStream, text, !!r.end)) return;
-        this.#process.writeLine(JSON.stringify({ t: 'fetched', id: -1, r: { documentStream: r.documentStream, text, end: !!r.end } }));
+        const { _rawBytes, ...rrest } = r;
+        this.#process.writeLine(JSON.stringify({ ...message, r: { ...rrest, text } }));
         return;
       }
       if (message.id === -1 && r.documentStream !== undefined && typeof r.text === 'string' &&
