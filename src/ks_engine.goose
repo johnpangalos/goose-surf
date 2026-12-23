@@ -427,6 +427,7 @@ fn boot_record(es: const Es&, first: i64) {
 // comes up to there is shared by every engine that comes of this process.
 fn main() {
     var line: u8[>..] = [];
+    sum_wide = HAS_VECTORS;
     var es = Es {};
     es_init(es);
     dom_init(es);

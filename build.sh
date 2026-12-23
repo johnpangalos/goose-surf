@@ -52,6 +52,7 @@ fi
 append_region_hooks() {
   cat >> "$1" <<'EOF'
 #if defined(__linux__)
+#include <fcntl.h>
 long ks_rt_region_count(void) { return gs_nregions; }
 int ks_rt_region_span(long i, void **base, size_t *used) {
     if (i < 0 || i >= gs_nregions || !gs_regions[i].stack) return 0;
@@ -61,6 +62,24 @@ int ks_rt_region_span(long i, void **base, size_t *used) {
     *base = (void *)b;
     *used = (size_t)(t - b);
     return 1;
+}
+/* Pages are forked from one process. It maps the data stacks they are going
+   to need all at once, which saves each page three system calls a stack. */
+void ks_rt_spare_regions(void) {
+    size_t usable = gs_region_usable, size = usable + gs_region_gap;
+    if (gs_spares || usable < gs_region_reserve) return; /* the system has refused one before */
+    uint8_t *p = mmap(NULL, size * GS_SPARES, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return;
+    char huge[64] = "[always]";
+    int fd = open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { ssize_t n = read(fd, huge, sizeof huge - 1); huge[n > 0 ? n : 0] = 0; close(fd); }
+    for (long i = 0; i < GS_SPARES; i++) {
+        uint8_t *at = p + size * i;
+        if (mprotect(at + usable, size - usable, PROT_NONE)) gs_panic("cannot protect data stack guard gap");
+        if (strstr(huge, "[always]")) madvise(at, 2u << 20, MADV_NOHUGEPAGE);
+    }
+    gs_spare = p; gs_spare_usable = usable; gs_spares = GS_SPARES;
 }
 #endif
 EOF
@@ -76,7 +95,24 @@ s = open(p, 'r', encoding='utf-8').read()
 old = 'GS_API int g_os_line(GRef out) { GArray a; memcpy(&a,g_rt_addr(out),sizeof a); int64_t start=a.len; int c; int any=0; while((c=fgetc(stdin))!=EOF) { any=1; if(c==10) break; unsigned char b=(unsigned char)c; g_rt_bytes(&a,&b,1); } if(a.len>start && a.data[a.len-1]==13) a.len--; memcpy(g_rt_addr(out),&a,sizeof a); return any; }'
 new = 'GS_API int g_os_line(GRef out) { GArray a; memcpy(&a,g_rt_addr(out),sizeof a); static char *g_lb=NULL; static size_t g_lc=0; ssize_t n=getline(&g_lb,&g_lc,stdin); if(n<=0) return 0; if(g_lb[n-1]==10) n--; if(n>0 && g_lb[n-1]==13) n--; if(n>0) g_rt_bytes(&a,g_lb,(int64_t)n); memcpy(g_rt_addr(out),&a,sizeof a); return 1; }'
 if old in s:
-    open(p, 'w', encoding='utf-8').write(s.replace(old, new))
+    s = s.replace(old, new)
+# Converting a float with as! takes a slow remainder even for values that fit.
+old = 'GS_API uint64_t g_float_wrap(double a) {'
+s = s.replace(old, old + ' if(a>-0x1p63 && a<0x1p63) return (uint64_t)(int64_t)a;')
+old = 'static uint8_t *gs_os_reserve(size_t usable, size_t size) {'
+if sys.platform == 'linux' and old in s:
+    s = s.replace(old, '''#define GS_SPARES 128
+static uint8_t *gs_spare;
+static size_t gs_spare_usable;
+static long gs_spares;
+''' + old + '''
+    if (gs_spares > 0 && usable == gs_spare_usable) {
+        uint8_t *spare = gs_spare;
+        gs_spare += size;
+        gs_spares--;
+        return spare;
+    }''')
+open(p, 'w', encoding='utf-8').write(s)
 PY
   fi
 }

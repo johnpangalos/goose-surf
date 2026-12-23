@@ -1304,6 +1304,19 @@ fn shape_part(es: const Es&, b: i64, s: const Shape&, how: i64) -> Shape {
     if how == 2 { return shape_inset(s, 0.0, r0((lb_bt(es, q) + lb_pt(es, q)) * z), r0((lb_br(es, q) + lb_pr(es, q)) * z), r0((lb_bb(es, q) + lb_pb(es, q)) * z), r0((lb_bl(es, q) + lb_pl(es, q)) * z)); }
     return s;
 }
+// The background of a row, a group of rows or a column shows only behind its
+// cells when there is space between them. The table's info then, or -1.
+fn cells_filled(es: const Es&, b: i64) -> i64 {
+    let kind = es.boxes[b].kind;
+    if kind != BX_ROW && kind != BX_GROUP && kind != BX_COL { return -1; }
+    var tbl = es.boxes[b].parent;
+    while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
+    let id = if tbl >= 0 { bx_tbl(es, tbl) } else { -1 };
+    if id < 0 || table_collapsed(es, tbl) { return -1; }
+    // A short row leaves uncovered slots even with no border spacing.
+    let sparse = kind == BX_COL && es.tinfo[id].cells_n < es.tinfo[id].nc * es.tinfo[id].nr;
+    return if sparse || table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0 { id } else { -1 };
+}
 // A box's background: its colour and images, in a shape.
 fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
     let st = es.boxes[b].st;
@@ -1312,12 +1325,8 @@ fn draw_backgrounds(es: Es&, b: i64, s: const Shape&, r: Rect) {
     if (color & 255) == 0 && !images { return; }
     let bk = es.boxes[b].kind;
     if bk == BX_ROW || bk == BX_GROUP || bk == BX_COL {
-        var tbl = es.boxes[b].parent;
-        while tbl >= 0 && es.boxes[tbl].kind != BX_TABLE { tbl = es.boxes[tbl].parent; }
-        let id = if tbl >= 0 { bx_tbl(es, tbl) } else { -1 };
-        // A short row leaves uncovered slots even with no border spacing.
-        let sparse = id >= 0 && bk == BX_COL && es.tinfo[id].cells_n < es.tinfo[id].nc * es.tinfo[id].nr;
-        if id >= 0 && !table_collapsed(es, tbl) && (sparse || table_spacing(es, tbl) > 0.0 || table_rowspacing(es, tbl) > 0.0) {
+        let id = cells_filled(es, b);
+        if id >= 0 {
             let t = es.tinfo[id];
             let ox0 = es.cx0; let oy0 = es.cy0; let ox1 = es.cx1; let oy1 = es.cy1;
             let last = list_len(es, st, X_BACKGROUND_IMAGE) - 1;

@@ -552,6 +552,7 @@ static void probe_module(const char *exe_dir, size_t dir_len, const char *suffix
   } else dst[0] = 0;
 }
 
+__attribute__((weak)) void ks_rt_spare_regions(void);
 static void serve(void) {
   pid_t self = getpid();
   signal(SIGCHLD, SIG_DFL);
@@ -573,6 +574,7 @@ static void serve(void) {
      children apply it directly without repeating 5 VFS opens per page. */
   cached_landlock = create_landlock_ruleset(assets_dir);
   if (cached_landlock < 0) { perror("ks-engine: Landlock required"); stop_factory(70); }
+  if (ks_rt_spare_regions) ks_rt_spare_regions();
   struct page_usage *children = NULL;
   size_t used = 0, capacity = 0;
   struct pollfd *ends = NULL;

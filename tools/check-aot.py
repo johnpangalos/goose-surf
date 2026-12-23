@@ -55,6 +55,8 @@ def profile():
         'nodes': 2, 'bytes': 5, 'fdata': 3,
         # A row of all the properties for every distinct style.
         'cvals': 16, 'styles': 2,
+        # Every step of an SVG filter keeps four doubles a pixel.
+        'fpx': 12,
     }
     for name, weight in weights.items():
         print(GLOBAL_REGIONS + 1 + owners.index(name), weight)

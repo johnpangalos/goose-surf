@@ -1,6 +1,7 @@
 // Zero-import JIT stub for the Wasm AOT backend (KS_ENGINE_BACKEND=aot).
 import es_vm;
 
+const HAS_VECTORS = false;
 fn jit_on_gc() {}
 fn jit_on_script_gc() {}
 fn jit_precompile_prelude(es: Es&) { let _e = es.realm; }
