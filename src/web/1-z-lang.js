@@ -48,12 +48,13 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     } finally { if (!done) shut(r.it); }
   };
   const count = (it, n, what) => sure(it, () => { const x = Number(n); if (x !== x) throw new RangeError(`${String(n)} must be positive`); const i = Math.trunc(x); if (i < 0) throw new RangeError(`${String(n)} must be positive`); return i; });
+  const isObject = v => v !== null && (typeof v === 'object' || typeof v === 'function');
   const flat = v => {
-    if (v === null || typeof v !== 'object') throw new TypeError(`${String(v)} is not an object`);
+    if (!isObject(v)) throw new TypeError(`${String(v)} is not an object`);
     const f = v[Symbol.iterator];
     if (f === undefined || f === null) return { it: v, next: v.next };
     const it = f.call(v);
-    if (it === null || typeof it !== 'object') throw new TypeError('Result of the Symbol.iterator method is not an object');
+    if (!isObject(it)) throw new TypeError('Result of the Symbol.iterator method is not an object');
     return { it, next: it.next };
   };
   const object = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Iterator.prototype method called on incompatible receiver'); };
@@ -90,6 +91,64 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     every(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return true; const v = s.value; if (!sure(this, () => fn(v, i))) { shut(this); return false; } } },
     find(fn) { object(this); sure(this, () => callable(fn)); const r = direct(this); for (let i = 0; ; i++) { const s = step(r); if (s.done) return undefined; const v = s.value; if (sure(this, () => fn(v, i))) { shut(this); return v; } } },
   });
+  // closes every input still open, last first; the first error is the one thrown
+  const shutAll = (open, failed, error) => {
+    for (let i = open.length - 1; i >= 0; i--) {
+      if (open[i] === null) continue;
+      try { shut(open[i].it); } catch (e) { if (!failed) { failed = true; error = e; } }
+    }
+    if (failed) throw error;
+  };
+  // runs `f`; if it fails, closes the inputs opened so far
+  const orShutAll = (open, f) => { try { return f(); } catch (e) { shutAll(open, true, e); } };
+  const iterate = v => {
+    const f = callable(v[Symbol.iterator], 'Symbol.iterator'), it = f.call(v);
+    if (!isObject(it)) throw new TypeError('Result of the Symbol.iterator method is not an object');
+    return { it, next: it.next };
+  };
+  const zipOptions = (iterables, options) => {
+    if (!isObject(iterables)) throw new TypeError(`${String(iterables)} is not an object`);
+    if (options !== undefined && !isObject(options)) throw new TypeError(`${String(options)} is not an object`);
+    let mode = options === undefined ? undefined : options.mode;
+    if (mode === undefined) mode = 'shortest';
+    if (mode !== 'shortest' && mode !== 'longest' && mode !== 'strict') throw new TypeError(`${String(mode)} is not a zip mode`);
+    const padding = mode === 'longest' && options !== undefined ? options.padding : undefined;
+    if (padding !== undefined && !isObject(padding)) throw new TypeError('padding is not an object');
+    return { mode, padding };
+  };
+  // the helper behind zip and zipKeyed: an entry of `open` turns null once its input has ended
+  const joint = (open, mode, padding, finish) => {
+    const run = function* () {
+      if (!open.length) return;
+      for (;;) {
+        const results = [];
+        for (let i = 0; i < open.length; i++) {
+          if (open[i] === null) { results.push(padding[i]); continue; }
+          let done, value;
+          try { const s = step(open[i]); done = s.done; if (!done) value = s.value; } catch (e) { open[i] = null; shutAll(open, true, e); }
+          if (!done) { results.push(value); continue; }
+          open[i] = null;
+          if (mode === 'shortest') { shutAll(open); return; }
+          if (mode === 'strict') {
+            const uneven = () => shutAll(open, true, new TypeError('Iterators passed to a strict zip have different lengths'));
+            if (i !== 0) uneven();
+            for (let k = 1; k < open.length; k++) {
+              let ended;
+              try { ended = step(open[k]).done; } catch (e) { open[k] = null; shutAll(open, true, e); }
+              if (!ended) uneven();
+              open[k] = null;
+            }
+            return;
+          }
+          if (open.every(r => r === null)) return;
+          results.push(padding[i]);
+        }
+        let resumed = false;
+        try { yield finish(results); resumed = true; } finally { if (!resumed) shutAll(open); }
+      }
+    };
+    return lazy({ return() { shutAll(open); } }, run());
+  };
   const wrapped = Object.create(proto);
   adds(wrapped, {
     next() { const r = this[STATE]; return r.next.call(r.it); },
@@ -109,6 +168,38 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     concat(...items) {
       const open = items.map(x => { if (x === null || typeof x !== 'object') throw new TypeError(`${String(x)} is not an object`); return [x, callable(x[Symbol.iterator], 'Symbol.iterator')]; });
       return lazy({}, (function* () { for (const [x, f] of open) { const it = f.call(x); yield* walk({ it, next: it.next }, function* (v) { yield v; }); } })());
+    },
+    zip(iterables, options = undefined) {
+      const { mode, padding: given } = zipOptions(iterables, options);
+      const input = iterate(iterables), open = [];
+      for (;;) {
+        let done, value;
+        orShutAll(open, () => { const s = step(input); done = s.done; if (!done) value = s.value; });
+        if (done) break;
+        orShutAll([input, ...open], () => { open.push(flat(value)); });
+      }
+      const padding = new Array(open.length).fill(undefined);
+      if (given !== undefined) orShutAll(open, () => {
+        const pad = iterate(given);
+        let more = true;
+        for (let i = 0; more && i < open.length; i++) { const s = step(pad); if (s.done) more = false; else padding[i] = s.value; }
+        if (more) shutAll([pad]);
+      });
+      return joint(open, mode, padding, results => results);
+    },
+    zipKeyed(iterables, options = undefined) {
+      const { mode, padding: given } = zipOptions(iterables, options);
+      const keys = [], open = [];
+      for (const key of Reflect.ownKeys(iterables)) orShutAll(open, () => {
+        const d = Reflect.getOwnPropertyDescriptor(iterables, key);
+        if (d === undefined || !d.enumerable) return;
+        const value = iterables[key];
+        if (value === undefined) return;
+        keys.push(key);
+        open.push(flat(value));
+      });
+      const padding = orShutAll(open, () => keys.map(key => given === undefined ? undefined : given[key]));
+      return joint(open, mode, padding, results => { const o = Object.create(null); keys.forEach((key, i) => { o[key] = results[i]; }); return o; });
     },
   });
 })();
