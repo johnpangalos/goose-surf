@@ -405,7 +405,7 @@ struct DNodeExt {
 struct DNode {
     kind: u8 = 0,
     sdirty: u8 = 0,      // 1: it and what's under it need styles again; 2: and have them
-    state: u16 = 0,      // NS_* bits
+    state: u32 = 0,      // NS_* bits
     name: i32 = -1,      // atom: local name
     ns: i32 = 0,         // 0 HTML, 1 SVG, 2 MathML, 3 none
     parent: i32 = -1,

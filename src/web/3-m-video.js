@@ -272,23 +272,32 @@ const mediaTime = s => !s ? 0 : s.clock == null ? s.time :
 const mediaCues = (n,tick = false) => {
   if (n[TRACK]) for (const track of n[TRACK][TRACK]) updateActiveCues(track,tick);
 };
+// The bits :playing, :paused and :seeking read.
+const PLAYING_STATE = 65536, SEEKING_STATE = 131072;
+const mediaBits = (n,s) => {
+  const old = $.state(n);
+  const next = old & ~(PLAYING_STATE | SEEKING_STATE) | (s.playing ? PLAYING_STATE : 0) | (s.seeking ? SEEKING_STATE : 0);
+  if (next !== old) $.setState(n,next);
+};
 const releaseDecoder = s => {
   if (s.decoder && s.movie?.codec) $.videoCodec([-s.movie.codec,s.decoder],null);
   else if (s.decoder) $.video(null,s.decoder);
   s.decoder = 0;
 };
-const stopMovie = s => {
+const stopMovie = (n,s) => {
   clearTimeout(s.timer);
   s.time = mediaTime(s);
   s.clock = null;
   s.playing = false;
+  mediaBits(n,s);
   releaseDecoder(s);
 };
 const rejectPlays = (pending,name) => {
   for (const p of pending.splice(0)) p.reject(new DOMException('Playback interrupted',name));
 };
 const failMedia = (n,s,code) => {
-  stopMovie(s);
+  s.seeking = false;
+  stopMovie(n,s);
   s.error = {code, message:code === 3 ? 'Video decode failed' : 'Unsupported media source'};
   rejectPlays(s.pending,'NotSupportedError');
   fireSimple(n,'error');
@@ -366,7 +375,7 @@ const nextFrame = (n,s) => {
     mediaCues(n,true);
     if (t >= duration) {
       if (n.loop && s.playing) { seekMedia(n,0); return; }
-      stopMovie(s);
+      stopMovie(n,s);
       s.ended = true;
       fireSimple(n,'timeupdate');
       fireSimple(n,'pause');
@@ -401,11 +410,13 @@ const seekMedia = (n,time) => {
   s.time = Math.min(s.time,s.movie.duration);
   if (s.seeking) return;
   s.seeking = true;
+  mediaBits(n,s);
   queueTask(() => {
     if (n[MOVIE] !== s) return;
     fireSimple(n,'seeking');
     if (n[MOVIE] !== s) return;
     s.seeking = false;
+    mediaBits(n,s);
     if (!showVideoFrame(n,s,s.time)) { failMedia(n,s,3); return; }
     if (!s.playing) releaseDecoder(s);
     s.started = true;
@@ -423,6 +434,7 @@ K.playMedia = n => {
     K.syncTextTracks(n);
     if (s.ended) seekMedia(n,0);
     s.playing = true;
+    mediaBits(n,s);
     queueTask(() => { if (n[MOVIE] === s) fireSimple(n,'play'); });
     if (!s.ready) queueTask(() => { if (n[MOVIE] === s && !s.ready) fireSimple(n,'waiting'); });
   }
@@ -432,7 +444,7 @@ K.playMedia = n => {
 K.pauseMedia = n => {
   const s = n[MOVIE];
   if (!s?.playing) return;
-  stopMovie(s);
+  stopMovie(n,s);
   const pending = s.pending.splice(0);
   queueTask(() => {
     if (n[MOVIE] === s) fireSimple(n,'pause');
@@ -525,7 +537,8 @@ K.media = (n,force = false) => {
   if ($.connected(n)) s.attached = true;
   if (!force && (s.key === key || (s.movie && s.child && src === null))) return;
   if (force || (s.key && s.key !== '[]')) {
-    stopMovie(s);
+    s.seeking = false;
+    stopMovie(n,s);
     cancelLoad(s.request);
     settleMedia(s);
     rejectPlays(s.pending,'AbortError');

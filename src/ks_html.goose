@@ -383,9 +383,9 @@ fn h_create(es: Es&, name: i64) -> i64 {
         es.hp_prebuilt = -1;
     }
     let c = tag_code(es, name);
-    if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | (NS_CHECKED as u16); }
-    if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | (NS_SELECTED as u16); }
-    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
+    if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | (NS_CHECKED as u32); }
+    if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | (NS_SELECTED as u32); }
+    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u32); }
     h_seen(es, n, c, name);
     return n;
 }
@@ -703,7 +703,7 @@ fn h_foreign_el(es: Es&, name: i64, ns: i64) {
     }
     h_put(es, n);
     es.hp_stack.push(n);
-    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
+    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u32); }
     if es.h.selfclose { h_pop(es); }
 }
 // xlink:, xml: and xmlns attributes of foreign elements have namespaces.
@@ -1432,7 +1432,7 @@ fn h_eof(es: Es&) {
             IM_AFTER_HEAD => { h_keep_attrs_body(es); },
             IM_TEXT => {
                 let t = h_top(es);
-                if t >= 0 && node_code(es, t) == HT_SCRIPT { es.nodes[t].state = es.nodes[t].state | (NS_SCRIPT_DONE as u16); }
+                if t >= 0 && node_code(es, t) == HT_SCRIPT { es.nodes[t].state = es.nodes[t].state | (NS_SCRIPT_DONE as u32); }
                 h_pop(es);
                 es.h.mode = es.h.omode;
             },

@@ -1589,7 +1589,7 @@ K.image = (n, force = false) => {
 };
 // ------------------------------------------ Content-Security-Policy
 let policies = [];
-const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) policies.push(d); } };
+const addPolicy = text => { for (const p of text.split(',')) { const d = new Map(); for (const part of p.split(';')) { const [n, ...v] = part.trim().split(/\s+/); if (n && !d.has(lc(n))) d.set(lc(n), v); } if (d.size) { d.text = p.trim(); policies.push(d); } } };
 const sourceAllows = (src, u) => {
   if (src === '*') return /^(https?|wss?):$/.test(u.protocol);
   if (src === "'self'") return u.origin === new URL(K.url).origin;
@@ -1611,6 +1611,8 @@ K.inlineAllowed = () => K.may('scripts') && policies.every(p => {
 // The element is null for what a module imports.
 const allowed = (n, kind, url) => {
   if (kind === 'script' && !K.may('scripts')) return false;
+  // Every policy that refuses reports its own violation.
+  let ok = true;
   for (const p of policies) {
     const name = [kind + '-src-elem', kind + '-src', 'default-src'].find(x => p.has(x));
     if (!name) continue;
@@ -1622,9 +1624,10 @@ const allowed = (n, kind, url) => {
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
     const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
     G.console.error(`Refused to ${what} because it violates the following Content Security Policy directive: "${name} ${list.join(' ')}".`);
-    return false;
+    reportViolation(p, kind, url);
+    ok = false;
   }
-  return true;
+  return ok;
 };
 K.style = (n, parsed) => {
   if (policies.length && !allowed(n, 'style')) { $.setValue(n, ''); return; }
