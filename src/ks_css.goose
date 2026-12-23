@@ -227,6 +227,7 @@ fn css_init(es: Es&) {
         es.css_types.push(ty);
         es.css_worded.push(false);
         es.css_inh.push(inh);
+        if inh { es.css_inh_list.push(id as i32); }
         es.css_init.push(CVal {});
         let s = atom(es, txt[..]);
         let mark = es.decls.len;
@@ -2818,9 +2819,52 @@ fn css_font(es: Es&, m: i64, n: i64, hi: i64, imp: bool) {
 // ------------------------------------------------------------ style sheets
 // Position after the block or statement starting at p: skips strings,
 // comments and nested brackets. Stops at a top-level `stop` or at hi.
+// Stop-character lookup table for css_scan: marks \, ", ', /, (, ), [, ], {, }, ;, ,, :, !, |.
+const CSS_SCAN_STOP: u8[128] = [
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    0,1,1,0,0,0,0,1, 1,1,0,0,1,0,0,1,
+    0,0,0,0,0,0,0,0, 0,0,1,1,0,0,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,1,1,1,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0, 0,0,0,1,1,1,0,0,
+];
 fn css_scan(es: const Es&, p: i64, hi: i64, s1: i64, s2: i64, s3: i64) -> i64 {
     var i = p;
     var depth: i64 = 0;
+    let fast = (s1 < 0 || (s1 < 128 && CSS_SCAN_STOP[s1] != 0)) &&
+               (s2 < 0 || (s2 < 128 && CSS_SCAN_STOP[s2] != 0)) &&
+               (s3 < 0 || (s3 < 128 && CSS_SCAN_STOP[s3] != 0));
+    if fast {
+        while i < hi {
+            let c = es.units[i] as i64;
+            if c >= 128 || CSS_SCAN_STOP[c] == 0 { i += 1; continue; }
+            if c == '\\' { i += 2; continue; }
+            if c == '"' || c == '\'' {
+                i += 1;
+                while i < hi && es.units[i] as i64 != c { if es.units[i] as i64 == '\\' { i += 1; } i += 1; }
+                i += 1;
+                continue;
+            }
+            if c == '/' {
+                if i + 1 < hi && es.units[i + 1] as i64 == '*' {
+                    i += 2;
+                    while i + 1 < hi && !(es.units[i] as i64 == '*' && es.units[i + 1] as i64 == '/') { i += 1; }
+                    i += 2;
+                    continue;
+                }
+                if depth == 0 && (c == s1 || c == s2 || c == s3) { return i; }
+                i += 1;
+                continue;
+            }
+            if depth == 0 && (c == s1 || c == s2 || c == s3) { return i; }
+            if c == '(' || c == '[' || c == '{' { depth += 1; }
+            else if (c == ')' || c == ']' || c == '}') && depth > 0 { depth -= 1; }
+            i += 1;
+        }
+        return hi;
+    }
     while i < hi {
         let c = es.units[i] as i64;
         if c == '\\' { i += 2; continue; }
@@ -6360,13 +6404,10 @@ fn remember_values(es: Es&) {
         }
     }
 }
-fn style_reset(es: Es&, st: i64) {
-    es.styles[st].own_color = false;
-    let parent = es.styles[st].parent;
-    let at = es.styles[st].values;
-    for p in NX {
-        if parent >= 0 && es.css_inh[p] { es.cvals[at + p] = es.cvals[es.styles[parent].values + p]; }
-        else { es.cvals[at + p] = es.css_init[p]; }
+fn style_reset_vals(es: Es&, st: i64, parent: i64, at: i64) {
+    if parent >= 0 {
+        let pv = es.styles[parent].values as i64;
+        for p in es.css_inh_list { es.cvals[at + (p as i64)] = es.cvals[pv + (p as i64)]; }
     }
     // Reapplying the cascade for animation starts from the same
     // inherited scale. style_zoom applies the element's own zoom once.
@@ -6379,20 +6420,31 @@ fn style_reset(es: Es&, st: i64) {
         }
     }
 }
+fn style_reset(es: Es&, st: i64) {
+    es.styles[st].own_color = false;
+    es.styles[st].has_own_kept = false;
+    let parent = es.styles[st].parent;
+    es.styles[st].kept_mask = if parent >= 0 { es.styles[parent].kept_mask } else { 0 };
+    let at = es.styles[st].values as i64;
+    es.cvals[at..at + NX].copy_from(es.css_init[..]);
+    style_reset_vals(es, st, parent, at);
+}
 // Start a style inheriting from `parent` (a style index or -1).
 fn style_new(es: Es&, node: i64, parent: i64) -> i64 {
     let st = es.styles.len;
     var vars: i64 = -1;
     var feat_owner: i32 = -1;
+    var kept_mask: u64 = 0;
     if parent >= 0 {
         vars = es.styles[parent].vars;
         feat_owner = es.styles[parent].feat_owner;
+        kept_mask = es.styles[parent].kept_mask;
     }
     vars = css_vars_start(es, vars);
-    es.styles.push(Style { node: node as i32, parent: parent as i32, values: es.cvals.len as i32, vars: vars as i32, feat_owner: feat_owner });
     let at = es.cvals.len;
-    es.cvals.resize(at + NX, CVal {});
-    style_reset(es, st);
+    es.styles.push(Style { node: node as i32, parent: parent as i32, values: at as i32, vars: vars as i32, feat_owner: feat_owner, kept_mask: kept_mask });
+    es.cvals.append(es.css_init[..]);
+    style_reset_vals(es, st, parent, at);
     return st;
 }
 // What a drawing shows is as big as it is whatever the zoom, which the drawing
@@ -9042,6 +9094,8 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
 fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
     es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key, scope: es.cur_root });
     es.styles[st].vars = (es.cvars.len - 1) as i32;
+    es.styles[st].has_own_kept = true;
+    es.styles[st].kept_mask = es.styles[st].kept_mask | ((1 as u64) << ((name & 63) as u64));
     let hit = es.keep_bits.get(name);
     if hit {
         let bits: i64 = hit;
@@ -9083,10 +9137,28 @@ fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, 
     // ordinary declarations on top. Once we reach that boundary a query
     // for ordinary names can move straight to the parent style.
     var custom = false;
-    for x in names { if x >= 0 && str_starts_ascii(es, x, "--") { custom = true; break; } }
+    var want: u64 = 0;
+    for x in names {
+        if x >= 0 {
+            if str_starts_ascii(es, x, "--") { custom = true; break; }
+            want = want | ((1 as u64) << ((x & 63) as u64));
+        }
+    }
+    if !custom {
+        if (ss[st0].kept_mask & want) == 0 { return -1, -1; }
+        if !up && !ss[st0].has_own_kept { return -1, -1; }
+    }
     var st = st0;
     while st >= 0 {
         let parent = ss[st].parent;
+        if !custom {
+            if (ss[st].kept_mask & want) == 0 { break; }
+            if !ss[st].has_own_kept {
+                if !up { break; }
+                st = parent;
+                continue;
+            }
+        }
         var stop: i64 = -1;
         if parent >= 0 { stop = ss[parent].vars; }
         var v = ss[st].vars;

@@ -4293,6 +4293,70 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                 if (mode == 2.0) return pv_from_f64(ok ? (double)x->c : 0.0);
                 return pv_from_f64(ok ? (double)tlen : 0.0);
             }
+            if (nid == 1578 && fo->b < 0 && ctx->world == 0 && (ctx->meta_flags & (2 | 16)) == 0 &&
+                ctx->nodes != NULL && argc >= 3 && args[2] < PV_TAG) {
+                /* $.walkNext(at, root, show): TreeWalker traversal without crossing into Goose */
+                double sd = pv_f64(args[2]);
+                if (isfinite(sd) && sd >= 0.0 && sd <= 4294967295.0 &&
+                    args[0] >= PV_TAG && pv_k(args[0]) == VK_OBJ &&
+                    args[1] >= PV_TAG && pv_k(args[1]) == VK_OBJ) {
+                    const GsObj *ao = &ctx->objs[pv_r(args[0])];
+                    const GsObj *ro = &ctx->objs[pv_r(args[1])];
+                    if (ao->cls == OC_NODE && ro->cls == OC_NODE) {
+                        int64_t at = ao->a, root = ro->a, nlim = ctx->lens[14];
+                        if (at >= 0 && at < nlim && root >= 0 && root < nlim) {
+                            uint32_t show = (uint32_t)sd;
+                            int64_t c = ctx->nodes[at].first;
+                            if (c < 0) {
+                                int64_t q = at;
+                                while (q >= 0 && q != root) {
+                                    if (ctx->nodes[q].next >= 0) { c = ctx->nodes[q].next; break; }
+                                    q = ctx->nodes[q].parent;
+                                }
+                            }
+                            while (c >= 0 && c < nlim) {
+                                uint8_t k = ctx->nodes[c].kind;
+                                if (k >= 1 && k <= 32 && (show & (1u << (k - 1))) != 0) break;
+                                int64_t f = ctx->nodes[c].first;
+                                if (f >= 0) { c = f; continue; }
+                                int64_t q = c;
+                                c = -1;
+                                while (q >= 0 && q != root) {
+                                    if (ctx->nodes[q].next >= 0) { c = ctx->nodes[q].next; break; }
+                                    q = ctx->nodes[q].parent;
+                                }
+                            }
+                            if (c < 0) return PV_NULL;
+                            if (c < nlim && ctx->nodes[c].wrap >= 0) return pv_tag(VK_OBJ, ctx->nodes[c].wrap);
+                        }
+                    }
+                }
+            }
+            if (nid == 1585 && fo->b < 0 && argc >= 1 && args[0] >= PV_TAG && pv_k(args[0]) == VK_STR) {
+                /* $.asciiLower(s): zero-alloc fast return for already-lowercase strings */
+                const GsStr *ss = &ctx->strs[pv_r(args[0])];
+                const uint16_t *u = ctx->units + ss->start;
+                int64_t sl = ss->len;
+                int has_up = 0;
+                for (int64_t i = 0; i < sl; i++) {
+                    uint16_t c = u[i];
+                    if (c >= 65 && c <= 90) { has_up = 1; break; }
+                }
+                if (!has_up) return args[0];
+            }
+            if (nid == 1586 && fo->b < 0 && argc >= 1 && args[0] >= PV_TAG && pv_k(args[0]) == VK_STR) {
+                /* $.validAttrName(s): direct ASCII validation */
+                const GsStr *ss = &ctx->strs[pv_r(args[0])];
+                int64_t sl = ss->len;
+                if (sl == 0) return PV_FALSE;
+                const uint16_t *u = ctx->units + ss->start;
+                for (int64_t i = 0; i < sl; i++) {
+                    uint16_t c = u[i];
+                    if (c == 0 || c == 9 || c == 10 || c == 12 || c == 13 ||
+                        c == ' ' || c == '/' || c == '=' || c == '>') return PV_FALSE;
+                }
+                return PV_TRUE;
+            }
             if (nid == 1604 && fo->b < 0 && ctx->lens[25] >= 0) {
                 /* $.clockTicks(): monotonic 100us ticks since page start */
                 struct timespec ts;
@@ -4514,6 +4578,9 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                     }
                     return jit_yield(ctx, JIT_REQ_TO_STR, (int64_t)a0, 0, 0, 0, 0, 0, NULL, NULL);
                 }
+            }
+            if (nid == 520) { /* Boolean(x) */
+                return (argc >= 1 && jit_h_truthy(ctx, args[0])) ? PV_TRUE : PV_FALSE;
             }
             if (nid == 301) { /* Array.isArray(x) */
                 uint64_t x = argc > 0 ? args[0] : PV_UNDEF;

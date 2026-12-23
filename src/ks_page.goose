@@ -1467,7 +1467,7 @@ fn frame_at(es: Es&, s: Str, i: i64) -> i64, i64, i64, i64, i64 {
     return name, url, got[1], got[0], z;
 }
 // A string of what's already in es.units.
-fn str_part(es: Es&, a: i64, z: i64) -> i64 { es.strs.push(Str { start: a, len: z - a }); return es.strs.len - 1; }
+fn str_part(es: Es&, a: i64, z: i64) -> i64 { return str_push(es, Str { start: a, len: z - a }); }
 fn frame_first(es: Es&, s: Str) -> i64, i64, i64 {
     var i = s.start;
     while i < s.start + s.len {
@@ -1480,7 +1480,7 @@ fn frame_first(es: Es&, s: Str) -> i64, i64, i64 {
 // A stack's text, as the protocol's call frames.
 fn out_frames(es: Es&, s: Str) {
     // All slices made by frame_at are transient views into the stack text.
-    let mark = es.strs.len;
+    let mark = strs_len(es);
     var i = s.start;
     var first = true;
     while i < s.start + s.len {
@@ -1493,7 +1493,7 @@ fn out_frames(es: Es&, s: Str) {
         out(es, "{\"functionName\":"); out_q(es, name); out(es, ",\"scriptId\":\""); out_int(es, sid); out(es, "\",\"url\":"); out_q(es, url);
         out(es, ",\"lineNumber\":"); out_int(es, line - 1); out(es, ",\"columnNumber\":"); out_int(es, col - 1); out(es, "}");
     }
-    es.strs.resize(mark);
+    str_truncate(es, mark);
 }
 fn out_async_parents(es: Es&) {
     let r = realm_now(es);

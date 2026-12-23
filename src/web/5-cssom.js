@@ -1089,6 +1089,7 @@ const lowered = text => {
   parts.push(text.slice(at));
   return parts.join('');
 };
+if (K._prejit) K._prejit.push(lowered);
 const giveText = (n, text, written = text, base = undefined, chunks = undefined) => {
   let l = '', sources;
   if (chunks && /var\s*\(/i.test(text)) {

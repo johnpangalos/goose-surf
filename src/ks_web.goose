@@ -2567,8 +2567,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1447 { // rest(): the source feed left
         if es.h.end == es.h.pos { return v_str(A_EMPTY), true; }
-        let id2 = es.strs.len;
-        es.strs.push(Str { start: es.h.pos, len: es.h.end - es.h.pos });
+        let id2 = str_push(es, Str { start: es.h.pos, len: es.h.end - es.h.pos });
         return v_str(manage_result(es, id2)), true;
     }
     if id == 1448 {

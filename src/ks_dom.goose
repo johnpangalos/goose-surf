@@ -119,7 +119,7 @@ fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
         // The parser may already be filling the shared text buffer.
         let mark = es.ubuf.len;
         push_stack(es, es.ubuf, es.fp - 1);
-        let before = es.strs.len;
+        let before = strs_len(es);
         var text = str_new_units(es, es.ubuf[mark..]);
         if text == before { text = manage_result(es, text); }
         trace = text as! i32;

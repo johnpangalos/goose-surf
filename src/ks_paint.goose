@@ -7260,7 +7260,7 @@ fn band_hash_cval(es: const Es&, h_in: u64, v: CVal) -> u64 {
     var h = bh_mix(h_in, v.k as! u64);
     h = bh_f64(h, v.a);
     h = bh_f64(h, v.b);
-    if v.k == CV_STR && v.s >= 0 && v.s < es.strs.len {
+    if v.k == CV_STR && v.s >= 0 && v.s < strs_len(es) {
         let s = es.strs[v.s];
         h = bh_mix(h, s.len as! u64);
         for k in s.len { h = bh_mix(h, es.units[s.start + k] as u64); }

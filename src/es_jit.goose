@@ -189,7 +189,7 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
     lens[2] = els_len(es);
     lens[3] = envs_len(es);
     lens[4] = env_vals_len(es);
-    lens[5] = es.strs.len;
+    lens[5] = strs_len(es);
     lens[6] = es.units.len;
     lens[7] = es.proto_ver;
     lens[8] = es.gc_free;
@@ -205,10 +205,10 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
         if (init_mask & 4) != 0 && es.els.len <= lens[2] { es.els.resize(lens[2] + 1024, PV_HOLE); es.jit_live_els = lens[2]; }
         if (init_mask & 8) != 0 && es.envs.len <= lens[3] { es.envs.resize(lens[3] + 256, Env { parent: -1, start: 0, len: 0 }); es.jit_live_envs = lens[3]; }
         if (init_mask & 16) != 0 && es.env_vals.len <= lens[4] { es.env_vals.resize(lens[4] + 1024, PV_UNDEF); es.jit_live_env_vals = lens[4]; }
-        if (init_mask & 32) != 0 { es.strs.resize(lens[5] + 4, Str { start: 0, len: 0 }); }
+        if (init_mask & 32) != 0 && es.strs.len <= lens[5] { es.strs.resize(lens[5] + 256, Str { start: 0, len: 0 }); es.jit_live_strs = lens[5]; }
         if (init_mask & 64) != 0 { es.units.resize(lens[6] + 32, 0); }
         if (init_mask & 128) != 0 && es.mapents.len <= lens[10] { es.mapents.resize(lens[10] + 128, MapEnt { key: PV_UNDEF, v: PV_UNDEF, tab: -1, next: -1, chain: -1, live: false }); es.jit_live_mapents = lens[10]; }
-        lens[13] = init_mask & (32 | 64);
+        lens[13] = init_mask & 64;
     }
     jit_load_dom_lens(es, lens);
     es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
@@ -387,7 +387,7 @@ fn jit_sync_light(es: Es&, lens: i64[:], hot_mask: i64) {
     lens[2] = els_len(es);
     lens[3] = envs_len(es);
     lens[4] = env_vals_len(es);
-    lens[5] = es.strs.len;
+    lens[5] = strs_len(es);
     lens[6] = es.units.len;
     lens[7] = es.proto_ver;
     lens[8] = es.gc_free;
@@ -403,10 +403,10 @@ fn jit_sync_light(es: Es&, lens: i64[:], hot_mask: i64) {
         if (hot_mask & 4) != 0 && es.els.len <= lens[2] { es.els.resize(lens[2] + 1024, PV_HOLE); es.jit_live_els = lens[2]; }
         if (hot_mask & 8) != 0 && es.envs.len <= lens[3] { es.envs.resize(lens[3] + 256, Env { parent: -1, start: 0, len: 0 }); es.jit_live_envs = lens[3]; }
         if (hot_mask & 16) != 0 && es.env_vals.len <= lens[4] { es.env_vals.resize(lens[4] + 1024, PV_UNDEF); es.jit_live_env_vals = lens[4]; }
-        if (hot_mask & 32) != 0 { es.strs.resize(lens[5] + 8, Str { start: 0, len: 0 }); }
+        if (hot_mask & 32) != 0 && es.strs.len <= lens[5] { es.strs.resize(lens[5] + 256, Str { start: 0, len: 0 }); es.jit_live_strs = lens[5]; }
         if (hot_mask & 64) != 0 { es.units.resize(lens[6] + 48, 0); }
         if (hot_mask & 128) != 0 && es.mapents.len <= lens[10] { es.mapents.resize(lens[10] + 128, MapEnt { key: PV_UNDEF, v: PV_UNDEF, tab: -1, next: -1, chain: -1, live: false }); es.jit_live_mapents = lens[10]; }
-        lens[13] = hot_mask & (32 | 64);
+        lens[13] = hot_mask & 64;
     }
     jit_load_dom_lens(es, lens);
     es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
@@ -424,9 +424,9 @@ fn jit_trim_arenas(es: Es&, lens: i64[:]) {
     es.jit_live_env_vals = if lens[4] < es.env_vals.len { lens[4] } else { -1 };
     es.jit_live_mapents = if lens[10] < es.mapents.len { lens[10] } else { -1 };
     es.jit_live_accessors = if lens[24] < es.accessors.len { lens[24] } else { -1 };
+    es.jit_live_strs = if lens[5] < es.strs.len { lens[5] } else { -1 };
     let m = lens[13];
     if m != 0 {
-        if (m & 32) != 0 && lens[5] < es.strs.len { es.strs.resize(lens[5]); }
         if (m & 64) != 0 && lens[6] < es.units.len { es.units.resize(lens[6]); }
         lens[13] = 0;
     }
@@ -441,7 +441,7 @@ fn jit_refill_arena(es: Es&, kind: i64, need: i64, scale: i64, lens: i64[:]) -> 
     let n = max(need, 1);
     let q_obj = min(2048, 256 * scale);
     let q_big = min(4096, 1024 * scale);
-    let q_small = min(256, 32 * scale);
+    let q_small = min(1024, 256 * scale);
     let q_large = min(4096, 256 * scale);
     if kind == 10 {
         let cur = lens[24];
@@ -512,7 +512,8 @@ fn jit_refill_arena(es: Es&, kind: i64, need: i64, scale: i64, lens: i64[:]) -> 
     } else if kind == 5 {
         let add = max(n, q_small);
         es.strs.resize(lens[5] + add, Str { start: 0, len: 0 });
-        bits = 32; req_bit = 32;
+        es.jit_live_strs = lens[5];
+        req_bit = 32;
         if es.units.len <= lens[6] {
             es.units.resize(lens[6] + q_large, 0);
             bits = bits | 64;
@@ -523,7 +524,7 @@ fn jit_refill_arena(es: Es&, kind: i64, need: i64, scale: i64, lens: i64[:]) -> 
         bits = 64; req_bit = 64;
         if es.strs.len <= lens[5] {
             es.strs.resize(lens[5] + q_small, Str { start: 0, len: 0 });
-            bits = bits | 32;
+            es.jit_live_strs = lens[5];
         }
     } else if kind == 7 {
         let add = max(n, q_obj);
@@ -887,12 +888,13 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                 es.sp = base;
             }
             let old_objs_cap = es.objs.len;
-            let dom_trimmed = lens[5] < es.strs.len || lens[6] < es.units.len ||
+            let old_strs_cap = es.strs.len;
+            let dom_trimmed = lens[6] < es.units.len ||
                               lens[14] < es.nodes.len || lens[15] < es.attrs.len;
             es.jit_live_objs = if lens[0] < es.objs.len { lens[0] } else { -1 };
-            if lens[5] < es.strs.len { es.strs.resize(lens[5]); }
+            es.jit_live_strs = if lens[5] < es.strs.len { lens[5] } else { -1 };
             if lens[6] < es.units.len { es.units.resize(lens[6]); }
-            lens[13] = lens[13] & (~(32 | 64 | 256 | 512));
+            lens[13] = lens[13] & (~(64 | 256 | 512));
             es.proto_ver = lens[7];
             es.gc_free = lens[8];
             jit_flush_dom(es, lens[..]);
@@ -918,13 +920,13 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                    es.dom_map_size_ver == synced_map_ver &&
                    es.protos.count == synced_protos {
                     lens[0] = objs_len(es);
+                    lens[5] = strs_len(es);
                     lens[8] = es.gc_free;
                     let nodes_chg = es.nodes.len != lens[14];
                     let attrs_chg = es.attrs.len != lens[15];
                     jit_load_dom_lens(es, lens[..]);
-                    if dom_trimmed || es.objs.len != old_objs_cap || es.strs.len != lens[5] ||
+                    if dom_trimmed || es.objs.len != old_objs_cap || es.strs.len != old_strs_cap ||
                        es.units.len != lens[6] || nodes_chg || attrs_chg {
-                        lens[5] = es.strs.len;
                         lens[6] = es.units.len;
                         es_jit_sync_dom(es.objs[..], es.strs[..], es.units[..], es.nodes[..], es.attrs[..]);
                     }
@@ -954,7 +956,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
             }
             es.sp = base;
             lens[0] = objs_len(es);
-            lens[5] = es.strs.len;
+            lens[5] = strs_len(es);
             lens[6] = es.units.len;
             lens[8] = es.gc_free;
             lens[14] = es.nodes.len;
@@ -963,10 +965,11 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
             let a = val_unpack(req[1] as! u64);
             let b = val_unpack(req[2] as! u64);
             if (a.k == VK_STR && (b.k == VK_NUM || b.k == VK_STR)) || (a.k == VK_NUM && b.k == VK_STR) {
-                let str_trimmed = lens[5] < es.strs.len || lens[6] < es.units.len;
-                if lens[5] < es.strs.len { es.strs.resize(lens[5]); }
+                let old_strs_cap = es.strs.len;
+                let str_trimmed = lens[6] < es.units.len;
+                es.jit_live_strs = if lens[5] < es.strs.len { lens[5] } else { -1 };
                 if lens[6] < es.units.len { es.units.resize(lens[6]); }
-                lens[13] = lens[13] & (~(32 | 64));
+                lens[13] = lens[13] & (~64);
                 var sid: i64 = 0;
                 if a.k == VK_STR {
                     sid = if b.k == VK_NUM { str_concat_num(es, a.r, b.n) } else { str_concat(es, a.r, b.r) };
@@ -974,8 +977,8 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                     let sa = number_text(es, a.n, es.gc_floor != 0);
                     sid = str_concat(es, sa, b.r);
                 }
-                if str_trimmed || es.strs.len != lens[5] || es.units.len != lens[6] {
-                    lens[5] = es.strs.len;
+                lens[5] = strs_len(es);
+                if str_trimmed || es.strs.len != old_strs_cap || es.units.len != lens[6] {
                     lens[6] = es.units.len;
                     es_jit_sync_str(es.strs[..], es.units[..]);
                 }
@@ -1001,13 +1004,14 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
         } else if status == JIT_REQ_TO_STR {
             let v = val_unpack(req[1] as! u64);
             if v.k == VK_NUM {
-                let str_trimmed = lens[5] < es.strs.len || lens[6] < es.units.len;
-                if lens[5] < es.strs.len { es.strs.resize(lens[5]); }
+                let old_strs_cap = es.strs.len;
+                let str_trimmed = lens[6] < es.units.len;
+                es.jit_live_strs = if lens[5] < es.strs.len { lens[5] } else { -1 };
                 if lens[6] < es.units.len { es.units.resize(lens[6]); }
-                lens[13] = lens[13] & (~(32 | 64));
+                lens[13] = lens[13] & (~64);
                 let sid = number_text(es, v.n, es.gc_floor != 0);
-                if str_trimmed || es.strs.len != lens[5] || es.units.len != lens[6] {
-                    lens[5] = es.strs.len;
+                lens[5] = strs_len(es);
+                if str_trimmed || es.strs.len != old_strs_cap || es.units.len != lens[6] {
                     lens[6] = es.units.len;
                     es_jit_sync_str(es.strs[..], es.units[..]);
                 }

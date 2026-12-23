@@ -438,7 +438,7 @@ if (!embedder) {
 // Bytes as strings of one unit per byte, and back.
 const pack = b => (ArrayBuffer.isView(b) ? $.latin1(b.buffer, b.byteOffset, b.byteLength) : $.latin1(b, 0, $.bufferLength(b)));
 const unpack = s => { const a = new Uint8Array(s.length); $.unlatin1(s, a.buffer); return a; };
-if (K._prejit) K._prejit.push(info,
+if (K._prejit) K._prejit.push(toIndex, info,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'buffer').get,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'byteOffset').get,
   Object.getOwnPropertyDescriptor(TypedArray.prototype, 'byteLength').get);

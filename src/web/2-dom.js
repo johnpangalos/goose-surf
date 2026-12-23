@@ -1364,6 +1364,7 @@ const slotOf = n => {
 };
 const slotFor = (n, any) => { const s = slotOf(n); return s && (any || $.hostOf($.root(s))[SMODE] !== 'closed') ? s : null; };
 if (K._prejit) K._prejit.push(slotOf, docOf, htmlNames, isSlot, isXML, nextElement,
+  setStringAttribute, checkElementReceiver, Element.prototype.setAttribute,
   Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').get,
   Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue').get);
 // A slot's nodes.

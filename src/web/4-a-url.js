@@ -139,6 +139,10 @@ const fastHostOk = host => {
 const pathArr = u => (u.path !== null ? u.path : u._p.slice(1).split('/'));
 const parseURL = (input, base = null, encoding = 'UTF-8', url = null, state = null) => {
   if (!state && !url && (encoding === 'UTF-8' || encoding === undefined)) {
+    if ($.parseFastHTTP) {
+      const fast = $.parseFastHTTP(input, base);
+      if (fast !== undefined) return fast === false ? null : fast;
+    }
     const len = input.length;
     const c0 = len > 0 ? input.charCodeAt(0) : -1;
     if (c0 === 104 && len >= 8) {
@@ -625,7 +629,7 @@ const getCachedAbsURL = text => {
     u = parseURL(text);
     if (!u || u.username || u.password) return u;
     u._ro = true;
-    if (parsedAbsURLs.size >= 512) parsedAbsURLs.clear();
+    if (parsedAbsURLs.size >= ($.parseFastHTTP ? 4096 : 512)) parsedAbsURLs.clear();
     parsedAbsURLs.set(text, u);
   }
   return u;

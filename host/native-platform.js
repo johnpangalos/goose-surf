@@ -18,6 +18,7 @@ const tag = (c, name) => hide(c.prototype, Symbol.toStringTag, name);
 const $ = {
   symbol: Symbol,
   encodeText: (name, text) => bridge(29, 0, name, text),
+  parseFastHTTP: (s, b) => (b ? bridge(40, 1, s, b) : bridge(40, 0, s)),
   utf8: s => unescape(encodeURIComponent(s)),
   unutf8: b => decodeURIComponent(escape(b)),
 };

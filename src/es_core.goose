@@ -578,7 +578,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
 struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
-struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false }
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false }
 struct MotionBase { style: i32 = -1, parent: i32 = -1, rule_gen: i32 = -1, imp_mask: u8 = 0, moving: bool = false, easing: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, parent_feat: i32 = -1, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -1282,7 +1282,7 @@ root struct Es {
     jit_meta_floor: i64 = -1, jit_meta_dmg: i64 = -1, jit_meta_auto: i64 = -1, jit_meta_node_mut: bool = false,
     jit_live_objs: i64 = -1, jit_live_props: i64 = -1, jit_live_els: i64 = -1,
     jit_live_envs: i64 = -1, jit_live_env_vals: i64 = -1, jit_live_mapents: i64 = -1,
-    jit_live_accessors: i64 = -1,
+    jit_live_accessors: i64 = -1, jit_live_strs: i64 = -1,
     svg_motion: dictionary<i64, i64> = dictionary<i64, i64> {}, // node -> sampled x, y, dx, dy, startOffset, class, motion matrix, points, gradient transform, viewBox and filter values
     pseudo_prev: dictionary<i64,i64> = dictionary<i64,i64> {}, // previous values for generated boxes
     pseudo_motion: bool = false,
@@ -1355,6 +1355,7 @@ root struct Es {
     css_worded: bool[>..] = [],       // properties whose keywords are in css_words
     css_words: dictionary<i64, i64> = dictionary<i64, i64> {},   // property << 32 | word
     css_inh: bool[>..] = [],
+    css_inh_list: i32[>..] = [],
     css_init: CVal[>..] = [],
     vt: VTok[>..] = [],
     decls: CssDecl[>..] = [],
@@ -1982,11 +1983,11 @@ fn fresh_text_result(es: Es&, id: i64) -> Val {
 fn manage_result(es: Es&, id: i64) -> i64 {
     if es.strs[id].atom == id { return id; }
     var slot = id;
-    if id == es.strs.len - 1 && es.gc_text_free.len > 0 {
+    if id == strs_len(es) - 1 && es.gc_text_free.len > 0 {
         slot = es.gc_text_free[es.gc_text_free.len - 1];
         es.gc_text_free.pop();
         es.strs[slot] = es.strs[id];
-        es.strs.pop();
+        str_pop(es);
         if es.strs[slot].len <= 128 && es.recent_text.len > 0 {
             let at = (es.strs[slot].hash & 8191) as! i64;
             if es.recent_text[at] == id { es.recent_text[at] = slot as i32; }
@@ -2013,7 +2014,7 @@ fn str_from_tail(es: Es&, start: i64) -> i64 {
 // A JS result may hit a cached native string. Never take ownership of
 // an existing entry, and do not promote a JS-only hit into a native root.
 fn js_tail(es: Es&, start: i64) -> i64 {
-    let before = es.strs.len;
+    let before = strs_len(es);
     let id = str_appended(es, start, start, true);
     if id < before { return id; }
     if es.gc_floor == 0 { return js_text(es, id); }
@@ -2025,13 +2026,12 @@ fn js_tail(es: Es&, start: i64) -> i64 {
 fn str_appended(es: Es&, start: i64, discard: i64, js: bool) -> i64 {
     let len = es.units.len - start;
     if len <= 128 && (es.gc_floor > 0 || es.tmpls.len > 0) {
-        let id = es.strs.len;
+        let id = strs_len(es);
         let result = short_text(es, start, len, js);
         if result != id { es.units.resize(discard); }
         return result;
     }
-    es.strs.push(Str { start: start, len: len });
-    return es.strs.len - 1;
+    return str_push(es, Str { start: start, len: len });
 }
 // String indexing, splitting and regexp captures also produce short
 // strings. Reuse their records without copying or discarding source units.
@@ -2056,9 +2056,8 @@ fn short_text(es: Es&, start: i64, len: i64, js: bool) -> i64 {
         let shared = existing_atom(es, text, hash64);
         if shared >= 0 { es.recent_text[slot] = shared as i32; return permanent_atom(es, shared); }
     }
-    let id = es.strs.len;
+    let id = str_push(es, Str { start: start, len: len, hash: hash, hashed: true });
     es.recent_text[slot] = id as i32;
-    es.strs.push(Str { start: start, len: len, hash: hash, hashed: true });
     if es.loading_prelude { return intern(es, id); }
     return id;
 }
@@ -2072,19 +2071,18 @@ fn str_slice(es: Es&, id: i64, lo: i64, hi: i64) -> i64 {
     let s = es.strs[id];
     if lo == 0 && hi == s.len { return id; }
     if hi - lo <= 128 && !es.loading_prelude && !es.gc_host && (es.gc_floor > 0 || es.tmpls.len > 0) {
-        let before = es.strs.len;
+        let before = strs_len(es);
         let part = short_text(es, s.start + lo, hi - lo, true);
         if part < before { return part; }
         if es.gc_floor > 0 { return manage_result(es, part); }
         return part;
     }
-    let nid = es.strs.len;
-    es.strs.push(Str { start: s.start + lo, len: hi - lo });
+    let nid = str_push(es, Str { start: s.start + lo, len: hi - lo });
     // Every child realm splits the same built-in CSS and DOM tables.
     // Reuse equal slices of that fixed data without interning page input.
     if es.loading_prelude {
         let shared = intern(es, nid);
-        if shared != nid { es.strs.pop(); }
+        if shared != nid { str_pop(es); }
         return shared;
     }
     if es.gc_floor > 0 { return manage_result(es, nid); }
@@ -2238,7 +2236,7 @@ fn str_cmp(es: const Es&, a: i64, b: i64) -> i64 {
 fn str_concat(es: Es&, a: i64, b: i64) -> i64 {
     // concat_units may return either input or a cached short string.
     // Only the newly allocated result belongs to this JS addition.
-    let before = es.strs.len;
+    let before = strs_len(es);
     let v = concat_units(es, a, b);
     if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
     return v;
@@ -2268,7 +2266,7 @@ fn str_concat_num(es: Es&, a: i64, n: f64) -> i64 {
         for i in ndig {
             es.units[out + alen + i] = dig[ndig - 1 - i];
         }
-        let before = es.strs.len;
+        let before = strs_len(es);
         let v = str_appended(es, out, out, true);
         if v >= before && es.gc_floor > 0 { return manage_result(es, v); }
         return v;
@@ -2324,8 +2322,7 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
             if r.hi == astart + alen && astart >= r.lo && r.hi + blen <= r.hi0 {
                 es.units[r.hi..r.hi + blen].copy_from(es.units[bstart..bstart + blen]);
                 es.rooms[ra].hi = (r.hi + blen) as i32;
-                es.strs.push(Str { start: astart, len: n });
-                return es.strs.len - 1;
+                return str_push(es, Str { start: astart, len: n });
             }
         }
         let rb = room_for(es, bstart);
@@ -2334,8 +2331,7 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
             if r.lo == bstart && bstart + blen <= r.hi && r.lo - alen >= r.lo0 {
                 es.units[r.lo - alen..r.lo].copy_from(es.units[astart..astart + alen]);
                 es.rooms[rb].lo = (r.lo - alen) as i32;
-                es.strs.push(Str { start: r.lo - alen, len: n });
-                return es.strs.len - 1;
+                return str_push(es, Str { start: r.lo - alen, len: n });
             }
         }
     }
@@ -2347,8 +2343,7 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     es.units[lo..lo + alen].copy_from(es.units[astart..astart + alen]);
     es.units[lo + alen..lo + n].copy_from(es.units[bstart..bstart + blen]);
     es.rooms.push(Room { lo0: lo0 as i32, lo: lo as i32, hi: (lo + n) as i32, hi0: (lo + n + after) as i32 });
-    es.strs.push(Str { start: lo, len: n });
-    return es.strs.len - 1;
+    return str_push(es, Str { start: lo, len: n });
 }
 
 // Interning: atoms are canonical string IDs used as property keys.
@@ -2505,9 +2500,9 @@ fn traced_atom(es: Es&, u: const u16[:]) -> i64 {
     }
     let at = es.units.len;
     es.units.append(u);
-    es.strs.push(Str { start: at, len: u.len, hash: str_hash32(hash), hashed: true });
-    if !traced { return intern(es, es.strs.len - 1); }
-    let slot = manage_result(es, es.strs.len - 1);
+    let sid = str_push(es, Str { start: at, len: u.len, hash: str_hash32(hash), hashed: true });
+    if !traced { return intern(es, sid); }
+    let slot = manage_result(es, sid);
     let id = intern(es, slot);
     es.strs[id].managed = true;
     return id;
@@ -2542,9 +2537,9 @@ fn traced_atom_ascii(es: Es&, b: const u8[:]) -> i64 {
     let at = es.units.len;
     es.units.resize(at + b.len, 0);
     for i in b.len { es.units[at + i] = b[i] as u16; }
-    es.strs.push(Str { start: at, len: b.len, hash: h, hashed: true });
-    if !traced { return intern(es, es.strs.len - 1); }
-    let slot = manage_result(es, es.strs.len - 1);
+    let sid = str_push(es, Str { start: at, len: b.len, hash: h, hashed: true });
+    if !traced { return intern(es, sid); }
+    let slot = manage_result(es, sid);
     let id = intern(es, slot);
     es.strs[id].managed = true;
     return id;
@@ -2841,6 +2836,28 @@ inline fn envs_len(es: const Es&) -> i64 { return if es.jit_live_envs >= 0 { es.
 inline fn env_vals_len(es: const Es&) -> i64 { return if es.jit_live_env_vals >= 0 { es.jit_live_env_vals } else { es.env_vals.len }; }
 inline fn mapents_len(es: const Es&) -> i64 { return if es.jit_live_mapents >= 0 { es.jit_live_mapents } else { es.mapents.len }; }
 inline fn accessors_len(es: const Es&) -> i64 { return if es.jit_live_accessors >= 0 { es.jit_live_accessors } else { es.accessors.len }; }
+inline fn strs_len(es: const Es&) -> i64 { return if es.jit_live_strs >= 0 { es.jit_live_strs } else { es.strs.len }; }
+inline fn str_push(es: Es&, s: Str) -> i64 {
+    if es.jit_live_strs >= 0 {
+        let id = es.jit_live_strs;
+        if id < es.strs.len {
+            es.strs[id] = s;
+            es.jit_live_strs = id + 1;
+            return id;
+        }
+        es.jit_live_strs = -1;
+    }
+    es.strs.push(s);
+    return es.strs.len - 1;
+}
+inline fn str_pop(es: Es&) {
+    if es.jit_live_strs >= 0 { es.jit_live_strs -= 1; }
+    else { es.strs.pop(); }
+}
+inline fn str_truncate(es: Es&, n: i64) {
+    if es.jit_live_strs >= 0 { es.jit_live_strs = n; }
+    else { es.strs.resize(n); }
+}
 
 fn jit_flush_spares(es: Es&) {
     if es.jit_live_objs >= 0 { if es.jit_live_objs < es.objs.len { es.objs.resize(es.jit_live_objs); } es.jit_live_objs = -1; }
@@ -2850,6 +2867,7 @@ fn jit_flush_spares(es: Es&) {
     if es.jit_live_env_vals >= 0 { if es.jit_live_env_vals < es.env_vals.len { es.env_vals.resize(es.jit_live_env_vals); } es.jit_live_env_vals = -1; }
     if es.jit_live_mapents >= 0 { if es.jit_live_mapents < es.mapents.len { es.mapents.resize(es.jit_live_mapents); } es.jit_live_mapents = -1; }
     if es.jit_live_accessors >= 0 { if es.jit_live_accessors < es.accessors.len { es.accessors.resize(es.jit_live_accessors); } es.jit_live_accessors = -1; }
+    if es.jit_live_strs >= 0 { if es.jit_live_strs < es.strs.len { es.strs.resize(es.jit_live_strs); } es.jit_live_strs = -1; }
 }
 
 fn obj_new(es: Es&, proto: i64, cls: i64) -> i64 {

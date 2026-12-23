@@ -45,10 +45,9 @@ fn big_store(es: Es&, neg: bool) -> Val {
         i -= 1;
     }
     // This temporary entry can be popped. Keep it out of the text cache.
-    let s = es.strs.len;
-    es.strs.push(Str { start: u0, len: es.units.len - u0 });
+    let s = str_push(es, Str { start: u0, len: es.units.len - u0 });
     let at = intern(es, s);
-    if at != s { es.strs.resize(s); es.units.resize(u0); }
+    if at != s { str_truncate(es, s); es.units.resize(u0); }
     return v_big(at);
 }
 fn big_cmp_mag(es: const Es&) -> i64 {

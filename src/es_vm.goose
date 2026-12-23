@@ -3808,7 +3808,7 @@ fn exec_concat(es: Es&, count: i64) {
             pos += sl;
         }
     }
-    let before = es.strs.len;
+    let before = strs_len(es);
     var res = str_appended(es, start, start, true);
     if res >= before && es.gc_floor > 0 { res = manage_result(es, res); }
     es.stack[base] = v_str(res);

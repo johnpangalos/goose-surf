@@ -206,25 +206,32 @@ const parseCC = header => {
   }
   return out;
 };
-const headerLookup = (list, name) => {
-  const low = name.toLowerCase();
-  let out = null;
-  for (let i = 0; i < list.length; i++) {
+const headerIdx = list => {
+  const n = list.length;
+  let idx = list._hidx;
+  if (idx && list._hlen === n) return idx;
+  idx = Object.create(null);
+  for (let i = 0; i < n; i++) {
     const pair = list[i];
-    if (pair[0].toLowerCase() === low) out = out === null ? pair[1] : out + ', ' + pair[1];
+    const low = pair[0].toLowerCase();
+    const prev = idx[low];
+    if (prev === undefined) idx[low] = pair[1];
+    else if (typeof prev === 'string') idx[low] = [prev, pair[1]];
+    else prev.push(pair[1]);
   }
-  return out;
+  list._hidx = idx;
+  list._hlen = n;
+  return idx;
+};
+const headerLookup = (list, name) => {
+  if (list.length === 0) return null;
+  const v = headerIdx(list)[name.toLowerCase()];
+  return v === undefined ? null : (typeof v === 'string' ? v : v.join(', '));
 };
 const headerLookupAll = (list, low) => {
-  let out = null;
-  for (let i = 0; i < list.length; i++) {
-    const pair = list[i];
-    if (pair[0].toLowerCase() === low) {
-      if (out === null) out = [pair[1]];
-      else out.push(pair[1]);
-    }
-  }
-  return out;
+  if (list.length === 0) return null;
+  const v = headerIdx(list)[low];
+  return v === undefined ? null : (typeof v === 'string' ? [v] : v.slice());
 };
 const entryMeta = (entry) => {
   let m = entry._meta;

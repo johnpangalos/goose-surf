@@ -1311,14 +1311,13 @@ fn json_string(es: Es&, p: JsonP&) -> i64, bool {
                 if !es.gc_host { return str_slice(es, s, start, end), true; }
                 let ubase = base + start;
                 if slen <= 128 && (es.gc_floor > 0 || es.tmpls.len > 0) {
-                    let before = es.strs.len;
+                    let before = strs_len(es);
                     let part = short_text(es, ubase, slen, true);
                     if part < before { return part, true; }
                     if es.gc_floor == 0 { return js_text(es, part), true; }
                     return manage_result(es, part), true;
                 }
-                let nid = es.strs.len;
-                es.strs.push(Str { start: ubase, len: slen });
+                let nid = str_push(es, Str { start: ubase, len: slen });
                 if es.gc_floor == 0 { return js_text(es, nid), true; }
                 return manage_result(es, nid), true;
             }

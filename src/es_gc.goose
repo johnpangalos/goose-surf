@@ -935,7 +935,7 @@ fn gc_compact_maps(es: Es&) {
         }
     }
 }
-fn gc_trace(es: Es&, request: Val) {
+fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     es.gc_susp.clear();
     es.gc_susp.resize(es.susp.len, -1);
     es.gc_await.clear();
@@ -949,7 +949,7 @@ fn gc_trace(es: Es&, request: Val) {
     es.gc_strings.resize(0);
     es.gc_str_min = 1;
     es.gc_str_max = 0;
-    if es.gc_candidates.len > 0 {
+    if mark_text && es.gc_candidates.len > 0 {
         es.gc_strings.resize(es.strs.len, false);
         var cmin = es.strs.len;
         var cmax: i64 = -1;
@@ -1582,17 +1582,20 @@ fn gc_sweep(es: Es&) {
             if a >= base_a { es.gc_index[a] = 0; }
         }
         var keep: i64 = base_a;
+        var acc_moved = false;
         for i in base_a..es.accessors.len {
             if es.gc_index[i] < 0 { continue; }
             es.gc_index[i] = keep;
-            if keep != i { es.accessors[keep] = es.accessors[i]; }
+            if keep != i { es.accessors[keep] = es.accessors[i]; acc_moved = true; }
             keep += 1;
         }
         es.accessors.resize(keep);
-        for i in es.props.len {
-            let a = prop_access(es.props[i]);
-            if a >= base_a && es.gc_index[a] != a {
-                es.props[i].v = pv_tag(VK_UNDEF, es.gc_index[a] as i32);
+        if acc_moved {
+            for i in es.props.len {
+                let a = prop_access(es.props[i]);
+                if a >= base_a && es.gc_index[a] != a {
+                    es.props[i].v = pv_tag(VK_UNDEF, es.gc_index[a] as i32);
+                }
             }
         }
     }
@@ -1654,6 +1657,7 @@ fn gc_bytes(es: Es&) {
     }
     es.w_shared_views.resize(views);
     if es.bytes.len == 0 && es.w_mems.len == 0 { return; }
+    if !es.gc_finish && es.w_mems.len == 0 && es.bytes.len < es.gc_byte_next && es.bytes.len < 1048576 { return; }
     es.gc_index.clear();
     es.gc_index.resize((es.bytes.len + 255) / 256, 0);
     for i in es.w_mems.len {
@@ -1933,7 +1937,7 @@ fn gc_scratch(es: Es&) {
     es.gc_nodes.clear();
 }
 fn gc_weight(es: const Es&) -> i64 {
-    return gc_slot_bytes(es) + es.strs.len * 30 +
+    return gc_slot_bytes(es) + strs_len(es) * 30 +
         es.units.len * 2 + es.bytes.len + es.ipix.len;
 }
 fn gc_collect(es: Es&) -> bool {
@@ -1978,7 +1982,10 @@ fn gc_reclaim(es: Es&) -> bool {
     // At a command boundary there is no unwinding call. Caught values
     // are already in their actual owners (bindings, promises, handles).
     es.exc = v_undef();
-    gc_trace(es, v_undef());
+    let text_limit = if es.gc_host { 33554432 } else { 4194304 };
+    let do_text = es.gc_finish || es.gc_text_size >= text_limit / 2 ||
+        (!es.gc_host && es.units.len >= es.gc_units_at + 1048576);
+    gc_trace(es, v_undef(), do_text);
     gc_suspensions(es);
     gc_scripts(es);
     if !es.gc_host && es.gc_floor > 0 && es.scripts.len >= es.gc_pack_at {
@@ -1987,7 +1994,7 @@ fn gc_reclaim(es: Es&) -> bool {
     }
     gc_compact_maps(es);
     gc_declarations(es);
-    gc_text(es);
+    if do_text { gc_text(es); }
     gc_bytes(es);
     gc_images(es);
     gc_scopes(es);

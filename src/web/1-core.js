@@ -750,7 +750,7 @@ const addListener = (t, type, l) => {
   if (!arr.some(x => x.handler) && handlerOf(t, type)) arr[arr.length] = { handler: true, capture: false };
   arr[arr.length] = l;
 };
-if (K._prejit) K._prejit.push(checkGlobal, listOf, addListener, isRootShadow, isClosed, isClosedRoot);
+if (K._prejit) K._prejit.push(checkGlobal, listOf, addListener, isRootShadow, isClosed, isClosedRoot, handlerOf);
 // Nodes consult their current document, including after adoption. An
 // inert HTML document is usable even though it also has no defaultView.
 const LEFT_DOC = $.symbol('document left');
