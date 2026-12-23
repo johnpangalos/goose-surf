@@ -1,10 +1,9 @@
 # Sourced by the build and compile-only probe. Use a separate cache for
 # each release so switching branches never reuses a different archive.
-# v2026.6-14 leaves a macro defined in native C and breaks ks-serve.
-goose_version=v2026.6-13
+goose_version=v2026.6-18
 goose=goose-to-wasm-$goose_version-linux-x64
-wtime_version=0.18.25
-wtime_rev=f51a55fb44b7c46a84aa19a6794a4e0adce8c2bc
+wtime_version=0.18.39
+wtime_rev=8fa07ea47f44a44ac0118159b0477c73b1f927a3
 
 fetch() {
   local url="$1" path="$2" digest="$3"
@@ -16,7 +15,7 @@ install_goosew() {
   local dest="$1"
   mkdir -p "$dest"
   fetch "https://github.com/mewhhaha/goose-to-wasm/releases/download/$goose_version/$goose.tar.gz" \
-    "$dest/$goose.tar.gz" 45a83e203fb17405bcb92fba7d3a70066d9185286fd5cd20a0077dd0d89ac7b2
+    "$dest/$goose.tar.gz" 39083d4f19847448574878d76729a34098663450b2c7aaeeaa92371bdce6963c
   tar -xf "$dest/$goose.tar.gz" -C "$dest"
 }
 
@@ -24,7 +23,7 @@ install_wtime() {
   local dir="$1/wtime-$wtime_version" tag="v$wtime_version"
   mkdir -p "$dir"
   fetch "https://github.com/mewhhaha/wtime/releases/download/$tag/wtime-aot-$tag-x86_64-unknown-linux-gnu.tar.gz" \
-    "$dir/compiler.tar.gz" 0825604dbab3eb370cd4e2faf6b8f1e4b736015ea34b15f116f8d60ac3be8a36
+    "$dir/compiler.tar.gz" 1956ca338902ad0500a88e5eae6175e3a6d82d78ddd7e0bada488abba69bd2b0
   tar -xzf "$dir/compiler.tar.gz" -C "$dir" wtime-aot
-  echo "ecf977d13aae44b215db8c55d09cc59b3eaf76be6db76641a3093b8f3ec16fcc  $dir/wtime-aot" | sha256sum --check --
+  echo "276648f3bf0c013aa70ec35327419267f5b91c17fea4213b4e2711d16ab07f71  $dir/wtime-aot" | sha256sum --check --
 }

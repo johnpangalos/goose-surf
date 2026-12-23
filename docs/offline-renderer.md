@@ -393,7 +393,7 @@ websites, or WebSocket server.
 
 ## Verification
 
-The build verifies pinned GooseW v2026.6-13 and wtime-aot v0.18.25
+The build verifies pinned GooseW v2026.6-18 and wtime-aot v0.18.39
 release archives. `out/` has the Wasm and native output for both
 the renderer and the UTF-8 encoder.
 

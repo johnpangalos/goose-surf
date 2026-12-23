@@ -36,7 +36,7 @@ def signature(types):
     return b''.join(codes[t] for t in params) + b'>' + b''.join(codes[t] for t in results)
 
 
-# Goosew v2026.6-13 allocates global regions first, then main's line buffer,
+# Goosew v2026.6-18 allocates global regions first, then main's line buffer,
 # then one region per growing array or dictionary in Es, in declaration order.
 GLOBAL_REGIONS = 14
 
@@ -93,7 +93,9 @@ def wasm(fixed):
         manifest.extend(signature(types[functions[-1]]) + b';')
     require(manifest == fixed, 'callback name, order or type')
     functions.extend(number(definitions) for _ in range(number(definitions)))
-    require([number(memory) for _ in range(4)] == [1, 5, 16, 262144], 'memory64 limits')
+    count, flags, initial, maximum = (number(memory) for _ in range(4))
+    # Static tables decide the initial pages. The maximum is the build's flag.
+    require((count, flags, maximum) == (1, 5, 262144) and initial <= 64, 'memory64 limits')
     remaining = {b'memory': (2, 0), b'_start': (0, b'>'), b'goose.reserve': (0, b'II>I')}
     for _ in range(number(exports)):
         name, kind, index = field(exports), exports.read(1)[0], number(exports)

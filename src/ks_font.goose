@@ -714,19 +714,27 @@ fn text_upto(es: Es&, face: i64, size: f64, spacing: f64, lo: i64, k: i64, n: i6
     if k <= 0 || k >= n { return w; }
     return w + pair_of(es, face, es.ltext[lo + k - 1] as i64, es.ltext[lo + k] as i64, font_size(size));
 }
+// Prose repeats a few hundred pairs. Remember them, including those
+// without an entry, instead of searching the font's table each time.
+struct KernSlot { key: i64 = -1, v: i64 = 0 }
+var kern_seen: KernSlot[4096] = [KernSlot {}; 4096];
 fn kern_of(es: const Es&, face: i64, l: i64, r: i64) -> i64 {
     if face >= 0 && face < ascii_faces.len {
         let kn = ascii_faces[face].kern_n;
         if kn > 0 {
             let base = ascii_faces[face].kern_at + 14;
             let want = (l << 16) | r;
+            let key = (face << 32) | want;
+            let slot = (l * 61 + r + face * 257) & 4095;
+            if kern_seen[slot].key == key { return kern_seen[slot].v; }
+            kern_seen[slot] = KernSlot { key: key };
             var lo: i64 = 0;
             var hi = kn;
             while lo < hi {
                 let mid = (lo + hi) >> 1;
                 let e = base + mid * 6;
                 let k = (fu16(es, e) << 16) | fu16(es, e + 2);
-                if k == want { return fi16(es, e + 4); }
+                if k == want { let v = fi16(es, e + 4); kern_seen[slot].v = v; return v; }
                 if k < want { lo = mid + 1; } else { hi = mid; }
             }
             return 0;
@@ -751,6 +759,7 @@ fn face_kern(es: Es&, face: i64, at: i64) {
         }
     }
     ascii_faces[face].kern_at = at;
+    for i in kern_seen.len { if kern_seen[i].key >> 32 == face { kern_seen[i] = KernSlot {}; } }
     if sorted {
         ascii_faces[face].kern_n = n;
         return;
