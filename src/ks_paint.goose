@@ -8,6 +8,7 @@ import ks_deflate;
 import ks_vp8enc;
 import ks_draw;
 import ks_border;
+import ks_shapes;
 import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ

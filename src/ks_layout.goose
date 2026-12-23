@@ -3792,7 +3792,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
                     floats_bottom(es, W_LEFT) - y - lb_mt(es, x)
                 } else { 0.0 };
             }
-            es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
+            var f = FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h };
+            float_shape(es, c, cw, f);
+            es.floats.push(f);
             return;
         }
         // try below the next float edge
@@ -5308,7 +5310,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
     let last = pts.len - 1;
     while start < last && lines < 6 && (es.clamp.left < 0 || lines < es.clamp.left) {
         let inset = if lines == 0 { indent } else { soft };
-        let l, r = float_band(es, top, lh, cw);
+        let l, r = line_band(es, top, lh, cw);
         var width = r - l - inset;
         var j = start + 1;
         while j <= last {
@@ -5317,7 +5319,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
                 let fw = es.boxes[box].w + bx_ml(es, box) + bx_mr(es, box);
                 let before = pts[j - 1].next - pts[start].next;
                 float_place(es, b, box, if before > 0.0 && before + fw > width + 0.01 { top + lh } else { top }, cw);
-                let nl, nr = float_band(es, top, lh, cw);
+                let nl, nr = line_band(es, top, lh, cw);
                 width = nr - nl - inset;
                 f += 1;
             }
@@ -5517,7 +5519,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
-        if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
+        if es.floats.len > es.fl_mark { let fl0, fr0 = line_band(es, y, lh, cw); l = fl0; r = fr0; }
+        // A tall box widens the band of the line it is on.
+        var tall = lh;
+        var before_l = l;
+        var before_r = r;
         var x = indent;
         var bp: i64 = -1;
         var fallback_bp: i64 = -1;
@@ -5567,10 +5573,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     band_y += trim_extent(es, root, trim_edge, true, top) - before;
                     fy = band_y;
                 }
-                if content && x + fw > r - l + 0.01 { fy = y + lh; }
+                if content && x + fw > r - l + 0.01 { fy = y + tall; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
-                let nl, nr = float_band(es, band_y, lh, cw);
+                let nl, nr = line_band(es, band_y, tall, cw);
                 l = nl;
                 r = nr;
                 i += 1;
@@ -5609,6 +5615,16 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_ATOM {
                 has_atom = true;
                 if follows_text(es, i, p) { x = up64(x); }
+                before_l = l; before_r = r;
+                var high = es.boxes[it.box].h + bx_mt(es, it.box) + bx_mb(es, it.box);
+                if es.boxes[it.box].ruby == 1 {
+                    var note = es.boxes[it.box].first;
+                    while note >= 0 { if es.boxes[note].ruby == 3 { high += es.boxes[note].h; } note = es.boxes[note].next; }
+                }
+                if high > tall {
+                    tall = high;
+                    if es.floats.len > es.fl_mark { let nl, nr = line_band(es, y, tall, cw); l = nl; r = nr; }
+                }
             }
             if it.k == IT_ATOM && it.wrap && it.stuck & 1 == 0 && content {
                 // what opens right before it goes along
@@ -5659,6 +5675,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // overflow-wrap only divides a word if no regular break
             // could keep this line within the available width.
             if over && (bp > p || fallback_bp > p) {
+                // A box that goes to the next line leaves this one as it was.
+                if it.k == IT_ATOM { l = before_l; r = before_r; }
                 i = if bp > p { bp } else { fallback_bp };
                 wrapped = true; break;
             }
@@ -5669,8 +5687,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if over && !content && (l > 0.0 || r < cw) && (it.k == IT_WORD && it.wrap || it.k == IT_ATOM) {
                 // does not fit beside floats: move the line below them
-                let ny = next_float_edge(es, y);
-                if ny > y { y = ny; let nl, nr = float_band(es, y, lh, cw); l = nl; r = nr; continue; }
+                var ny = next_float_edge(es, y);
+                if ny > y + 1.0 && shape_beside(es, y) { ny = y + 1.0; }
+                if ny > y { y = ny; let nl, nr = line_band(es, y, tall, cw); l = nl; r = nr; continue; }
             }
             x += it.w;
             // A leading annotation with an empty base does not turn

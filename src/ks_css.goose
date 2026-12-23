@@ -6021,7 +6021,7 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
         for j in dn {
             let d = es.decls[m + j];
             if d.prop == -4 {
-                style_keep(es, st, d.name, d.v.s);
+                style_keep(es, st, d.name, d.v.s, d.v.source);
             } else {
                 let p = decl_prop(es, st, d);
                 if p >= 0 && p < NX {
@@ -8208,7 +8208,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             style_outside(es);
             for j in dn {
                 let d = es.decls[m + j];
-                if d.prop == -4 { style_keep(es, st, d.name, d.v.s); }
+                if d.prop == -4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
                 else { style_set(es, st, decl_prop(es, st, d), d.v); }
             }
             es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
@@ -8899,7 +8899,7 @@ fn style_outside(es: Es&) {
 fn style_hinted(es: Es&, st: i64, pass: i64) {
     for i in es.hints.len {
         let h = es.hints[i];
-        if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s); } }
+        if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s, h.v.source); } }
         else if h.prop == -3 {
             if pass == 0 { continue; }
             if !substitution_pass(es, h.name, pass) { continue; }
@@ -8914,7 +8914,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
+                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
             }
             es.decls.resize(m);
         }
@@ -9159,7 +9159,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         }
         if pass == 0 { continue; }
         if d.prop == -4 {
-            if pass == 4 { style_keep(es, st, d.name, d.v.s); }
+            if pass == 4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
             continue;
         }
         if d.prop == -3 {
@@ -9183,7 +9183,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_longhand(es, st, d0, e); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
+                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
             }
             es.decls.resize(m);
             continue;
@@ -9192,7 +9192,9 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     }
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
-fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
+fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
+    // Layout reads the picture of a float's shape.
+    if text >= 0 && str_eq_ascii(es, name, "shape-outside") { css_want(es, text, source); }
     es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key, scope: es.cur_root });
     es.styles[st].vars = (es.cvars.len - 1) as i32;
     es.styles[st].has_own_kept = true;

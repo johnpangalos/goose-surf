@@ -776,7 +776,8 @@ struct LineClamp {
     bottom: f64 = -1.0, tail: f64 = 0.0, dots: i64 = 0, shift: f64 = 0.0,
     rtl: bool = false, room: f64 = 0.0, overflow: i64 = -1
 }
-struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
+// from..end is its shape's outline in es.shape_edges, if it has one.
+struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64, from: i64 = -1, end: i64 = -1, margin: f64 = 0.0 }
 // Print-only data, indexed by layout box while composing a PDF.
 // Sheet geometry is shared by the break pass and the vector PDF writer.
 // top, w and h are in layout pixels. The paper and offsets use PDF points.
@@ -1519,6 +1520,7 @@ root struct Es {
     bd_c: i64[>..] = [], bd_t: i64[>..] = [], bd_w: i64[>..] = [], bd_l: i64[>..] = [], bd_m: i64[>..] = [], bd_i: i64[>..] = [],
     bd_s: i64[>..] = [], bd_k: i64[>..] = [], bd_p: i64[>..] = [], bd_x: i64[>..] = [], bd_v: i64[>..] = [], bd_open: i64[>..] = [], bd_out: LItem[>..] = [],
     floats: FloatB[>..] = [],
+    shape_edges: f64[>..] = [],      // x0, y0, x1, y1 of each edge, downwards
     fl_mark: i64 = 0,
     bfc_x: f64 = 0.0,
     bfc_y: f64 = 0.0,
