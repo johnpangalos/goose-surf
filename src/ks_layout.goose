@@ -399,6 +399,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.slices.clear();
     es.items.clear();
     es.floats.clear();
+    es.fsegs.clear();
     es.clips.clear();
     es.tforms.clear();
     es.form3.clear();
@@ -3641,7 +3642,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             // Place a zero-width item in the line left by preceding floats.
             if es.styles[es.boxes[c].st].was_inline {
                 let st = es.boxes[b].st;
-                let l, r = float_band(es, sy, line_height(es, st), cw);
+                let l, r = line_band(es, sy, line_height(es, st), cw);
                 let align = text_alignment(es, st);
                 if align == W_CENTER { sx = (l + r) / 2.0; }
                 else if align == W_RIGHT || (align == W_END && !rtl) ||
@@ -3862,6 +3863,139 @@ fn float_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
     }
     return l, r;
 }
+// The outline that shape-outside gives float c of block b, whose border box is
+// at (x, y) of the formatting context: its edges, onto es.fsegs.
+fn float_shape(es: Es&, b: i64, c: i64, cw: f64, x: f64, y: f64, item: FloatB&) {
+    let st = es.boxes[c].st;
+    let v, _n = kept_of(es, st, "shape-outside", "", "", false);
+    if v < 0 || s_kw(es, es.boxes[b].st, X_WRITING_MODE) != W_HORIZONTAL_TB { return; }
+    let mark = es.vt.len;
+    let q = es.strs[v];
+    css_tokens(es, q.start, q.start + q.len);
+    var word: i64 = -1;
+    var f: i64 = -1;
+    for i in mark..es.vt.len { if es.vt[i].t == VT_IDENT { word = es.vt[i].s; } else if es.vt[i].t == VT_FUNC { f = i; } }
+    var shape = false;
+    if f >= 0 {
+        let t = es.vt[f];
+        shape = str_eq_ascii(es, t.s, "inset") || str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse") ||
+            str_eq_ascii(es, t.s, "polygon") || str_eq_ascii(es, t.s, "path") || str_eq_ascii(es, t.s, "shape") ||
+            str_eq_ascii(es, t.s, "rect") || str_eq_ascii(es, t.s, "xywh");
+    } else if word >= 0 {
+        shape = str_eq_ascii(es, word, "margin-box") || str_eq_ascii(es, word, "border-box") ||
+            str_eq_ascii(es, word, "padding-box") || str_eq_ascii(es, word, "content-box");
+    }
+    if !shape { es.vt.resize(mark); return; }
+    let margin, _m = kept_of(es, st, "shape-margin", "", "", false);
+    if margin >= 0 {
+        let s = es.strs[margin];
+        let at = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        if es.vt.len > at { let t = es.vt[at]; item.m = max(0.0, css_calc_tok(es, t, fs_for(es, st), cw)); }
+        es.vt.resize(at);
+    }
+    let pm = es.pm; let dx = es.p_x; let dy = es.p_y; let ds = es.p_s;
+    es.p_x = 0.0; es.p_y = 0.0; es.p_s = 1.0;
+    let box = es.boxes[c];
+    let own = Rect { x: 0.0, y: 0.0, w: box.w, h: box.h };
+    let margins = Rect { x: -lb_ml(es, box), y: -lb_mt(es, box), w: box.w + lb_ml(es, box) + lb_mr(es, box), h: box.h + lb_mt(es, box) + lb_mb(es, box) };
+    let from = path_start(es);
+    var dot = false;
+    var dot_x = 0.0; var dot_y = 0.0;
+    if f >= 0 {
+        // A basic shape is measured against the margin box unless it says.
+        let r = if word < 0 { margins } else { reference_rect(es, c, own, word) };
+        let t = es.vt[f];
+        let _odd = path_basic(es, t, r, st);
+        // A circle of no radius is still a point for the margin to grow.
+        if es.cv_num.len == from && item.m > 0.0 && (str_eq_ascii(es, t.s, "circle") || str_eq_ascii(es, t.s, "ellipse")) {
+            let at = es.vt.len;
+            css_tokens(es, t.lo, t.hi);
+            let end = es.vt.len;
+            let contour, found = basic_contour(es, t, r, fs_for(es, st), at, end);
+            if found { dot = true; dot_x = contour.x0 + contour.tl; dot_y = contour.y0 + contour.tlv; }
+            es.vt.resize(at);
+        }
+    } else {
+        let s0 = box_shape(es, c, 0.0, 0.0, box.w, box.h);
+        var s = s0;
+        if str_eq_ascii(es, word, "padding-box") { s = shape_part(es, c, s0, 1); }
+        else if str_eq_ascii(es, word, "content-box") { s = shape_part(es, c, s0, 2); }
+        else if str_eq_ascii(es, word, "margin-box") {
+            s = Shape { x0: margins.x, y0: margins.y, x1: margins.x + margins.w, y1: margins.y + margins.h };
+            if is_round(s0) { let g = shape_outset(s0, max(0.0, min(min(lb_mt(es, box), lb_mb(es, box)), min(lb_ml(es, box), lb_mr(es, box))))); s.tl = g.tl; s.tr = g.tr; s.br = g.br; s.bl = g.bl; s.tlv = g.tlv; s.trv = g.trv; s.brv = g.brv; s.blv = g.blv; }
+        }
+        es.pm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        path_shape(es, s);
+    }
+    cv_flatten(es, from, es.cv_num.len - from, true);
+    es.cv_num.resize(from);
+    item.sh = es.fsegs.len;
+    var i: i64 = 0;
+    while i + 3 < es.segs.len {
+        if es.segs[i] == es.segs[i] {
+            es.fsegs.push(x + es.segs[i]); es.fsegs.push(y + es.segs[i + 1]);
+            es.fsegs.push(x + es.segs[i + 2]); es.fsegs.push(y + es.segs[i + 3]);
+        }
+        i += 4;
+    }
+    if dot { es.fsegs.push(x + dot_x); es.fsegs.push(y + dot_y); es.fsegs.push(x + dot_x); es.fsegs.push(y + dot_y); }
+    item.sn = (es.fsegs.len - item.sh) / 4;
+    es.pm = pm; es.p_x = dx; es.p_y = dy; es.p_s = ds;
+    es.vt.resize(mark);
+}
+// How far float f's shape reaches between the heights a and z, rightwards for
+// dir 1 and leftwards, negated, for dir -1. Below -1e29 where it isn't there.
+fn shape_reach(es: const Es&, f: FloatB, a: f64, z: f64, dir: f64) -> f64 {
+    var best = -1.0e30;
+    for k in f.sn {
+        let i = f.sh + k * 4;
+        let x0 = es.fsegs[i] * dir; let y0 = es.fsegs[i + 1];
+        let dx = es.fsegs[i + 2] * dir - x0; let dy = es.fsegs[i + 3] - y0;
+        // the part of the edge within the margin of the band
+        var lo = 0.0; var hi = 1.0;
+        if dy != 0.0 {
+            let p = (a - f.m - y0) / dy; let q = (z + f.m - y0) / dy;
+            lo = max(lo, min(p, q)); hi = min(hi, max(p, q));
+        } else if y0 < a - f.m || y0 > z + f.m { continue; }
+        if lo > hi { continue; }
+        // The edge grown by a disc of the margin is concave along it.
+        if f.m > 0.0 {
+            var l = lo; var r = hi;
+            for _step in 40 {
+                let p = l + (r - l) / 3.0; let q = r - (r - l) / 3.0;
+                if grown_reach(x0 + dx * p, y0 + dy * p, a, z, f.m) < grown_reach(x0 + dx * q, y0 + dy * q, a, z, f.m) { l = p; } else { r = q; }
+            }
+            best = max(best, grown_reach(x0 + dx * l, y0 + dy * l, a, z, f.m));
+        }
+        best = max(best, max(grown_reach(x0 + dx * lo, y0 + dy * lo, a, z, f.m), grown_reach(x0 + dx * hi, y0 + dy * hi, a, z, f.m)));
+    }
+    return best;
+}
+fn grown_reach(x: f64, y: f64, a: f64, z: f64, m: f64) -> f64 {
+    let d = max(0.0, max(a - y, y - z));
+    return x + sqrt(max(0.0, m * m - d * d));
+}
+// The room a line box from y to y + h has: as float_band, but beside a float
+// with a shape it runs up to the shape, within the float's margin box.
+fn line_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
+    var l = 0.0;
+    var r = cw;
+    for i in es.fl_mark..es.floats.len {
+        let f = es.floats[i];
+        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h { continue; }
+        var x0 = f.x0; var x1 = f.x1;
+        if f.sn >= 0 {
+            // Edges that only touch the line are beside it.
+            let a = max(f.y0, es.bfc_y + y + 0.01); let z = min(f.y1, es.bfc_y + y + h - 0.01);
+            let reach = shape_reach(es, f, a, max(a, z), if f.left { 1.0 } else { -1.0 });
+            if reach < -1.0e29 { continue; }
+            if f.left { x1 = max(f.x0, min(f.x1, reach)); } else { x0 = min(f.x1, max(f.x0, -reach)); }
+        }
+        if f.left { l = max(l, x1 - es.bfc_x); } else { r = min(r, x0 - es.bfc_x); }
+    }
+    return l, r;
+}
 fn floats_bottom(es: const Es&, side: i64) -> f64 {
     var y = 0.0;
     for i in es.fl_mark..es.floats.len {
@@ -3893,7 +4027,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
             if x.out == 2 { fx = r - w; }
             es.boxes[c].x = inline_origin(es, b) + fx + lb_ml(es, x);
             es.boxes[c].y = bx_bt(es, b) + bx_pt(es, b) + y + lb_mt(es, x);
-            es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
+            var item = FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h };
+            float_shape(es, b, c, cw, es.bfc_x + fx + lb_ml(es, x), es.bfc_y + y + lb_mt(es, x), item);
+            es.floats.push(item);
             return;
         }
         // try below the next float edge
@@ -5252,7 +5388,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
     let last = pts.len - 1;
     while start < last && lines < 6 && (es.clamp.left < 0 || lines < es.clamp.left) {
         let inset = if lines == 0 { indent } else { soft };
-        let l, r = float_band(es, top, lh, cw);
+        let l, r = line_band(es, top, lh, cw);
         var width = r - l - inset;
         var j = start + 1;
         while j <= last {
@@ -5261,7 +5397,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
                 let fw = es.boxes[box].w + bx_ml(es, box) + bx_mr(es, box);
                 let before = pts[j - 1].next - pts[start].next;
                 float_place(es, b, box, if before > 0.0 && before + fw > width + 0.01 { top + lh } else { top }, cw);
-                let nl, nr = float_band(es, top, lh, cw);
+                let nl, nr = line_band(es, top, lh, cw);
                 width = nr - nl - inset;
                 f += 1;
             }
@@ -5458,7 +5594,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
-        if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
+        if es.floats.len > es.fl_mark { let fl0, fr0 = line_band(es, y, lh, cw); l = fl0; r = fr0; }
         var x = indent;
         var bp: i64 = -1;
         var fallback_bp: i64 = -1;
@@ -5511,7 +5647,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 if content && x + fw > r - l + 0.01 { fy = y + lh; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
-                let nl, nr = float_band(es, band_y, lh, cw);
+                let nl, nr = line_band(es, band_y, lh, cw);
                 l = nl;
                 r = nr;
                 i += 1;
@@ -5611,7 +5747,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if over && !content && (l > 0.0 || r < cw) && (it.k == IT_WORD && it.wrap || it.k == IT_ATOM) {
                 // does not fit beside floats: move the line below them
                 let ny = next_float_edge(es, y);
-                if ny > y { y = ny; let nl, nr = float_band(es, y, lh, cw); l = nl; r = nr; continue; }
+                if ny > y { y = ny; let nl, nr = line_band(es, y, lh, cw); l = nl; r = nr; continue; }
             }
             x += it.w;
             // A leading annotation with an empty base does not turn
@@ -6715,7 +6851,13 @@ fn clamp_lines(es: Es&) {
 fn next_float_edge(es: const Es&, y: f64) -> f64 {
     var ny = y;
     var found = false;
-    for i in es.fl_mark..es.floats.len { let e = es.floats[i].y1 - es.bfc_y; if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; } }
+    for i in es.fl_mark..es.floats.len {
+        let f = es.floats[i];
+        var e = f.y1 - es.bfc_y;
+        // A shape may make room anywhere on the way down.
+        if f.sn >= 0 && e > y + 0.001 { e = min(e, max(y, f.y0 - es.bfc_y) + 1.0); }
+        if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; }
+    }
     return ny;
 }
 // Put es.opens back to the inline boxes open at item p, after the measuring

@@ -317,6 +317,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "systemColor", 1539);
     web_fn(es, o, "svgInfo", 1512);
     web_fn(es, o, "svgBitmap", 4140);
+    web_fn(es, o, "svgWants", 8917);
     web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "cascaded", 1525);
     web_fn(es, o, "computed", 1526);
@@ -2023,6 +2024,16 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if owner.k == VK_OBJ { es.imgs[out].owner = owner.r; }
         svg_bitmap(es, n, root, nw, nh, out);
         return v_int(out), true;
+    }
+    if id == 8917 { // svgWants(root): styles an SVG image; what its styles name, as imageWants
+        let n = node_of(es, a0);
+        if n < 0 { return v_undef(), true; }
+        let iw, ih, _r = svg_size(es, n);
+        let page_w = es.vw; let page_h = es.vh;
+        es.vw = if iw > 0.0 { iw } else { 300.0 }; es.vh = if ih > 0.0 { ih } else { 150.0 };
+        svg_style(es, n);
+        es.vw = page_w; es.vh = page_h;
+        return pending_images(es, node_root(es, n)), true;
     }
     if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
         let x = arg(es, ab, argc, 2);

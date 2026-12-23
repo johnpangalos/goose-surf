@@ -1761,8 +1761,11 @@ fn svg_sheets_close(es: Es&) {
 fn svg_style(es: Es&, root: i64) {
     if es.nodes[root].style >= 0 { return; }
     let top = svg_sheets_open(es, root);
-    let fs = es.root_fs;
+    let fs = es.root_fs; let doc = es.doc;
+    // What an image's styles name is the image's, not the page's to fetch.
+    if es.nodes[top].kind == NK_DOCUMENT { es.doc = top; }
     style_tree(es, top);
+    es.doc = doc;
     es.root_fs = fs;
     svg_sheets_close(es);
 }
@@ -2058,8 +2061,6 @@ fn svg_layout_foreign(es: Es&) {
             var root: i64 = -1;
             if es.nodes[q.node].ns == 1 && es.nodes[q.node].name == A_SVG { root = q.node; }
             else {
-                let image = es.node_svg.get(q.node);
-                if image { root = image; svg_style(es, root); }
             }
             if root >= 0 && svg_start(es, root, b) { svg_foreign_children(es, root, b, 0); }
         }
@@ -2123,6 +2124,57 @@ fn svg_foreign_box(es: Es&, n: i64, st: i64, owner: i64) {
 // Project the CSS display list through the current SVG transform. This
 // may differ from the document transform inside an image, mask or use.
 recursive fn svg_paint_foreign(es: Es&, n: i64) {
+    // An SVG image has no boxes of its own: they are made to paint it.
+    if es.svg_images.len > 0 { svg_image_foreign(es, n); return; }
+    svg_paint_boxes(es, n);
+}
+// The box of a foreignObject in an SVG image lasts as long as it takes to
+// paint it. Its layout is taken back off the page's, which it mustn't move.
+recursive fn svg_image_foreign(es: Es&, n: i64) {
+    let st = es.nodes[n].style;
+    if st < 0 || es.svg_foreign_depth >= 16 { return; }
+    let boxes = es.boxes.len; let edges = es.b_edges.len; let lays = es.b_lay.len; let exts = es.b_ext.len;
+    let frags = es.frags.len; let text = es.ltext.len; let ruby = es.ruby_lines.len; let atoms = es.ruby_atoms.len;
+    let cuts = es.overflow_cuts.len; let clips = es.clips.len; let tforms = es.tforms.len; let floats = es.floats.len;
+    let cnts = es.cnts.len; let cnt = es.cnt_mark; let quote = es.quote_at;
+    let tf = es.cur_tf; let fl = es.fl_mark; let bx = es.bfc_x; let by = es.bfc_y; let icb = es.icb;
+    let ext_l = es.ext_l; let ext_t = es.ext_t; let ext_tf = es.ext_tf;
+    let placed = es.placed_absolute; let sticky = es.saw_sticky; let unstuck = es.unstuck;
+    let stx = es.stx; let sty = es.sty; let quirks = es.quirks; let reuse = es.flow_reuse;
+    let doc = es.doc; let m = es.pm;
+    let top = node_root(es, n);
+    if es.nodes[top].kind == NK_DOCUMENT { es.doc = top; }
+    es.icb = Rect { x: 0.0, y: 0.0, w: es.svg_w, h: es.svg_h };
+    es.cur_tf = -1; es.fl_mark = es.floats.len; es.bfc_x = 0.0; es.bfc_y = 0.0; es.flow_reuse = false;
+    es.stx = -1; es.sty = -1; es.unstuck = 1; es.quirks = false;
+    if es.clips.len == 0 { es.clips.push(Clip { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 }); }
+    let owner = box_new(es, -1, -1, st, BX_BLOCK);
+    es.nodes[n].box = -1;
+    svg_forget_boxes(es, n);
+    svg_foreign_box(es, n, st, owner);
+    es.pm = m;
+    svg_paint_boxes(es, n);
+    es.nodes[n].box = -1;
+    svg_forget_boxes(es, n);
+    es.boxes.resize(boxes); es.b_edges.resize(edges); es.b_lay.resize(lays); es.b_ext.resize(exts);
+    es.frags.resize(frags); es.ltext.resize(text); es.ruby_lines.resize(ruby); es.ruby_atoms.resize(atoms);
+    es.overflow_cuts.resize(cuts); es.clips.resize(clips); es.tforms.resize(tforms); es.floats.resize(floats);
+    es.cnts.resize(cnts); es.cnt_mark = cnt; es.quote_at = quote;
+    es.cur_tf = tf; es.fl_mark = fl; es.bfc_x = bx; es.bfc_y = by; es.icb = icb;
+    es.ext_l = ext_l; es.ext_t = ext_t; es.ext_tf = ext_tf;
+    es.placed_absolute = placed; es.saw_sticky = sticky; es.unstuck = unstuck;
+    es.stx = stx; es.sty = sty; es.quirks = quirks; es.flow_reuse = reuse;
+    es.doc = doc;
+}
+recursive fn svg_forget_boxes(es: Es&, n: i64) {
+    var c = es.nodes[n].first;
+    while c >= 0 {
+        es.nodes[c].box = -1;
+        svg_forget_boxes(es, c);
+        c = es.nodes[c].next;
+    }
+}
+recursive fn svg_paint_boxes(es: Es&, n: i64) {
     let b = es.nodes[n].box;
     if b < 0 || !es.boxes[b].anon || es.boxes[b].first < 0 { return; }
     let ti = bx_tf(es, b);

@@ -1570,6 +1570,32 @@ const drawingOf = (r, depth = 0) => {
       }
     }
   }
+  // Likewise the HTML in a foreignObject and what its own styles name.
+  if (root && r.body.includes('data:')) {
+    for (const n of root.querySelectorAll('img')) {
+      if ($.ns(n) !== 0 || depth >= 8) continue;
+      const src = $.attr(n, 'src');
+      let url;
+      try { url = new URL(src.trim()); } catch { continue; }
+      const sub = url.protocol === 'data:' ? inlineImage(url.href) : null;
+      if (!sub) continue;
+      if (sub.image) {
+        $.showImage(n, sub.image[0]);
+        $.natural(n, sub.width, sub.height);
+      } else {
+        const child = drawingOf(sub, depth + 1);
+        if (!child) continue;
+        const style = child.style;
+        $.natural(n, child, style.width, style.height, style.fontSize);
+        $.showImage(n, child);
+      }
+    }
+    if (/url\(/i.test(r.body)) for (const [i, raw] of $.svgWants(root) || []) {
+      const u = unquote(raw).replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, x, c) => (x ? String.fromCodePoint(parseInt(x, 16)) : c));
+      const sub = /^data:/i.test(u) ? inlineImage(u) : null;
+      $.imageGot(i, sub?.image ? sub.image[0] : -1);
+    }
+  }
   r.drawing = root;
   return root;
 };
