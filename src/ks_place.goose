@@ -1,6 +1,7 @@
 // The absolute pass over the box tree (positions, clips, scrolling), the
 // display list, hit testing, and the natives and queries built on them.
 import ks_layout;
+import ks_motion;
 
 const SF_POS: i64 = 1;
 const SF_XFORM: i64 = 2;
@@ -108,7 +109,7 @@ fn tm3_deep(es: Es&, b: f64[16]) {
     let m = es.tm3;
     es.tm = [m[0], m[1], m[4], m[5], m[12], m[13]];
 }
-fn tm_reset(es: Es&) { es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; es.tm3 = mat_one(); }
+fn tm_reset(es: Es&) { es.tm_motion = false; es.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]; es.tm3 = mat_one(); }
 // Reduce rotations in degrees before converting the remaining angle
 // to radians. Reflect odd octants so sin and cos share the same range.
 // Equal components on a diagonal keep opposite rotations exact.
@@ -171,7 +172,7 @@ fn transform_matrix(es: Es&, b: i64) {
     tm_reset(es);
     var x = es.boxes[b];
     if content_transform(es, x.st) { x.w -= hedge(es, b); x.h -= vedge(es, b); }
-    if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); }
+    if es.styles[x.st].parts { transform_parts(es, x.st, x.w, x.h); motion_matrix(es, b); }
     if sv(es, x.st, X_TRANSFORM).k == CV_STR { transform_list(es, x.st, x.w, x.h); }
 }
 // What the properties that each make part of a transform say, into es.tm, for
@@ -329,7 +330,8 @@ fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
 // A transform that only moves the box is part of its position.
 fn only_moves(es: Es&, b: i64) -> bool {
     // Printing must choose the page from the untransformed position.
-    if es.paginating { return false; }
+    // A path is worked out again once the box has its place.
+    if es.paginating || es.tm_motion { return false; }
     if es.tm[0] != 1.0 || es.tm[1] != 0.0 || es.tm[2] != 0.0 || es.tm[3] != 1.0 { return false; }
     let m = es.tm3;
     if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 { return false; }

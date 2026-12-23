@@ -1355,7 +1355,8 @@ root struct Es {
     rect_out: f64[>..] = [],
     tforms: TForm[>..] = [],
     cur_tf: i64 = -1,
-    form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0,
+    form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0, tm_motion: bool = false,
+    shape_from: bool = false, shape_x: f64 = 0.0, shape_y: f64 = 0.0,
     scene: i64 = -1, scene_now: i64 = -1, planes: i64[>..] = [], plane_z: f64[>..] = [], plane_at: i64[>..] = [], dl2: DItem[>..] = [],
     tm: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],   // the matrix last worked out
     // style
