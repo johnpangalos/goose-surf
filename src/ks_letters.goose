@@ -2,6 +2,7 @@
 // style asks for, small capitals, and the first letter of a block.
 import ks_shape;
 import ks_columns;
+import ks_fontrules;
 import dictionary;
 
 // ------------------------------------------------------------ features of fonts
@@ -31,6 +32,7 @@ fn feats_look(es: Es&) {
     }
     es.feats_used = es.feats_lang;
     es.feat_of.clear();
+    es.font_axes.clear();
     es.caps_st.clear();
     let font = atom(es, "font");
     var was: i64 = -1;
@@ -40,11 +42,15 @@ fn feats_look(es: Es&) {
         if v.name == font {
             if v.val == was { continue; }
             was = v.val;
-            if !str_holds(es, v.val, "small-caps") { continue; }
+            if !font_says_more(es, v.val) { continue; }
         }
         es.feats_used = true;
         return;
     }
+}
+// Does a font shorthand ask for more than layout keeps in its rows?
+fn font_says_more(es: const Es&, text: i64) -> bool {
+    return str_holds(es, text, "small-caps") || str_holds(es, text, "condensed") || str_holds(es, text, "expanded");
 }
 fn str_holds(es: const Es&, id: i64, w: const u8[:]) -> bool {
     let s = es.strs[id];
@@ -73,6 +79,7 @@ fn caps_of(es: Es&, st: i64) -> i64 {
     let c = caps_said(es, st);
     if c == 0 { return 0; }
     if face_has(es, style_face_plain(es, st), if c == 3 { "unic" } else { "smcp" }) { return 0; }
+    if st >= 0 && s_kw(es, st, X_FONT_SYNTHESIS_SMALL_CAPS) == W_NONE { return 0; }
     return c;
 }
 // Has the font text is mostly in a feature?
@@ -86,16 +93,19 @@ fn face_has(es: Es&, face: i64, tag: const u8[:]) -> bool {
     es.looks.resize(n, 0);
     return any;
 }
-fn feat_put(out: u8[>..]&, tag: const u8[:], on: bool) {
+// Asks for a feature, or for which of its glyphs when it has more than one.
+fn feat_put(out: u8[>..]&, tag: const u8[:], on: bool) { feat_pick(out, tag, if on { 1 } else { 0 }); }
+fn feat_pick(out: u8[>..]&, tag: const u8[:], n: i64) {
+    let pick = ('0' + min(n, 70)) as! u8;
     // the last said is what counts
     var i: i64 = 0;
     while i + 5 <= out.len {
         var same = true;
         for k in 4 { if out[i + 1 + k] != tag[k] { same = false; } }
-        if same { out[i] = if on { '+' } else { '-' }; return; }
+        if same { out[i] = pick; return; }
         i += 5;
     }
-    out.push(if on { '+' } else { '-' });
+    out.push(pick);
     for k in 4 { out.push(tag[k]); }
 }
 // A shorthand or a reverted declaration can change any inherited feature.
@@ -133,6 +143,7 @@ fn feat_spec(es: Es&, st_in: i64, face: i64) -> i64 {
     v, w = kept_of(es, st, "font-variant-ligatures", "font-variant", "font", true);
     if v >= 0 && w < 2 {
         if str_eq_ascii(es, v, "none") || str_holds(es, v, "no-common") { feat_put(out, "liga", false); feat_put(out, "clig", false); }
+        if str_eq_ascii(es, v, "none") || str_holds(es, v, "no-contextual") { feat_put(out, "calt", false); }
         if str_holds(es, v, "discretionary-") && !str_holds(es, v, "no-discretionary-") { feat_put(out, "dlig", true); }
         if str_holds(es, v, "historical-lig") && !str_holds(es, v, "no-historical-") { feat_put(out, "hlig", true); }
     }
@@ -154,6 +165,9 @@ fn feat_spec(es: Es&, st_in: i64, face: i64) -> i64 {
     }
     v, w = kept_of(es, st, "font-variant-alternates", "font-variant", "font", true);
     if v >= 0 && w < 2 && str_holds(es, v, "historical-forms") { feat_put(out, "hist", true); }
+    if v >= 0 && w < 2 && es.font_values.count > 0 { feats_named(es, v, face_family(es, face), out); }
+    v, w = kept_of(es, st, "font-palette", "", "font", true);
+    if v >= 0 && w == 0 && !str_eq_ascii(es, v, "normal") { palette_put(out, palette_id(es, FontPalette { base: -4, over: v })); }
     v, w = kept_of(es, st, "font-variant-east-asian", "font-variant", "font", true);
     if v >= 0 && w < 2 {
         if str_holds(es, v, "jis78") { feat_put(out, "jp78", true); }
@@ -176,30 +190,91 @@ fn feat_spec(es: Es&, st_in: i64, face: i64) -> i64 {
         if tw < 2 && str_holds(es, t, "titling-caps") { feat_put(out, "titl", true); }
     }
     v, w = kept_of(es, st, "font-feature-settings", "-webkit-font-feature-settings", "font", true);
-    if v >= 0 && w < 2 {
-        let s = es.strs[v];
-        var i: i64 = 0;
-        while i + 5 < s.len {
-            let q = es.units[s.start + i];
-            if (q != '"' as u16 && q != '\'' as u16) || es.units[s.start + i + 5] != q { i += 1; continue; }
-            var tag: u8[4] = [0; 4];
-            for k in 4 { tag[k] = ((es.units[s.start + i + 1 + k] as i64) % 128) as! u8; }
-            i += 6;
-            while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
-            let c: i64 = if i < s.len { es.units[s.start + i] as i64 } else { 0 };
-            let c2: i64 = if i + 1 < s.len { es.units[s.start + i + 1] as i64 } else { 0 };
-            feat_put(out, tag[..], !(c == '0' || (c | 32) == 'o' && (c2 | 32) == 'f'));
-        }
-    }
+    if v >= 0 && w < 2 { feats_read(es, v, out); }
     var r: i64 = -1;
     if out.len > 0 { r = atom(es, out[..]); }
     es.feat_of.insert(key, r);
     if owner != st { es.feat_of.insert((owner << 32) | face, r); }
     return r;
 }
-// A face with the features a text names.
+// The palette goes along with the features, as a tag no font has.
+const PALETTE_TAG: u8 = 1;
+fn palette_put(out: u8[>..]&, p: i64) {
+    let tag = [PALETTE_TAG, ('0' + ((p >> 8) & 15)) as! u8, ('0' + ((p >> 4) & 15)) as! u8, ('0' + (p & 15)) as! u8];
+    feat_pick(out, tag[..], min(p >> 12, 15));
+}
+// The family a page gave a face, or the first of a list; -1 when it's not its own.
+fn face_family(es: const Es&, face: i64) -> i64 {
+    var id = face;
+    if es.faces[id].chain >= 0 && es.faces[id].chain_n > 0 { id = es.links[es.faces[id].chain].face; }
+    if id < 0 { return -1; }
+    if es.faces[id].base >= 0 { id = es.faces[id].base; }
+    for w in es.web_fonts { if w.face == id && w.live && w.realm == es.shown { return w.family; } }
+    return -1;
+}
+// Adds the features font-variant-alternates has by a font's own names.
+fn feats_named(es: Es&, v: i64, family: i64, out: u8[>..]&) {
+    let s = es.strs[v];
+    let end = s.start + s.len;
+    var i = s.start;
+    while i < end {
+        let lo = i;
+        while i < end && es.units[i] != '(' as u16 && es.units[i] != ' ' as u16 { i += 1; }
+        if i >= end || es.units[i] != '(' as u16 { i += 1; continue; }
+        let kind = font_value_kind(es, lo, i);
+        i += 1;
+        while i < end && es.units[i] != ')' as u16 {
+            while i < end && (es.units[i] == ' ' as u16 || es.units[i] == ',' as u16) { i += 1; }
+            let from = i;
+            while i < end && es.units[i] != ' ' as u16 && es.units[i] != ',' as u16 && es.units[i] != ')' as u16 { i += 1; }
+            if i == from { continue; }
+            let name = atom_units(es, es.units[from..i]);
+            let found = dict_or(es.font_values, font_value_key(es, family, kind, name), -1);
+            if found < 0 { continue; }
+            let q = es.strs[found];
+            for k in q.len {
+                let n = (es.units[q.start + k] as i64) - 1;
+                if kind == 's' { feat_pick(out, "salt", n); }
+                else if kind == 'w' { feat_pick(out, "swsh", n); feat_pick(out, "cswh", n); }
+                else if kind == 'o' { feat_pick(out, "ornm", n); }
+                else if kind == 'a' { feat_pick(out, "nalt", n); }
+                else if n > 0 && n < 100 {
+                    var tag: u8[4] = ['s', 's', ('0' + n / 10) as! u8, ('0' + n % 10) as! u8];
+                    if kind == 'c' {
+                        tag[0] = 'c'; tag[1] = 'v';
+                        // the second number says which of its glyphs
+                        feat_pick(out, tag[..], if q.len > 1 { (es.units[q.start + 1] as i64) - 1 } else { 1 });
+                        break;
+                    }
+                    if n <= 20 { feat_put(out, tag[..], true); }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+// Adds the features a font-feature-settings asks for.
+fn feats_read(es: const Es&, v: i64, out: u8[>..]&) {
+    let s = es.strs[v];
+    var i: i64 = 0;
+    while i + 5 < s.len {
+        let q = es.units[s.start + i];
+        if (q != '"' as u16 && q != '\'' as u16) || es.units[s.start + i + 5] != q { i += 1; continue; }
+        var tag: u8[4] = [0; 4];
+        for k in 4 { tag[k] = ((es.units[s.start + i + 1 + k] as i64) % 128) as! u8; }
+        i += 6;
+        while i < s.len && is_css_space(es.units[s.start + i] as i64) { i += 1; }
+        let c: i64 = if i < s.len { es.units[s.start + i] as i64 } else { 0 };
+        let c2: i64 = if i + 1 < s.len { es.units[s.start + i + 1] as i64 } else { 0 };
+        var n: i64 = if (c | 32) == 'o' && (c2 | 32) == 'f' { 0 } else { 1 };
+        if c >= '0' && c <= '9' { n = 0; while i < s.len && es.units[s.start + i] >= '0' as u16 && es.units[s.start + i] <= '9' as u16 { n = min(n * 10 + (es.units[s.start + i] as i64) - '0', 1000); i += 1; } }
+        feat_pick(out, tag[..], n);
+    }
+}
+// A face, or each of a list, with some features on or off. Those its
+// @font-face asks for come first. With spec -1 there are only those.
 recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
-    let key = (face << 32) | spec;
+    let key = (face << 32) | (spec + 1);
     let hit = es.feat_faces.get(key);
     if hit { return hit; }
     face_load(es, face);
@@ -215,14 +290,27 @@ recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
         f.back = back;
     } else {
         if f.base < 0 { f.base = face; }
-        let s = es.strs[spec];
+        var both: u8[>..] = [];
+        if f.own_feats >= 0 { feats_read(es, f.own_feats, both); }
+        if spec >= 0 {
+            let s = es.strs[spec];
+            for i in s.len / 5 {
+                var tag: u8[4] = [0; 4];
+                for k in 4 { tag[k] = (es.units[s.start + i * 5 + 1 + k] as i64) as! u8; }
+                feat_pick(both, tag[..], (es.units[s.start + i * 5] as i64) - '0');
+            }
+        }
         var ligs: u8[>..] = [];
         var subs: u8[>..] = [];
         for t in "ligarligclig" { ligs.push(t); }
-        for i in s.len / 5 {
+        var picks: u8[>..] = [];
+        if f.whole { for t in USUAL_FEATURES { subs.push(t); } for _i in subs.len / 4 { picks.push(1); } }
+        for i in both.len / 5 {
             var tag: u8[4] = [0; 4];
-            for k in 4 { tag[k] = (es.units[s.start + i * 5 + 1 + k] as i64) as! u8; }
-            let on = es.units[s.start + i * 5] == '+' as u16;
+            for k in 4 { tag[k] = both[i * 5 + 1 + k]; }
+            let pick = (both[i * 5] as i64) - '0';
+            let on = pick > 0;
+            if tag[0] == PALETTE_TAG { f.palette = pick * 4096 + ((tag[1] as i64) - '0') * 256 + ((tag[2] as i64) - '0') * 16 + (tag[3] as i64) - '0'; continue; }
             var known = false;
             for j in ligs.len / 4 {
                 var same = true;
@@ -235,14 +323,21 @@ recursive fn face_variant(es: Es&, face: i64, spec: i64) -> i64 {
                 find_lookups(es, f.gpos, "vhal", 1, 9);
                 f.vhal_n = es.looks.len - f.vhal_at;
             }
-            if on { for k in 4 { subs.push(tag[k]); if !known { ligs.push(tag[k]); } } }
+            var usual = false;
+            for j in subs.len / 4 {
+                var same = true;
+                for k in 4 { if subs[j * 4 + k] != tag[k] { same = false; } }
+                if same { usual = true; picks[j] = pick as! u8; }
+            }
+            if on { for k in 4 { if !usual { subs.push(tag[k]); } if !known { ligs.push(tag[k]); } } if !usual { picks.push(pick as! u8); } }
         }
         if f.gsub > 0 {
             f.ligs_at = es.looks.len;
-            find_lookups(es, f.gsub, ligs[..], 4, 7);
+            find_lookups(es, f.gsub, ligs[..], 4, 7, f.at_axes);
             f.ligs_n = es.looks.len - f.ligs_at;
             f.subs_at = es.looks.len;
-            if subs.len > 0 { find_lookups(es, f.gsub, subs[..], 1, 7); }
+            if f.at_axes >= 0 { for t in "rvrn" { subs.push(t); } picks.push(1); }
+            if subs.len > 0 { find_lookups(es, f.gsub, subs[..], 1, 7, f.at_axes, picks[..]); }
             f.subs_n = es.looks.len - f.subs_at;
         }
     }
@@ -259,12 +354,16 @@ fn glyph_swap(es: const Es&, face: i64, g0: i64) -> i64 {
 fn glyph_substitute(es: const Es&, at: i64, n: i64, g0: i64) -> i64 {
     var g = g0;
     for q in n {
-        let look = es.looks[at + q];
+        let look = es.looks[at + q] & 0xFFFFFFFFFF;
+        let pick = es.looks[at + q] >> 40;
         for k in fu16(es, look + 4) {
             let sub = sub_table(es, look, k);
             let c = coverage(es, sub + fu16(es, sub + 2), g);
             if c < 0 { continue; }
-            if fu16(es, sub) == 1 { g = (g + fu16(es, sub + 4)) & 0xFFFF; } else { g = fu16(es, sub + 6 + c * 2); }
+            if pick > 0 {
+                let set = sub + fu16(es, sub + 6 + c * 2);
+                if pick <= fu16(es, set) { g = fu16(es, set + pick * 2); }
+            } else if fu16(es, sub) == 1 { g = (g + fu16(es, sub + 4)) & 0xFFFF; } else { g = fu16(es, sub + 6 + c * 2); }
             break;
         }
     }

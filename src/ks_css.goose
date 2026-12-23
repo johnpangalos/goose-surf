@@ -1,6 +1,7 @@
 // CSS: value parsing, style sheets, the cascade and computed values.
 import ks_hints;
 import ks_container;
+import ks_fontrules;
 import ks_color;
 import ks_counter;
 import ks_css_tables;
@@ -202,7 +203,7 @@ fn css_init(es: Es&) {
     for w in [W_OFFSET, W_OFFSET_PATH] { es.keep_bits.insert(w, KEEP_MOTION); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
-    for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font"] {
+    for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font-width", "font-stretch", "font-variation-settings", "font-optical-sizing", "font-size-adjust", "font-palette", "font"] {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
     }
     es.keep_bits.insert(atom(es, "column-height"), 12);
@@ -3138,6 +3139,13 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
         es.named_rules.push(CssNamedRule { name: selector, body: body, media: media, layer: layer, page: true });
     } else if str_eq_ascii(es, name, "font-face") {
         es.css_fonts.push(CssFontRule { offset: p0, layer: layer, media: media });
+    } else if str_eq_ascii(es, name, "font-feature-values") || str_eq_ascii(es, name, "font-palette-values") {
+        var lo = css_skip(es, sp.pos, b);
+        var hi2 = b;
+        while hi2 > lo && is_css_space(es.units[hi2 - 1] as i64) { hi2 -= 1; }
+        let key = atom_units(es, es.units[lo..hi2]);
+        let body = css_text(es, b + 1, e);
+        es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, font: if str_eq_ascii(es, name, "font-palette-values") { 2 } else { 1 } });
     } else if str_eq_ascii(es, name, "counter-style") {
         var lo = css_skip(es, sp.pos, b);
         var hi2 = b;
@@ -4682,6 +4690,7 @@ fn style_update(es: Es&) {
     font_cache_gen += 1;
     es.feats_used = false;
     es.feat_of.clear();
+    es.font_axes.clear();
     es.caps_st.clear();
     es.group_caption_styles.clear();
     es.cvals.clear();
@@ -5179,10 +5188,14 @@ fn css_named_rules(es: Es&) {
     es.try_rules.clear();
     es.funcs.clear();
     es.named_at.clear();
+    es.font_values.clear();
+    es.layer_colors.clear();
     for i in es.named_use.len {
         let f = es.named_rules[es.named_use[i]];
         if f.page { continue; }
         let l = css_layer_at(es, f.layer);
+        if f.font == 1 { font_values_read(es, f.name, f.body, l); continue; }
+        if f.font == 2 { font_palette_read(es, f.name, f.body, l); continue; }
         if f.try_rule {
             let troot = if i < es.named_roots.len { es.named_roots[i] } else { -1 };
             let tkey = (troot + 1) * 0x100000000 + f.name;
@@ -8967,7 +8980,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
     for i in es.hints.len {
         let h = es.hints[i];
         if h.prop == -4 {
-            if pass == 4 { style_keep(es, st, h.name, h.v.s, h.v.source); }
+            if pass >= 3 && pass == keep_pass(es, h.name) { style_keep(es, st, h.name, h.v.s, h.v.source); }
             else if pass == 1 && math_property(h.name) { style_math(es, st, h.name, h.v.s); }
         }
         else if h.prop == -3 {
@@ -8984,7 +8997,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
+                if e.prop == -4 && pass >= 3 && pass == keep_pass(es, e.name) { style_keep(es, st, e.name, e.v.s, e.v.source); }
                 if e.prop == -4 && pass == 1 && math_property(e.name) { style_math(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
@@ -9072,7 +9085,7 @@ fn substitution_pass(es: const Es&, name: i64, pass: i64) -> bool {
     let code = dict_or(es.css_short, name, 0);
     if code == SH_OVERFLOW { return style_pass(X_OVERFLOW_X) == pass; }
     if pass == 1 && math_property(name) { return true; }
-    return pass == 4 || code == SH_FONT || code == SH_ALL;
+    return pass == keep_pass(es, name) || code == SH_FONT || code == SH_ALL;
 }
 fn style_pass(p: i64) -> i64 { if p == X_FONT_FAMILY || p == X_DIRECTION || p == X_WRITING_MODE || p == X_TEXT_ORIENTATION || p == X_ZOOM { return 1; } if p == X_FONT_SIZE || p == X_OVERFLOW_X || p == X_OVERFLOW_Y { return 2; } if p == X_LINE_HEIGHT || p == X_FONT_WEIGHT || p == X_FONT_STYLE { return 3; } return 4; }
 fn style_is_mono(es: const Es&, st: i64) -> bool { let v = sv(es, st, X_FONT_FAMILY); if v.k == CV_STR { return str_eq_ascii(es, v.s, "monospace"); } let f = s_kw(es, st, X_FONT_FAMILY); return f >= 0 && str_eq_ascii(es, f, "monospace"); }
@@ -9244,7 +9257,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         }
         if pass == 0 { continue; }
         if d.prop == -4 {
-            if pass == 4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
+            if pass >= 3 && pass == keep_pass(es, d.name) { style_keep(es, st, d.name, d.v.s, d.v.source); }
             else if pass == 1 && math_property(d.name) { style_math(es, st, d.name, d.v.s); }
             continue;
         }
@@ -9269,7 +9282,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_longhand(es, st, d0, e); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
+                if e.prop == -4 && pass >= 3 && pass == keep_pass(es, e.name) { style_keep(es, st, e.name, e.v.s, e.v.source); }
                 if e.prop == -4 && pass == 1 && math_property(e.name) { style_math(es, st, e.name, e.v.s); }
             }
             es.decls.resize(m);
@@ -9278,6 +9291,8 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         if style_pass(d.prop) == pass { style_longhand(es, st, d0, d); }
     }
 }
+// Lengths in units of the font need all that decides about it.
+fn keep_pass(es: const Es&, name: i64) -> i64 { return if dict_or(es.keep_bits, name, 0) == KEEP_FONT_FEATURE { 3 } else { 4 }; }
 // Keep a declaration that layout doesn't use, beside the custom properties.
 fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
     // Layout reads the picture of a float's shape.
@@ -9290,7 +9305,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
     if hit {
         let bits: i64 = hit;
         if bits == KEEP_FONT_FEATURE {
-            if text >= 0 && (name != W_FONT_PROP || es.styles[st].feat_owner >= 0 || css_str_holds_ci(es, text, "small-caps")) {
+            if text >= 0 && (name != W_FONT_PROP || es.styles[st].feat_owner >= 0 || font_says_more(es, text)) {
                 es.styles[st].feat_owner = st as i32;
             }
             return;

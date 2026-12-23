@@ -606,19 +606,46 @@ const sizedCanvas = (c, w, h) => {
   if (c.el) $.showImage(c.el, c.id);
   if (c.gl2) K.resetGL2(c);
   else if (c.gl) K.resetGL(c);
-  else if (c.context) resetContext(c.context);
+  else if (c.context && !c.shows) resetContext(c.context);
 };
 const canvasNumber = (el, k, d) => { const n = countIn($.attr(el, k)); return n === null || n < 0 ? d : n; };
 const canvasOf = el => el[CV] || hide(el, CV, { id: -1, w: canvasNumber(el, 'width', 300), h: canvasNumber(el, 'height', 150), clean: true, context: null, el });
-K.canvasSized = el => { const c = el[CV]; if (c && c.context) sizedCanvas(c, canvasNumber(el, 'width', 300), canvasNumber(el, 'height', 150)); else if (c) { c.w = canvasNumber(el, 'width', 300); c.h = canvasNumber(el, 'height', 150); } };
-for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
+K.canvasSized = el => { const c = el[CV]; if (c?.lent) return; if (c && c.context) sizedCanvas(c, canvasNumber(el, 'width', 300), canvasNumber(el, 'height', 150)); else if (c) { c.w = canvasNumber(el, 'width', 300); c.h = canvasNumber(el, 'height', 150); } };
+for (const [k, d] of [['width', 300], ['height', 150]]) Object.defineProperty(G.HTMLCanvasElement.prototype, k, { get() { return canvasNumber(this, k, d); }, set(v) { v = toULong(v); if (this[CV]?.lent) fail('InvalidStateError', `Failed to set the '${k}' property on 'HTMLCanvasElement': Cannot resize canvas after call to transferControlToOffscreen().`); this.setAttribute(k, v > 0x7fffffff ? d : v); }, enumerable: true, configurable: true });
+// Shows bitmaps that are given to it whole.
+class ImageBitmapRenderingContext {
+  constructor() { illegal(); }
+  get canvas() { return this[CV].owner; }
+  transferFromImageBitmap(bitmap) {
+    need(1, arguments, "execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext'");
+    const c = this[CV].canvas;
+    if (bitmap === null || bitmap === undefined) { sizedCanvas(c, c.owned ? c.owned[0] : c.w, c.owned ? c.owned[1] : c.h); c.owned = null; return; }
+    if (!(bitmap instanceof ImageBitmap)) throw new TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'.");
+    const b = bitmap[CV];
+    if (b.id < 0) fail('InvalidStateError', "Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': The input ImageBitmap has been detached");
+    c.owned = c.owned || [c.w, c.h];
+    c.id = b.id; c.pixels = b.pixels; c.w = b.w; c.h = b.h; c.clean = b.clean; c.hdr = b.hdr; c.space = b.space;
+    b.id = -1; b.w = 0; b.h = 0;
+    if (c.el) $.showImage(c.el, c.id);
+  }
+}
+tag(ImageBitmapRenderingContext, 'ImageBitmapRenderingContext');
+expose('ImageBitmapRenderingContext', ImageBitmapRenderingContext);
 const contextOf = (owner, c, kind, options) => {
   kind = str(kind);
   const gl = kind === 'webgl' || kind === 'experimental-webgl';
-  if (!gl && kind !== '2d' && kind !== 'webgl2') return null;
+  if (!gl && kind !== '2d' && kind !== 'webgl2' && kind !== 'bitmaprenderer') return null;
   if (c.context) {
+    if (c.shows || kind === 'bitmaprenderer') return c.shows && kind === 'bitmaprenderer' ? c.context : null;
     if (c.gl) return gl ? c.context : null;
     return kind === (c.gl2 ? 'webgl2' : '2d') ? c.context : null;
+  }
+  if (kind === 'bitmaprenderer') {
+    c.context = Object.create(ImageBitmapRenderingContext.prototype);
+    hide(c.context, CV, { canvas: c, owner });
+    c.shows = true;
+    sizedCanvas(c, c.w, c.h);
+    return c.context;
   }
   if (kind === 'webgl2') {
     c.context = K.createGL2(owner, c, options);
@@ -647,7 +674,17 @@ const encoded = (c, type, quality, base64 = false) => {
 };
 const mustBeClean = (c, what) => { if (!c.clean) fail('SecurityError', `Failed to execute ${what}: Tainted canvases may not be exported.`); };
 mixIn(G.HTMLCanvasElement, {
-  getContext(contextId, options) { need(1, arguments, "'getContext' on 'HTMLCanvasElement'"); return contextOf(this, canvasOf(this), contextId, options); },
+  getContext(contextId, options) { need(1, arguments, "'getContext' on 'HTMLCanvasElement'"); if (canvasOf(this).lent) fail('InvalidStateError', "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen."); return contextOf(this, canvasOf(this), contextId, options); },
+  transferControlToOffscreen() {
+    const c = canvasOf(this);
+    if (c.lent) fail('InvalidStateError', "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas for more than one time.");
+    if (c.context) fail('InvalidStateError', "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.");
+    // Both are the same pixels, which the element goes on showing.
+    const o = new OffscreenCanvas(c.w, c.h);
+    c.lent = true; c.detached = false;
+    hide(o, CV, c);
+    return o;
+  },
   toDataURL(type, quality) {
     const c = canvasOf(this);
     mustBeClean(c, "'toDataURL' on 'HTMLCanvasElement'");
@@ -907,7 +944,7 @@ const textSetup = (c, text) => {
   const lang = effectiveLang(c);
   const noLig = /^(tr|az|crh|tt|ba)(?:-|$)/.test(lang);
   const rtl = s.direction === 'rtl' || (s.direction === 'inherit' && c.owner instanceof HTMLElement && $.connected(c.owner) && $.style(c.owner, 'direction') === 'rtl');
-  const font = [s.px, s.font.weight, fontSlant(s.font.style), gap(s.letter), gap(s.word), s.kerning === 'none' ? 1 : 0, caps, noLig ? 1 : 0, rtl ? 1 : 0], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
+  const font = [s.px, s.font.weight, fontSlant(s.font.style), gap(s.letter), gap(s.word), s.kerning === 'none' ? 1 : 0, caps, noLig ? 1 : 0, rtl ? 1 : 0, FONT_WIDTHS[s.stretch === 'normal' ? s.font.stretch : s.stretch] ?? 100], families = s.font.families.map((n, i) => (s.font.quoted && s.font.quoted[i] ? `"${n}"` : n)).join(',');
   text = str(text).replace(/[\t\n\v\f\r]/g, ' ').replace(/\0/g, '');
   let l = $.textPath(text, families, font, null);
   // Shaping selects the faces needed by these characters. If a face was
