@@ -710,7 +710,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
                         status = es_jit_run(1, req[..], args_pv[..], lens[..]);
                         continue;
                     }
-                } else {
+                } else if es.objs[global].seed_idx < 0 {
                     let p = own_prop(es, global, name);
                     if p >= 0 {
                         let pr = es.props[p];
@@ -1062,7 +1062,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
             req[1] = 1;
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
             continue;
-        } else if status == JIT_REQ_PMAP_ADD {
+        } else if status == JIT_REQ_PMAP_ADD && es.objs[req[1]].seed_idx < 0 {
             let old_cap1 = es.props.len;
             let old_pm = es.pmap_slots.len;
             es.jit_live_props = if lens[1] < es.props.len { lens[1] } else { -1 };
