@@ -95,6 +95,107 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
     next() { const r = this[STATE]; return r.next.call(r.it); },
     return() { const it = this[STATE].it, f = it.return; return f === undefined || f === null ? { value: undefined, done: true } : f.call(it); },
   });
+  // joint iteration, for Iterator.zip and Iterator.zipKeyed. A record is { it, next, open, done }:
+  // `open` means the input has produced a value and is not closed yet; an input that threw or
+  // ended is never closed, so it is marked not open while it is being stepped.
+  const shutAll = (list, failed) => {
+    let bad = false, err;
+    for (let j = list.length - 1; j >= 0; j--) {
+      const r = list[j];
+      if (!r.open) continue;
+      r.open = false;
+      try { shut(r.it); } catch (e) { if (!failed && !bad) { bad = true; err = e; } }
+    }
+    if (bad) throw err;
+  };
+  const jointly = (recs, mode, pads, make) => {
+    const n = recs.length;
+    const closer = { return() { shutAll(recs, false); return { value: undefined, done: true }; } };
+    return lazy(closer, (function* () {
+      if (n === 0) return;
+      const vals = new Array(n);
+      let alive = n;
+      try {
+        for (;;) {
+          for (let i = 0; i < n; i++) {
+            const r = recs[i];
+            if (r.done) { vals[i] = pads[i]; continue; }
+            r.open = false;
+            const s = step(r);
+            if (!s.done) { vals[i] = s.value; r.open = true; continue; }
+            r.done = true; alive--;
+            if (mode === 'shortest') { shutAll(recs, false); return; }
+            if (mode === 'strict') {
+              if (i !== 0) throw new TypeError('Iterator.zip: the inputs have different lengths');
+              for (let j = 1; j < n; j++) {
+                const q = recs[j];
+                q.open = false;
+                const t = step(q);
+                if (!t.done) { q.open = true; throw new TypeError('Iterator.zip: the inputs have different lengths'); }
+                q.done = true; alive--;
+              }
+              return;
+            }
+            vals[i] = pads[i];
+          }
+          if (alive === 0) return;
+          yield make(vals);
+        }
+      } catch (e) { shutAll(recs, true); throw e; }
+      finally { shutAll(recs, false); }
+    })());
+  };
+  const joint = (iterables, options, keyed) => {
+    if (iterables === null || (typeof iterables !== 'object' && typeof iterables !== 'function')) throw new TypeError(`${String(iterables)} is not an object`);
+    if (options !== undefined && (options === null || (typeof options !== 'object' && typeof options !== 'function'))) throw new TypeError(`${String(options)} is not an object`);
+    const mode = options === undefined || options.mode === undefined ? 'shortest' : options.mode;
+    if (mode !== 'shortest' && mode !== 'longest' && mode !== 'strict') throw new TypeError('mode must be "shortest", "longest" or "strict"');
+    const padOpt = mode === 'longest' && options !== undefined ? options.padding : undefined;
+    if (padOpt !== undefined && (padOpt === null || (typeof padOpt !== 'object' && typeof padOpt !== 'function'))) throw new TypeError('padding must be an object');
+    // every record opened so far, in the order opened; all of them are closed if setup fails
+    const opened = [], recs = [], keys = [], pads = [];
+    try {
+      if (keyed) {
+        for (const k of Object.keys(iterables)) {
+          keys.push(k);
+          const r = flat(iterables[k]); r.open = true; r.done = false;
+          opened.push(r); recs.push(r);
+        }
+      } else {
+        const f = callable(iterables[Symbol.iterator], 'Symbol.iterator');
+        const oit = f.call(iterables);
+        if (oit === null || typeof oit !== 'object') throw new TypeError(`${String(oit)} is not an object`);
+        const outer = { it: oit, next: oit.next, open: false, done: false };
+        opened.push(outer);
+        for (;;) {
+          outer.open = false;
+          const s = step(outer);
+          if (s.done) { outer.done = true; break; }
+          const v = s.value;
+          outer.open = true;
+          const r = flat(v); r.open = true; r.done = false;
+          opened.push(r); recs.push(r);
+        }
+      }
+      const n = recs.length;
+      if (mode === 'longest' && padOpt !== undefined) {
+        if (keyed) { for (let i = 0; i < n; i++) pads.push(padOpt[keys[i]]); }
+        else {
+          const p = flat(padOpt); p.open = true; p.done = false;
+          opened.push(p);
+          for (let i = 0; i < n; i++) {
+            if (p.done) { pads.push(undefined); continue; }
+            p.open = false;
+            const s = step(p);
+            if (s.done) { p.done = true; pads.push(undefined); }
+            else { p.open = true; pads.push(s.value); }
+          }
+          shutAll([p], false);
+        }
+      }
+    } catch (e) { shutAll(opened, true); throw e; }
+    return jointly(recs, mode, pads, keyed ? vals => { const o = Object.create(null); for (let i = 0; i < keys.length; i++) o[keys[i]] = vals[i]; return o; } : vals => vals.slice());
+  };
   adds(Iterator, {
     from(o) {
       if (typeof o !== 'string' && (o === null || (typeof o !== 'object' && typeof o !== 'function'))) throw new TypeError(`${String(o)} is not an object`);
@@ -110,6 +211,8 @@ const callable = (f, what) => { if (typeof f !== 'function') throw new TypeError
       const open = items.map(x => { if (x === null || typeof x !== 'object') throw new TypeError(`${String(x)} is not an object`); return [x, callable(x[Symbol.iterator], 'Symbol.iterator')]; });
       return lazy({}, (function* () { for (const [x, f] of open) { const it = f.call(x); yield* walk({ it, next: it.next }, function* (v) { yield v; }); } })());
     },
+    zip(iterables, ...options) { return joint(iterables, options[0], false); },
+    zipKeyed(iterables, ...options) { return joint(iterables, options[0], true); },
   });
 })();
 
