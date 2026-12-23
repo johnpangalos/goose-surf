@@ -1166,7 +1166,7 @@ fn cv_native(es: Es&, id: i64, ab: i64, argc: i64) -> Val, bool {
         es.fa.clear();
         return fresh_text_result(es, str_from_tail(es, u0)), true;
     }
-    if id == 1653 { // written(bitmap): the revision of its pixels
+    if id == 1656 { // written(bitmap): the revision of its pixels
         let m = es.imgs[a0.n as! i64];
         return v_int(max(m.written, m.serial)), true;
     }
