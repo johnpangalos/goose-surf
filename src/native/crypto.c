@@ -413,6 +413,22 @@ static GBytes *signature(json_object *obj, EVP_PKEY *key, gboolean verify,
     return result;
 }
 
+// The x coordinate of the shared point, as wide as the curve's field.
+static GBytes *agreement(json_object *obj, EVP_PKEY *key) {
+    EVP_PKEY *peer = read_der(obj, "peer", FALSE);
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
+    unsigned char secret[66];
+    size_t size = sizeof secret;
+    GBytes *result = NULL;
+    if (peer && ctx && EVP_PKEY_derive_init(ctx) > 0 && EVP_PKEY_derive_set_peer(ctx, peer) > 0 &&
+        EVP_PKEY_derive(ctx, secret, &size) > 0)
+        result = binary_result(secret, size);
+    OPENSSL_cleanse(secret, sizeof secret);
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(peer);
+    return result;
+}
+
 static GBytes *asymmetric(json_object *obj, const guchar *input, gsize n) {
     const char *op = text_of(obj, "op");
     const char *type = strcmp(text_of(obj, "type"), "EC") ? "RSA" : "EC";
@@ -451,6 +467,8 @@ static GBytes *asymmetric(json_object *obj, const guchar *input, gsize n) {
         }
     } else if (!strcmp(op, "sign") || !strcmp(op, "verify")) {
         result = signature(obj, key, !strcmp(op, "verify"), input, n);
+    } else if (!strcmp(op, "derive") && !strcmp(type, "EC")) {
+        result = agreement(obj, key);
     }
     if (ok) {
         const char *text = json_object_to_json_string(out);

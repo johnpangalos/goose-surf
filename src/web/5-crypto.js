@@ -101,7 +101,7 @@ const hostSupportsCrypto = (host, op, name) => {
   if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
   if (!host.keys) return false;
   if (name === 'HKDF' || name === 'PBKDF2') return true;
-  if (['ECDSA', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
+  if (['ECDSA', 'ECDH', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
   return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
 };
 class SubtleCrypto {
@@ -320,7 +320,7 @@ class SubtleCrypto {
       if (operationName === 'deriveKey') {
         const dst = norm(ext);
         if (!dst || !RAW_SECRET.has(dst.name) || !hostSupportsCrypto(cryptoHost(dst.name), 'importKey', dst.name)) return false;
-        if (host.native && !nativeSecret(dst.name)) return false;
+        if (host.native && !nativeSecret(dst.name) && dst.name !== 'HKDF' && dst.name !== 'PBKDF2') return false;
         let bits = null;
         if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
           if (!dst.obj || ![128, 192, 256].includes(Number(dst.obj.length))) return false;
