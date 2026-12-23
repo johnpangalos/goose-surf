@@ -102,7 +102,7 @@ fn pdf_outlines(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, face: i64, lo:
             }
             if j > mark { o.append("f\n"); es.segs.resize(mark, 0.0); }
         }
-        pen += adv_px(es, shown, glyph, cp, fs) + spacing;
+        pen += adv_px(es, shown, glyph, cp, fs) + letter_gap(es, i - used, i, lo + n, spacing);
     }
 }
 fn pdf_text(es: Es&, o: u8[>..]&, g: const PdfPage&, st: i64, lo: i64, n: i64, x: f64, y: f64, c: i64, alpha: f64) {

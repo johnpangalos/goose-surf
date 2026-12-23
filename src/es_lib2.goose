@@ -107,6 +107,25 @@ fn string_case(es: Es&, s: i64, lower: bool) -> i64 {
     return js_tail(es, st);
 }
 
+// A mapping to one other UTF-16 unit. Longer ones keep the character.
+fn case_unit(c: i64, ranges: const u8[:]) -> i64 {
+    if c >= 0xD800 && c < 0xE000 { return c; }
+    var lo: i64 = 0;
+    var hi = ranges.len / 10;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let at = mid * 10;
+        let start = case_number(ranges, at);
+        if c < start { hi = mid; }
+        else if c > case_number(ranges, at + 3) { lo = mid + 1; }
+        else {
+            let dest = case_number(ranges, at + 6) + c - start;
+            if ranges[at + 9] == '2' && ((c - start) & 1) != 0 || dest >= 0x10000 { return c; }
+            return dest;
+        }
+    }
+    return c;
+}
 fn lower_unit(c: i64) -> i64 {
     if c >= 65 && c <= 90 { return c + 32; }
     if c < 128 { return c; }
@@ -118,7 +137,7 @@ fn lower_unit(c: i64) -> i64 {
         if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E) { if (c & 1) == 1 { return c + 1; } return c; }
         if (c & 1) == 0 { return c + 1; }
     }
-    return c;
+    return case_unit(c, CASE_LOWER[..]);
 }
 fn upper_unit(c: i64) -> i64 {
     if c >= 97 && c <= 122 { return c - 32; }
@@ -133,7 +152,7 @@ fn upper_unit(c: i64) -> i64 {
         if (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E) { if (c & 1) == 0 { return c - 1; } return c; }
         if (c & 1) == 1 { return c - 1; }
     }
-    return c;
+    return case_unit(c, CASE_UPPER[..]);
 }
 
 fn str_trim(es: Es&, s: i64, start: bool, end: bool) -> i64 {

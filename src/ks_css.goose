@@ -201,7 +201,9 @@ fn css_init(es: Es&) {
     for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font"] {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
     }
+    es.keep_bits.insert(atom(es, "column-height"), 12);
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
+    for w in [atom(es, "rule"), atom(es, "column-rule"), atom(es, "row-rule"), atom(es, "rule-style"), atom(es, "column-rule-style"), atom(es, "row-rule-style"), atom(es, "-webkit-column-rule"), atom(es, "-webkit-column-rule-style")] { es.keep_bits.insert(w, 11); }
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
     es.keep_bits.insert(atom(es, "scroll-snap-type"), 9);
@@ -4425,6 +4427,8 @@ fn s_len_raw(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     return r;
 }
 fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
+    // A percentage of spacing is of the element's own font size.
+    if p == X_LETTER_SPACING || p == X_WORD_SPACING { return s_len_raw(es, st, p, s_fs(es, st)); }
     let r = s_len_raw(es, st, p, base);
     // LayoutUnit truncates each margin, padding, size and inset toward
     // zero before box edges are added. Keep paint and font values precise.
@@ -6019,7 +6023,7 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
         for j in dn {
             let d = es.decls[m + j];
             if d.prop == -4 {
-                style_keep(es, st, d.name, d.v.s);
+                style_keep(es, st, d.name, d.v.s, d.v.source);
             } else {
                 let p = decl_prop(es, st, d);
                 if p >= 0 && p < NX {
@@ -6422,6 +6426,7 @@ fn style_reset_vals(es: Es&, st: i64, parent: i64, at: i64) {
 }
 fn style_reset(es: Es&, st: i64) {
     es.styles[st].own_color = false;
+    es.styles[st].dressed = 0;
     es.styles[st].has_own_kept = false;
     let parent = es.styles[st].parent;
     es.styles[st].kept_mask = if parent >= 0 { es.styles[parent].kept_mask } else { 0 };
@@ -8205,7 +8210,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
             style_outside(es);
             for j in dn {
                 let d = es.decls[m + j];
-                if d.prop == -4 { style_keep(es, st, d.name, d.v.s); }
+                if d.prop == -4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
                 else { style_set(es, st, decl_prop(es, st, d), d.v); }
             }
             es.cx_node = prev_node; es.cx_st = prev_st; es.cx_lh = prev_lh;
@@ -8896,7 +8901,7 @@ fn style_outside(es: Es&) {
 fn style_hinted(es: Es&, st: i64, pass: i64) {
     for i in es.hints.len {
         let h = es.hints[i];
-        if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s); } }
+        if h.prop == -4 { if pass == 4 { style_keep(es, st, h.name, h.v.s, h.v.source); } }
         else if h.prop == -3 {
             if pass == 0 { continue; }
             if !substitution_pass(es, h.name, pass) { continue; }
@@ -8911,7 +8916,7 @@ fn style_hinted(es: Es&, st: i64, pass: i64) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_set(es, st, decl_prop(es, st, e), e.v); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
+                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
             }
             es.decls.resize(m);
         }
@@ -8937,7 +8942,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
                 var k = r.dn - 1;
                 while k >= 0 {
                     let d = es.decls[r.d0 + k];
-                    if d.imp && d.prop >= 0 && decl_prop(es, st, d) == p && !(d.v.k == CV_KW && css_reverts(d.v.s)) { style_set(es, st, p, d.v); return; }
+                    if d.imp && d.prop >= 0 && decl_prop(es, st, d) == p && !(d.v.k == CV_KW && css_reverts(d.v.s)) { style_dress(es, st, p, true); style_set(es, st, p, d.v); return; }
                     k -= 1;
                 }
             }
@@ -8981,7 +8986,7 @@ recursive fn style_revert(es: Es&, st: i64, p: i64, kw: i64) {
             }
             if found {
                 if v.k == CV_KW && css_reverts(v.s) { how = v.s; key = k; }
-                else { style_set(es, st, p, v); return; }
+                else { style_dress(es, st, p, k >= 0x400000000000000); style_set(es, st, p, v); return; }
             }
         }
         i -= 1;
@@ -9116,10 +9121,30 @@ fn position_priority(es: Es&, st: i64, p: i64) {
 // Both direct and substituted declarations contribute the same physical
 // longhands to the cascade. Record !important before sampling animations,
 // including when an invalid computed value expanded to unset.
+// The bit in Style.dressed of each of CSS UI's properties that disable native
+// appearance, 0 for others. Their logical forms are already physical here.
+fn dress_bit(p: i64) -> i32 {
+    if p < X_BACKGROUND_COLOR || p > X_BORDER_IMAGE_REPEAT { return 0; }
+    if p <= X_BORDER_BOTTOM_LEFT_RADIUS { return (1 << (p - X_BACKGROUND_COLOR)) as i32; }
+    if p >= X_BORDER_IMAGE_SOURCE { return (1 << (17 + p - X_BORDER_IMAGE_SOURCE)) as i32; }
+    let rest = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUND_SIZE, X_BACKGROUND_CLIP, X_BACKGROUND_ORIGIN, X_BACKGROUND_ATTACHMENT];
+    for i in rest.len { if rest[i] == p { return (1 << (22 + i)) as i32; } }
+    return 0;
+}
+// Whether p's value so far is the page's own.
+fn style_dress(es: Es&, st: i64, p: i64, own: bool) {
+    let bit = dress_bit(p);
+    if bit == 0 { return; }
+    let was = es.styles[st].dressed;
+    es.styles[st].dressed = if own { was | bit } else { was & ~bit };
+}
 fn style_longhand(es: Es&, st: i64, d0: i64, d: CssDecl) {
     let p = decl_prop(es, st, d);
     if d.imp && es.css_motion { es.imp_props.push(p); }
     if d.imp || es.over_dn > 0 && d0 == es.over_d0 { position_priority(es, st, p); }
+    // The page's own border or background turns off a control's native look.
+    // Reverting it takes that back, unless style_revert finds an earlier one.
+    if es.cur_key >= 0x400000000000000 { style_dress(es, st, p, !(d.v.k == CV_KW && css_reverts(d.v.s))); }
     style_set(es, st, p, d.v);
 }
 fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
@@ -9146,7 +9171,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
         }
         if pass == 0 { continue; }
         if d.prop == -4 {
-            if pass == 4 { style_keep(es, st, d.name, d.v.s); }
+            if pass == 4 { style_keep(es, st, d.name, d.v.s, d.v.source); }
             continue;
         }
         if d.prop == -3 {
@@ -9170,7 +9195,7 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
             for j in m..es.decls.len {
                 let e = es.decls[j];
                 if e.prop >= 0 && style_pass(e.prop) == pass { style_longhand(es, st, d0, e); }
-                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s); }
+                if e.prop == -4 && pass == 4 { style_keep(es, st, e.name, e.v.s, e.v.source); }
             }
             es.decls.resize(m);
             continue;
@@ -9179,7 +9204,9 @@ fn style_decls(es: Es&, st: i64, d0: i64, dn: i64, pass: i64, imp: bool) {
     }
 }
 // Keep a declaration that layout doesn't use, beside the custom properties.
-fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
+fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
+    // Layout reads the picture of a float's shape.
+    if text >= 0 && str_eq_ascii(es, name, "shape-outside") { css_want(es, text, source); }
     es.cvars.push(CssVar { name: name as i32, val: text as i32, next: es.styles[st].vars, lev: es.cur_key, scope: es.cur_root });
     es.styles[st].vars = (es.cvars.len - 1) as i32;
     es.styles[st].has_own_kept = true;
@@ -9213,6 +9240,11 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64) {
             es.style_ext[ext].alignment = align as i32;
             return;
         }
+        if bits == 12 {
+            if text >= 0 && !str_eq_ascii(es, text, "auto") { es.styles[st].cols = true; }
+            return;
+        }
+        if bits == 11 { es.has_gap_rules = true; return; }
         if bits == 5 { es.has_text_trim = true; }
         if bits == 1 { es.styles[st].parts = true; } else if bits == 2 { es.styles[st].cols = true; } else if bits == 4 { es.styles[st].deep = true; } else { es.styles[st].broken = true; }
     }

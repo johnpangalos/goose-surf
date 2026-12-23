@@ -1,5 +1,6 @@
 // Grid and table layout.
 import ks_layout;
+import ks_gaps;
 
 const GK_PX: i64 = 0; const GK_FR: i64 = 1; const GK_AUTO: i64 = 2; const GK_MIN: i64 = 3; const GK_MAX: i64 = 4;
 const GT_INF: f64 = 1.0e9;      // a growth limit yet unknown
@@ -3243,6 +3244,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             es.gsz[at + 1] = max(es.gsz[at + 1], end - es.gsz[at]);
         }
     }
+    if wants_gaps(es, b) && !s.fill_x && !s.fill_y { grid_gaps(es, b, s, ge, px, py, cw, max(ch, total)); }
     var shown = s.nc;
     if s.ec == 0 && ge == gm { shown = 0; }
     // The full grid area contributes to scrollable overflow, even if

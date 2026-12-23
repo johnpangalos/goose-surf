@@ -8,6 +8,8 @@ import ks_deflate;
 import ks_vp8enc;
 import ks_draw;
 import ks_border;
+import ks_shapes;
+import ks_gaps;
 import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
@@ -1103,7 +1105,7 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
             if i == at_start { start = pen; }
             i += used;
             let cell = if upright { upright_advance(es, shown, g, fs) } else { adv_px(es, shown, g, if g == orig { c } else { -1 }, fs) };
-            if !upright || !is_unseen(c) { pen += cell + spacing; }
+            if !upright || !is_unseen(c) { pen += cell + letter_gap(es, i - used, i, end, spacing); }
         }
         if pen - spacing <= start { continue; }
         if first == 32 || space_ba(first) || space_gl(first) {
@@ -1196,7 +1198,7 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         var cell = advance;
         var shift = 0.0;
         if upright { cell, shift = upright_cell(es, shown, g, fs); }
-        if !upright || !is_unseen(c) { pen += cell + sp; }
+        if !upright || !is_unseen(c) { pen += cell + letter_gap(es, lo + i - used, lo + i, lo + n, sp); }
         // Keep missing sesame glyphs visible in both the emphasis layer
         // and ordinary text (including ruby). Use the same advance and
         // baseline as a font glyph, without changing the shaped run.
@@ -2131,7 +2133,7 @@ fn native_look(es: Es&, b: i64) -> bool {
     if nm == A_SELECT && q.kind != BX_REPL { return false; }
     let btn = nm == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR);
     if !btn && nm != A_SELECT && !(q.kind == BX_REPL && (q.ctl == CT_TEXT || q.ctl == CT_AREA)) { return false; }
-    if s_kw(es, q.st, X_APPEARANCE) == W_NONE { return false; }
+    if s_kw(es, q.st, X_APPEARANCE) == W_NONE || nm != A_SELECT && es.styles[q.st].dressed != 0 { return false; }
     var wide = 2.0;
     if nm == A_SELECT || q.ctl == CT_COLOR || q.ctl == CT_AREA { wide = 1.0; }
     let one = wide == 1.0;
@@ -2503,7 +2505,7 @@ fn draw_control(es: Es&, b: i64) {
     let color = s_color_own(es, st);
     let x = q.ax + lb_bl(es, q) + lb_pl(es, q);
     let w = q.w - hedge(es, b);
-    let bare = s_kw(es, st, X_APPEARANCE) == W_NONE;
+    let bare = s_kw(es, st, X_APPEARANCE) == W_NONE || q.ctl == CT_PROGRESS && es.styles[st].dressed != 0;
     if q.ctl == CT_PERMISSION {
         let size = permission_icon_size(es, st);
         let ix, tx = permission_offsets(es, b, x, w);
@@ -2527,7 +2529,7 @@ fn draw_control(es: Es&, b: i64) {
         }
         return;
     }
-    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE && q.ctl != CT_RANGE && q.ctl != CT_PROGRESS { return; }
+    if bare && q.ctl != CT_TEXT && q.ctl != CT_AREA && q.ctl != CT_SELECT && q.ctl != CT_BUTTON && q.ctl != CT_FILE && q.ctl != CT_RANGE && q.ctl != CT_PROGRESS && q.ctl != CT_COLOR { return; }
     if q.ctl == CT_CHECK || q.ctl == CT_RADIO {
         let on = (es.nodes[n].state & NS_CHECKED) != 0;
         let s0 = box_shape(es, b, q.ax, q.ay, q.w, q.h);
@@ -3507,7 +3509,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
                         spaces[gap_end] = max(spaces[gap_end - 1], dev_x(es, pen));
                         gap_end = -1;
                     }
-                    let to = if i == g.n { left + g.w } else { pen + adv_px(es, shown, glyph, ch, text_size) + spacing };
+                    let to = if i == g.n { left + g.w } else { pen + adv_px(es, shown, glyph, ch, text_size) + letter_gap(es, g.s + i - used, g.s + i, g.s + g.n, spacing) };
                     let space = decoration_spacer(ch) || ch == 9 || ch == 0x202F;
                     if space || i == g.n && k == last && spacing > 0.0 {
                         let from = if space { pen - spacing } else { to - spacing };
@@ -3611,7 +3613,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
         prev = g;
         pf = shown;
         let dx = deco_device(es, pen, turn);
-        pen += adv_px(es, shown, g, c, fs) + sp;
+        pen += adv_px(es, shown, g, c, fs) + letter_gap(es, f.s + i - used, f.s + i, f.s + f.n, sp);
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
         es.segs.clear();
@@ -4066,6 +4068,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     else if vertical_caps { draw_decor(es, d.box, q.ax + cap_left, q.ay, q.w - cap_left - cap_right, q.h, false, false); }
     else { draw_decor(es, d.box, q.ax, q.ay + top, q.w, q.h - top - bottom, false, false); }
     if lb_cr_n(es, q) > 0 { draw_rules(es, d.box); }
+    if lb_gaps(es, q) >= 0 { draw_gaps(es, d.box, lb_gaps(es, q)); }
     if q.kind == BX_REPL {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
@@ -5576,7 +5579,7 @@ fn project_layer_flat(fb: u8[:], la: u8[:], src: const u8[:], tags: const u8[:],
 fn retained_fill(es: Es&, b: i64, w: i64, h: i64) -> i64 {
     let q = es.boxes[b]; let st = q.st;
     if q.kind != BX_BLOCK || q.anon || q.hid || q.node < 0 || lb_marker(es, q) >= 0 || b == es.canvas_box ||
-       lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 || lb_cap_t(es, q) != 0.0 || lb_cap_b(es, q) != 0.0 || q.w <= 0.0 || q.h <= 0.0 ||
+       lb_ruled(es, q) || lb_sl_n(es, q) > 0 || lb_cap_t(es, q) != 0.0 || lb_cap_b(es, q) != 0.0 || q.w <= 0.0 || q.h <= 0.0 ||
        lb_bt(es, q) != 0.0 || lb_bl(es, q) != 0.0 || lb_br(es, q) != 0.0 || lb_bb(es, q) != 0.0 || is_hidden(es, st) ||
        s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
        sv(es, st, X_BACKGROUND_IMAGE).k == CV_STR || native_look(es, b) || legend_of(es, b) >= 0 ||
@@ -6499,7 +6502,7 @@ fn release_raster(es: Es&) {
 fn plain_canvas(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
     let st = q.st;
-    if q.kind != BX_BLOCK || q.anon || q.node < 0 || lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 ||
+    if q.kind != BX_BLOCK || q.anon || q.node < 0 || lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 ||
         lb_bt(es, q) != 0.0 || lb_bl(es, q) != 0.0 || lb_br(es, q) != 0.0 || lb_bb(es, q) != 0.0 ||
         (es.nodes[q.node].name != A_HTML && es.nodes[q.node].name != A_BODY) ||
         s_kw(es, st, X_OUTLINE_STYLE) != W_NONE || sv(es, st, X_BOX_SHADOW).k == CV_STR ||
@@ -6602,7 +6605,7 @@ fn capture_regions(es: Es&, bg: i64) -> bool {
                 }
             }
             if q.node < 0 || es.nodes[q.node].box != b || es.css_over.contains(q.node) ||
-               lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 ||
+               lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 ||
                q.kind == BX_REPL || native_look(es, b) || legend_of(es, b) >= 0 { return false; }
             let edge = if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE { 150.0 } else { 4.0 };
             x = q.ax - edge; y = q.ay - edge; x1 = q.ax + q.w + edge; y1 = q.ay + q.h + edge;
@@ -7152,7 +7155,7 @@ fn capture_spans(es: Es&, bg: i64, reuse: bool) -> bool {
         if d.k == 1 {
             let b = es.boxes[d.box];
             if (b.kind == BX_REPL && (b.ctl == CT_MARK || b.node < 0 || !es.node_img.contains(b.node))) ||
-                lb_marker(es, b) >= 0 || lb_cr_n(es, b) != 0 || lb_sl_n(es, b) != 0 {
+                lb_marker(es, b) >= 0 || lb_ruled(es, b) || lb_sl_n(es, b) != 0 {
                 es.span_failed = true;
                 break;
             }
@@ -7396,7 +7399,7 @@ fn band_prepare(es: Es&, bg: i64, can_reuse: bool) -> bool {
         if d.k == 1 {
             let q = es.boxes[d.box];
             let st = q.st;
-            if lb_marker(es, q) >= 0 || lb_sl_n(es, q) != 0 || lb_cr_n(es, q) != 0 ||
+            if lb_marker(es, q) >= 0 || lb_sl_n(es, q) != 0 || lb_ruled(es, q) ||
                 q.ctl == CT_MARK || q.ctl == CT_GENERATED {
                 es.band_ranges.clear(); return false;
             }
@@ -7853,7 +7856,7 @@ recursive fn strip_mark_range(es: Es&, lo: i64, hi: i64, y: f64, h: i64, strip_r
                     }
                     if sv(es, st, X_BORDER_IMAGE_SOURCE).k == CV_STR { edge = max(edge, 150.0); }
                 }
-                if q.ctl == CT_MARK || q.ctl == CT_GENERATED || lb_marker(es, q) >= 0 || lb_cr_n(es, q) > 0 || lb_sl_n(es, q) > 0 {
+                if q.ctl == CT_MARK || q.ctl == CT_GENERATED || lb_marker(es, q) >= 0 || lb_ruled(es, q) || lb_sl_n(es, q) > 0 {
                     edge = max(edge, 64.0);
                 }
                 iy0 = floor(by0 - edge - y) as! i64;

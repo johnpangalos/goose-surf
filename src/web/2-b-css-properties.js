@@ -256,9 +256,11 @@ column-rule-inset-cap-start ~ <length-percentage> | overlap-join ~ 0px
 column-rule-inset-cap-end ~ <length-percentage> | overlap-join ~ 0px
 column-rule-inset-junction-start ~ <length-percentage> | overlap-join ~ 0px
 column-rule-inset-junction-end ~ <length-percentage> | overlap-join ~ 0px
+column-rule-break ~ none | normal | intersection ~ normal
 column-rule-color ~ <gap-color-list> ~ currentcolor
 column-rule-style ~ <gap-style-list> ~ none
 continue ~ normal | discard | collapse | -webkit-legacy ~ normal
+column-rule-visibility-items ~ all | around | between | normal ~ normal
 column-rule-width ~ <gap-width-list> ~ medium
 column-span ~ none | all | auto ~ none
 column-width ~ auto | <length [0,∞]> ~ auto
@@ -477,9 +479,12 @@ row-rule-inset-cap-start ~ <length-percentage> | overlap-join ~ 0px
 row-rule-inset-cap-end ~ <length-percentage> | overlap-join ~ 0px
 row-rule-inset-junction-start ~ <length-percentage> | overlap-join ~ 0px
 row-rule-inset-junction-end ~ <length-percentage> | overlap-join ~ 0px
+row-rule-break ~ none | normal | intersection ~ normal
 row-rule-color ~ <gap-color-list> ~ currentcolor
 row-rule-style ~ <gap-style-list> ~ none
+row-rule-visibility-items ~ all | around | between | normal ~ normal
 row-rule-width ~ <gap-width-list> ~ medium
+rule-overlap ~ row-over-column | column-over-row ~ row-over-column
 ruby-align ~ start | center | space-between | space-around ~ space-around ~ i
 ruby-merge ~ separate | merge | auto ~ separate ~ i
 ruby-overhang ~ auto | spaces | none ~ auto ~ i
@@ -1824,7 +1829,7 @@ short('rule', ['column-rule-width', 'column-rule-style', 'column-rule-color', 'r
   const b = formatGapRuleList(g('row-rule-width'), g('row-rule-style'), g('row-rule-color'));
   return a && a === b ? a : '';
 });
-for (const part of ['width', 'style', 'color']) {
+for (const part of ['width', 'style', 'color', 'break', 'visibility-items']) {
   short('rule-' + part, ['column-rule-' + part, 'row-rule-' + part], T => {
     const v = value('column-rule-' + part, T);
     return v === null ? null : { ['column-rule-' + part]: v, ['row-rule-' + part]: v };

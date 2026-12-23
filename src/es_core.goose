@@ -578,7 +578,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
 struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
-struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false }
+struct Style { node: i32, parent: i32, values: i32 = -1, vars: i32 = -1, plain_vars: i32 = -2, extra: i32 = -1, feat_owner: i32 = -1, kept_mask: u64 = 0, parts: bool = false, cols: bool = false, broken: bool = false, deep: bool = false, fabs: bool = false, was_inline: bool = false, own_color: bool = false, ruby_flow: bool = false, has_intrinsic: bool = false, has_own_kept: bool = false, dressed: i32 = 0 }
 struct MotionBase { style: i32 = -1, parent: i32 = -1, rule_gen: i32 = -1, imp_mask: u8 = 0, moving: bool = false, easing: bool = false }
 struct SharedStyle { tag: i32, inherited: i32, parent_feat: i32 = -1, start: i32, count: i32, inl: i64 = 0, template: Style }
 
@@ -671,6 +671,7 @@ struct BoxExt {
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
     m3: i32 = -1,                     // its transform, in es.form3
+    gaps: i32 = -1,                   // of es.gap_boxes, for a grid or flex container with lines in its gaps
     sub: i32 = -1,                    // of a grid whose tracks are those of the one it's in: es.subs
     flex_offset: f32 = 0.0,          // item border relative to its distributed row start
     flex_blank: f32 = 0.0,           // preceding stretch or fractional gap left at a forced break
@@ -761,6 +762,7 @@ struct ColCut {
 }
 struct ColRun {
     x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64, final_row: bool,
+    gap: f64 = -1.0,         // the gap between it and the row of columns before, if there is one
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
@@ -776,7 +778,8 @@ struct LineClamp {
     bottom: f64 = -1.0, tail: f64 = 0.0, dots: i64 = 0, shift: f64 = 0.0,
     rtl: bool = false, room: f64 = 0.0, overflow: i64 = -1
 }
-struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64 }
+// from..end is its shape's outline in es.shape_edges, if it has one.
+struct FloatB { left: bool, x0: f64, x1: f64, y0: f64, y1: f64, from: i64 = -1, end: i64 = -1, margin: f64 = 0.0 }
 // Print-only data, indexed by layout box while composing a PDF.
 // Sheet geometry is shared by the break pass and the vector PDF writer.
 // top, w and h are in layout pixels. The paper and offsets use PDF points.
@@ -842,6 +845,15 @@ struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, tra
 struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
+// Where the tracks of a grid, or the lines and items of a flex container are,
+// for the lines drawn between them. Edges count from the start of the content
+// box, in the directions the container lays out in: for a grid the start and
+// end of each column, then of each row; for a flex container the edges of each
+// line, how many items it has, and the edges of those.
+const GAP_GRID: i64 = 0;
+const GAP_ROW: i64 = 1;    // a flex container, by the direction of its lines
+const GAP_COLUMN: i64 = 2;
+struct GapBox { kind: i64, x: f64, y: f64, w: f64, h: f64, turn: i64, rtl: bool, back: bool = false, up: bool = false, nc: i64 = 0, nr: i64 = 0, at: i64, cells: i64 }
 struct PositionBefore { node: i64, area: GAbs }
 struct GAbs {
     // Grid area offsets for absolute boxes. Relative items use r and d
@@ -1504,8 +1516,9 @@ root struct Es {
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
     flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
-    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
-    has_text_trim: bool = false,
+    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
+    has_text_trim: bool = false, has_gap_rules: bool = false,
+    gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1519,6 +1532,7 @@ root struct Es {
     bd_c: i64[>..] = [], bd_t: i64[>..] = [], bd_w: i64[>..] = [], bd_l: i64[>..] = [], bd_m: i64[>..] = [], bd_i: i64[>..] = [],
     bd_s: i64[>..] = [], bd_k: i64[>..] = [], bd_p: i64[>..] = [], bd_x: i64[>..] = [], bd_v: i64[>..] = [], bd_open: i64[>..] = [], bd_out: LItem[>..] = [],
     floats: FloatB[>..] = [],
+    shape_edges: f64[>..] = [],      // x0, y0, x1, y1 of each edge, downwards
     fl_mark: i64 = 0,
     bfc_x: f64 = 0.0,
     bfc_y: f64 = 0.0,
@@ -4270,6 +4284,9 @@ fn bx_imh(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { re
 fn bx_cdy(es: const Es&, b: i64) -> f64 { let x = es.boxes[b].ext; if x < 0 { return 0.0; } return es.b_ext[x].cdy; }
 fn bx_cspan(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 1; } return es.b_ext[x].cspan; }
 fn bx_marker(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].marker; }
+fn lb_gaps(es: const Es&, q: const LBox&) -> i64 { return if q.ext < 0 { -1 } else { es.b_ext[q.ext].gaps }; }
+// Are lines drawn between its columns or items?
+fn lb_ruled(es: const Es&, q: const LBox&) -> bool { return lb_cr_n(es, q) > 0 || lb_gaps(es, q) >= 0; }
 fn bx_grid(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].grid; }
 fn bx_tf(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return -1; } return es.b_ext[x].tf; }
 fn bx_ln_n(es: const Es&, b: i64) -> i64 { let x = es.boxes[b].ext; if x < 0 { return 0; } return es.b_ext[x].ln_n; }

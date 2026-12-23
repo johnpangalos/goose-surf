@@ -18,10 +18,12 @@ import ks_ruby;
 import ks_letters;
 import ks_fallback;
 import ks_hyphen;
+import ks_break_tables;
 import ks_fieldset;
 import ks_vertical;
 import ks_approx;
 import ks_damage;
+import ks_gaps;
 
 const BX_BLOCK: i64 = 1;
 const BX_FLEX: i64 = 2;
@@ -144,8 +146,8 @@ fn layout_flags(es: const Es&, st: i64) -> i64 {
         let lsp = es.cvals[v0 + X_LETTER_SPACING];
         let wsp = es.cvals[v0 + X_WORD_SPACING];
         if ws.k == CV_KW && ws.s == W_NORMAL && tt.k == CV_KW && tt.s == W_NONE &&
-            ((lsp.k != CV_LEN && lsp.k != CV_CALC) || (lsp.k == CV_LEN && lsp.a == 0.0)) &&
-            ((wsp.k != CV_LEN && wsp.k != CV_CALC) || (wsp.k == CV_LEN && wsp.a == 0.0)) {
+            ((lsp.k != CV_LEN && lsp.k != CV_CALC) || (lsp.k == CV_LEN && lsp.a == 0.0 && lsp.b == 0.0)) &&
+            ((wsp.k != CV_LEN && wsp.k != CV_CALC) || (wsp.k == CV_LEN && wsp.a == 0.0 && wsp.b == 0.0)) {
             f = f | LF_PLAIN_TEXT;
         }
     }
@@ -399,10 +401,14 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.slices.clear();
     es.items.clear();
     es.floats.clear();
+    es.shape_edges.clear();
     es.clips.clear();
     es.tforms.clear();
     es.form3.clear();
     es.ginfo.clear();
+    es.gap_boxes.clear();
+    es.gap_edges.clear();
+    es.gap_cells.clear();
     es.gsz.clear();
     es.gabs.clear();
     es.try_values.clear();
@@ -475,6 +481,7 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.items.clear();
         es.opens.clear();
         es.floats.clear();
+        es.shape_edges.clear();
         es.zl.clear();
         let _trimmed = trim_memory();
     }
@@ -3791,7 +3798,9 @@ fn float_place(es: Es&, b: i64, c: i64, y0: f64, cw: f64) {
                     floats_bottom(es, W_LEFT) - y - lb_mt(es, x)
                 } else { 0.0 };
             }
-            es.floats.push(FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h });
+            var f = FloatB { left: x.out == 1, x0: es.bfc_x + fx, x1: es.bfc_x + fx + w, y0: es.bfc_y + y, y1: es.bfc_y + y + h };
+            float_shape(es, c, cw, f);
+            es.floats.push(f);
             return;
         }
         // try below the next float edge
@@ -3922,11 +3931,25 @@ fn hanging_separator(es: const Es&, b: i64, it: LItem) -> bool {
     return ws == W_NORMAL || ws == W_PRE_LINE || ws == W_NOWRAP;
 }
 // Shared by the text scanner and inline element boundaries.
+// The range that holds a character, or -1.
+fn range_at(from: const u32[:], to: const u32[:], c: i64) -> i64 {
+    var lo: i64 = 0;
+    var hi = from.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if (to[mid] as i64) < c { lo = mid + 1; } else { hi = mid; }
+    }
+    return if lo < from.len && from[lo] as i64 <= c { lo } else { -1 };
+}
+fn break_class(c: i64) -> i64 {
+    let at = range_at(LBC_FROM[..], LBC_TO[..], c);
+    return if at >= 0 { LBC_CLASS[at] as i64 } else { 0 };
+}
 fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
     let how = s_kw(es, st, X_LINE_BREAK);
     if how == W_ANYWHERE { return true; }
     if p == 32 { return true; }
-    if space_gl(p) || space_gl(c) { return false; }
+    if space_gl(p) || space_gl(c) || break_class(p) == LBC_GLUE || break_class(c) == LBC_GLUE { return false; }
     if s_kw(es, st, X_WORD_BREAK) == W_KEEP_ALL && keep_word_unit(p) && keep_word_unit(c) { return false; }
     if space_ba(c) || (c == 32 && s_kw(es, st, X_WHITE_SPACE) == W_BREAK_SPACES) {
         return space_ba(p) && s_kw(es, st, X_WHITE_SPACE) == W_BREAK_SPACES;
@@ -3939,7 +3962,9 @@ fn may_break(es: Es&, b: i64, st: i64, p: i64, c: i64) -> bool {
     if c == 0x2010 || c == 0x2013 || in_list(c, LB_MARK[..]) { return loose; }
     if (p == 0x2025 || p == 0x2026) && c == p { return loose; }
     if in_list(c, LB_DOT[..]) || in_list(c, LB_AFTER[..]) || in_list(p, LB_BEFORE[..]) { return loose && cjk_lang(es, b); }
-    return true;
+    // Unicode keeps other closing punctuation and characters with a break
+    // after them on the line, and opening punctuation with what follows.
+    return break_class(p) != LBC_OPEN && break_class(c) == 0 || break_class(c) == LBC_OPEN && break_class(p) != LBC_OPEN;
 }
 fn trim_boundary(it: LItem) -> bool {
     return it.k == IT_OPEN || it.k == IT_CLOSE || it.k == IT_ABS || it.k == IT_FLOAT;
@@ -4127,12 +4152,58 @@ fn tab_width(es: Es&, st: i64, space: f64) -> f64 {
     if v.k == CV_NUM { w = v.a * space; } else if v.k == CV_LEN { w = v.a; }
     return w;
 }
-// A zero-width space already supplies the break. Discard a collapsed
-// newline and adjacent spaces without changing the source text.
-fn discard_segment(es: const Es&, start: i64, n: i64, i: i64, end: i64) -> bool {
-    if (i == 0 || es.units[start + i - 1] != 0x200B) && (end == n || es.units[start + end] != 0x200B) { return false; }
-    for k in i..end { if es.units[start+k] == 10 { return true; } }
-    return false;
+// A character that does not separate the text around it: variation
+// selectors, soft hyphens and invisible direction marks.
+fn ignored_unit(c: i64) -> bool {
+    return c == 0xAD || c == 0x200E || c == 0x200F || c == 0x61C || c == 0x2060 || (c >= 0xFE00 && c <= 0xFE0F);
+}
+fn text_code(es: const Es&, i: i64) -> i64 {
+    let u = es.units[i] as i64;
+    return if u >= 0xD800 && u < 0xDC00 { ((u - 0xD800) << 10) + es.units[i + 1] as i64 - 0xDC00 + 0x10000 } else { u };
+}
+fn code_before(es: const Es&, start: i64, end: i64) -> i64 {
+    var i = end;
+    while i > start {
+        i -= 1;
+        let u = es.units[i] as i64;
+        if i > start && u >= 0xDC00 && u < 0xE000 && es.units[i - 1] >= 0xD800 && es.units[i - 1] < 0xDC00 {
+            i -= 1;
+            let c = text_code(es, i);
+            if c >= 0xE0100 && c <= 0xE01EF { continue; }
+            return c;
+        }
+        if !ignored_unit(u) { return u; }
+    }
+    return -1;
+}
+fn code_after(es: const Es&, start: i64, end: i64) -> i64 {
+    var i = start;
+    while i < end && ignored_unit(es.units[i] as i64) { i += 1; }
+    if i >= end { return -1; }
+    return if i + 1 < end { text_code(es, i) } else { es.units[i] as i64 };
+}
+fn column_mark(c: i64) -> bool {
+    return c == 0x3000 || c == 0x301C || c == 0x3030 || c == 0x30A0 || c == 0xFF5E ||
+        range_at(LETTER_FROM[..], LETTER_TO[..], c) >= 0;
+}
+// A line break in the source is a space, except next to a zero-width
+// space, between East Asian characters, and in Chinese and Japanese text
+// next to their punctuation.
+fn discard_segment(es: Es&, b: i64, start: i64, n: i64, i: i64, end: i64) -> bool {
+    let p = if i > 0 { es.units[start + i - 1] as i64 } else { 0 };
+    let q = if end < n { es.units[start + end] as i64 } else { 0 };
+    if p < 0x80 && q < 0x80 { return false; }
+    var newline = false;
+    for k in i..end { if es.units[start+k] == 10 { newline = true; break; } }
+    if !newline { return false; }
+    if p == 0x200B || q == 0x200B { return true; }
+    if i == 0 || end == n { return false; }
+    let before = code_before(es, start, start + i);
+    let after = code_after(es, start + end, start + n);
+    let bw = range_at(COLUMN_FROM[..], COLUMN_TO[..], before) >= 0;
+    let aw = range_at(COLUMN_FROM[..], COLUMN_TO[..], after) >= 0;
+    if bw && aw { return true; }
+    return (bw && column_mark(before) || aw && column_mark(after)) && cjk_lang(es, b);
 }
 // A space that collapses into one from a nowrap sibling still
 // contributes its wrapping opportunity.
@@ -4237,7 +4308,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     if st0 == 0 { collapsed_opportunity(es, mark); }
                     continue;
                 }
-                if discard_segment(es,s.start,s.len,st0,i) { continue; }
+                if discard_segment(es, b, s.start,s.len,st0,i) { continue; }
                 es.il_ws = true;
                 let at = es.ltext.len;
                 es.ltext.push(32);
@@ -4325,7 +4396,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     let st0 = i;
                     while i < s.len && is_text_space(es.units[s.start + i] as i64) { i += 1; }
                     if es.il_ws { continue; }
-                    if discard_segment(es, s.start, s.len, st0, i) { continue; }
+                    if discard_segment(es, b, s.start, s.len, st0, i) { continue; }
                     es.il_ws = true;
                     let at = es.ltext.len;
                     es.ltext.push(32);
@@ -4381,7 +4452,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     if st0 == 0 && wrap { collapsed_opportunity(es, mark); }
                     continue;
                 }
-                if discard_segment(es, s.start, s.len, st0, i) { continue; }
+                if discard_segment(es, b, s.start, s.len, st0, i) { continue; }
                 es.il_ws = true;
                 let at = es.ltext.len;
                 es.ltext.push(32);
@@ -4429,7 +4500,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     if st0 == 0 && wrap { collapsed_opportunity(es, mark); }
                     continue;
                 }
-                if discard_segment(es,s.start,s.len,st0,i) { continue; }
+                if discard_segment(es, b, s.start,s.len,st0,i) { continue; }
                 es.il_ws = true;
                 let at = es.ltext.len;
                 es.ltext.push(32);
@@ -4475,7 +4546,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             if i > st0 && other_separator(u) { break; }
             // A nonbreaking space is an expansion opportunity but does
             // not introduce a soft break. Give it its own advance.
-            if i > st0 && (u == 0xA0 || es.units[s.start + i - 1] == 0xA0) && text_alignment(es, st) == W_JUSTIFY { break; }
+            if i > st0 && (u == 0xA0 || es.units[s.start + i - 1] == 0xA0) && (wsp != 0.0 || text_alignment(es, st) == W_JUSTIFY) { break; }
             if u >= 0xE00 && use_dictionary && dictionary_script(u) {
                 if i >= run_end {
                     run_start = i;
@@ -4499,7 +4570,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             }
             var o = u;
             if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
-            if cap { o = upper_unit(u); cap = false; }
+            if cap { if u < 0x24D0 || u > 0x24E9 { o = upper_unit(u); } cap = false; }
             if o >= 0x590 {
                 if o >= 0x620 && o < 0x6E0 { any_arab = true; }
                 if unit_is_bidi(o) { il_has_bidi = true; }
@@ -4510,6 +4581,12 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
             if u == 0x2007 || u == 0x202F { break; }
             // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
             if u == 0xF0B || u == 0x1361 || u == 0x200B || (u >= 0x1680 && space_ba(u)) { brk = true; break; }
+            if u >= 0x58A && u != 0x2010 && u != 0x2013 && i < s.len {
+                let high = if i - st0 > 1 { es.units[s.start + i - 2] as i64 } else { 0 };
+                let pair = u >= 0xDC00 && u < 0xE000 && high >= 0xD800 && high < 0xDC00;
+                let cp = if pair { ((high - 0xD800) << 10) + u - 0xDC00 + 0x10000 } else { u };
+                if break_class(cp) == LBC_AFTER && !wrap_mark(es.units[s.start + i] as i64) { brk = true; break; }
+            }
         }
         if i < s.len && i > st0 {
             let p = es.units[s.start + i - 1] as i64;
@@ -4544,7 +4621,7 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         if start < n {
             let len = n - start;
             let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
-                w: line_width(es, orient, face, fs, sp, at + start, len),
+                w: line_width(es, orient, face, fs, sp, at + start, len) + (if len == 1 && es.ltext[at + start] == 0xA0 { wsp } else { 0.0 }),
                 brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
             else { es.items.push(item); }
@@ -5239,7 +5316,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
     let last = pts.len - 1;
     while start < last && lines < 6 && (es.clamp.left < 0 || lines < es.clamp.left) {
         let inset = if lines == 0 { indent } else { soft };
-        let l, r = float_band(es, top, lh, cw);
+        let l, r = line_band(es, top, lh, cw);
         var width = r - l - inset;
         var j = start + 1;
         while j <= last {
@@ -5248,7 +5325,7 @@ fn balance_paragraph(es: Es&, b: i64, p: i64, end: i64, cw: f64, y: f64, lh: f64
                 let fw = es.boxes[box].w + bx_ml(es, box) + bx_mr(es, box);
                 let before = pts[j - 1].next - pts[start].next;
                 float_place(es, b, box, if before > 0.0 && before + fw > width + 0.01 { top + lh } else { top }, cw);
-                let nl, nr = float_band(es, top, lh, cw);
+                let nl, nr = line_band(es, top, lh, cw);
                 width = nr - nl - inset;
                 f += 1;
             }
@@ -5448,7 +5525,11 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         align = physical_alignment(align, rtl);
         var l = 0.0;
         var r = cw;
-        if es.floats.len > es.fl_mark { let fl0, fr0 = float_band(es, y, lh, cw); l = fl0; r = fr0; }
+        if es.floats.len > es.fl_mark { let fl0, fr0 = line_band(es, y, lh, cw); l = fl0; r = fr0; }
+        // A tall box widens the band of the line it is on.
+        var tall = lh;
+        var before_l = l;
+        var before_r = r;
         var x = indent;
         var bp: i64 = -1;
         var fallback_bp: i64 = -1;
@@ -5498,10 +5579,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     band_y += trim_extent(es, root, trim_edge, true, top) - before;
                     fy = band_y;
                 }
-                if content && x + fw > r - l + 0.01 { fy = y + lh; }
+                if content && x + fw > r - l + 0.01 { fy = y + tall; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
-                let nl, nr = float_band(es, band_y, lh, cw);
+                let nl, nr = line_band(es, band_y, tall, cw);
                 l = nl;
                 r = nr;
                 i += 1;
@@ -5540,6 +5621,16 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             if it.k == IT_ATOM {
                 has_atom = true;
                 if follows_text(es, i, p) { x = up64(x); }
+                before_l = l; before_r = r;
+                var high = es.boxes[it.box].h + bx_mt(es, it.box) + bx_mb(es, it.box);
+                if es.boxes[it.box].ruby == 1 {
+                    var note = es.boxes[it.box].first;
+                    while note >= 0 { if es.boxes[note].ruby == 3 { high += es.boxes[note].h; } note = es.boxes[note].next; }
+                }
+                if high > tall {
+                    tall = high;
+                    if es.floats.len > es.fl_mark { let nl, nr = line_band(es, y, tall, cw); l = nl; r = nr; }
+                }
             }
             if it.k == IT_ATOM && it.wrap && it.stuck & 1 == 0 && content {
                 // what opens right before it goes along
@@ -5590,6 +5681,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             // overflow-wrap only divides a word if no regular break
             // could keep this line within the available width.
             if over && (bp > p || fallback_bp > p) {
+                // A box that goes to the next line leaves this one as it was.
+                if it.k == IT_ATOM { l = before_l; r = before_r; }
                 i = if bp > p { bp } else { fallback_bp };
                 wrapped = true; break;
             }
@@ -5600,8 +5693,9 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             if over && !content && (l > 0.0 || r < cw) && (it.k == IT_WORD && it.wrap || it.k == IT_ATOM) {
                 // does not fit beside floats: move the line below them
-                let ny = next_float_edge(es, y);
-                if ny > y { y = ny; let nl, nr = float_band(es, y, lh, cw); l = nl; r = nr; continue; }
+                var ny = next_float_edge(es, y);
+                if ny > y + 1.0 && shape_beside(es, y) { ny = y + 1.0; }
+                if ny > y { y = ny; let nl, nr = line_band(es, y, tall, cw); l = nl; r = nr; continue; }
             }
             x += it.w;
             // A leading annotation with an empty base does not turn
@@ -7130,6 +7224,8 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var assigned = 0.0;
     let split = distribute && es.lane_h > 0.0 && !wrap_rev;
     var residue = 0.0;
+    let gaps = wants_gaps(es, b);
+    let lanes = es.gap_lines.len;
     var ln: i64 = 0;
     while ln < lines {
         let l = ln;
@@ -7145,9 +7241,12 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
         } else if stretch_lines { if lines == 1 && !wraps { lc = lc + extra; } else { lc += extra / (lines as f64); } }
         flex_position(es, b, mark, end, l, way, avail, mgap, cpos, lc, ch, metrics, split, residue);
         if split { residue = lc - metrics.size + step - floor(cstep * 64.0) / 64.0; }
+        if gaps { let at = if way.flip { cross - cpos - lc } else { cpos }; es.gap_lines.push(at); es.gap_lines.push(at + lc); }
         cpos += lc + xgap + step;
         ln += 1;
     }
+    if gaps && lines > 0 { flex_gaps(es, b, mark, end, row, rev, wrap_rev, lanes, cw, max(ch, if row { cross } else { extent })); }
+    es.gap_lines.resize(lanes);
     // A row shares break-before and break-after across its items.
     // The last item of each parallel column can also force a break
     // after the container. Keep those edges in visual order.

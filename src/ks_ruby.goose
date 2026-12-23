@@ -1335,7 +1335,16 @@ fn join_items(es: Es&, b: i64, mark: i64, measure: bool) -> bool {
         if pr.box == it.box { continue; }
         let p = item_edge(es, pr, true);
         let q = item_edge(es, it, false);
-        if p == 0 || q == 0 { continue; }
+        if p == 0 || q == 0 {
+            // Lines break beside an atomic box, but not where a joiner
+            // or a nonbreaking character other than U+00A0 holds it.
+            let c = p + q;
+            if c == 0x2007 || c == 0x202F || break_class(c) == LBC_GLUE {
+                if pr.k == IT_WORD { es.items[a].brk = false; } else { es.items[a].stuck |= 2; }
+                if it.k == IT_ATOM { es.items[j].stuck |= 1; }
+            }
+            continue;
+        }
         var may = pr.brk || (p == '-' || p == 0x2010 || p == 0x2013 || p == 0x2014) && (pr.n > 1 || had_prev) && !is_digit_unit(q) && may_break(es, b, es.boxes[b].st, p, q);
         if is_cjk(p) || is_cjk(q) || space_ba(p) || (pr.brk && (space_ba(q) || space_gl(q))) {
             may = may_break(es, b, es.boxes[pr.box].st, p, q);
