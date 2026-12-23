@@ -194,6 +194,8 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
 });
 Object.defineProperty(G, 'getComputedStyle', { enumerable: true });
 const raf = new Map(), rafOff = new Set();
+// The platform's own steps for a next frame, which no script can cancel.
+let frameSteps = [];
 let rafSeq = 0, presented = 1;
 // A positive number identifies a completed frame with a successor due.
 K.captureFrame = () => K.rafOn ? presented : 0;
@@ -236,6 +238,9 @@ const showFrame = () => {
       try { f(t); } catch (e) { report(e); }
       $.checkpoint();
     }
+    const steps = frameSteps;
+    frameSteps = [];
+    for (const step of steps) step();
     K.frame();
     presented++;
   } finally { inFrame = false; }
@@ -248,6 +253,7 @@ const scheduleFrame = () => {
     setTimeout(showFrame, Math.max(1, Math.round(rafDue - now)));
   }
 };
+K.nextFrame = step => { frameSteps.push(step); scheduleFrame(); };
 K.captureFlush = () => { for (let i = 0; i < 2 && K.rafOn; i++) showFrame(); };
 expose('requestAnimationFrame', cb => {
   const id = ++rafSeq;

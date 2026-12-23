@@ -431,6 +431,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "setValue", 1432);
     web_fn(es, o, "state", 1433);
     web_fn(es, o, "setState", 1434);
+    web_fn(es, o, "setCustomState", 1653);
+    web_fn(es, o, "setTransition", 1654);
     web_fn(es, o, "top", 1572);
     web_fn(es, o, "selectedText", 1573);
     web_fn(es, o, "focus", 1435);
@@ -1243,7 +1245,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1429, 1438, 1453, 1576, 1578, 1619, 1620, 1622 => { return; }, // connected, isNode, metrics, zoom, walkNext, animStyles, typed bulk
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
-        1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
+        1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442, 1653, 1654 => { return; }, // node reads, focus and state
         1424, 1425, 1444 => { return; }, // source traced with the compiled selector
         1414, 1482 => { return; }, // attribute lookups keep only the canonical name
         1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
@@ -2531,6 +2533,18 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let n = node_of(es, a0);
         if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
         return v_node(es, parsed_form_get(es, n)), true;
+    }
+    if id == 1653 || id == 1654 {
+        let n = node_of(es, a0);
+        if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
+        // setCustomState(element, name, on), setTransition(document, type, on):
+        // without a name, the element's tree alone has changed, or it's the
+        // transition itself that begins or ends
+        var name: i64 = -1;
+        if a1.k != VK_UNDEF { name = intern(es, web_str(es, a1)); }
+        else if id == 1654 { name = transition_atom(es); }
+        if name < 0 || nd_set_state(es, n, name, truthy(es, a2)) { touch_document(es, n); }
+        return v_undef(), true;
     }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {

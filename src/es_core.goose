@@ -401,6 +401,7 @@ struct DNodeExt {
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
+    states: i32 = -1,    // first of the names :state() and the like ask for, in es.state_names
 }
 struct DNode {
     kind: u8 = 0,
@@ -1206,6 +1207,10 @@ root struct Es {
     doc_quirks: bool = true,
     doc_lang: i64 = -1,
     slot_pool: i64[>..] = [],
+    // Each node's custom states (and a document's view transition), as lists.
+    state_names: i64[>..] = [],
+    state_next: i64[>..] = [],
+    free_state: i64 = -1,
     doc_limited: bool = false, // the document's doctype is nearly one for quirks mode
     tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -4026,6 +4031,13 @@ fn nd_ext_at(es: Es&, n: i64) -> i64 {
 }
 fn nd_ext_free(es: Es&, x: i64) {
     if x < 0 { return; }
+    var s: i64 = es.node_ext[x].states;
+    while s >= 0 {
+        let next = es.state_next[s];
+        es.state_next[s] = es.free_state;
+        es.free_state = s;
+        s = next;
+    }
     es.node_ext[x] = DNodeExt { content: es.free_node_ext };
     es.free_node_ext = x as i32;
 }
@@ -4040,6 +4052,43 @@ fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x <
 fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
 fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
 fn nd_shadow_closed(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].shadow_closed; }
+fn nd_has_state(es: const Es&, n: i64, name: i64) -> bool {
+    let x = es.nodes[n].ext;
+    if x < 0 { return false; }
+    var s: i64 = es.node_ext[x].states;
+    while s >= 0 {
+        if es.state_names[s] == name { return true; }
+        s = es.state_next[s];
+    }
+    return false;
+}
+// Give node n the state named by an atom, or take it away; did that change it?
+fn nd_set_state(es: Es&, n: i64, name: i64, on: bool) -> bool {
+    if nd_has_state(es, n, name) == on { return false; }
+    let x = nd_ext_at(es, n);
+    if on {
+        var s = es.free_state;
+        if s >= 0 {
+            es.free_state = es.state_next[s];
+            es.state_names[s] = name;
+        } else {
+            s = es.state_names.len;
+            es.state_names.push(name);
+            es.state_next.push(-1);
+        }
+        es.state_next[s] = es.node_ext[x].states;
+        es.node_ext[x].states = s as i32;
+        return true;
+    }
+    var prev: i64 = -1;
+    var s: i64 = es.node_ext[x].states;
+    while es.state_names[s] != name { prev = s; s = es.state_next[s]; }
+    if prev < 0 { es.node_ext[x].states = es.state_next[s] as i32; }
+    else { es.state_next[prev] = es.state_next[s]; }
+    es.state_next[s] = es.free_state;
+    es.free_state = s;
+    return true;
+}
 // Consecutive import ranges for a single stylesheet owner.
 fn clear_sheet_sources(es: Es&, n: i64) {
     var key = n << 32;

@@ -1784,7 +1784,9 @@ class HTMLElement extends Element {
       fail('NotSupportedError', 'Element internals cannot be attached to this element');
     }
     const internals = Object.create(ElementInternals.prototype);
-    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false) });
+    const states = Object.create(CustomStateSet.prototype);
+    hide(states, STATE_SET, { element: this, set: new Set() });
+    hide(internals, INTERNALS_TARGET, { element: this, states, aria: Object.create(null), shadowRoot: $.shadow(this, false) });
     hide(this, ATTACHED_INTERNALS, internals);
     if (def.formAssociated) hide(this, INTERNALS, { flags: {}, message: '', anchor: this });
     return internals;
@@ -1849,6 +1851,55 @@ class ElementInternals {
   reportValidity() { return validateControls([internalsControl(this)], true); }
 }
 tag(ElementInternals, 'ElementInternals');
+// CustomStateSet, a setlike<DOMString>. The engine keeps a copy on the
+// element for :state(), so every change goes to both.
+const STATE_SET = $.symbol('custom states');
+const SET_OPS = (() => {
+  const call = f => Function.prototype.call.bind(f);
+  const P = Set.prototype;
+  return { has: call(P.has), add: call(P.add), delete: call(P.delete), clear: call(P.clear), values: call(P.values), forEach: call(P.forEach), size: call(Object.getOwnPropertyDescriptor(P, 'size').get) };
+})();
+const stateData = s => {
+  const d = s?.[STATE_SET];
+  if (!d) throw new TypeError('Illegal invocation');
+  return d;
+};
+class CustomStateSet {
+  constructor() { illegal(); }
+  get size() { return SET_OPS.size(stateData(this).set); }
+  has(value) { const { set } = stateData(this); need(1, arguments, "'has' on 'CustomStateSet'"); return SET_OPS.has(set, `${value}`); }
+  add(value) {
+    const { element, set } = stateData(this);
+    need(1, arguments, "'add' on 'CustomStateSet'");
+    const name = `${value}`;
+    SET_OPS.add(set, name);
+    $.setCustomState(element, name, true);
+    return this;
+  }
+  delete(value) {
+    const { element, set } = stateData(this);
+    need(1, arguments, "'delete' on 'CustomStateSet'");
+    const name = `${value}`, had = SET_OPS.delete(set, name);
+    if (had) $.setCustomState(element, name, false);
+    return had;
+  }
+  clear() {
+    const { element, set } = stateData(this);
+    SET_OPS.forEach(set, name => $.setCustomState(element, name, false));
+    SET_OPS.clear(set);
+  }
+  entries() { const { set } = stateData(this); return Set.prototype.entries.call(set); }
+  values() { return SET_OPS.values(stateData(this).set); }
+  forEach(callback, self = undefined) {
+    const { set } = stateData(this);
+    if (typeof callback !== 'function') throw new TypeError("Failed to execute 'forEach' on 'CustomStateSet': parameter 1 is not of type 'Function'.");
+    SET_OPS.forEach(set, v => callback.call(self, v, v, this));
+  }
+}
+for (const key of ['keys', Symbol.iterator]) Object.defineProperty(CustomStateSet.prototype, key, { value: CustomStateSet.prototype.values, writable: true, configurable: true, enumerable: key === 'keys' });
+tag(CustomStateSet, 'CustomStateSet');
+// What an element's internals say of an ARIA attribute it doesn't have.
+const internalsAria = (el, attr) => el[ATTACHED_INTERNALS]?.[INTERNALS_TARGET].aria[attr];
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
 // HTML Sanitizer API (setHTML / Sanitizer)
@@ -1990,7 +2041,18 @@ const reflect = (C, props) => {
 reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b inputMode enterKeyHint autocapitalize');
 for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
   const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
-  Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+  const name = n === 'role' ? n : 'aria' + p;
+  Object.defineProperty(Element.prototype, name, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+  // ElementInternals has the same attributes, which the element's own override.
+  Object.defineProperty(ElementInternals.prototype, name, { configurable: true, enumerable: true,
+    get() { return internalsData(this).aria[attr] ?? null; },
+    set(v) {
+      const { element, aria } = internalsData(this);
+      const value = v === null || v === undefined ? undefined : `${v}`;
+      if (aria[attr] === value) return;
+      aria[attr] = value;
+      $.setCustomState(element); // only to say that the tree has changed
+    } });
 }
 
 // ID references follow the current tree. Explicit element references survive

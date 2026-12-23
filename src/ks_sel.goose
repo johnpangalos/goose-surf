@@ -21,6 +21,8 @@ const SK_HOST: i64 = 11;
 const SK_NS: i64 = 12;      // the namespace, as a node has it
 const SK_LANG: i64 = 13;
 const SK_DIR: i64 = 14;
+const SK_STATE: i64 = 15;   // :state(name), a custom element's
+const SK_TRANSITION: i64 = 16; // :active-view-transition, or -type() with its list
 // Flags of an attribute selector; its name as written is above them.
 const AS_FOLD: i64 = 1;
 const AS_ANY: i64 = 2;      // in any namespace
@@ -513,6 +515,39 @@ fn sp_langs(es: Es&, sp: SelP&) -> i64 {
     for i in ids.len { es.sel.push(ids[i] as i32); }
     return off;
 }
+// The identifiers of :active-view-transition-type(), as an es.sel list.
+fn sp_types(es: Es&, sp: SelP&) -> i64 {
+    var ids: i64[>..] = [];
+    loop {
+        sp_ws(es, sp);
+        let id = sp_ident(es, sp, false);
+        if id < 0 { return -1; }
+        ids.push(id);
+        sp_ws(es, sp);
+        let e = sp_unit(es, sp, 0);
+        if e < 0 || e == ')' { sp.pos += 1; break; }
+        if e != ',' { return -1; }
+        sp.pos += 1;
+    }
+    let off = es.sel.len;
+    es.sel.push(ids.len as i32);
+    for i in ids.len { es.sel.push(ids[i] as i32); }
+    return off;
+}
+// A document's state while a view transition is active; its types are the others.
+fn transition_atom(es: Es&) -> i64 { return atom(es, "\x01view-transition"); }
+// Does the root element's document have an active view transition, of one of
+// the types in the list at off if there is one?
+fn sel_transition(es: Es&, n: i64, off: i64) -> bool {
+    let p = es.nodes[n].parent;
+    if p < 0 || es.nodes[p].kind != NK_DOCUMENT { return false; }
+    if !nd_has_state(es, p, transition_atom(es)) { return false; }
+    if off < 0 { return true; }
+    for i in es.sel[off] as i64 {
+        if nd_has_state(es, p, es.sel[off + 1 + i]) { return true; }
+    }
+    return false;
+}
 recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool) -> i64 {
     let cmark = es.ktmp.len;          // (comb-to-left, simples, nsimples) left to right
     var spec = 0;
@@ -751,7 +786,13 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         sp_ws(es, sp);
                         if d < 0 || sp_unit(es, sp, 0) != ')' { sp.err = true; return -1; }
                         sp.pos += 1;
-                        sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0);
+                        sp_simple(es, SK_STATE, d, 0, 0, 0);
+                        spec += 1000;
+                    }
+                    else if str_eq_ascii(es, nm, "active-view-transition-type") {
+                        let l = sp_types(es, sp);
+                        if l < 0 { sp.err = true; return -1; }
+                        sp_simple(es, SK_TRANSITION, l, 0, 0, 0);
                         spec += 1000;
                     }
                     else if str_eq_ascii(es, nm, "host-context") {
@@ -768,6 +809,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else if str_eq_ascii(es, nm, "first-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "last-of-type") { sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "only-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
+                else if str_eq_ascii(es, nm, "active-view-transition") { sp_simple(es, SK_TRANSITION, -1, 0, 0, 0); spec += 1000; }
                 else if str_eq_ascii(es, nm, "host") { sp_simple(es, SK_HOST, -1, 0, 0, 0); ever_parsed_host = true; spec += 1000; }
                 else {
                     let pid = pseudo_id(es, nm);
@@ -1708,6 +1750,8 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         },
         SK_NS => { return es.nodes[n].ns == a; },
         SK_LANG => { return sel_lang(es, n, a); },
+        SK_STATE => { return nd_has_state(es, n, a); },
+        SK_TRANSITION => { return sel_transition(es, n, a); },
         SK_DIR => { let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },
         SK_ATTR => { return sel_attr(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4]); },
         SK_UNIV => { return true; },
