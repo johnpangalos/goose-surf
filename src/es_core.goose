@@ -719,6 +719,9 @@ struct LBox {
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false, recolor: bool = false }
+struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
+struct DecorationTint { lo: i64, hi: i64, color: i64 }
+struct DecorationLayer { style: i64 = -1, owner: i64 = -1, metrics: i64 = -1 }
 // A hanging end contributes ink and selection geometry but no scroll
 // range. Negative for a left overhang. Fits before the aligned coordinates.
 struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false, cut: i32 = -1 }
@@ -1443,7 +1446,10 @@ root struct Es {
     // the lines left before a box is cut short, and the last of those
     clamp: LineClamp = LineClamp {},
     hi_at: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_spans: HighlightSpan[>..] = [],
-    hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false, hi_recolor: bool = false,
+    hi_measured: i64 = -1, hi_walk: i64[>..] = [],
+    // Stacks for painting, which recurses: each user drops what it pushed.
+    hi_parts: HighlightPart[>..] = [], hi_layers: HighlightStyle[>..] = [], deco_tints: DecorationTint[>..] = [], deco_layers: DecorationLayer[>..] = [],
+    hi_pe: i64 = -1, hi_used: bool = false, hi_recolor: bool = false,
     hi_cached: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_styles: HighlightStyle[>..] = [],
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],

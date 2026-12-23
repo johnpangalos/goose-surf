@@ -304,6 +304,7 @@ fn native_bytes_install(es: Es&, o: i64) {
     web_fn(es, o, "colorName", 1523);
     web_fn(es, o, "systemColor", 1539);
     web_fn(es, o, "svgInfo", 1512);
+    web_fn(es, o, "svgBitmap", 4140);
     web_fn(es, o, "randomBytes", 1524);
     web_fn(es, o, "cascaded", 1525);
     web_fn(es, o, "computed", 1526);
@@ -1995,6 +1996,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var m: i64 = 0;
         if mode.k == VK_NUM { m = mode.n as! i64; }
         return native_cascaded(es, a0, arg(es, ab, argc, 1), up, arg(es, ab, argc, 3), m);
+    }
+    if id == 4140 { // svgBitmap(element, width, height, natural width, natural height, owner): the SVG image it shows, painted, or -1
+        let n = node_of(es, a0);
+        var root: i64 = -1;
+        if n >= 0 { let shown = es.node_svg.get(n); if shown { root = shown; } }
+        let nw = arg(es, ab, argc, 3).n; let nh = arg(es, ab, argc, 4).n;
+        let w = arg(es, ab, argc, 1).n as! i64; let h = arg(es, ab, argc, 2).n as! i64;
+        if root < 0 || w < 1 || h < 1 || nw <= 0.0 || nh <= 0.0 { return v_int(-1), true; }
+        let out = img_new(es, w, h, -1);
+        let owner = arg(es, ab, argc, 5);
+        if owner.k == VK_OBJ { es.imgs[out].owner = owner.r; }
+        svg_bitmap(es, n, root, nw, nh, out);
+        return v_int(out), true;
     }
     if id == 1512 { // svgInfo(element, 0 for its bounding box | 1 for its length | 2 for the point that far along | 3, 4 whether a point is inside or on it, ...)
         let x = arg(es, ab, argc, 2);

@@ -746,6 +746,41 @@ const rasterSource = (canvas, id, pixels, w, h, clean) => {
   }
   return { id, pixels, w, h, clean };
 };
+// An SVG image is a drawing: it is painted at whatever size it's wanted.
+// `vector(w, h)` is a source of it that many pixels large.
+const SVG_SIDE = 4096;
+// Lengths it lacks come from its shape and the canvas it's drawn on.
+const svgSize = (i, canvas) => {
+  const [ownW, ownH] = i.own, r = i.ratio;
+  if ((ownW && ownH) || !canvas || !canvas.width || !canvas.height) return [i.w, i.h];
+  if (ownW) return [i.w, r ? i.w / r : canvas.height];
+  if (ownH) return [r ? i.h * r : canvas.width, i.h];
+  if (!r) return [canvas.width, canvas.height];
+  const k = Math.min(canvas.width / r, canvas.height);
+  return [k * r, k];
+};
+const svgSource = (image, i, clean, canvas) => {
+  if (!i.w || !i.h) return null;
+  const [nw, nh] = svgSize(i, canvas);
+  const w = Math.max(1, Math.round(nw)), h = Math.max(1, Math.round(nh));
+  const side = x => Math.max(1, Math.min(SVG_SIDE, Math.round(x) || 1));
+  const vector = (W, H) => {
+    W = side(W); H = side(H);
+    // An animated drawing is painted as it is now.
+    let hit = !i.drawing && i.rasters?.find(r => r.w === W && r.h === H && r.nw === nw && r.nh === nh);
+    if (!hit) {
+      const pixels = {}, id = $.svgBitmap(image, W, H, nw, nh, pixels);
+      if (id < 0) return null;
+      hit = { id, pixels, w: W, h: H, nw, nh, clean };
+      // Keep the one at its own size and the last other one.
+      const own = W === side(w) && H === side(h);
+      i.rasters = [...(i.rasters || []).filter(r => (r.w === side(w) && r.h === side(h)) !== own), hit];
+    }
+    return { ...hit };
+  };
+  const s = vector(w, h);
+  return s && { ...s, vector, sized: i.own[0] && i.own[1] };
+};
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
 const sourceOf = (image, what, canvas) => {
   if (image?.[MEDIA_DATA]?.name === 'VideoFrame') {
@@ -757,9 +792,10 @@ const sourceOf = (image, what, canvas) => {
     if (!i) return null;
     if (!i.done) return null;
     if (!i.ok) fail('InvalidStateError', `${what}: The HTMLImageElement provided is in the 'broken' state.`);
-    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
+    if (i.svg) return svgSource(image, i, clean, canvas);
+    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || image instanceof OffscreenCanvas) {
@@ -775,9 +811,10 @@ const sourceOf = (image, what, canvas) => {
     const i = image[imageInfo];
     if (!i || !i.done) return null;
     if (!i.ok) fail('InvalidStateError', `${what}: The SVGImageElement provided is in the 'broken' state.`);
-    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
+    if (i.svg) return svgSource(image, i, clean, canvas);
+    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
@@ -821,6 +858,13 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
   const W = (opts && toULong(opts.resizeWidth)) || (opts && opts.resizeHeight ? Math.ceil(w * toULong(opts.resizeHeight) / h) : w), H = (opts && toULong(opts.resizeHeight)) || (opts && opts.resizeWidth ? Math.ceil(h * toULong(opts.resizeWidth) / w) : h);
+  if (s.vector) {
+    if (!s.sized && !(opts && opts.resizeWidth && opts.resizeHeight)) fail('InvalidStateError', 'The source image has no intrinsic size and no resize options were given.');
+    // Paint it at the size asked for, then cut that.
+    const big = s.vector(s.w * W / w, s.h * H / h), fx = big.w / s.w, fy = big.h / s.h;
+    x *= fx; w *= fx; y *= fy; h *= fy;
+    s = big;
+  }
   const pixels = {}, id = $.bitmap(W, H, undefined, pixels), flip = opts && opts.imageOrientation === 'flipY';
   const box = [0, 0, 0, 1, W, 0, 1, W, H, 1, 0, H, 4];
   $.draw(id, box, [4, 1, 9, 0, w / W, 0, 0, (flip ? -h : h) / H, x, flip ? y + h : y, s.id, 0, 0, W === w && H === h ? 0 : 1, 0, 0, s.w, s.h, 0], [], [], []);
@@ -1153,7 +1197,7 @@ const methods = {
     const what = "Failed to execute 'drawImage' on 'CanvasRenderingContext2D'", c = ctxOf(this);
     need(3, arguments, "'drawImage' on 'CanvasRenderingContext2D'");
     if (l.length !== 2 && l.length !== 4 && l.length < 8) throw new TypeError(`${what}: Valid arities are: [3, 5, 9], but ${l.length + 1} arguments provided.`);
-    const s = sourceOf(image, what, c.owner), n = l.map(Number);
+    let s = sourceOf(image, what, c.owner), n = l.map(Number);
     if (!s || !finite(n)) return;
     let [sx, sy, sw, sh, dx, dy, dw, dh] = l.length >= 8 ? n : l.length === 4 ? [0, 0, s.w, s.h, ...n] : [0, 0, s.w, s.h, ...n, s.w, s.h];
     if (sw < 0) { sx += sw; sw = -sw; }
@@ -1161,6 +1205,13 @@ const methods = {
     if (dw < 0) { dx += dw; dw = -dw; }
     if (dh < 0) { dy += dh; dh = -dh; }
     if (!sw || !sh || !dw || !dh) return;
+    if (s.vector) {
+      // Paint a drawing as large as it comes out on the canvas.
+      const [a, b, p, q] = c.s.m, big = s.vector(s.w * dw / sw * Math.hypot(a, b), s.h * dh / sh * Math.hypot(p, q));
+      const fx = big.w / s.w, fy = big.h / s.h;
+      sx *= fx; sw *= fx; sy *= fy; sh *= fy;
+      s = big;
+    }
     // only what lies inside the source is drawn
     const kx = dw / sw, ky = dh / sh, x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(s.w, sx + sw), y1 = Math.min(s.h, sy + sh);
     if (x1 <= x0 || y1 <= y0) return;

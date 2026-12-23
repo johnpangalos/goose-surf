@@ -1414,6 +1414,11 @@ fn css_view_box_ok(es: Es&, t: VTok) -> bool {
     return ok && count > 0 && (part > 0 || count == 4 || t.s == W_INSET);
 }
 fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
+    // SVG takes this length without a unit, in any mode.
+    if id == X_STROKE_DASHOFFSET && n == 1 && es.vt[m].t == VT_NUM {
+        es.vt[m].t = VT_DIM;
+        es.vt[m].s = U_PX;
+    }
     let t = es.vt[m];
     if id == X_MARGIN_TRIM && n == 2 {
         let u = es.vt[m + 1];
@@ -1655,7 +1660,7 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         return;
     }
     if id == X_FONT_WEIGHT && n != 1 { return; }
-    if ty == 'l' && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
+    if ty == 'l' && id != X_STROKE_DASHOFFSET && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_NORMAL { css_push(es, id, CVal { k: CV_NUM, a: 400.0 }, imp); return; }
     if id == X_FONT_STYLE && n > 1 {

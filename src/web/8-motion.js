@@ -966,11 +966,22 @@ const geometryPlan = (prop, a, b) => {
 // zero shadows of the corresponding type. Inset and outer shadows cannot
 // interpolate with one another, even if other pairs in the list match.
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
+const strokeLength = p => p === 'stroke-width' || p === 'stroke-dashoffset' || p === 'stroke-dasharray';
 const computedPaint = (el, pe, prop, text) => {
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
   if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
-  if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
+  if (strokeLength(prop)) return COMPUTED.shadow(el, pe, prop, text);
+  if (text && prop === 'background-position') {
+    if (text === 'inherit') return el.parentElement ? COMPUTED.position(el.parentElement, '') : '0% 0%';
+    return COMPUTED.position(el, pe, /^(?:initial|unset)$/i.test(text) ? '0% 0%' : text);
+  }
+  // Paints mix as colors, however they are written.
+  if (text && (prop === 'fill' || prop === 'stroke') && !/^rgba?\([\d., ]*\)$/.test(text)) {
+    const value = COMPUTED.computeFor(el, pe, prop, text) || text;
+    return lc(value) === 'currentcolor' ? $.style(el, 'color', pe) : value;
+  }
+  if (text && (prop === 'color' || prop.endsWith('-color')) &&
       (prop === 'accent-color' || /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text)))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   return text;
@@ -1348,6 +1359,22 @@ const mixed = (prop, a, b, p) => {
   }
   if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
+  if (prop === 'stroke-dasharray') {
+    if (a === 'none' || b === 'none') return null;
+    const la = CSSP.splitList(a), lb = CSSP.splitList(b);
+    const n = (la.length * lb.length) / gcdInt(la.length, lb.length);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const plan = coordinatePlan(la[i % la.length].trim(), lb[i % lb.length].trim(), true, false);
+      if (!plan) return null;
+      out.push(plan(p));
+    }
+    return out.join(', ');
+  }
+  if (prop === 'stroke-width' || prop === 'stroke-dashoffset') {
+    const plan = coordinatePlan(a, b, prop === 'stroke-width', false);
+    if (plan) return plan(p);
+  }
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
   if (modernColors.test(a) || modernColors.test(b)) {
@@ -1957,6 +1984,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     }
     return base + ' ' + extra;
   }
+  if (k === 'stroke-dasharray') return extra;
   if (k === 'aspect-ratio') {
     const parseR = s => {
       const auto = s.startsWith('auto ');
@@ -2064,7 +2092,7 @@ const frameLonghands = (s, text, rawProps) => {
   // The cascade keeps some shorthands as tokens as well as expanding
   // their native longhands. Reapplying that token after interpolation
   // would overwrite the sampled longhands with a discrete jump.
-  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space'))) {
+  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space' && k !== 'background-position'))) {
     seen.delete(k);
     for (const [p, t] of COMPUTED.keyframed(s.target, k, v, s.pseudo || '')) seen.set(p, t);
   }

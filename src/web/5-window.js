@@ -1575,6 +1575,11 @@ const runImageUpdate = (n, force) => {
       const image = r.image;
       const svg = image ? null : drawingOf(r);
       if (svg) {
+        info.svg = true;
+        // Which of its two lengths it has of its own, and its shape.
+        info.own = ['width', 'height'].map(a => /^\s*[+]?(\d|\.\d)[^%]*$/.test($.attr(svg, a) || ''));
+        const box = ($.attr(svg, 'viewBox') || '').trim().split(/[\s,]+/).map(Number);
+        info.ratio = box.length === 4 && box[2] > 0 && box[3] > 0 ? box[2] / box[3] : 0;
         if (/<(?:animate|set)\b/.test(r.body)) {
           info.drawing = svg;
           svgImageTracks(svg,n);

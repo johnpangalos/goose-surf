@@ -1641,14 +1641,13 @@ fn fill_text_part(es: Es&, f: Frag, x: f64, y: f64, sa: i64, sz: i64, color: i64
     if vertical_run(es, q) { fill_rect(es, dev_x(es, x), dev_y(es, y + xa), dev_x(es, x + f.w), dev_y(es, y + xz), color, 1.0); }
     else { fill_rect(es, dev_x(es, x + xa), dev_y(es, y), dev_x(es, x + xz), dev_y(es, y + f.h), color, 1.0); }
 }
-struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
-fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], through: bool) {
+fn highlight_lines(es: Es&, fi: i64, x: f64, mark: i64, count: i64, through: bool) {
     let f = visible_fragment(es, fi);
     let q = es.boxes[f.box];
     if !vertical_run(es, q) {
         draw_lines(es, fi, x, through);
-        for i in parts.len {
-            let v = parts[parts.len - i - 1];
+        for i in count {
+            let v = es.hi_parts[mark + count - i - 1];
             if v.st.st >= 0 && sv(es, v.st.st, X_TEXT_DECORATION_LINE).a > 0.0 {
                 let left, right = part_bounds(es, f, v.lo, v.hi);
                 draw_line_part(es, v.st.st, fi, fi, x, left, right, through, -1);
@@ -1661,12 +1660,12 @@ fn highlight_lines(es: Es&, fi: i64, x: f64, parts: const HighlightPart[:], thro
 fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i64) -> bool {
     let f = visible_fragment(es, fi);
     let q = es.boxes[f.box];
-    var parts: HighlightPart[>..] = [];
+    let mark = es.hi_parts.len;
     var chosen = sz > sa && s_kw(es, q.st, X_USER_SELECT) != W_NONE;
     if chosen {
         let selection = highlight_style(es, q.st, atom(es, "selection"));
         if selection.st >= 0 {
-            parts.push(HighlightPart { lo: sa, hi: sz, st: selection });
+            es.hi_parts.push(HighlightPart { lo: sa, hi: sz, st: selection });
             chosen = !selection.fg && !selection.bg;
         }
     }
@@ -1680,13 +1679,14 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
             // Paint the UA color pair only when neither color was specified.
             // These colors are not author declarations in computed style.
             let ua = !h.fg && !h.bg && str_eq_ascii(es, v.pe, "target-text");
-            if h.st >= 0 || ua { parts.push(HighlightPart { lo: a, hi: b, st: h, default_target: ua }); }
+            if h.st >= 0 || ua { es.hi_parts.push(HighlightPart { lo: a, hi: b, st: h, default_target: ua }); }
         }
         at = v.next;
     }
-    if parts.len == 0 { return false; }
-    for i in parts.len {
-        let v = parts[parts.len - i - 1];
+    let count = es.hi_parts.len - mark;
+    if count == 0 { return false; }
+    for i in count {
+        let v = es.hi_parts[mark + count - i - 1];
         if v.default_target { fill_text_part(es, f, x, y, v.lo, v.hi, 0xE9D2FDFF); }
         else if v.st.bg {
             let color = s_color(es, v.st.st, X_BACKGROUND_COLOR);
@@ -1697,15 +1697,15 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
     let base_x = if vertical_run(es, q) { q.ax + f.base } else { x };
     let base_y = if vertical_run(es, q) { y } else { q.ay + f.base };
     draw_text_shadows(es, f, base_x, base_y, fi);
-    highlight_lines(es, fi, x, parts[..], false);
+    highlight_lines(es, fi, x, mark, count, false);
     let c0 = es.cx0; let c1 = es.cx1; let d0 = es.cy0; let d1 = es.cy1;
     var start: i64 = 0;
     while start < f.n {
         var end = f.n as i64;
         var fg: i64 = -1;
         var shadow: i64 = -1;
-        for i in parts.len {
-            let v = parts[i];
+        for i in count {
+            let v = es.hi_parts[mark + i];
             if !v.st.fg && !v.st.shadow && !v.default_target { continue; }
             if v.lo > start { end = min(end, v.lo); }
             else if v.hi > start {
@@ -1734,7 +1734,8 @@ fn draw_highlights(es: Es&, fi: i64, first: i64, x: f64, y: f64, sa: i64, sz: i6
         es.cx0 = c0; es.cx1 = c1; es.cy0 = d0; es.cy1 = d1;
         start = end;
     }
-    highlight_lines(es, fi, x, parts[..], true);
+    highlight_lines(es, fi, x, mark, count, true);
+    es.hi_parts.resize(mark);
     return true;
 }
 // A location pin, camera or download arrow, in a 24-unit square.
@@ -2281,11 +2282,9 @@ fn deco_device(es: const Es&, x: f64, turn: i64) -> f64 {
     if turn < 0 { return -dev_y(es, -x); }
     return if turn > 0 { dev_y(es, x) } else { dev_x(es, x) };
 }
-struct DecorationLayer { style: i64 = -1, owner: i64 = -1, metrics: i64 = -1 }
-struct DecorationTint { lo: i64, hi: i64, color: i64 }
 fn draw_origin_line(es: Es&, layer: DecorationLayer, fi: i64, last: i64, x: f64, wide: f64,
-                    through: bool, turn: i64, shadow: i64, bit: i64, tints: const DecorationTint[:]) {
-    if tints.len == 0 {
+                    through: bool, turn: i64, shadow: i64, bit: i64, tmark: i64, tn: i64) {
+    if tn == 0 {
         draw_line_part(es, layer.style, fi, last, x, 0.0, wide, through, layer.owner, layer.metrics, turn, shadow, bit);
         return;
     }
@@ -2293,7 +2292,8 @@ fn draw_origin_line(es: Es&, layer: DecorationLayer, fi: i64, last: i64, x: f64,
     // wave phase, and ink gaps. Do not double-paint translucent lines.
     let left = es.cx0; let right = es.cx1;
     var at = left;
-    for tint in tints {
+    for ti in tn {
+        let tint = es.deco_tints[tmark + ti];
         let lo = max(at, min(right, tint.lo));
         let hi = max(lo, min(right, tint.hi));
         if lo > at {
@@ -2328,7 +2328,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
     var line_style: i64 = -1;
     let mask: i64 = if through { 4 } else { 3 };
     var local = DecorationLayer {};
-    var layers: DecorationLayer[>..] = [];
+    let lmark = es.deco_layers.len;
     while p >= 0 {
         let q = es.boxes[p];
         if line_style < 0 && !q.anon && q.kind != BX_INLINE && q.kind != BX_TEXT { line_style = q.st; }
@@ -2337,7 +2337,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
             if ((sv(es, q.st, X_TEXT_DECORATION_LINE).a as! i64) & mask) != 0 {
                 let layer = DecorationLayer { style: q.st, owner: p, metrics: line_style };
                 if local.style < 0 { local = layer; }
-                else { layers.push(layer); }
+                else { es.deco_layers.push(layer); }
             }
         }
         if es.quirks && q.node >= 0 && es.nodes[q.node].ns == 0 && es.nodes[q.node].name == A_TABLE { break; }
@@ -2348,7 +2348,7 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
         p = q.parent;
     }
     if local.style < 0 { return; }
-    var tints: DecorationTint[>..] = [];
+    let tmark = es.deco_tints.len;
     if turn == 0 && shadow < 0 && es.sel_lo.len > 0 {
         let q = es.boxes[f.box];
         if s_kw(es, q.st, X_USER_SELECT) != W_NONE && dict_or(es.sel_at, q.node, -1) >= 0 {
@@ -2366,33 +2366,37 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
                     let lo = r0(dev_x(es, px + l)) as! i64;
                     let hi = r0(dev_x(es, px + r)) as! i64;
                     if hi <= lo { continue; }
-                    if tints.len > 0 && tints[tints.len - 1].hi == lo { tints[tints.len - 1].hi = hi; }
-                    else { tints.push(DecorationTint { lo: lo, hi: hi, color: color }); }
+                    if es.deco_tints.len > tmark && es.deco_tints[es.deco_tints.len - 1].hi == lo { es.deco_tints[es.deco_tints.len - 1].hi = hi; }
+                    else { es.deco_tints.push(DecorationTint { lo: lo, hi: hi, color: color }); }
                 }
                 // A fully selected run also owns its decoration end pixels:
                 // rounding the glyph range can leave part of the last wave
                 // in the original color. Partial selections still clip.
-                if fully_selected && tints.len > 0 {
-                    tints.resize(1);
-                    tints[0] = DecorationTint { lo: es.cx0, hi: es.cx1, color: color };
+                if fully_selected && es.deco_tints.len > tmark {
+                    es.deco_tints.resize(tmark + 1);
+                    es.deco_tints[tmark] = DecorationTint { lo: es.cx0, hi: es.cx1, color: color };
                 }
             }
         }
     }
-    if layers.len == 0 {
-        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, 7, tints[..]);
+    let count = es.deco_layers.len - lmark;
+    if count == 0 {
+        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, 7, tmark, es.deco_tints.len - tmark);
+        es.deco_tints.resize(tmark);
         return;
     }
     // Outer decoration is below inner decoration at the same line level.
     // Finish all underlines first; overlines are above them regardless of owner.
     for bit in [1, 2, 4] {
         if (mask & bit) == 0 { continue; }
-        for i in layers.len {
-            let layer = layers[layers.len - i - 1];
-            draw_origin_line(es, layer, fi, last, x, wide, through, turn, shadow, bit, tints[..]);
+        for i in count {
+            let layer = es.deco_layers[lmark + count - i - 1];
+            draw_origin_line(es, layer, fi, last, x, wide, through, turn, shadow, bit, tmark, es.deco_tints.len - tmark);
         }
-        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, bit, tints[..]);
+        draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, bit, tmark, es.deco_tints.len - tmark);
     }
+    es.deco_tints.resize(tmark);
+    es.deco_layers.resize(lmark);
 }
 // An underline belongs to its decorating ancestor. Adjacent runs can
 // have different fonts, baselines and bidi levels. Only the two outside
@@ -3297,16 +3301,17 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
             var at = dict_or(es.hi_at, q.node, -1);
-            var layers: HighlightStyle[>..] = [];
+            let mark = es.hi_layers.len;
             while at >= 0 {
                 let v = es.hi_spans[at];
                 let h = highlight_style(es, q.st, v.pe);
-                if h.st >= 0 { layers.push(h); }
+                if h.st >= 0 { es.hi_layers.push(h); }
                 at = v.next;
             }
             var color = s_color_own(es, q.st);
-            for i in layers.len {
-                let h = layers[layers.len - i - 1];
+            let count = es.hi_layers.len - mark;
+            for i in count {
+                let h = es.hi_layers[mark + count - i - 1];
                 if h.fg { color = s_color_own(es, h.st); }
                 if h.bg {
                     let bg = sv(es, h.st, X_BACKGROUND_COLOR);
@@ -3314,6 +3319,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
                     fill_rect(es, dev_x(es, q.ax), dev_y(es, q.ay), dev_x(es, q.ax + q.w), dev_y(es, q.ay + q.h), c, 1.0);
                 }
             }
+            es.hi_layers.resize(mark);
         }
     }
     if lb_marker(es, q) >= 0 { draw_marker(es, d.box); }
