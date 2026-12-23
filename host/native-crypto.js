@@ -15,14 +15,18 @@ function nativeKeyOperation(context, {method, args}) {
     const hash = nameOf(alg.hash);
     return /^SHA-(1|256|384|512)$/.test(hash) ? {hash} : {error:unsupported};
   };
-  const asymmetricNames = {ECDSA:'ECDSA', ECDH:'ECDH', 'RSASSA-PKCS1-V1_5':'RSASSA-PKCS1-v1_5', 'RSA-PSS':'RSA-PSS'};
+  const asymmetricNames = {ECDSA:'ECDSA', ECDH:'ECDH', 'RSASSA-PKCS1-V1_5':'RSASSA-PKCS1-v1_5', 'RSA-PSS':'RSA-PSS',
+    ED25519:'Ed25519', X25519:'X25519'};
   const isEc = name => name === 'ECDSA' || name === 'ECDH';
+  // The curves of RFC 8037, whose keys are 32 bytes and name their own curve.
+  const isOkp = name => name === 'Ed25519' || name === 'X25519';
+  const agrees = name => name === 'ECDH' || name === 'X25519';
   // What the two halves of a pair may be used for.
-  const usesOf = name => name === 'ECDH' ? {public:[], private:['deriveKey','deriveBits']} :
+  const usesOf = name => agrees(name) ? {public:[], private:['deriveKey','deriveBits']} :
     {public:['verify'], private:['sign']};
   const curves = {'P-256':32, 'P-384':48, 'P-521':66};
   const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
-  const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : 'RSA';
+  const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : isOkp(algorithm.name) ? 'OKP' : 'RSA';
   const asymmetric = params => {
     const result = run({method:'asymmetric', ...params});
     return result && result[0] === '+' ? atob(result.slice(1)) : result;
@@ -45,10 +49,10 @@ function nativeKeyOperation(context, {method, args}) {
   function generatePair(alg, name, extractable, usages) {
     const params = {op:'generate'};
     let hash;
-    const ec = isEc(name), uses = usesOf(name);
+    const ec = isEc(name), okp = isOkp(name), uses = usesOf(name);
     if (ec) {
       if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
-    } else {
+    } else if (!okp) {
       if (alg.modulusLength === undefined || typeof alg.publicExponent?.b !== 'string')
         return fail('TypeError','RSA needs modulusLength and publicExponent');
       const checked = hashOf(alg);
@@ -62,6 +66,9 @@ function nativeKeyOperation(context, {method, args}) {
       if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
       params.type = 'EC';
       params.curve = curve;
+    } else if (okp) {
+      params.type = 'OKP';
+      params.curve = name;
     } else {
       const bits = Math.trunc(Number(alg.modulusLength));
       if (!(bits >= 0 && bits <= 4294967295)) return fail('TypeError','Invalid modulusLength');
@@ -73,41 +80,48 @@ function nativeKeyOperation(context, {method, args}) {
     const made = asymmetric(params);
     if (!made) return operation;
     const info = JSON.parse(made);
-    const algorithm = () => ec ? {name, namedCurve:params.curve} : rsaAlgorithm(name, hash, info);
+    const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
     const only = type => usages.filter(u => uses[type].includes(u));
     return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
       privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
   }
 
   function importAsymmetric(format, data, alg, name, extractable, usages) {
-    const ec = isEc(name), ecdh = name === 'ECDH';
+    const ec = isEc(name), okp = isOkp(name);
     let hash, curve;
     if (ec) {
       if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
       curve = String(alg.namedCurve);
       if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
-    } else {
+    } else if (!okp) {
       const checked = hashOf(alg);
       if (checked.error) return checked.error;
       hash = checked.hash;
     }
     const raw = format === 'raw' || format === 'raw-public';
-    if (!['spki','pkcs8','jwk'].includes(format) && !(ec && raw)) return unsupported;
+    if (!['spki','pkcs8','jwk'].includes(format) && !((ec || okp) && raw)) return unsupported;
     const jwk = format === 'jwk' ? data.j : null;
     const secret = format === 'pkcs8' || (!!jwk && jwk.d !== undefined);
     if (usages.some(u => !usesOf(name)[secret ? 'private' : 'public'].includes(u))) return fail('SyntaxError','Invalid key usages');
     const invalid = fail('DataError','Invalid key data');
-    const params = {op:'import', type:ec ? 'EC' : 'RSA', private:secret};
+    const params = {op:'import', type:typeOf({name}), private:secret};
     if (jwk) {
       const ops = jwk.key_ops;
       if (jwk.kty !== params.type || (jwk.ext === false && extractable) ||
-          (usages.length && jwk.use !== undefined && jwk.use !== (ecdh ? 'enc' : 'sig')) ||
+          (usages.length && jwk.use !== undefined && jwk.use !== (agrees(name) ? 'enc' : 'sig')) ||
           (ops !== undefined && (!Array.isArray(ops) || new Set(ops).size !== ops.length ||
             usages.some(u => !ops.includes(u)) ||
             (jwk.use === 'sig' && ops.some(u => u !== 'sign' && u !== 'verify'))))) return invalid;
       params.format = 'parts';
-      if (ec) {
-        if (jwk.crv !== curve || (!ecdh && jwk.alg !== undefined &&
+      if (okp) {
+        // RFC 8037 names both; only signature keys have an algorithm.
+        if (jwk.crv !== name || (name === 'Ed25519' && jwk.alg !== undefined &&
+            jwk.alg !== 'Ed25519' && jwk.alg !== 'EdDSA')) return invalid;
+        const x = fromUrl(jwk.x), d = secret ? fromUrl(jwk.d) : '';
+        if (x?.length !== 32 || (secret && d?.length !== 32)) return invalid;
+        Object.assign(params, {curve:name, x:btoa(x), d:btoa(d)});
+      } else if (ec) {
+        if (jwk.crv !== curve || (name === 'ECDSA' && jwk.alg !== undefined &&
             jwk.alg !== {'P-256':'ES256','P-384':'ES384','P-521':'ES512'}[curve])) return invalid;
         const x = fromUrl(jwk.x), y = fromUrl(jwk.y), d = secret ? fromUrl(jwk.d) : '';
         if ([x, y, ...(secret ? [d] : [])].some(v => v?.length !== curves[curve])) return invalid;
@@ -120,22 +134,25 @@ function nativeKeyOperation(context, {method, args}) {
           params[part] = btoa(value);
         }
       }
+    } else if (okp && raw) {
+      if (data.b.length !== 32) return invalid;
+      Object.assign(params, {format:'parts', curve:name, x:btoa(data.b)});
     } else if (raw) {
       Object.assign(params, {format:'parts', curve, point:btoa(data.b)});
-    } else Object.assign(params, {format, key:btoa(data.b)});
+    } else Object.assign(params, {format, curve:okp ? name : curve, key:btoa(data.b)});
     const read = asymmetric(params);
     if (!read) return invalid;
     const info = JSON.parse(read);
     if (ec && info.curve !== curve) return invalid;
     if (secret && !usages.length) return fail('SyntaxError','A private key needs a usage');
-    const algorithm = ec ? {name, namedCurve:curve} : rsaAlgorithm(name, hash, info);
+    const algorithm = ec ? {name, namedCurve:curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
     return {value:addKey(info.key, secret ? 'private' : 'public', algorithm, usages, extractable)};
   }
 
   function exportAsymmetric(format, key) {
-    const ec = isEc(key.algorithm.name);
+    const ec = isEc(key.algorithm.name), okp = isOkp(key.algorithm.name);
     const raw = format === 'raw' || format === 'raw-public';
-    if (!['spki','pkcs8','jwk'].includes(format) && !(ec && raw)) return unsupported;
+    if (!['spki','pkcs8','jwk'].includes(format) && !((ec || okp) && raw)) return unsupported;
     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
     const secret = key.type === 'private';
     if (format === 'spki' || format === 'pkcs8') {
@@ -146,16 +163,37 @@ function nativeKeyOperation(context, {method, args}) {
     const made = asymmetric({op:'export', type:typeOf(key.algorithm), private:secret, key:key.bytes});
     if (!made) return operation;
     const parts = JSON.parse(made);
-    if (raw) return {value:{b:'\x04' + atob(parts.x) + atob(parts.y)}};
+    if (raw) return {value:{b:okp ? atob(parts.x) : '\x04' + atob(parts.x) + atob(parts.y)}};
     const jwk = ec ? {kty:'EC', crv:key.algorithm.namedCurve} :
+      okp ? {kty:'OKP', crv:key.algorithm.name, ...(key.algorithm.name === 'Ed25519' && {alg:'Ed25519'})} :
       {kty:'RSA', alg:rsaJwkName(key.algorithm.name, key.algorithm.hash.name)};
     for (const part in parts) jwk[part] = toUrl(parts[part]);
     return {value:{j:{...jwk, key_ops:key.usages, ext:key.extractable}}};
   }
 
+  // The encodings of Ed25519's points of small order, canonical or not,
+  // without the sign bit: y is 0, 1, -1, p, p+1 or one of two of order eight.
+  function smallOrder(point) {
+    const y = Array.from(point, c => c.charCodeAt(0));
+    y[31] &= 127;
+    const text = y.map(b => (b + 256).toString(16).slice(1)).join('');
+    const near = low => low + 'ff'.repeat(30) + '7f';
+    return ['00'.repeat(32), '01' + '00'.repeat(31), near('ec'), near('ed'), near('ee'),
+      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'].includes(text);
+  }
+
   function signOrVerify(alg, key, data, message) {
     const params = {op:method, type:typeOf(key.algorithm), private:key.type === 'private', key:key.bytes};
-    if (key.algorithm.name === 'ECDSA') {
+    if (key.algorithm.name === 'Ed25519') {
+      // A key or R of small order verifies nothing.
+      if (method === 'verify') {
+        const made = asymmetric({op:'export', type:'OKP', private:false, key:key.bytes});
+        if (!made) return operation;
+        if (data.b.length !== 64 || smallOrder(atob(JSON.parse(made).x)) || smallOrder(data.b.slice(0, 32)))
+          return {value:false};
+      }
+    } else if (key.algorithm.name === 'ECDSA') {
       const checked = hashOf(alg);
       if (checked.error) return checked.error;
       params.bits = Number(checked.hash.slice(4));
@@ -267,7 +305,7 @@ function nativeKeyOperation(context, {method, args}) {
     if (peer.type !== 'public' || peer.algorithm.name !== key.algorithm.name ||
         peer.algorithm.namedCurve !== key.algorithm.namedCurve)
       return {error:fail('InvalidAccessError','The public key does not match the private key')};
-    const secret = asymmetric({op:'derive', type:'EC', private:true, key:key.bytes, peer:peer.bytes});
+    const secret = asymmetric({op:'derive', type:typeOf(key.algorithm), private:true, key:key.bytes, peer:peer.bytes});
     if (!secret) return {error:operation};
     if (length === null) return {bytes:secret};
     if (length > secret.length * 8) return {error:operation};
@@ -283,8 +321,8 @@ function nativeKeyOperation(context, {method, args}) {
   }
 
   if (method === 'deriveBits' || method === 'deriveKey') {
-    if (key.algorithm.name === 'ECDH') {
-      if (typeof alg.public?.k !== 'number') return fail('TypeError','ECDH requires a public key');
+    if (agrees(key.algorithm.name)) {
+      if (typeof alg.public?.k !== 'number') return fail('TypeError', key.algorithm.name + ' requires a public key');
       let length = data;
       if (method === 'deriveKey') {
         const wanted = derivedLength(data);

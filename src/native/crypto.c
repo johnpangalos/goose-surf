@@ -429,7 +429,97 @@ static GBytes *agreement(json_object *obj, EVP_PKEY *key) {
     return result;
 }
 
+// Ed25519 and X25519, whose keys and signatures have one size each.
+static EVP_PKEY *okp_key(json_object *obj, const char *curve, gboolean secret) {
+    const char *op = text_of(obj, "op");
+    if (!strcmp(op, "generate")) return EVP_PKEY_Q_keygen(NULL, NULL, curve);
+    if (strcmp(op, "import") || strcmp(text_of(obj, "format"), "parts"))
+        return read_der(obj, "key", secret);
+    gsize xn, dn;
+    g_autofree guchar *x = decode(obj, "x", &xn);
+    g_autofree guchar *d = decode(obj, "d", &dn);
+    EVP_PKEY *key = NULL;
+    if (!secret) {
+        if (xn == 32) key = EVP_PKEY_new_raw_public_key_ex(NULL, curve, NULL, x, xn);
+    } else if (xn == 32 && dn == 32) {
+        key = EVP_PKEY_new_raw_private_key_ex(NULL, curve, NULL, d, dn);
+        // The two halves must belong together.
+        unsigned char made[32];
+        size_t size = sizeof made;
+        if (key && (!EVP_PKEY_get_raw_public_key(key, made, &size) || size != 32 || memcmp(made, x, 32))) {
+            EVP_PKEY_free(key);
+            key = NULL;
+        }
+    }
+    OPENSSL_cleanse(d, dn);
+    return key;
+}
+
+static GBytes *okp_signature(json_object *obj, EVP_PKEY *key, gboolean verify,
+                             const guchar *data, gsize n) {
+    gsize sn = 0;
+    g_autofree guchar *sig = decode(obj, "sig", &sn);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    GBytes *result = NULL;
+    if (ctx && verify) {
+        if (EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) > 0) {
+            int valid = sn == 64 && EVP_DigestVerify(ctx, sig, sn, data, n) == 1;
+            result = g_bytes_new_static(valid ? "yes" : "no", valid ? 3 : 2);
+        }
+    } else if (ctx) {
+        unsigned char out[64];
+        size_t size = sizeof out;
+        if (EVP_DigestSignInit(ctx, NULL, NULL, NULL, key) > 0 &&
+            EVP_DigestSign(ctx, out, &size, data, n) > 0)
+            result = binary_result(out, size);
+    }
+    EVP_MD_CTX_free(ctx);
+    return result;
+}
+
+static GBytes *okp(json_object *obj, const guchar *input, gsize n) {
+    const char *op = text_of(obj, "op");
+    gboolean secret = json_object_get_boolean(json_object_object_get(obj, "private"));
+    gboolean generate = !strcmp(op, "generate"), import = !strcmp(op, "import");
+    // Only generation and import name a curve; other keys were checked then.
+    const char *curve = text_of(obj, "curve");
+    EVP_PKEY *key = okp_key(obj, curve, secret);
+    if (!key) return NULL;
+    GBytes *result = NULL;
+    json_object *out = json_object_new_object();
+    gboolean ok = FALSE;
+    if (generate) {
+        ok = put_der(out, "public", key, FALSE) && put_der(out, "private", key, TRUE);
+    } else if (import) {
+        ok = EVP_PKEY_is_a(key, curve) && put_der(out, "key", key, secret);
+    } else if (!strcmp(op, "export")) {
+        unsigned char bytes[32];
+        size_t size = sizeof bytes;
+        ok = EVP_PKEY_get_raw_public_key(key, bytes, &size) > 0 && size == 32;
+        if (ok) put_bytes(out, "x", bytes, size);
+        if (ok && secret) {
+            size = sizeof bytes;
+            ok = EVP_PKEY_get_raw_private_key(key, bytes, &size) > 0 && size == 32;
+            if (ok) put_bytes(out, "d", bytes, size);
+            OPENSSL_cleanse(bytes, sizeof bytes);
+        }
+    } else if (!strcmp(op, "sign") || !strcmp(op, "verify")) {
+        result = okp_signature(obj, key, !strcmp(op, "verify"), input, n);
+    } else if (!strcmp(op, "derive")) {
+        // OpenSSL refuses an all-zero shared secret, as RFC 7748 allows.
+        result = agreement(obj, key);
+    }
+    if (ok) {
+        const char *text = json_object_to_json_string(out);
+        result = binary_result((const guchar *)text, strlen(text));
+    }
+    json_object_put(out);
+    EVP_PKEY_free(key);
+    return result;
+}
+
 static GBytes *asymmetric(json_object *obj, const guchar *input, gsize n) {
+    if (!strcmp(text_of(obj, "type"), "OKP")) return okp(obj, input, n);
     const char *op = text_of(obj, "op");
     const char *type = strcmp(text_of(obj, "type"), "EC") ? "RSA" : "EC";
     gboolean secret = json_object_get_boolean(json_object_object_get(obj, "private"));

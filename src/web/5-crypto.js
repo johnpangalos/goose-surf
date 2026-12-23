@@ -101,7 +101,7 @@ const hostSupportsCrypto = (host, op, name) => {
   if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
   if (!host.keys) return false;
   if (name === 'HKDF' || name === 'PBKDF2') return true;
-  if (['ECDSA', 'ECDH', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
+  if (['ECDSA', 'ECDH', 'ED25519', 'X25519', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
   return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
 };
 class SubtleCrypto {
