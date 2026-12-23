@@ -1103,7 +1103,7 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
             if i == at_start { start = pen; }
             i += used;
             let cell = if upright { upright_advance(es, shown, g, fs) } else { adv_px(es, shown, g, if g == orig { c } else { -1 }, fs) };
-            if !upright || !is_unseen(c) { pen += cell + spacing; }
+            if !upright || !is_unseen(c) { pen += cell + letter_gap(es, i - used, i, end, spacing); }
         }
         if pen - spacing <= start { continue; }
         if first == 32 || space_ba(first) || space_gl(first) {
@@ -1196,7 +1196,7 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
         var cell = advance;
         var shift = 0.0;
         if upright { cell, shift = upright_cell(es, shown, g, fs); }
-        if !upright || !is_unseen(c) { pen += cell + sp; }
+        if !upright || !is_unseen(c) { pen += cell + letter_gap(es, lo + i - used, lo + i, lo + n, sp); }
         // Keep missing sesame glyphs visible in both the emphasis layer
         // and ordinary text (including ruby). Use the same advance and
         // baseline as a font glyph, without changing the shaped run.
@@ -3507,7 +3507,7 @@ fn draw_line_part(es: Es&, st: i64, fi: i64, last: i64, x: f64, lo: f64, hi: f64
                         spaces[gap_end] = max(spaces[gap_end - 1], dev_x(es, pen));
                         gap_end = -1;
                     }
-                    let to = if i == g.n { left + g.w } else { pen + adv_px(es, shown, glyph, ch, text_size) + spacing };
+                    let to = if i == g.n { left + g.w } else { pen + adv_px(es, shown, glyph, ch, text_size) + letter_gap(es, g.s + i - used, g.s + i, g.s + g.n, spacing) };
                     let space = decoration_spacer(ch) || ch == 9 || ch == 0x202F;
                     if space || i == g.n && k == last && spacing > 0.0 {
                         let from = if space { pen - spacing } else { to - spacing };
@@ -3611,7 +3611,7 @@ fn ink_gaps(es: Es&, f: Frag, x: f64, y0: f64, y1: f64, room: f64, turn: i64) {
         prev = g;
         pf = shown;
         let dx = deco_device(es, pen, turn);
-        pen += adv_px(es, shown, g, c, fs) + sp;
+        pen += adv_px(es, shown, g, c, fs) + letter_gap(es, f.s + i - used, f.s + i, f.s + f.n, sp);
         if g == 0 || (c == 32 || c == 0xA0) && shown < BUILTIN_FACES || is_unseen(c) { continue; }
         let k = fs * es.p_s / es.faces[shown].upem;
         es.segs.clear();

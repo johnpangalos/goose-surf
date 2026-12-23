@@ -175,7 +175,7 @@ fn mixed_width(es: Es&, face: i64, fs: f64, sp: f64, lo: i64, n: i64) -> f64 {
         let id, vertical = vertical_glyph(es, shown, g, c, 0);
         if vertical {
             if at > run { w += text_width(es, face, fs, sp, run, at - run); }
-            w += upright_advance(es, shown, id, fs) + sp;
+            w += upright_advance(es, shown, id, fs) + letter_gap(es, at, at + used, lo + n, sp);
             run = at + used;
         }
         at += used;
@@ -195,7 +195,7 @@ fn upright_width(es: Es&, face: i64, fs: f64, sp: f64, lo: i64, n: i64) -> f64 {
     while at < lo + n {
         let shown, g, used, c = next_glyph(es, face, at, lo + n, false);
         let id, _standing = vertical_glyph(es, shown, g, c, 1);
-        if !is_unseen(c) { w += upright_advance(es, shown, id, fs) + sp; }
+        if !is_unseen(c) { w += upright_advance(es, shown, id, fs) + letter_gap(es, at, at + used, lo + n, sp); }
         at += used;
     }
     return w;

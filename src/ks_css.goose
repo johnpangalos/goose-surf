@@ -4425,6 +4425,8 @@ fn s_len_raw(es: Es&, st: i64, p: i64, base: f64) -> f64 {
     return r;
 }
 fn s_len(es: Es&, st: i64, p: i64, base: f64) -> f64 {
+    // A percentage of spacing is of the element's own font size.
+    if p == X_LETTER_SPACING || p == X_WORD_SPACING { return s_len_raw(es, st, p, s_fs(es, st)); }
     let r = s_len_raw(es, st, p, base);
     // LayoutUnit truncates each margin, padding, size and inset toward
     // zero before box edges are added. Keep paint and font values precise.

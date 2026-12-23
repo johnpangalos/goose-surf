@@ -603,6 +603,19 @@ struct TwSlot { gen: i32 = 0, face: i32 = 0, n: i32 = 0, size64: i32 = 0, w0: u6
 var tw_cache: TwSlot[4096] = [TwSlot {}; 4096];
 
 // Width of es.ltext[lo..lo+n].
+// Scripts whose letters join: spacing would break the strokes between them.
+fn joined_script(c: i64) -> bool {
+    return c >= 0x600 && (c <= 0x74F || c >= 0x750 && c <= 0x77F || c >= 0x7C0 && c <= 0x7FF || c >= 0x840 && c <= 0x8FF ||
+        c >= 0x1800 && c <= 0x18AF || c >= 0xA840 && c <= 0xA877 || c >= 0xFB50 && c <= 0xFDFF || c >= 0xFE70 && c < 0xFEFF);
+}
+// The letter spacing after the glyph for the text in at..next. Marks stay
+// on their base, and invisible characters take none.
+fn letter_gap(es: const Es&, at: i64, next: i64, end: i64, spacing: f64) -> f64 {
+    if spacing == 0.0 { return 0.0; }
+    let c = es.ltext[at] as i64;
+    if is_unseen(c) || joined_script(c) || next < end && wrap_mark(es.ltext[next] as i64) { return 0.0; }
+    return spacing;
+}
 fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> f64 {
     let s64 = floor(size0 * 64.0 + 0.001) as! i64;
     let size = (s64 as f64) / 64.0;
@@ -696,7 +709,7 @@ fn text_width(es: Es&, face: i64, size0: f64, spacing: f64, lo: i64, n: i64) -> 
     }
     while i < end {
         let shown, g, used, c = next_glyph(es, face, i, end, spacing == 0.0);
-        w += adv_px(es, shown, g, c, size) + spacing;
+        w += adv_px(es, shown, g, c, size) + letter_gap(es, i, i + used, end, spacing);
         if pg > 0 && pf == shown { w += pair_px(es, shown, pg, g, size); }
         pg = g;
         pf = shown;
