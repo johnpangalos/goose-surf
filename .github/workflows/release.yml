@@ -190,7 +190,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           elif [ -f "docs/releases/${TAG}/RELEASE_NOTES.md" ]; then
-            gh release create "$TAG" dist/* --title "Goose Surf ${TAG}" --notes-file "docs/releases/${TAG}/RELEASE_NOTES.md" $EXTRA
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Goose Surf ${TAG}" --notes-file "docs/releases/${TAG}/RELEASE_NOTES.md" $EXTRA
           else
-            gh release create "$TAG" dist/* --title "Goose Surf ${TAG}" --generate-notes $EXTRA
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Goose Surf ${TAG}" --generate-notes $EXTRA
           fi
