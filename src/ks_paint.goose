@@ -1135,6 +1135,37 @@ fn draw_emphasis(es: Es&, st: i64, box: i64, lo: i64, n: i64, x: f64, y: f64, co
 
 // The pen advances along the inline axis, and the baseline is a position
 // along the block axis. Sideways glyphs reuse horizontal coverage masks.
+// Blend one row of glyph coverage over opaque pixels. Most of a glyph's
+// box is empty, so step over eight clear samples at a time.
+fn glyph_row(dst: u8[:], cov: const u8[:], r: i64, g: i64, b: i64) {
+    let n = cov.len;
+    // Three 16-bit lanes hold the channels. Neither the weighted sum nor
+    // its rounding carry reaches 65536, so lanes never touch each other.
+    let ink = (r as! u64) | ((g as! u64) << 16) | ((b as! u64) << 32);
+    var x: i64 = 0;
+    while x < n {
+        if x + 8 <= n {
+            let group = pixel_pair(cov[x..x + 8], 0);
+            if group == 0 { x += 8; continue; }
+            x += ctz(group) >> 3;
+        }
+        let c = cov[x] as u64;
+        if c != 0 {
+            let px = dst[x * 3..x * 3 + 3];
+            if c == 255 {
+                px[0] = r as! u8; px[1] = g as! u8; px[2] = b as! u8;
+            } else {
+                let under = (px[0] as u64) | ((px[1] as u64) << 16) | ((px[2] as u64) << 32);
+                let sum = ink * c + under * (255 - c) + 0x008000800080;
+                let v = (sum + ((sum >> 8) & 0x00FF00FF00FF)) >> 8;
+                px[0] = (v & 255) as! u8;
+                px[1] = ((v >> 16) & 255) as! u8;
+                px[2] = ((v >> 32) & 255) as! u8;
+            }
+        }
+        x += 1;
+    }
+}
 recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, color: i64, alpha: f64, extra: f64, down: bool, mark_size: f64 = -1.0) {
     let a = ((color & 255) as f64) / 255.0 * alpha;
     if a <= 0.0 { return; }
@@ -1250,25 +1281,8 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
             let from = m.at + yy * m.w;
             let row = (gy + yy) * es.pw + gx;
             if fast_opaque {
-                let fb_row = es.fb_at + row * 3;
-                for xx in left..right {
-                    let cov = es.gcov[from + xx] as i64;
-                    if cov == 0 { continue; }
-                    let at = fb_row + xx * 3;
-                    if cov == 255 {
-                        es.fb[at] = sr8;
-                        es.fb[at + 1] = sg8;
-                        es.fb[at + 2] = sb8;
-                    } else {
-                        let icov = 255 - cov;
-                        let tr = sr * cov + (es.fb[at] as i64) * icov + 128;
-                        let tg = sg * cov + (es.fb[at + 1] as i64) * icov + 128;
-                        let tb = sb * cov + (es.fb[at + 2] as i64) * icov + 128;
-                        es.fb[at] = ((tr + (tr >> 8)) >> 8) as! u8;
-                        es.fb[at + 1] = ((tg + (tg >> 8)) >> 8) as! u8;
-                        es.fb[at + 2] = ((tb + (tb >> 8)) >> 8) as! u8;
-                    }
-                }
+                glyph_row(es.fb[es.fb_at + (row + left) * 3..es.fb_at + (row + right) * 3],
+                    es.gcov[from + left..from + right], sr, sg, sb);
             } else {
                 for xx in left..right {
                     let cov = es.gcov[from + xx] as i64;
@@ -7468,33 +7482,7 @@ fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
     let orig_py = es.p_y;
     let orig_ph = es.ph;
     let total_bytes = es.pw * bh * 3;
-    let bg_r = ((bg >> 24) & 255) as! u8;
-    let bg_g = ((bg >> 16) & 255) as! u8;
-    let bg_b = ((bg >> 8) & 255) as! u8;
-    if bg_r == bg_g && bg_g == bg_b {
-        es.fb.clear();
-        es.fb.resize(total_bytes, bg_r);
-    } else if total_bytes > 0 {
-        let chunk_px = min(es.pw * bh, max(es.pw, 4096));
-        ensure_bg_stripe(es, bg, chunk_px);
-        let chunk_bytes = chunk_px * 3;
-        if es.fb.len >= total_bytes {
-            es.fb.resize(total_bytes);
-        } else {
-            es.fb.clear();
-            es.fb.resize(total_bytes, 0);
-        }
-        let first = min(chunk_bytes, total_bytes);
-        es.fb[0..first].copy_from(es.bg_stripe[0..first]);
-        var done = first;
-        while done < total_bytes {
-            let step = min(done, total_bytes - done);
-            es.fb[done..done + step].copy_from(es.fb[0..step]);
-            done += step;
-        }
-    } else {
-        es.fb.clear();
-    }
+    fb_fill(es, bg, total_bytes);
     es.p_y = orig_py + (start as f64);
     es.ph = bh;
     es.cm_for = -1;
@@ -7513,6 +7501,15 @@ fn band_paint_strip(es: Es&, band_idx: i64, start: i64, bh: i64, bg: i64) {
     es.cm_for = -1;
 }
 
+// Appending chunk by chunk writes each byte once. Resizing first would
+// zero the whole buffer, one byte at a time in the Wasm64 build.
+fn fb_fill(es: Es&, bg: i64, bytes: i64) {
+    es.fb.clear();
+    if bytes <= 0 { return; }
+    let chunk = min(bytes, 4096 * 3);
+    ensure_bg_stripe(es, bg, chunk / 3);
+    while es.fb.len < bytes { es.fb.append(es.bg_stripe[0..min(chunk, bytes - es.fb.len)]); }
+}
 fn ensure_bg_stripe(es: Es&, bg: i64, w: i64) {
     let need = w * 3;
     if es.bg_stripe.len >= need && es.bg_stripe_color == bg { return; }
@@ -7612,32 +7609,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.band_has_prev = false;
     es.band_ranges.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
-    let total_bytes = w * h * 3;
-    let bg_r = ((bg >> 24) & 255) as! u8;
-    let bg_g = ((bg >> 16) & 255) as! u8;
-    let bg_b = ((bg >> 8) & 255) as! u8;
-    if bg_r == bg_g && bg_g == bg_b {
-        es.fb.clear();
-        es.fb.resize(total_bytes, bg_r);
-    } else if total_bytes > 0 {
-        let chunk_px = min(w * h, 4096);
-        ensure_bg_stripe(es, bg, chunk_px);
-        let chunk_bytes = chunk_px * 3;
-        if es.fb.len >= total_bytes {
-            es.fb.resize(total_bytes);
-        } else {
-            es.fb.clear();
-            es.fb.resize(total_bytes, 0);
-        }
-        var done: i64 = 0;
-        while done < total_bytes {
-            let step = min(chunk_bytes, total_bytes - done);
-            es.fb[done..done + step].copy_from(es.bg_stripe[0..step]);
-            done += step;
-        }
-    } else {
-        es.fb.clear();
-    }
+    fb_fill(es, bg, w * h * 3);
     es.cm_for = -1;
     es.fb_clean_bg = if !es.in_layer && (bg & 255) == 255 { bg } else { -1 };
     if !grouped && es.canvas_box >= 0 && sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
@@ -7967,11 +7939,6 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
     es.scene_capture = -1;
     es.frame_key[5] = bg as f64;
 
-    let bg_r = ((bg >> 24) & 255) as! u8;
-    let bg_g = ((bg >> 16) & 255) as! u8;
-    let bg_b = ((bg >> 8) & 255) as! u8;
-    let bg_gray = bg_r == bg_g && bg_g == bg_b;
-
     es.zout.clear();
     es.zout.push(0x78);
     es.zout.push(0x01);
@@ -7986,23 +7953,7 @@ fn paint_and_encode_strips(es: Es&, x: f64, y: f64, w: i64, h: i64) -> bool {
         let sy0 = si * strip_rows;
         let sy1 = min(h, sy0 + strip_rows);
         let sh = sy1 - sy0;
-        let total_bytes = w * sh * 3;
-        if bg_gray {
-            es.fb.clear();
-            es.fb.resize(total_bytes, bg_r);
-        } else {
-            let chunk_px = min(w * sh, 4096);
-            ensure_bg_stripe(es, bg, chunk_px);
-            let chunk_bytes = chunk_px * 3;
-            if es.fb.len >= total_bytes { es.fb.resize(total_bytes); }
-            else { es.fb.clear(); es.fb.resize(total_bytes, 0); }
-            var done: i64 = 0;
-            while done < total_bytes {
-                let step = min(chunk_bytes, total_bytes - done);
-                es.fb[done..done + step].copy_from(es.bg_stripe[0..step]);
-                done += step;
-            }
-        }
+        fb_fill(es, bg, w * sh * 3);
         es.p_x = x;
         es.p_y = y + (sy0 as f64);
         es.p_s = 1.0;

@@ -28,28 +28,41 @@ fn table_info(es: Es&, b: i64) -> i64 {
         }
     }
     t.nr = es.trows.len - t.rows;
+    // Later rows only collide with cells spanning into them. Keep those
+    // in gi and drop each one as soon as the walk passes its last row.
     let gm = es.gi.len;
+    var last: i64 = 0;
     for r in t.nr {
         let row = es.trows[t.rows + r];
         // a cell goes no further down than its group
-        var last = r + 1;
-        while last < t.nr && es.boxes[es.trows[t.rows + last]].parent == es.boxes[row].parent { last += 1; }
+        if r >= last {
+            last = r + 1;
+            while last < t.nr && es.boxes[es.trows[t.rows + last]].parent == es.boxes[row].parent { last += 1; }
+        }
+        var kept = gm;
+        for i in gm..es.gi.len {
+            let g = es.gi[i];
+            if g.r + g.rs > r { es.gi[kept] = g; kept += 1; }
+        }
+        es.gi.resize(kept);
         var at: i64 = 0;
         var c = es.boxes[row].first;
         while c >= 0 {
             let x = es.boxes[c];
             if x.out < 3 {
+                let cs = lb_cspan(es, x);
                 var rs = last - r;
                 if lb_rspan(es, x) > 0 { rs = min(lb_rspan(es, x), rs); }
-                while !grid_free(es, gm, at, r, lb_cspan(es, x), rs) { at += 1; }
-                es.gi.push(GItem { box: c, c: at, r: r, cs: lb_cspan(es, x), rs: rs });
-                at += lb_cspan(es, x);
+                while !grid_free(es, gm, at, r, cs, rs) { at += 1; }
+                let g = GItem { box: c, c: at, r: r, cs: cs, rs: rs };
+                es.tcells.push(g);
+                if rs > 1 { es.gi.push(g); }
+                at += cs;
                 t.nc = max(t.nc, at);
             }
             c = x.next;
         }
     }
-    for i in gm..es.gi.len { let g = es.gi[i]; es.tcells.push(g); }
     es.gi.resize(gm);
     t.cells_n = es.tcells.len - t.cells;
     // the columns there are elements for

@@ -8,7 +8,10 @@ inline fn pixel_word(data: const u8[:], at: i64) -> u32 {
         | (data[at + 2] as u32 << 16) | (data[at + 3] as u32 << 24);
 }
 inline fn pixel_pair(data: const u8[:], at: i64) -> u64 {
-    return (pixel_word(data, at) as u64) | (pixel_word(data, at + 4) as u64 << 32);
+    return (data[at] as u64) | (data[at + 1] as u64 << 8)
+        | (data[at + 2] as u64 << 16) | (data[at + 3] as u64 << 24)
+        | (data[at + 4] as u64 << 32) | (data[at + 5] as u64 << 40)
+        | (data[at + 6] as u64 << 48) | (data[at + 7] as u64 << 56);
 }
 
 // CRC slicing-by-eight tables. Initialize on the first PNG use.
@@ -90,13 +93,6 @@ fn adler_rgb_repeat(state: i64, r: i64, g: i64, b: i64, pixels: i64) -> i64 {
     let ns2 = (s2 + 3 * p_mod * s1 + 3 * tri * t + p_mod * w1) % 65521;
     return (ns2 << 16) | ns1;
 }
-// Loading through unsigned 16-bit halves keeps the Adler masks from
-// turning a single unaligned read into multiple byte loads under Clang.
-inline fn adler_quad(g: const u8[:], o: i64) -> u32 {
-    let lo = (g[o] as u16) | ((g[o + 1] as u16) << 8);
-    let hi = (g[o + 2] as u16) | ((g[o + 3] as u16) << 8);
-    return (lo as u32) | ((hi as u32) << 16);
-}
 fn adler_acc(data: const u8[:], s1_in: i64, s2_in: i64) -> i64, i64 {
     let n = data.len;
     var s1 = s1_in;
@@ -112,14 +108,9 @@ fn adler_acc(data: const u8[:], s1_in: i64, s2_in: i64) -> i64, i64 {
         var odd_b: u64 = 0;
         var pre_e: u64 = 0;
         var pre_o: u64 = 0;
-        for j in 8 {
-            let o = j * 16;
-            let a0 = adler_quad(g, o);
-            let a1 = adler_quad(g, o + 4);
-            let va = (a0 as u64) | ((a1 as u64) << 32);
-            let b0 = adler_quad(g, o + 8);
-            let b1 = adler_quad(g, o + 12);
-            let vb = (b0 as u64) | ((b1 as u64) << 32);
+        const for <O> in [0, 16, 32, 48, 64, 80, 96, 112] {
+            let va = pixel_pair(g, O);
+            let vb = pixel_pair(g, O + 8);
             pre_e += even_a + even_b;
             pre_o += odd_a + odd_b;
             even_a += va & 0x00FF00FF00FF00FF;
@@ -138,12 +129,8 @@ fn adler_acc(data: const u8[:], s1_in: i64, s2_in: i64) -> i64, i64 {
     }
     while k + 16 <= n {
         let g = data[k..k + 16];
-        let a0 = adler_quad(g, 0);
-        let a1 = adler_quad(g, 4);
-        let va = (a0 as u64) | ((a1 as u64) << 32);
-        let b0 = adler_quad(g, 8);
-        let b1 = adler_quad(g, 12);
-        let vb = (b0 as u64) | ((b1 as u64) << 32);
+        let va = pixel_pair(g, 0);
+        let vb = pixel_pair(g, 8);
         let ea = va & 0x00FF00FF00FF00FF;
         let oa = (va >> 8) & 0x00FF00FF00FF00FF;
         let eb = vb & 0x00FF00FF00FF00FF;
