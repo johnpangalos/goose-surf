@@ -229,7 +229,12 @@ class Geolocation {
 }
 tag(Geolocation, 'Geolocation');
 
-const activationState = () => treeState.activation ??= { ever: false, at: 0 };
+const activationState = () => {
+  const a = treeState.activation ??= { ever: false, at: 0, told: 0 }, told = $.gestureAt();
+  // A browser's controller can run code as if the user had asked for it.
+  if (told > a.told) { a.told = a.at = told; a.ever = true; }
+  return a;
+};
 K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
 K.consumeActivation = () => {
   const a = activationState();

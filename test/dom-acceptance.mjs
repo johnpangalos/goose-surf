@@ -145,27 +145,41 @@ async function writtenPages(page) {
       document.head.append(script);
       return [forced,script.async,done];
     });
-    await Promise.all(scripts.map(s => s[2]));
+    // A module that cannot be fetched still gives its turn to the next script.
+    const bad = document.createElement('script'), last = document.createElement('script');
+    bad.type = 'module';
+    bad.async = last.async = false;
+    bad.src = 'http://[bad';
+    last.src = 'data:text/javascript,order.push("last")';
+    bad.onerror = () => order.push('bad');
+    const ran = new Promise(resolve => { last.onload = resolve; });
+    document.head.append(bad);
+    document.head.append(last);
+    await Promise.all([...scripts.map(s => s[2]),ran]);
     const controls = document.createElement('form');
     controls.innerHTML = ['text','hidden','range','color','submit','checkbox'].map(t => '<input required type=' + t + '>').join('') + '<select required></select>';
     const picker = attrs => {
       const input = Object.assign(document.createElement('input'),attrs);
       try { input.showPicker(); return 'shown'; } catch (e) { return e.name; }
     };
+    const list = attrs => {
+      const select = Object.assign(document.createElement('select'),attrs);
+      try { select.showPicker(); return 'shown'; } catch (e) { return e.name; }
+    };
     return {html: doc.body.innerHTML,loads,order,asyncs: scripts.map(s => s.slice(0,2)),
       required: Array.from(controls.querySelectorAll(':required'),n => n.type),
       optional: Array.from(controls.querySelectorAll(':optional'),n => n.type),
-      pickers: [picker({type: 'date',disabled: true}),picker({type: 'date',readOnly: true})]};
+      pickers: [picker({type: 'date',disabled: true}),picker({type: 'date',readOnly: true}),list({disabled: true}),list({})]};
   });
   console.log('written pages',JSON.stringify(result));
   assert.deepEqual(result,{
     html: '<p>a\nb</p><b>one</b><p><b>two</b></p><table> <tbody><tr><td>x</td></tr></tbody></table>',
     loads: ['window'],
-    order: ['one','two','three'],
+    order: ['one','two','three','bad','last'],
     asyncs: Array(3).fill([true,false]),
     required: ['text','checkbox','select-one'],
     optional: ['hidden','range','color','submit'],
-    pickers: ['InvalidStateError','InvalidStateError'],
+    pickers: ['InvalidStateError','InvalidStateError','InvalidStateError','NotSupportedError'],
   });
 }
 

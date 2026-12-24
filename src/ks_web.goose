@@ -552,6 +552,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "top", 1572);
     web_fn(es, o, "selectedText", 1573);
     web_fn(es, o, "focus", 1435);
+    web_fn(es, o, "gestureAt", 1655);
     web_fn(es, o, "hover", 1436);
     web_fn(es, o, "document", 1437);
     web_fn(es, o, "isNode", 1438);
@@ -1483,6 +1484,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1614 || id == 1621 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
     if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
+    if id == 1655 { return v_num(es.gesture_at), true; }
     if id == 1616 && a0.k == VK_NUM {
         let start = es.units.len;
         units_num(es, a0.n);

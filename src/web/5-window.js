@@ -1756,13 +1756,16 @@ const scriptJob = (n, job) => {
 const moduleScript = (n, run) => {
   const src = scriptSource(n);
   const owner = document;
-  if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
+  let url;
+  // Ordered and deferred scripts wait for this one, so it still takes its turn.
+  if (src !== null) try { url = new URL(src, K.baseURL()).href; } catch { setTimeout(() => run(scriptJob(n, () => fireSimple(n, 'error'))), 0); return; }
+  if (!allowed(n, 'script', url)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
   K.pending++;
   const failed = f => { if (f.fetch) fireSimple(n, 'error'); else report(f.e || f); };
   (async () => {
     let go = () => {};
     try {
-      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href);
+      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(url);
       await loadGraph(m);
       go = () => {
         const done = () => { if (src !== null) fireSimple(n, 'load'); };
@@ -1773,7 +1776,7 @@ const moduleScript = (n, run) => {
     K.settle();
   })();
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { setTimeout(() => cb(null), 0); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
 // Scripts a page adds with async set to false run in the order it added them.
 let scriptOrder = [];
 const inOrder = () => {

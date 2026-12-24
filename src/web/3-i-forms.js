@@ -585,7 +585,7 @@ el('HTMLSelectElement', 'select', 'multiple:b required:b autocomplete', {
   set value(v) { v = str(v); pickOption(this, optionsOf(this).find(x => x.value === v)); },
   get size() { const n = leadingInt($.attr(this, 'size')); return n === null || n < 0 ? 0 : n; }, set size(v) { this.setAttribute('size', toULong(v)); },
   showPicker() { checkPicker(this, true, false); if (!$.rects(this).length) fail('NotSupportedError', "Failed to execute 'showPicker' on 'HTMLSelectElement': The element is not rendered."); },
-  add(o, before = null) { need(1, arguments, "'add' on 'HTMLSelectElement'"); addOption(this, o, before); }, remove(i) { if (!arguments.length) removeNode(this); else { const o = optionsOf(this)[toLong(i)]; if (o) removeNode(o); } }, item(i) { return this.options[toULong(i)] || null; }, namedItem(n) { return this.options.namedItem(n); }, showPicker() {},
+  add(o, before = null) { need(1, arguments, "'add' on 'HTMLSelectElement'"); addOption(this, o, before); }, remove(i) { if (!arguments.length) removeNode(this); else { const o = optionsOf(this)[toLong(i)]; if (o) removeNode(o); } }, item(i) { return this.options[toULong(i)] || null; }, namedItem(n) { return this.options.namedItem(n); },
   [Symbol.iterator]() { return this.options[Symbol.iterator](); },
 });
 
