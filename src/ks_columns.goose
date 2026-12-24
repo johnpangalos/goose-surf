@@ -391,7 +391,7 @@ fn clone_border_box(es: Es&, c: i64, top: f64) {
         x.ext >= 0 && es.b_ext[x.ext].clone_h == x.h { return; }
     let edges = lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x);
     let room = es.lane_h - (top - floor(top / es.lane_h) * es.lane_h);
-    if x.h <= room + 0.01 || edges >= es.lane_h { return; }
+    if x.h <= room + 0.01 || edges >= es.lane_h || x.first >= 0 && x.h <= es.lane_h { return; }
     let less = min(ceil((x.h - room) / es.lane_h - 0.001) * edges, x.h - edges);
     if less <= 0.0 { return; }
     es.boxes[c].h -= less;
@@ -1016,7 +1016,10 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
                     // A forced break at either end of the item is the row's.
                     let _avoid0, force_start = column_edge_break(es, item, true, true);
                     let _avoid1, force_end = column_edge_break(es, item, false, true);
-                    if force_start { es.cut_units[first].forced = true; }
+                    if force_start {
+                        es.cut_units[first].forced = true;
+                        for k in first + 1..es.cut_units.len { if es.cut_units[k].forced { es.cut_units[k].forced = false; break; } }
+                    }
                     if force_end { es.cut_next = true; }
                     if flags & ROW_AVOID_BEFORE != 0 { es.cut_units[first].avoid_before = true; }
                     if flags & ROW_AVOID_AFTER != 0 { es.cut_units[last].avoid_after = true; }
@@ -1158,8 +1161,16 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
             for _i in es.cut_clones.len + 1 {
                 let _before, after = clone_edges(es, um, brk);
                 if full - after >= brk - 0.001 { break; }
-                foot = after;
-                brk = full - after;
+                var to = full - after;
+                // One that has no room for its first borders starts in the
+                // next column, and what is before it keeps the room.
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && clone_open(q, brk) && q.y0 > s + eps { if to <= q.y0 + q.before { to = max(to, q.y0); } }
+                }
+                if to >= brk - 0.001 { break; }
+                foot = full - to;
+                brk = to;
             }
             // There is always room for some of the contents.
             if brk < s + 1.0 { brk = min(full, s + 1.0); if full < s + 1.0 { brk = s + 1.0; } }
@@ -1261,6 +1272,15 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
             if brk >= s1 - eps { break; }
             var moved = true;
             for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.y1 > brk + eps { short = min(short, u.y1 - brk); } }
+            if foot > 0.0 {
+                // A column that reaches the end of a box needs no room for
+                // its repeated borders.
+                let full = s + h - es.cuts[current].head;
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && clone_open(q, brk) && q.y1 > full + eps { short = min(short, q.y1 - full); }
+                }
+            }
             while moved {
                 moved = false;
                 for i in um..es.cut_units.len {
