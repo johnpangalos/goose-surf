@@ -5781,7 +5781,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     band_y += trim_extent(es, root, trim_edge, true, top) - before;
                     fy = band_y;
                 }
-                if content && x + fw > r - l + 0.01 { fy = y + tall; }
+                // Spaces that would end this line don't take room from it.
+                if content && x + fw - trailing_space(es, p, i) > r - l + 0.01 { fy = y + tall; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
                 let nl, nr = line_band(es, band_y, tall, cw);
@@ -7166,6 +7167,17 @@ fn follows_text(es: const Es&, i: i64, first: i64) -> bool {
 }
 // Only a text run contributes a fractional glyph advance. An
 // otherwise empty wrapper around an atomic inline adds no advance.
+fn trailing_space(es: const Es&, p: i64, i: i64) -> f64 {
+    var j = i - 1;
+    var w = 0.0;
+    while j >= p {
+        let it = es.items[j];
+        if it.k == IT_SPACE && it.wrap { w += it.w; }
+        else if it.k != 0 && it.k != IT_ABS { break; }
+        j -= 1;
+    }
+    return w;
+}
 fn text_edge(es: const Es&, i: i64, first: i64, end: i64) -> bool {
     let child = if es.items[i].k == IT_OPEN { i + 1 } else { i - 1 };
     if child < first || child >= end { return false; }

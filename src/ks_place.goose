@@ -971,10 +971,16 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
                 var bw = es.vw;
                 var bh = -1.0;
                 var c = flow_cb(es, parent);
-                var rtl_cb = false;
+                // Of two opposite offsets the one on the start side of the
+                // containing block's own axes holds.
+                var from_right = false;
+                var from_bottom = false;
                 if c >= 0 {
                     bw = max(0.0, es.boxes[c].w - hedge(es, c));
-                    rtl_cb = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
+                    let axis = writing_axis(s_kw(es, es.boxes[c].st, X_WRITING_MODE));
+                    let rtl = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
+                    from_right = if axis == 0 { rtl } else { axis < 0 };
+                    from_bottom = axis != 0 && rtl != (axis == 2);
                     if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
                 }
                 let area = lb_garea(es, es.boxes[b]);
@@ -998,8 +1004,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
                 let t0 = !s_auto(es, st, X_TOP) && !(bh < 0.0 && s_pct(es, st, X_TOP));
                 let t1 = !s_auto(es, st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, st, X_BOTTOM));
                 var dx = 0.0; var dy = 0.0;
-                if !s_auto(es, st, X_LEFT) && (!rtl_cb || s_auto(es, st, X_RIGHT)) { dx = s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { dx = -s_len(es, st, X_RIGHT, bw); }
-                if t0 { dy = s_len(es, st, X_TOP, bh); } else if t1 { dy = -s_len(es, st, X_BOTTOM, bh); }
+                if !s_auto(es, st, X_LEFT) && (!from_right || s_auto(es, st, X_RIGHT)) { dx = s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { dx = -s_len(es, st, X_RIGHT, bw); }
+                if t0 && !(from_bottom && t1) { dy = s_len(es, st, X_TOP, bh); } else if t1 { dy = -s_len(es, st, X_BOTTOM, bh); }
                 ax += dx; ay += dy;
                 if area >= 0 {
                     es.gabs[area].left = dx; es.gabs[area].right = -dx;
