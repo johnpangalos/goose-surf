@@ -542,7 +542,19 @@ const selectedOptions = s => {
   return o ? [o] : [];
 };
 // The one option selected in a select that takes one, or null.
-const choiceNow = s => (s.multiple ? null : $.choice(s, false, (leadingInt($.attr(s, 'size')) || 1) > 1 || $.state(s) & CLEARED));
+// Asked of every option in turn, it is looked for once.
+const lastNow = { select: null, version: -1, none: false, option: null };
+const choiceNow = s => {
+  if (s.multiple) return null;
+  const version = $.version(), none = (leadingInt($.attr(s, 'size')) || 1) > 1 || !!($.state(s) & CLEARED);
+  if (lastNow.select !== s || lastNow.version !== version || lastNow.none !== none) {
+    lastNow.option = $.choice(s, false, none);
+    lastNow.select = s;
+    lastNow.version = version;
+    lastNow.none = none;
+  }
+  return lastNow.option;
+};
 // On a select: a script took the choice away, so nothing is shown.
 const CLEARED = 4;
 const unclear = s => { const st = $.state(s); if (st & CLEARED) $.setState(s, st & ~CLEARED); };
@@ -736,7 +748,7 @@ const resetControl = c => {
       $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0);
     }
   }
-  else if (n === 'select') { unclear(c); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); showChoice(c); }
+  else if (n === 'select') { unclear(c); let won = null; for (const o of optionsOf(c)) { const on = $.attr(o, 'selected') !== null; if (on) won = o; $.setState(o, on ? 4 : 0); } if (won && !c.multiple) onlySelected(c, won); showChoice(c); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
   if (n === 'input' && c.type === 'radio' && c.checked) c.checked = true, $.setState(c, 1);
   if (n === 'input' || n === 'textarea' || n === 'select') {

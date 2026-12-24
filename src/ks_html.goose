@@ -411,9 +411,28 @@ fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
     if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
        permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
 }
+// The last option of a select that is marked as selected wins. At most one
+// before it still is, so the walk back never goes over the same options twice.
+fn h_only_selected(es: Es&, n: i64) {
+    let select, _group = option_owner(es, n);
+    if select < 0 || attr_has(es, select, A_MULTIPLE) { return; }
+    var p = n;
+    while true {
+        if es.nodes[p].prev >= 0 {
+            p = es.nodes[p].prev;
+            while es.nodes[p].last >= 0 { p = es.nodes[p].last; }
+        } else { p = es.nodes[p].parent; }
+        if p < 0 || p == select { return; }
+        if (es.nodes[p].state & NS_SELECTED) != 0 && is_option_of(es, p, select) {
+            es.nodes[p].state = es.nodes[p].state & ~(NS_SELECTED as u16);
+            return;
+        }
+    }
+}
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);
     h_put(es, n);
+    if name == A_OPTION && (es.nodes[n].state & NS_SELECTED) != 0 { h_only_selected(es, n); }
     es.hp_stack.push(n);
     return n;
 }
