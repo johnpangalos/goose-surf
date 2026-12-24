@@ -3235,7 +3235,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     var memo = LayMemo {};
     if kept {
         let x = es.boxes[b];
-        memo = LayMemo { known: x.known, bw: bw, bh: bh, cbh: cbh, ih: es.ih, edges: if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} } };
+        memo = LayMemo { known: x.known, turn: if es.axis_box < 0 { 0 } else { (if es.axis_lr { 2 } else { 1 }) + (if es.axis_sideways { 2 } else { 0 }) }, bw: bw, bh: bh, cbh: cbh, ih: es.ih, edges: if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} } };
         if es.lay_paying != b && lay_known(es, b, memo) { return; }
     }
     es.boxes[b].owed = false;
@@ -3288,7 +3288,7 @@ fn lay_kept(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
     // A table moves what is in its cells, and columns lay out more than once.
     if x.first < 0 || x.ifc || x.anon || is_cell(es, b) || in_columns(es, b) || x.kind != BX_FLEX && x.kind != BX_GRID && x.kind != BX_BLOCK { return false; }
-    if es.axis_box >= 0 || es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 || es.pad_shim_box >= 0 { return false; }
+    if es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 || es.pad_shim_box >= 0 { return false; }
     while es.lay_last.len <= b { es.lay_last.push(-1); es.lay_debt.push(-1); }
     return true;
 }
@@ -3297,7 +3297,7 @@ fn lay_known(es: Es&, b: i64, want: const LayMemo&) -> bool {
     var tries: i64 = 0;
     while at >= 0 && tries < 64 {
         let m = es.lay_memos[at];
-        if m.bw == want.bw && m.bh == want.bh && m.cbh == want.cbh && m.ih == want.ih && m.known == want.known && same_edges(m.edges, want.edges) {
+        if m.bw == want.bw && m.bh == want.bh && m.cbh == want.cbh && m.ih == want.ih && m.known == want.known && m.turn == want.turn && same_edges(m.edges, want.edges) {
             es.boxes[b].w = m.bw; es.boxes[b].h = m.h;
             bx_set_b0(es, b, m.b0); bx_set_b1(es, b, m.b1); bx_set_mbo(es, b, m.mbo); bx_set_cdy(es, b, m.cdy);
             bx_set_lw(es, b, m.bw); bx_set_lh(es, b, m.bh); bx_set_lc(es, b, m.cbh);
@@ -3320,6 +3320,9 @@ recursive fn lay_owing(es: Es&, b: i64) {
         // Its container may have given it another size since.
         let as_placed = es.boxes[b];
         let known = as_placed.known;
+        // Measuring may have changed its edges.
+        let edges = if as_placed.edges >= 0 { es.b_edges[as_placed.edges] } else { BoxEdges {} };
+        if as_placed.edges >= 0 { es.b_edges[as_placed.edges] = m.edges; }
         let ih = es.ih;
         let misses = es.pct_miss;
         let paying = es.lay_paying;
@@ -3334,6 +3337,7 @@ recursive fn lay_owing(es: Es&, b: i64) {
         es.pct_miss = misses;
         es.ih = ih;
         es.boxes[b].known = known;
+        if as_placed.edges >= 0 { es.b_edges[as_placed.edges] = edges; }
         es.boxes[b].w = as_placed.w;
         es.boxes[b].h = as_placed.h;
     }

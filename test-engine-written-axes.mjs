@@ -101,6 +101,8 @@ for (const [name, style] of [
   ['tall grids', () => 'display:grid;height:100%;box-sizing:border-box'],
   ['grids in flexboxes', i => i % 2 ? 'display:grid;grid-template-rows:auto 1fr' : 'display:flex;flex-direction:column;flex:1'],
 ]) add(`nested ${name}`, boxes, `<main>${nest(30, i => `<div style="${style(i)}">`, '</div>')}</main>`);
+add('nested flexboxes in vertical text', 'body{writing-mode:vertical-rl}' + boxes, `<main>${nest(30, i =>
+  `<div style="display:flex;flex-direction:column;writing-mode:${['vertical-rl', 'vertical-lr', 'sideways-lr'][i % 3]}">`, '</div>')}</main>`);
 // A container that asks how wide a table is leaves the borders its cells share where they are.
 for (const [outer, inner] of [['vertical-rl', 'horizontal-tb'], ['vertical-lr', 'horizontal-tb'], ['horizontal-tb', 'vertical-rl'], ['horizontal-tb', 'vertical-lr']]) {
   for (const [name, open, close] of [['cell', '<table><tr><td>', '</table>'], ['grid', '<main style="display:grid;place-items:start">', '</main>'],
@@ -110,6 +112,23 @@ for (const [outer, inner] of [['vertical-rl', 'horizontal-tb'], ['vertical-lr', 
       `${open}<table><tr><td style="border:2px solid"><u></u><td style="border:6px solid #a33"><u></u><tr><td style="border-left:10px solid #3a3"><u></u></table>${close}`);
   }
 }
+// Tables, flexboxes and grids stack along their own block axis too.
+for (const [outer, inner] of [['vertical-rl', 'vertical-lr'], ['vertical-lr', 'vertical-rl'], ['sideways-lr', 'vertical-rl'], ['vertical-rl', 'sideways-lr'],
+  ['vertical-lr', 'sideways-lr'], ['sideways-lr', 'vertical-lr'], ['sideways-rl', 'vertical-lr']]) {
+  for (const [name, style, body] of [
+    ['table', 'border-spacing:3px 5px', '<tr><td><u></u><td><s></s><tr><td><s></s><td><u></u>'],
+    ['shared table', 'border-collapse:collapse', '<tr><td style="border:2px solid"><u></u><td style="border:6px solid #a33"><u></u><tr><td style="border-left:10px solid #3a3"><u></u>'],
+    ['captioned table', 'border-spacing:2px', '<caption><s></s></caption><thead><tr><td><u></u></thead><tr><td style="vertical-align:bottom"><u></u><td><s></s>'],
+    ['row flexbox', 'display:flex;flex-wrap:wrap;height:70px', '<u></u><s></s><u></u>'],
+    ['column flexbox', 'display:flex;flex-direction:column', '<u></u><s></s><u></u>'],
+    ['grid', 'display:grid;grid-template-columns:auto auto;gap:3px 5px', '<u></u><s></s><u></u>'],
+  ]) add(`own stack ${name} ${inner} in ${outer}`, `body{writing-mode:${outer}}main{border:solid;border-width:1px 2px 3px 4px;padding:4px 3px 2px 1px;margin:5px 6px 7px 8px;writing-mode:${inner};${style}}
+    td{padding:0}u,s{display:block;flex:none;width:30px;height:12px;background:#cde}s{width:20px;height:25px;background:#edc}`,
+    name.includes('table') ? `<table style="border:solid;border-width:1px 2px 3px 4px;writing-mode:${inner};${style}">${body}</table><s></s>` : `<main>${body}</main><s></s>`);
+}
+// An absolute box keeps no grid area when only its insets were tried.
+add('absolute box in a vertical table', 'main{display:grid;min-width:min-content;position:absolute}div{writing-mode:vertical-rl}p{margin:0;position:sticky}u{position:absolute;width:9px;height:7px;background:#edc}',
+  '<main><div><table><tr><td><p> </p></td></tr><tr><td><u></u></td></tr></table></div></main>');
 
 const geometry = `Array.from(document.querySelectorAll('body *'), el => {
   const r = el.getBoundingClientRect();
