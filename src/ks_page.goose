@@ -224,6 +224,7 @@ recursive fn console_call(es: Es&, id: i64, ab: i64, argc: i64) {
     es.world = held;
 }
 
+fn host_timer_ran(es: Es&) { if es.vt_wanted { vt_take(es); } }
 // Raw monotonic ticks are tenths of a millisecond. Do not advance
 // document time to measure a callback, even when it throws.
 fn host_timer_start(es: const Es&) -> i64 {
@@ -2690,6 +2691,7 @@ recursive fn set_viewport(es: Es&, p: Val) {
     let z = param_num(es, p, "frameZoom", 0.0);
     if z > 0.0 {
         es.realms[es.shown].frame_zoom = z;
+        es.realms[es.shown].framed = true;
         es.realms[es.shown].frame_hidden = param_true(es, p, "frameHidden");
     }
     if w > 0.0 || w == 0.0 && z > 0.0 { es.vw = w; }

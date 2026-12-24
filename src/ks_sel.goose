@@ -21,6 +21,7 @@ const SK_HOST: i64 = 11;
 const SK_NS: i64 = 12;      // the namespace, as a node has it
 const SK_LANG: i64 = 13;
 const SK_DIR: i64 = 14;
+const SK_VT: i64 = 15;      // of a view transition pseudo-element: a name, a class, or :only-child
 // Flags of an attribute selector; its name as written is above them.
 const AS_FOLD: i64 = 1;
 const AS_ANY: i64 = 2;      // in any namespace
@@ -534,6 +535,47 @@ fn sp_highlight(es: Es&, sp: SelP&, create: bool) -> i64 {
     sp.pos += 1;
     return pe;
 }
+// The name and classes in ::view-transition-group(name.class). The pseudo-
+// element counts only when it is told apart from others.
+const VT_NAME: i64 = 0;
+const VT_CLASS: i64 = 1;
+const VT_ONLY: i64 = 2;
+const VT_ACTIVE: i64 = 3;
+const VT_TYPE: i64 = 4;
+fn sp_transition(es: Es&, lo: i64, hi: i64) -> i64 {
+    var q = SelP { pos: lo, end: hi };
+    sp_ws(es, q);
+    var spec: i64 = 0;
+    if sp_unit(es, q, 0) == '*' { q.pos += 1; }
+    else if sp_unit(es, q, 0) != '.' {
+        let name = sp_ident(es, q, false);
+        if name >= 0 { sp_simple(es, SK_VT, VT_NAME, name, 0, 0); spec = 1; }
+    }
+    while sp_unit(es, q, 0) == '.' {
+        q.pos += 1;
+        let name = sp_ident(es, q, false);
+        if name < 0 { break; }
+        sp_simple(es, SK_VT, VT_CLASS, name, 0, 0);
+        spec = 1;
+    }
+    return spec;
+}
+fn sel_transition(es: const Es&, at: i64, kind: i64, a: i64) -> bool {
+    if kind >= VT_ACTIVE {
+        let types = dict_or(es.vt_types, at, -1);
+        if types < 0 { return false; }
+        if kind == VT_ACTIVE { return true; }
+        for i in es.sel[a] { if has_word(es, types, es.sel[a + 1 + i], false) { return true; } }
+        return false;
+    }
+    let n = es.vt_now;
+    if n < 0 { return false; }
+    if kind == VT_ONLY && es.vt_ghost { return false; }
+    if kind == VT_ONLY { return es.nodes[n].prev < 0 && es.nodes[n].next < 0; }
+    let v = attr_get(es, n, if kind == VT_NAME { A_NAME_ATTR } else { A_CLASS });
+    if v < 0 { return false; }
+    return if kind == VT_NAME { str_eq(es, v, a) } else { has_word(es, v, a, false) };
+}
 // Is what's between the parentheses, es.units[lo..hi], good for pseudo-element nm?
 fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     let trans = pe_starts(es, nm, "view-transition-");
@@ -546,12 +588,15 @@ fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     if hi == lo { return false; }
     var start = true;     // may a name, or a *, begin here?
-    for i in lo..hi {
+    var i = lo;
+    while i < hi {
         let c = es.units[i] as i64;
-        if c == '*' { if i != lo { return false; } start = false; }
-        else if c == '.' { if !trans || i > lo && start { return false; } start = true; }
-        else if start { if !is_css_ident_start(c) && c != '-' && c != 92 { return false; } start = false; }
-        else if es.units[i - 1] as i64 == '*' || !is_css_ident_start(c) && c != '-' && c != 92 && !(c >= '0' && c <= '9') { return false; }
+        i += 1;
+        if c == 92 && i < hi { i += 1; start = false; }
+        else if c == '*' { if i - 1 != lo { return false; } start = false; }
+        else if c == '.' { if !trans || i - 1 > lo && start { return false; } start = true; }
+        else if start { if !is_css_ident_start(c) && c != '-' { return false; } start = false; }
+        else if es.units[lo] as i64 == '*' && i - 2 == lo || !is_css_ident_start(c) && c != '-' && !(c >= '0' && c <= '9') { return false; }
     }
     if !trans {
         const WAYS = " * up down left right next prev block-start block-end inline-start inline-end ";
@@ -574,7 +619,7 @@ fn words_have(es: const Es&, all: const u8[:], lo: i64, hi: i64) -> bool {
 
 // Is there such a pseudo-element? Those of other engines may be anything.
 fn sel_pe_known(es: const Es&, n: i64, func: bool) -> bool {
-    if func { return str_eq_ascii(es, n, "part") || str_eq_ascii(es, n, "cue") || str_eq_ascii(es, n, "highlight") || str_eq_ascii(es, n, "picker") || str_eq_ascii(es, n, "scroll-button") || str_eq_ascii(es, n, "view-transition-group") || str_eq_ascii(es, n, "view-transition-image-pair") || str_eq_ascii(es, n, "view-transition-old") || str_eq_ascii(es, n, "view-transition-new"); }
+    if func { return str_eq_ascii(es, n, "part") || str_eq_ascii(es, n, "cue") || str_eq_ascii(es, n, "highlight") || str_eq_ascii(es, n, "picker") || str_eq_ascii(es, n, "scroll-button") || str_eq_ascii(es, n, "view-transition-group") || str_eq_ascii(es, n, "view-transition-group-children") || str_eq_ascii(es, n, "view-transition-image-pair") || str_eq_ascii(es, n, "view-transition-old") || str_eq_ascii(es, n, "view-transition-new"); }
     if is_pseudo_el(es, n) { return true; }
     let s = es.strs[n];
     let t: const u8[:] = "-webkit-";
@@ -838,6 +883,10 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         let from = sp.pos;
                         sp_skip_paren(es, sp);
                         if !sel_pe_arg(es, nm, from, sp.pos) { sp.err = true; return -1; }
+                        if pe_starts(es, nm, "view-transition-") {
+                            spec += sp_transition(es, from, sp.pos - 1);
+                            spec -= 1;
+                        }
                     }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
@@ -916,6 +965,27 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0);
                         spec += 1000;
                     }
+                    else if str_eq_ascii(es, nm, "active-view-transition-type") {
+                        // any of a list of types
+                        let l = es.sel.len;
+                        es.sel.push(0);
+                        var names: i32[>..] = [];
+                        loop {
+                            sp_ws(es, sp);
+                            let d = sp_ident(es, sp, false);
+                            sp_ws(es, sp);
+                            if d < 0 { sp.err = true; return -1; }
+                            names.push(d as i32);
+                            let u = sp_unit(es, sp, 0);
+                            sp.pos += 1;
+                            if u == ')' { break; }
+                            if u != ',' { sp.err = true; return -1; }
+                        }
+                        es.sel[l] = names.len as i32;
+                        for d in names { es.sel.push(d); }
+                        sp_simple(es, SK_VT, VT_TYPE, l, 0, 0);
+                        spec += 1000;
+                    }
                     else if str_eq_ascii(es, nm, "host-context") {
                         sp_skip_paren(es, sp);
                         sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0);
@@ -926,10 +996,12 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 }
                 else if str_eq_ascii(es, nm, "first-child") { sp_simple(es, SK_NTH, 0, 1, 0, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "last-child") { sp_simple(es, SK_NTH, 0, 1, 1, -1); spec += 1000; }
+                else if pe >= 0 && pe_starts(es, pe, "view-transition-") && str_eq_ascii(es, nm, "only-child") { sp_simple(es, SK_VT, VT_ONLY, 0, 0, 0); spec += 1000; }
                 else if str_eq_ascii(es, nm, "only-child") { sp_simple(es, SK_NTH, 0, 1, 0, -1); sp_simple(es, SK_NTH, 0, 1, 1, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "first-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "last-of-type") { sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
                 else if str_eq_ascii(es, nm, "only-of-type") { sp_simple(es, SK_NTH, 0, 1, 2, -1); sp_simple(es, SK_NTH, 0, 1, 3, -1); spec += 1000; }
+                else if str_eq_ascii(es, nm, "active-view-transition") { sp_simple(es, SK_VT, VT_ACTIVE, 0, 0, 0); spec += 1000; }
                 else if str_eq_ascii(es, nm, "host") { sp_simple(es, SK_HOST, -1, 0, 0, 0); ever_parsed_host = true; spec += 1000; }
                 else {
                     let pid = pseudo_id(es, nm);
@@ -1919,6 +1991,7 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
         SK_DIR => { if es.sh_track_impure { es.sh_impure_hit = true; } let rtl = node_rtl(es, n); if rtl { return str_eq_ascii(es, a, "rtl"); } return str_eq_ascii(es, a, "ltr"); },
         SK_ATTR => { return sel_attr(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4]); },
         SK_UNIV => { return true; },
+        SK_VT => { if a >= VT_ACTIVE && es.sh_track_impure { es.sh_impure_hit = true; } return sel_transition(es, n, a, es.sel[at + 2]); },
         SK_PSEUDO => {
             if es.sh_track_impure && (a == PS_EMPTY || a == PS_CHECKED || a == PS_PLACEHOLDER ||
                 a == PS_SCOPE || a == PS_TARGET || a == PS_DEFAULT ||

@@ -53,6 +53,8 @@ export class Page {
   opener = null; // id of the page that opened this one
   openerReachable = false;
   metrics = {};
+  // The size a script opened the window with, while a client sets none.
+  windowMetrics = null;
   bypassCSP = false;
   scriptsDisabled = false;
   focused; // the frame that gets key events
@@ -1034,6 +1036,12 @@ export class Page {
     }
     return m;
   }
+  resizeWindow(width, height) {
+    if (!this.windowMetrics || this.metrics !== this.windowMetrics) return;
+    const size = v => Math.min(10000, Math.max(100, v));
+    this.windowMetrics = {...this.windowMetrics, width:size(width), height:size(height)};
+    this.#setMetrics(this.windowMetrics).catch(() => {});
+  }
   async #setMetrics(p, override = true) {
     this.metrics = override ? p : {};
     if (this.main.engine?.isLazy && !this.#visual) {
@@ -1212,11 +1220,11 @@ export class Page {
   }
 
   // Shows each frame's document in the frame element that holds it.
-  async #drawFrames(frame) {
+  async drawFrames(frame) {
     if (!frame.children.size) return;
     await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
       try {
-        await this.#drawFrames(c);
+        await this.drawFrames(c);
         // Let the frame element's background show through unpainted areas.
         const opts = { format: 'png', omitBackground: true, skipPartial: !this.browser.renderer.partialRaster, checkImages: true };
         let res = await c.call('Page.captureScreenshot', opts);
@@ -1249,7 +1257,7 @@ export class Page {
   }
 
   async #capture(options, sessionId, castViewport) {
-    if (this.main.children.size) await this.#drawFrames(this.main);
+    if (this.main.children.size) await this.drawFrames(this.main);
     if (!castViewport && !options.clip && this.#visual) {
       const {cssVisualViewport:v} = await this.#metrics();
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};
@@ -2043,7 +2051,7 @@ export class Page {
       }
       case 'IO.close': this.#streams.delete(p.handle); return {};
       case 'Emulation.setDeviceMetricsOverride': return this.#setMetrics(p);
-      case 'Emulation.clearDeviceMetricsOverride': return this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
+      case 'Emulation.clearDeviceMetricsOverride': return this.windowMetrics ? this.#setMetrics(this.windowMetrics) : this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
       case 'Emulation.setScriptExecutionDisabled':
         this.scriptsDisabled = !!p.value;
         await Promise.all([...this.main.tree()].filter(f => f.base).map(f => {

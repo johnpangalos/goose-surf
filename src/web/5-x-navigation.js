@@ -358,6 +358,7 @@
       const request = ++traversalNumber;
       const reentrant = active?.to === to && active.event[EV].dispatching;
       pending.set(to,{observer,info,request,reentrant});
+      K.lookForSwap();
       if (K.tabHistory) $.post('history',JSON.stringify({delta:hist.indexOf(to)-histAt,request}));
       else setTimeout(() => {
         const i = hist.indexOf(to);
@@ -410,7 +411,10 @@
   // Only a committed response can supply an activation, and only the
   // host knows whether a redirect crossed an origin along the way.
   K.swap = data => {
-    if (K.left || !hasWinListener('pageswap')) return;
+    if (data?.dropped) { vtDropped(); return false; }
+    if (K.left) return false;
+    const t = data && data.smooth && data.type !== 'reload' && !heldBack() ? vtLeave() : null;
+    if (!hasWinListener('pageswap')) return !!t;
     let activation = null;
     if (data && current()) {
       const {type,url,delta} = data;
@@ -419,7 +423,9 @@
         entry(hist[histAt + delta]) : entry({url, other:true, key:type === 'replace' ? from.key : undefined});
       if (dest) activation = object(NavigationActivation,{type,from,entry:dest});
     }
-    fire(G,new PageSwapEvent('pageswap',{activation}));
+    fire(G,new PageSwapEvent('pageswap',{activation, viewTransition:t}));
+    // Is there something for the host to wait for?
+    return !!t && vtRunning.get(t[TRANSITION].root) === t;
   };
   class Navigation extends EventTarget {
     constructor() { illegal(); }

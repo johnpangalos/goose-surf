@@ -329,7 +329,7 @@ fn flow_replace(es: Es&, n: i64, b: i64) -> bool {
 }
 fn flow_prepare(es: Es&) -> bool {
     if es.flow_ver != es.dom_ver || es.flow_edit < 0 || es.flow_base != es.layout_ver || es.layout_ver < 0 ||
-        es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.quirks || es.any_letter { return false; }
+        es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.vts.len > 0 || es.vt_caps.count > 0 || es.quirks || es.any_letter { return false; }
     // Fragments in changed branches are appended. Rebuild to reclaim old runs.
     if es.frags.len > es.flow_frags * 2 + 256 || es.ltext.len > es.flow_text * 2 + 4096 { return false; }
     let n = es.flow_node;
@@ -459,6 +459,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     let r = es.nodes[h].box;
     if r < 0 { return; }
     if es.tops.len > 0 { build_tops(es, r); }
+    if es.vts.len > 0 { build_transitions(es); }
     es.root_box = r;
     let axis = document_axis(es, r);
     // The viewport still defines vw and vh. A stable gutter only reduces
@@ -615,6 +616,7 @@ fn layout_place(es: Es&) {
         if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; es.try_pending.clear(); let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
     }
     es.anchor_pass = 0;
+    if es.vts.len > 0 { place_transitions(es); }
     if es.svg_has_foreign { svg_layout_foreign(es); }
 }
 
@@ -645,6 +647,40 @@ fn build_tops(es: Es&, r: i64) {
                 if es.boxes[b].out < 3 { es.boxes[b].out = 3; }
             }
         }
+    }
+}
+// The pseudo-elements of transitions. Their boxes are apart from those of the
+// element they are in, so that nothing of its layout sees them.
+fn build_transitions(es: Es&) {
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if v.ghost || v.doc != es.doc || es.nodes[v.root].style < 0 { continue; }
+        let up = es.nodes[v.scope].box as i64;
+        if up < 0 || es.boxes[up].node != v.scope { continue; }
+        build_box(es, v.root, -1, es.nodes[v.scope].style);
+        let b = es.nodes[v.root].box as i64;
+        if b < 0 { continue; }
+        es.boxes[b].parent = up as i32;
+        es.boxes[b].out = if v.scope == doc_element(es) { 4 } else { 3 };
+        if v.scope == doc_element(es) { bx_set_top(es, b, 1); }
+    }
+}
+fn place_transitions(es: Es&) {
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if v.ghost || v.doc != es.doc { continue; }
+        let b = es.nodes[v.root].box as i64;
+        let up = es.nodes[v.scope].box as i64;
+        if b < 0 || up < 0 || es.boxes[b].node != v.root { continue; }
+        let tf = es.cur_tf;
+        let stx = es.stx; let sty = es.sty;
+        es.cur_tf = -1;
+        var clip: i64 = 0;
+        if up != es.root_box { es.cur_tf = bx_tf(es, up); clip = es.boxes[up].clip; }
+        let q = es.boxes[up];
+        let _r, _d = place_abs(es, b, q.ax, q.ay, if up == es.root_box { -1 } else { up }, clip, clip, 1.0);
+        es.cur_tf = tf;
+        es.stx = stx; es.sty = sty;
     }
 }
 fn box_new(es: Es&, parent: i64, node: i64, st: i64, kind: i64) -> i64 {
@@ -1107,6 +1143,7 @@ fn html_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
 // What kind of control or replaced element is n? 0 for ordinary elements.
 fn control_kind(es: Es&, n: i64) -> i64 {
     let d = es.nodes[n];
+    if d.ns == NS_VT && es.vt_shot_at.count > 0 && es.vt_shot_at.contains(n) { return CT_OTHER; }
     if d.ns != 0 { return 0; }
     if permission_control(d.name) { return CT_PERMISSION; }
     if d.name == A_IMG { return CT_IMG; }
@@ -2220,6 +2257,11 @@ fn contained_length(es: Es&, b: i64, down: bool) -> f64 {
     let st = es.boxes[b].st;
     let n = es.boxes[b].node;
     let is_block = down != (writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0);
+    // What holds a transition stays as big as it was until that has begun.
+    if es.vt_sized.count > 0 {
+        let was = es.vt_sized.get(n as i64);
+        if was { return if is_block { was.down } else { was.across }; }
+    }
     let i = remembered_index(es, n);
     if i >= 0 && skips_size_contents(es, st, n) {
         let saved = if is_block { es.remembered_sizes[i].block_size } else { es.remembered_sizes[i].inline_size };
@@ -2298,6 +2340,10 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     let n = x.node;
     let fs = s_fs(es, x.st);
+    if n >= 0 && es.nodes[n].ns == NS_VT {
+        let at = dict_or(es.vt_shot_at, n, -1);
+        return if at >= 0 { es.vt_shots[at].w } else { 0.0 }, if at >= 0 { es.vt_shots[at].h } else { 0.0 };
+    }
     if x.ctl == CT_GENERATED {
         let pic = content_picture(es, x.st);
         return pic.w, pic.h;
@@ -2716,7 +2762,7 @@ fn natural_ratio(es: Es&, b: i64) -> f64 {
             if sw > 0.0 && sh > 0.0 { return sw / sh; }
             return svg_ratio(es, n);
         }
-        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
+        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS && es.nodes[n].ns != NS_VT { return 0.0; }
         if es.boxes[b].ctl == CT_IMG && !es.img_size.contains(n) { return 0.0; }
         let img = image_size(es, b);
         if img.flags >= 0 {
@@ -3304,6 +3350,7 @@ fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     if !inside && es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
+    if es.vt_types.count > 0 && transition_scope(es, node) { return true; }
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
     if vertical_context(es, b) || (fl & LF_NO_LINE_CLAMP) == 0 && line_clamp(es, st) != 0 { return true; }
     let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
@@ -3767,7 +3814,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
             h = clamp_h(es, b, sized_box(es, b, vh, h, ve, cbh), cbh);
         }
     }
-    let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
+    let sz_less = if !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.vt_sized.count > 0) { sizeless(es, b) } else { 0 };
     let fallback = if sz_less & 2 != 0 { contained_length(es, b, true) } else { -1.0 };
     if h < 0.0 && sz_less & 2 != 0 {
         var size = fallback;

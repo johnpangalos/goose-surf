@@ -424,6 +424,7 @@ export class Frame {
         this.#soon(() => this.reload());
         break;
       case 'watchSwap': this.watchSwap = true; break;
+      case 'swapped': this.#swapped?.(data.text); break;
       case 'referrerPolicy': this.referrerPolicy = data.policy; break;
       case 'replaceInitial': if (this.history[this.at]) this.history[this.at].initial = false; break;
       case 'history': {
@@ -449,6 +450,8 @@ export class Frame {
       }
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
+      case 'drawFrames': page.drawFrames(this).finally(() => this.hook('framesDrawn').catch(() => {})); break;
+      case 'resizeWindow': if (this.main) page.resizeWindow(data.width, data.height); break;
       case 'close': if (page.opener && this.main) this.unloadTree().finally(() => page.browser.closePage(page)); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
       case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;
@@ -666,6 +669,7 @@ export class Frame {
     }
   }
   load({ url, html, mime = 'text/html', keep, replace, uncommitted }) {
+    this.#swapped?.('');
     this.#navigation++;
     this.page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
     if (this.repeatsAncestor(url)) return this.#skipEmbedding(newId());
@@ -732,6 +736,7 @@ export class Frame {
   stop(loading = false, local = false) {
     const pending = this.#pendingNavigation?.id === this.#navigation;
     this.#stops++;
+    this.#swapped?.('');
     this.#navigation++;
     this.page.network.cancel(this);
     for (const child of this.children.values()) {
@@ -780,6 +785,7 @@ export class Frame {
       if (n !== this.#navigation || this.#closed) return {loaderId,errorText:'net::ERR_ABORTED'};
     }
     const start = performance.now();
+    this.#swapped?.('');
     page.network.cancel(this);
     page.emit('Page', 'Page.frameStartedNavigating', { frameId: this.id, url, loaderId, navigationType: history ? 'historyDifferentDocument' : 'differentDocument' });
     page.emit('Page', 'Page.frameStartedLoading', { frameId: this.id });
@@ -794,6 +800,16 @@ export class Frame {
     let crossed = false, imageResponse, html = '', rawHtml = null, mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lastModified, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
+    const swap = async () => {
+      const taken = await this.#swap({url:final, crossed, csp, replace, history, smooth:!browserInitiated || history !== null});
+      if (n === this.#navigation && !this.#closed) { this.#handover = {navigation:n, taken}; return true; }
+      // The document stays, or yet another takes its place.
+      if (!this.#closed && this.engine) {
+        this.watchSwap = true;
+        this.hook('pageSwap', {dropped:true}).catch(() => {});
+      }
+      return false;
+    };
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
@@ -838,7 +854,7 @@ export class Frame {
       // Keep the one-message path for responses that arrive together.
       // While waiting for the next chunk, let the parser run any ready
       // scripts. A replacement navigation owns a different loader.
-      let timer, decoder, rawUtf8 = false, chunks = [], disabled = false, cr = '';
+      let timer, decoder, rawUtf8 = false, chunks = [], disabled = false, cr = '', swapping;
       const decode = (bytes, end) => {
         let text = cr + decoder.decode(bytes, {stream:!end});
         // html_feed normalizes each input. Keep CRLF together even if
@@ -865,6 +881,11 @@ export class Frame {
           if (!prepare(r)) {
             disabled = true;
             chunks = [];
+            return;
+          }
+          // The parts that come meanwhile wait too.
+          if (swapping || this.watchSwap && this.engine) {
+            swapping ??= swap().then(() => { swapping = null; if (chunks.length) flush(r, false); });
             return;
           }
           if (name === 'UTF-8' && typeof Process !== 'undefined' && cleanRawBoundary(bytes, false)) {
@@ -909,9 +930,10 @@ export class Frame {
       const r = await page.network.load(this, { kind:'document', url, method, headers, body: body && Buffer.from(body, 'latin1'),
         navigation: history === null ? '' : history === this.at ? 'reload' : 'history',
         referer, loaderId, requestId:loaderId, cache, progress:object ? undefined : progress });
+      if (swapping) await swapping;
       clearTimeout(timer);
       if (n !== this.#navigation || this.#closed) return { loaderId, errorText: 'net::ERR_ABORTED' };
-      this.#pendingNavigation = null;
+      if (!(decoder || rawUtf8)) this.#pendingNavigation = null;
       if (decoder || rawUtf8) {
         flush(r, true);
         return { loaderId };
@@ -937,6 +959,7 @@ export class Frame {
     }
     if (mime.startsWith('image/') && !isXML(mime)) html = `<!doctype html><html><body style="margin:0"><img src="${escapeHTML(final)}"></body></html>`;
     else if (!/html/.test(mime) && !isXML(mime)) html = `<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">${escapeHTML(html)}</pre></body></html>`;
+    if (this.watchSwap && this.engine && !await swap()) return { loaderId, errorText: 'net::ERR_ABORTED' };
     begin(false);
     this.#imageResponse = imageResponse;
     return { loaderId };
@@ -984,17 +1007,46 @@ export class Frame {
     if (end === start + 1 && this.main && type === 'push' && url !== 'about:blank') return undefined;
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
+  #swapData(url, crossed, sandbox, replace, history) {
+    const type = history !== null ? (history === this.at ? 'reload' : 'traverse') : replace ? 'replace' : 'push';
+    const same = !crossed && this.origin !== 'null' && (!sandbox || sandbox.includes('allow-same-origin')) &&
+      new URL(url).origin === this.origin;
+    return same ? {url, type, delta:history - this.at} : null;
+  }
+  // The sandbox of a document with these policies in this frame.
+  #sandboxWith(csp) {
+    return csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
+  }
+  #swapped = null;
+  #handover = null;
+  // Tells the document that another takes its place, and waits for it to take
+  // the pictures of a view transition, if there is one between the two.
+  async #swap({url, crossed, csp, replace, history, smooth}) {
+    this.watchSwap = false;
+    const engine = this.engine, data = this.#swapData(url, crossed, this.#sandboxWith(csp), replace, history);
+    if (data) data.smooth = smooth;
+    let timer;
+    const late = new Promise(done => { timer = setTimeout(done, 4000); });
+    const taken = new Promise(done => { this.#swapped = done; });
+    const waits = await Promise.race([this.hook('pageSwap', data).catch(() => false), late]);
+    const text = waits ? await Promise.race([taken, late]) : null;
+    clearTimeout(timer);
+    this.#swapped = null;
+    // It has been told, but may be told of another navigation yet.
+    return engine === this.engine && text || null;
+  }
   // Replaces the document.
   commit({ url, html, _rawHtml = null, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lastModified, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
-    const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
+    const sandbox = this.#sandboxWith(csp);
+    // Its pictures go to the next document of the same origin. A response may
+    // still fail after they are taken, so they are only for that navigation.
+    const transition = this.#handover?.navigation === this.#navigation ? this.#handover.taken : null;
+    this.#handover = null;
     if (this.watchSwap && this.engine && !keep) {
       this.watchSwap = false;
-      const type = history !== null ? (history === this.at ? 'reload' : 'traverse') : replace ? 'replace' : 'push';
-      const same = !crossed && this.origin !== 'null' && (!sandbox || sandbox.includes('allow-same-origin')) &&
-        new URL(url).origin === this.origin;
-      this.hook('pageSwap',same ? {url,type,delta:history-this.at} : null).catch(() => {});
+      this.hook('pageSwap', this.#swapData(url, crossed, sandbox, replace, history)).catch(() => {});
     }
     this.opening = false;
     this.navigationPhases = this.memoryBaseline = null;
@@ -1063,6 +1115,7 @@ export class Frame {
       url, html, ...(_rawHtml ? { _rawHtml } : {}), ctx: this.base, ...(keep ? { keep } : {}),
       opts: {
         ...(refresh ? { refresh } : {}),
+        ...(transition ? { transition } : {}),
         ...(lastModified ? { lastModified } : {}),
         ...(lang ? { lang } : {}),
         toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },

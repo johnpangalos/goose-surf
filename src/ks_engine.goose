@@ -123,7 +123,7 @@ recursive fn present_cast(es: Es&) {
 // timers or other work remained at the end of the last task.
 fn report_idle(es: Es&) {
     clock_tick(es);
-    var due: i64 = if es.page_tasks.len > 0 { 0 } else { -1 };
+    var due: i64 = if es.page_tasks.len > 0 || es.rejects.len > 0 { 0 } else { -1 };
     for t in es.timers { if t.live && (due < 0 || t.due < due) { due = t.due; } }
     if es.cast_params >= 0 && (due < 0 || due > es.cast_due) { due = es.cast_due; }
     out(es, "{\"idle\":");
@@ -131,18 +131,21 @@ fn report_idle(es: Es&) {
     out(es, "}\n");
     out_flush(es);
 }
-// Rejected promises that nothing has handled by now.
+// Rejected promises that nothing has handled by now. The page is told in a task
+// after the one that rejected them, so what was queued before comes first.
 recursive fn report_rejections(es: Es&) {
-    var i: i64 = 0;
-    while i < es.rejects.len {
+    let n = es.rejects_noted;
+    for i in n {
         let p = es.rejects[i];
-        i += 1;
         if es.promises[es.objs[p].a].handled { continue; }
         let reason = es.promises[es.objs[p].a].value;
         hook2(es, "rejected", v_obj(p), reason);
         run_microtasks(es);
     }
-    es.rejects.clear();
+    let rest = es.rejects.len - n;
+    for i in rest { es.rejects[i] = es.rejects[n + i]; }
+    es.rejects.resize(rest);
+    es.rejects_noted = rest;
 }
 recursive fn run_list(es: Es&, list: Val) {
     if list.k != VK_OBJ { return; }

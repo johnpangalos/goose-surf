@@ -50,7 +50,7 @@ fn sizeless(es: Es&, b: i64) -> i64 {
         if s_word(es, st, X_CONTAIN, W_STRICT) || s_word(es, st, X_CONTAIN, atom(es, "size")) { r = 3; }
         else if s_word(es, st, X_CONTAIN, atom(es, "inline-size")) { r |= 1; }
     }
-    if skips_size_contents(es, st, es.boxes[b].node) { r = 3; }
+    if skips_size_contents(es, st, es.boxes[b].node) || es.vt_sized.count > 0 && es.vt_sized.contains(es.boxes[b].node as i64) { r = 3; }
     if r == 0 { return 0; }
     if r == 1 && kind == BX_REPL && s_kw(es, st, X_WRITING_MODE) != W_HORIZONTAL_TB { r = 2; }
     let d = s_kw(es, st, X_DISPLAY);

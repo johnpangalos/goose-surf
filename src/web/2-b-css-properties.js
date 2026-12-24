@@ -595,6 +595,7 @@ view-timeline-name ~ [ none | <dashed-ident> ]# ~ none
 view-transition-class ~ none | <custom-ident^none>+ ~ none
 view-transition-group ~ normal | contain | nearest | <custom-ident> ~ normal
 view-transition-name ~ none | match-element | <custom-ident^auto> ~ none
+view-transition-scope ~ none | all ~ none
 visibility ~ visible | hidden | collapse ~ visible ~ i
 white-space-collapse ~ collapse | preserve | preserve-breaks | preserve-spaces | break-spaces ~ collapse ~ i
 white-space-trim ~ none | discard-before || discard-after || discard-inner ~ none

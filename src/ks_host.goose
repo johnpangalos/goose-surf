@@ -23,6 +23,8 @@ fn host_init(es: Es&) {
 }
 recursive fn host_pause(es: Es&, exception: bool, rejection: bool, handled: i64, bp_pc: i64) {}
 fn host_script_event(es: Es&, file: i64, world: i64, failed: bool) {}
+fn host_timer_ran(es: Es&) {}
+fn vt_forget(es: Es&, i: i64) {}
 fn host_timer_start(es: const Es&) -> i64 { return -1; }
 fn host_timer_done(es: Es&, start: i64, repeat: bool) {}
 fn host_clock(es: Es&) { es.now_ms = monotonic_ms(); }

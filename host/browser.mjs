@@ -352,10 +352,11 @@ export class Browser {
     return page;
   }
   page(id) { return this.#pages.get(id); }
-  openPopup(frame, { url, noopener, place }, sandboxFlags = null) {
+  openPopup(frame, { url, noopener, place, size }, sandboxFlags = null) {
     const {page} = frame;
     const opening = {tabs:page.tabs, opener:page.id, openerNumber:frame.number, openerFrameId:frame.id,
       openerReachable:!noopener, sandboxFlags};
+    if (size) opening.metrics = opening.windowMetrics = {width:size[0], height:size[1], deviceScaleFactor:1, mobile:false};
     if (!noopener) {
       opening.clusterGroup = page.clusterGroup ?? page.id;
       opening.sessionStorage = new Map([...page.sessionStorage].map(([key,values]) => [key,new Map(values)]));

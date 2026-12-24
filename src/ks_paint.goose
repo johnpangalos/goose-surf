@@ -11,6 +11,7 @@ import ks_border;
 import ks_shapes;
 import ks_gaps;
 import ks_math;
+import ks_transition;
 import binary;
 
 // A rectangle with corners: across radii (tl...), down ones where they differ
@@ -4247,9 +4248,45 @@ fn object_offset(es: Es&, st: i64, fw: f64, fh: f64) -> f64, f64 {
 }
 // Draw an image in a replaced element's content box.
 // Share foreground image painting with PDF output, including content: url().
+// Where the picture of a captured element goes in box b: that of its border
+// box, and all of the picture.
+fn shot_area(es: Es&, b: i64, at: i64) -> Rect {
+    let q = es.boxes[b];
+    let s = es.vt_shots[at];
+    let cw = q.w - hedge(es, b); let ch = q.h - vedge(es, b);
+    if s.w <= 0.0 || s.h <= 0.0 { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }; }
+    let area = object_area(es, q.st, cw, ch, s.w, s.h, true);
+    let kx = area.w / s.w; let ky = area.h / s.h;
+    return Rect { x: q.ax + lb_bl(es, q) + lb_pl(es, q) + area.x + s.ink.x * kx, y: q.ay + lb_bt(es, q) + lb_pt(es, q) + area.y + s.ink.y * ky, w: s.ink.w * kx, h: s.ink.h * ky };
+}
+fn shot_reach(es: Es&, b: i64, r: Rect) -> Rect {
+    let at = dict_or(es.vt_shot_at, es.boxes[b].node as i64, -1);
+    if at < 0 || es.vt_shots[at].empty { return r; }
+    let a = shot_area(es, b, at);
+    let x = min(r.x, a.x); let y = min(r.y, a.y);
+    return Rect { x: x, y: y, w: max(r.x + r.w, a.x + a.w) - x, h: max(r.y + r.h, a.y + a.h) - y };
+}
+fn draw_shot(es: Es&, b: i64) {
+    let q = es.boxes[b];
+    let at = dict_or(es.vt_shot_at, q.node as i64, -1);
+    if at < 0 { return; }
+    let s = es.vt_shots[at];
+    if s.empty || s.img < 0 { return; }
+    let a = shot_area(es, b, at);
+    // The picture of what overhangs the element shows outside the box too,
+    // unless the box says it doesn't.
+    let shape = if clips_content(es, b) {
+        let m = clip_margins(es, b); let z = es.p_s;
+        let outer = box_shape(es, b, q.ax, q.ay, q.w, q.h);
+        shape_inset(outer, 0.0, r0((lb_bt(es, q) - m[0]) * z), r0((lb_br(es, q) - m[1]) * z), r0((lb_bb(es, q) - m[2]) * z), r0((lb_bl(es, q) - m[3]) * z))
+    } else { Shape { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 } };
+    set_clip(es, q.clip);
+    draw_pixels(es, s.img, shape, r0(dev_x(es, a.x)), r0(dev_y(es, a.y)), r0(dev_x(es, a.x + a.w)), r0(dev_y(es, a.y + a.h)), 1.0, false);
+}
 fn draw_replaced_image(es: Es&, b: i64) -> bool {
     if !es.in_layer { es.fb_clean_bg = -1; }
     let q = es.boxes[b];
+    if q.node >= 0 && es.nodes[q.node].ns == NS_VT { draw_shot(es, b); return true; }
     if content_is_image(es, q.st) {
         let pic = content_picture(es, q.st);
         if pic.k == 1 { draw_image(es, b, pic.img); }
@@ -4557,7 +4594,8 @@ recursive fn paint_range(es: Es&, lo: i64, hi: i64) {
     var i = lo;
     while i < hi {
         let d = es.dl[i];
-        let next_i = if d.k == 3 || d.k == 4 { d.f as i64 } else { i + 1 };
+        let next_i = if d.k == 3 || d.k == 4 || d.k == DL_CAPTURED { d.f as i64 } else { i + 1 };
+        if d.k == DL_CAPTURED { i = if es.vt_whole { i + 1 } else { next_i }; continue; }
         if sc >= 0 {
             let rng = es.band_ranges[i];
             if rng == 0xFFFFFFFF { i = next_i; continue; }
@@ -4666,9 +4704,12 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
     var sp_end: i64[16] = [0; 16];
     var sp_edge: f64[16] = [0.0; 16];
     var sp_n: i64 = 0;
+    var past = lo;
     for i in lo..hi {
+        if i < past { continue; }
         while sp_n > 0 && i >= sp_end[sp_n - 1] { sp_n -= 1; }
         let d = es.dl[i];
+        if d.k == DL_CAPTURED { if !es.vt_whole { past = d.f as i64; } continue; }
         if d.k == 3 { continue; }
         if b >= 0 {
             let c = es.boxes[d.box];
@@ -4678,6 +4719,7 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
         var q = es.boxes[d.box];
         var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
         if d.k == 2 { let f = es.frags[d.f]; q = es.boxes[f.box]; r = Rect { x: q.ax + f.x, y: q.ay + f.y, w: f.w, h: f.h }; }
+        else if q.kind == BX_REPL && q.node >= 0 && es.nodes[q.node].ns == NS_VT { r = shot_reach(es, d.box, r); }
         // through transforms nested inside this one
         var k = lb_tf(es, q);
         while k >= 0 && k != ti {
@@ -4688,7 +4730,8 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
             es.tforms[k].parent = up;
             k = up;
         }
-        var edge = if b >= 0 { 0.0 } else { 4.0 };
+        // The picture of a box that nothing hangs out of is as big as the box.
+        var edge = if b >= 0 || es.vt_tight && d.k != 2 { 0.0 } else { 4.0 };
         if b >= 0 { }
         else if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { edge = 150.0; }
         else if d.k == 4 {
@@ -7782,7 +7825,15 @@ fn paint_regions(es: Es&, bg: i64) {
     }
 }
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
+    if es.vt_wanted {
+        // A capture runs frames itself, and then comes before the timers.
+        let shown = es.shown;
+        vt_take(es);
+        if es.shown != shown { show_realm(es, shown); }
+    }
     display_list(es);
+    let moving = es.vts.len > 0 || es.vt_caps.count > 0 || es.realms[es.shown].vt_page >= 0;
+    if es.vt_shots.len > 0 { vt_refresh(es, scale, false); }
     // A highlight is paint-only. If it is the first consumer of container
     // sizes, make the completed layout available to its style resolution.
     if es.hi_spans.len > 0 || es.sel_lo.len > 0 { highlight_measure(es); }
@@ -7795,7 +7846,8 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     let under = es.under as f64;
     es.canvas_box = -1;
     var grouped = false;
-    if es.root_box >= 0 {
+    // With the root element captured, its background is in the picture of it.
+    if es.root_box >= 0 && !captured_box(es, es.root_box) {
         let c = canvas_source(es);
         let col = s_color(es, es.boxes[c].st, X_BACKGROUND_COLOR);
         if sv(es, es.boxes[c].st, X_BACKGROUND_IMAGE).k == CV_STR { es.canvas_box = c; }
@@ -7821,16 +7873,18 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
         track_y = ty;
     }
     let tracks = track_x > 0.0 || track_y > 0.0;
+    // A frame of a transition shares nothing with the next.
+    let alone = tracks || moving;
     es.frame_partial = false;
     es.band_ready = false;
-    es.frame_direct = !grouped && !tracks && capture_regions(es, bg);
+    es.frame_direct = !grouped && !alone && capture_regions(es, bg);
     es.frame_key[5] = bg as f64;
     es.frame_ready = es.frame_direct && es.frame_allow;
     es.cm_for = -1;
-    es.span_ready = !grouped && !tracks && !es.frame_ready && capture_spans(es, bg, reuse);
+    es.span_ready = !grouped && !alone && !es.frame_ready && capture_spans(es, bg, reuse);
     if es.span_ready { es.frame_ready = true; return; }
     es.spans.clear(); es.span_images.clear();
-    if !grouped && !tracks && !es.frame_ready && band_prepare(es, bg, band_reuse) {
+    if !grouped && !alone && !es.frame_ready && band_prepare(es, bg, band_reuse) {
         es.band_ready = true;
         es.frame_ready = true;
         return;
@@ -7839,7 +7893,13 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     es.band_ranges.clear();
     if es.frame_partial { paint_regions(es, bg); return; }
     // Nothing of this frame is kept for the next one.
-    if es.strip_allow && !es.frame_ready && paint_and_encode_strips(es, x, y, w, h) { es.strip_done = true; return; }
+    if es.strip_allow && !es.frame_ready && !moving && paint_and_encode_strips(es, x, y, w, h) { es.strip_done = true; return; }
+    if es.realms[es.shown].vt_page >= 0 {
+        fb_fill(es, bg, w * h * 3);
+        es.fb_clean_bg = -1;
+        vt_draw_page(es, w, h);
+        return;
+    }
     fb_fill(es, bg, w * h * 3);
     es.cm_for = -1;
     es.fb_clean_bg = if !es.in_layer && (bg & 255) == 255 { bg } else { -1 };

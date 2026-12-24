@@ -228,7 +228,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id >= 1656 && id <= 1666) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -646,6 +646,16 @@ fn web_init(es: Es&) {
     web_fn(es, o, "rects", 1455);
     web_fn(es, o, "viewport", 1456);
     web_fn(es, o, "framedSize", 1656);
+    web_fn(es, o, "vtTree", 1657);
+    web_fn(es, o, "vtNamed", 1658);
+    web_fn(es, o, "vtHold", 1659);
+    web_fn(es, o, "vtBox", 1660);
+    web_fn(es, o, "vtShot", 1661);
+    web_fn(es, o, "vtActive", 1662);
+    web_fn(es, o, "vtFreeze", 1663);
+    web_fn(es, o, "vtRule", 1664);
+    web_fn(es, o, "vtTaken", 1665);
+    web_fn(es, o, "vtGive", 1666);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -725,6 +735,7 @@ fn realm_end(es: Es&, r: i64) {
         }
     }
     es.realms[r].gone = true;
+    if es.vts.len > 0 || es.vt_shots.len > 0 || es.realms[r].vt_page >= 0 { vt_end(es, r); }
     for i in es.task_head..es.page_tasks.len {
         if es.page_tasks[i].realm == r { es.page_tasks[i].callback = -1; }
     }
@@ -992,6 +1003,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
             es.realms[r].vw = el_get(es, a1.r, 0).n;
             es.realms[r].vh = el_get(es, a1.r, 1).n;
             es.realms[r].frame_zoom = z;
+            es.realms[r].framed = true;
             es.realms[r].frame_hidden = truthy(es, el_get(es, a1.r, 3));
             es.realms[r].dpr *= z / es.realms[outer].frame_zoom;
             es.realms[r].frame_ver = max(es.render_all, es.realms[outer].render_ver);
@@ -1525,7 +1537,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1656 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id >= 1656 && id <= 1666 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if id == 1620 {
@@ -2026,6 +2038,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let cls = es.objs[target].cls;
             if cls == OC_FUNC {
                 let r = world_realm(fn_world(es.objs[target].pv));
+                // Is the document of the callback gone?
+                if arg(es, ab, argc, 1).k == VK_NUM { return v_bool(es.realms[r].gone), true; }
                 if truthy(es, arg(es, ab, argc, 1)) { return hook_at(es, r, "deliverMutations"), true; }
                 return hook_at(es, r, "report"), true;
             }

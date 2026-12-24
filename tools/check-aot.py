@@ -55,6 +55,11 @@ def profile():
         'nodes': 2, 'bytes': 5, 'fdata': 3,
         # A row of all the properties for every distinct style.
         'cvals': 16, 'styles': 2,
+        # The same rows once more, to see changes by.
+        'css_prev': 16, 'css_base': 8, 'css_base_was': 8,
+        # All decoded pictures and layers, four bytes a pixel. A share holds
+        # six million pixels, which is less than one photo.
+        'ipix': 64, 'fb': 8, 'la': 2, 'itmp': 8, 'idat': 8, 'vpix': 4, 'jcoef': 8,
         # Every step of an SVG filter keeps four doubles a pixel.
         'fpx': 12,
     }

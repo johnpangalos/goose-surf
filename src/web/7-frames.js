@@ -715,6 +715,7 @@ const forHost = {
   clearImageCache: K.clearImageCache,
   images(print) { K.cssImages(true, print); return K.cssPending; },
   frameImage({ key, data }) { const f = frames.get(key); if (!f) return; const i = $.decodeImage(atob(data), f.image === undefined ? -1 : f.image); if (i) { f.image = i[0]; $.showImage(f.el, i[0]); } },
+  framesDrawn() { K.framesDrawn?.(); },
   framePoints({key,points,inverse}) {
     const n = K.frameElement(key);
     return n && $.framePoints(n, points, inverse);

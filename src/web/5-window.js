@@ -198,6 +198,7 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
   const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
   // Only the pseudo-element name is ASCII case-insensitive.
   const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
+  if (pe.startsWith('view-transition')) { const n = vtStyleNode(el, name); if (n) return COMPUTED.style(n, ''); }
   return COMPUTED.style(el, pe);
 });
 Object.defineProperty(G, 'getComputedStyle', { enumerable: true });
@@ -205,13 +206,15 @@ const raf = new Map(), rafOff = new Set();
 let rafSeq = 0, presented = 1;
 // A positive number identifies a completed frame with a successor due.
 K.captureFrame = () => K.rafOn ? presented : 0;
+// Async scripts of the parser that haven't arrived.
+const awaitedScripts = new Set();
 // Does something in the head keep the page from being shown yet?
 const heldBack = () => {
   if (K.readyState === 'complete' || !document.head) return false;
   for (const n of $.kids(document.head, true)) {
     if ($.ns(n) !== 0 || !lc($.attr(n, 'blocking') || '').split(WS).includes('render')) continue;
     const t = $.name(n);
-    if (t === 'script') { if (lc($.attr(n, 'type') || '') === 'module') return true; continue; }
+    if (t === 'script') { if (awaitedScripts.has(n) || lc($.attr(n, 'type') || '') === 'module') return true; continue; }
     if (t !== 'link' || K.readyState !== 'loading' || !lc($.attr(n, 'rel') || '').split(WS).includes('expect')) continue;
     const m = $.attr(n, 'media'), h = resolved($.attr(n, 'href') || '');
     if (m && !matchMedia(m).matches) continue;
@@ -226,8 +229,24 @@ const heldBack = () => {
 // A callback that queues the next frame has already spent part of the
 // interval sampling styles and running script. Count that time once.
 let inFrame = false, rafDue = 0;
+// The first frame of a document: before anything else in it the page is told,
+// and a transition from the page before takes hold.
+const reveal = () => {
+  K.revealed = true;
+  K.lookForSwap(true);
+  const from = K.inbound;
+  K.inbound = null;
+  if (K.left) return;
+  const t = from ? vtArrive(from) : null;
+  if (hasWinListener('pagereveal')) fire(G, new PageRevealEvent('pagereveal', { viewTransition:t }));
+  $.checkpoint();
+  if (t) { vtBegin(t); $.checkpoint(); }
+};
 const showFrame = () => {
-  if (heldBack()) { setTimeout(showFrame, 8); return; }
+  if (heldBack() || K.inbound && !K.parsed && K.now() < 4000) { setTimeout(showFrame, 8); return; }
+  if (!K.revealed && !K.renderHeld && (K.inbound || K.readyState !== 'loading')) reveal();
+  // While a view transition waits for the page, no frame is shown.
+  if (K.renderHeld) return;
   K.rafOn = false;
   K.motionFrame();
   const l = [...raf], t = motionNow();
@@ -245,6 +264,7 @@ const showFrame = () => {
       $.checkpoint();
     }
     K.frame();
+    if (vtRunning.size) K.transitionFrame();
     presented++;
   } finally { inFrame = false; }
 };
@@ -443,6 +463,13 @@ expose('open', (u, t, f) => {
   if (named.has(t) && !K.gone.has(named.get(t))) { const w = windows.get(named.get(t)); if (url !== 'about:blank') w.location = url; return w; }
   if (K.frameNamed(t, url)) return K.frameWindow(K.frameNamed(t));
   if (!K.may('popups')) return null;
+  // Features with a size ask for a window apart, of that size.
+  let size = null;
+  if (f !== undefined) {
+    const want = k => { const m = new RegExp(`(?:^|[\\s,])(?:inner)?${k}\\s*=\\s*(\\d+)`, 'i').exec(str(f)); return m && +m[1] > 0 ? Math.min(1e4, Math.max(100, +m[1])) : 0; };
+    const w = want('width'), h = want('height');
+    if (w || h) size = [w || G.innerWidth, h || G.innerHeight];
+  }
   const id = `popup:${++windowSeq}`;
   if (t !== '_blank' && t !== '') named.set(t, id);
   // A same-origin auxiliary window shares JavaScript objects with the
@@ -460,9 +487,9 @@ expose('open', (u, t, f) => {
     popupPlaces.set(slot,id);
     K.realms = K.docs = true;
   }
-  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot }));
+  $.post('open', JSON.stringify({ url: slot && initialURL ? 'about:blank' : url, id: noopener ? 0 : windowSeq, noopener, place:slot, size }));
   if (slot) {
-    const inner = $.realm(slot, G.innerWidth, G.innerHeight);
+    const inner = $.realm(slot, size ? size[0] : G.innerWidth, size ? size[1] : G.innerHeight);
     inner.start('about:blank','',{opener:K.url,tabHistory:K.tabHistory});
     inner.boot();
     inner.readyState = 'complete';
@@ -474,7 +501,7 @@ expose('open', (u, t, f) => {
   }
   return noopener ? null : windowFor(id, url);
 });
-expose('moveTo', () => {}); expose('resizeTo', () => {});
+expose('moveTo', () => {});
 for (const [name, by] of [['scrollTo', false], ['scroll', false], ['scrollBy', true]]) exposeEnum(name, { [name](...a) { if (this != null && this !== G) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, by); } }[name]);
 const MQL_LAST = $.symbol('mql last');
 const mediaLists = new Set();
@@ -732,6 +759,7 @@ const loadDocument = (url, o) => {
   // document yet. Send its navigation through the embedding frame.
   if (K.url === 'about:blank' && K.frameParent?.navigateInitialFrame(K.framePlace, url, o)) return;
   if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
+  K.lookForSwap();
   $.post('navigate', JSON.stringify({ url, ...o }));
 };
 // Scroll offsets belong to individual entries. Coalesce movement until
@@ -1072,7 +1100,7 @@ class History {
       // A standalone engine has no coordinator for the tab. It can
       // still traverse its own document's local stack.
       setTimeout(() => K.traverse(n,{position:histAt+n}),0);
-    } else $.post('history', JSON.stringify({delta:n}));
+    } else { K.lookForSwap(); $.post('history', JSON.stringify({delta:n})); }
   }
   back() { this.go(-1); }
   forward() { this.go(1); }
@@ -1951,7 +1979,11 @@ const parsedScript = n => {
     if (t === null) fireSimple(n, 'error');
     else { runScript(n, t, later); fireSimple(n, 'load'); }
   };
-  if (later) { fetchScript(n, t => ready(t)()); return; }
+  if (later) {
+    awaitedScripts.add(n);
+    fetchScript(n, t => { awaitedScripts.delete(n); ready(t)(); });
+    return;
+  }
   if ($.attr(n, 'defer') !== null) parser.deferred.push(job);
   else parser.wait = { get run() { return K.sheets > 0 ? null : job.run; } };
   fetchScript(n, t => { job.run = ready(t); parse(); });
@@ -2261,9 +2293,9 @@ const finishLoad = () => {
   K.loadComplete = true;
   if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
   if (!K.left && initialPosition) restorePosition(true);
-  if (!K.left && hasWinListener('pagereveal')) requestAnimationFrame(() => {
-    if (!K.left) fire(G,new PageRevealEvent('pagereveal'));
-  });
+  if (!K.revealed && hasWinListener('pagereveal')) scheduleFrame();
+  // Nothing is worked out for this alone, since most pages have no use for it.
+  K.lookForSwap(true);
   if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.
@@ -2319,6 +2351,9 @@ K.start = (url, html, o) => {
   K.disableScripts(!!o.scriptsDisabled);
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
+  K.revealed = false;
+  K.inbound = o.transition || null;
+  if (K.inbound) scheduleFrame();
   K.hostIDB = !!o.hostIDB;
   K.hostCache = o.hostIDB !== undefined || !!embedder?.hostCache;
   K.crossOriginIsolated = !!o.crossOriginIsolated;

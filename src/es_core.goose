@@ -512,7 +512,9 @@ struct Realm {
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
     quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
-    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
+    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false, framed: bool = false,
+    // The picture of the view that is shown for now: -1 none, -2 to be taken.
+    vt_page: i64 = -1,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
@@ -559,7 +561,7 @@ struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_f
 struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
 struct CssSourceRange { lo: i64, hi: i64, base: i64 }
-struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
+struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0, vt_rule: bool = false }
 struct ActRule { rule: i32, origin: i32, root: i32, flags: u8 = 0 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -970,6 +972,16 @@ struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1, failed: bool = false }
 struct CssImg { used: bool = true, filter: bool = false, affects_layout: bool = false, source: i32 = -1, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
+// A tree of ::view-transition pseudo-elements, over the element it is in.
+struct VtTree { root: i32, scope: i32, doc: i64, ghost: bool = false }
+// What an old or new pseudo-element shows: a picture, the size of the border
+// box it is of, and what of it the picture covers. src is on the page still.
+struct VtSize { across: f64, down: f64 }
+struct VtShot { node: i32, src: i32 = -1, doc: i64, img: i64 = -1, w: f64, h: f64, ink: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, empty: bool = false, once: bool = false, whole: bool = false }
+// The namespace of the elements that stand for those pseudo-elements.
+const NS_VT: i32 = -7;
+// Items up to f belong to an element that a transition captured.
+const DL_CAPTURED: u8 = 7;
 struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
 struct Img {
     orientation: i64 = 1, raw: i64 = -1,
@@ -1152,6 +1164,7 @@ root struct Es {
     handle_worlds: i64[>..] = [],
     mod_out: i64[>..] = [],   // see compile_module_source
     rejects: i64[>..] = [],   // promises rejected with nothing handling them yet
+    rejects_noted: i64 = 0,   // so many of them were there a turn ago
     job_head: i64 = 0,
     // VM
     stack: Val[>..] = [],
@@ -1594,6 +1607,8 @@ root struct Es {
     gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
+    has_vt_rule: bool = false,
+    vt_rules_read: i64 = 0,
     framed_sizes: bool = false,     // does a document size the frame it is in?
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
@@ -1692,6 +1707,9 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
+    vts: VtTree[>..] = [], vt_shots: VtShot[>..] = [], vt_now: i64 = -1, vt_wanted: bool = false, vt_ghost: bool = false, vt_types: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_sized: dictionary<i64, VtSize> = dictionary<i64, VtSize> {},
+    vt_whole: bool = false, vt_tight: bool = false,
+    vt_shot_at: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_caps: dictionary<i64, i64> = dictionary<i64, i64> {},
     cmask: u8[>..] = [],      // what the rounded clips let through (tight bbox cm_x0..cm_x1 x cm_y0..cm_y1)
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     cm_rb: i64 = -1, cm_convex: bool = false, cm_x0: i64 = 0, cm_y0: i64 = 0, cm_x1: i64 = 0, cm_y1: i64 = 0,

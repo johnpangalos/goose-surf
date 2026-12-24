@@ -472,8 +472,10 @@ getter('credentialless', () => false);
 expose('offscreenBuffering', true);
 exposeEnum('moveBy', function moveBy(x, y) { checkGlobal(this); need(2, arguments, "'moveBy' on 'Window'"); });
 exposeEnum('moveTo', function moveTo(x, y) { checkGlobal(this); need(2, arguments, "'moveTo' on 'Window'"); });
-exposeEnum('resizeBy', function resizeBy(x, y) { checkGlobal(this); need(2, arguments, "'resizeBy' on 'Window'"); });
-exposeEnum('resizeTo', function resizeTo(x, y) { checkGlobal(this); need(2, arguments, "'resizeTo' on 'Window'"); });
+// Only a window that a script opened with a size changes it, as the host knows.
+const resizeWindow = (width, height) => { if (!K.inFrame) $.post('resizeWindow', JSON.stringify({ width, height })); };
+exposeEnum('resizeBy', function resizeBy(x, y) { checkGlobal(this); need(2, arguments, "'resizeBy' on 'Window'"); const v = vp(); resizeWindow(v[0] + toLong(x), v[1] + toLong(y)); });
+exposeEnum('resizeTo', function resizeTo(x, y) { checkGlobal(this); need(2, arguments, "'resizeTo' on 'Window'"); resizeWindow(toLong(x), toLong(y)); });
 expose('captureEvents', function captureEvents() {}); expose('releaseEvents', function releaseEvents() {});
 
 // -- the screen

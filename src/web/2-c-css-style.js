@@ -1125,6 +1125,7 @@ const intrinsicAutoRepeat = raw => raw.includes('(') && CSSV.tokenize(raw).some(
   return t.a.slice(2).some(track => track.t !== '[' && !CSSV.matchAll(fixed, [track]));
 });
 const get = (el, name, pe, plain) => {
+  if (name === 'view-transition-scope' && !pe && K.transitionsNow.has(el)) return 'all';
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);
   if (!$.style(el, 'display', pe)) return name === 'content' && (pe === 'before' || pe === 'after') && $.style(el, 'display', '') ? 'none' : '';

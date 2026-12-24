@@ -106,7 +106,7 @@ const pseudoElement = (c, o) => {
     case 'highlight': a = c.a.length === 1 ? words(c.a, 1) : null; break;
     case 'picker': a = c.a.length === 1 && c.a[0].l === 'select' ? 'select' : null; break;
     case 'scroll-button': a = c.a.length === 1 ? (c.a[0].t === 'i' ? (/^(up|down|left|right|next|prev|(block|inline)-(start|end))$/.test(c.a[0].l) ? c.a[0].l : null) : isC(c.a[0], '*') ? '*' : null) : null; break;
-    case 'view-transition-group': case 'view-transition-image-pair': case 'view-transition-old': case 'view-transition-new': {
+    case 'view-transition-group': case 'view-transition-group-children': case 'view-transition-image-pair': case 'view-transition-old': case 'view-transition-new': {
       let i = 0; a = '';
       if (isC(c.a[0], '*')) { a = '*'; i = 1; } else if (c.a[0] && c.a[0].t === 'i') { if (/^(default|inherit|initial|unset|revert|revert-layer|none)$/.test(c.a[0].l) && c.a[0].l !== 'none') return null; a = idText(c.a[0].v); i = 1; }
       for (; i < c.a.length; i += 2) { if (!isC(c.a[i], '.') || !c.a[i + 1] || c.a[i + 1].t !== 'i' || c.a[i + 1].w) return null; a += '.' + idText(c.a[i + 1].v); }
@@ -440,7 +440,7 @@ for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototy
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
-class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? v.split(' ') : []); } }
+class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []); } }
 tag(CSSViewTransitionRule, 'CSSViewTransitionRule');
 class CSSFontFaceDescriptors extends CSSStyleDeclaration {}
 tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');
@@ -623,7 +623,7 @@ const DESCRIPTORS = {
   'counter-style': { system: 'cyclic | numeric | alphabetic | symbolic | additive | fixed <integer>? | extends <custom-ident>', symbols: SYMBOL + '+', 'additive-symbols': `[ <integer [0,∞]> && ${SYMBOL} ]#`, negative: '[ <string> | <custom-ident> ]{1,2}', prefix: SYMBOL, suffix: SYMBOL, range: 'auto | [ [ <integer> | infinite ]{2} ]#', pad: `<integer [0,∞]> && ${SYMBOL}`, 'speak-as': 'auto | bullets | numbers | words | spell-out | <custom-ident>', fallback: '<custom-ident>' },
   property: { syntax: '<string>', inherits: 'true | false', 'initial-value': '<any>' },
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
-  'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
+  'view-transition': { navigation: 'auto | none', types: 'none | <type-ident>+' },
 };
 // Descriptors have no element whose siblings could supply the value.
 const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count' || t.l === 'random' || t.l === 'random-item'));
@@ -1223,6 +1223,47 @@ K.checkSheet = (root, sheet) => {
 };
 // Constructed and inspector sheets are mirrored into one hidden <style> holder.
 const inspectorSheets = [];
+// The @view-transition rule that wins, wherever cascade layers put it.
+K.transitionRule = () => {
+  if (!$.vtRule()) return null;
+  const top = { inner: new Map() }, found = [];
+  const layerIn = (at, name) => {
+    for (const w of name ? name.split('.') : [$.symbol('')]) {
+      if (!at.inner.has(w)) at.inner.set(w, { inner: new Map() });
+      at = at.inner.get(w);
+    }
+    return at;
+  };
+  const walk = (l, at) => {
+    for (const r of l) {
+      if (r instanceof CSSViewTransitionRule) found.push([at, r]);
+      else if (r instanceof CSSLayerStatementRule) for (const n of r[RU].names) layerIn(at, n);
+      else if (r instanceof CSSLayerBlockRule) walk(r[RU].rules, layerIn(at, r[RU].name));
+      else if (r instanceof CSSImportRule) {
+        const s = r.styleSheet, m = r[RU].media.mediaText, name = r[RU].layer;
+        if (s && (!m || $.media(m))) walk(sheetRules(s), name === null || name === undefined ? at : layerIn(at, name));
+      } else if ((r instanceof CSSMediaRule || r instanceof CSSSupportsRule) && r.matches) walk(r[RU].rules, at);
+    }
+  };
+  for (const s of [...styleSheetsOf(document), ...(document[ADOPTED] || [])]) {
+    if (!s || s.disabled) continue;
+    const m = s.media.mediaText;
+    if (!m || $.media(m)) walk(sheetRules(s), top);
+  }
+  // What is in no layer comes last, and a layer after those in it.
+  let order = 0;
+  const number = at => { for (const x of at.inner.values()) number(x); at.order = order++; };
+  number(top);
+  let best = null;
+  for (const [at, r] of found) if (!best || at.order >= best[0]) best = [at.order, r];
+  return best && best[1];
+};
+// The host asks a page before it goes only if there is something to ask.
+K.lookForSwap = known => {
+  if (K.watchSwap || !$.vtRule(known)) return;
+  K.watchSwap = true;
+  $.post('watchSwap', '{}');
+};
 const syncAdopted = () => {
   const roots = new Set(K.adopters);
   if (inspectorSheets.length) roots.add(document);

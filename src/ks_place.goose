@@ -22,10 +22,30 @@ fn perspective_value(es: const Es&, st: i64) -> i64 {
     if v < 0 || es.cvars[v].val < 0 { return W_NONE; }
     return es.cvars[v].val;
 }
+// What a transition can capture is painted as a whole, also without one.
+fn transition_named(es: const Es&, st: i64) -> bool {
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [W_VIEW_TRANSITION_NAME], false, false);
+    return v >= 0 && es.cvars[v].val >= 0 && !str_eq_ascii(es, es.cvars[v].val, "none");
+}
+// Is b the box of an element that a transition has captured?
+fn captured_box(es: const Es&, b: i64) -> bool {
+    if es.vt_caps.count == 0 { return false; }
+    let q = es.boxes[b];
+    return !q.anon && q.node >= 0 && q.kind != BX_TEXT && es.nodes[q.node].box == b && es.vt_caps.contains(q.node as i64);
+}
+// ::view-transition contains what is positioned in it, however it is itself.
+fn transition_root(es: const Es&, n: i64) -> bool {
+    return n >= 0 && es.nodes[n].ns == NS_VT && (es.nodes[n].parent < 0 || es.nodes[es.nodes[n].parent].ns != NS_VT);
+}
+// An element that a transition is in has layout containment.
+fn transition_scope(es: const Es&, n: i64) -> bool { return n >= 0 && es.vt_types.contains(n) && n != doc_element(es); }
 fn style_flags(es: const Es&, st: i64) -> i64 {
-    let fl = style_row_flags(es, st);
-    if st >= 0 && es.styles[st].deep && !str_eq_ascii(es, perspective_value(es, st), "none") { return fl | SF_FIX_BLK; }
-    return fl;
+    var fl = style_row_flags(es, st);
+    if es.vts.len > 0 && st >= 0 && transition_root(es, es.styles[st].node as i64) { fl = fl | SF_POS; }
+    if es.vt_types.count > 0 && st >= 0 && transition_scope(es, es.styles[st].node as i64) { fl = fl | SF_FIX_BLK; }
+    if st < 0 || !es.styles[st].deep { return fl; }
+    let more = if transition_named(es, st) { fl | SF_EFFECTS } else { fl };
+    return if str_eq_ascii(es, perspective_value(es, st), "none") { more } else { more | SF_FIX_BLK };
 }
 fn style_row_flags(es: const Es&, st: i64) -> i64 {
     if st < 0 { return 0; }
@@ -331,7 +351,7 @@ fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
 fn only_moves(es: Es&, b: i64) -> bool {
     // Printing must choose the page from the untransformed position.
     // A path is worked out again once the box has its place.
-    if es.paginating || es.tm_motion { return false; }
+    if es.paginating || es.tm_motion || captured_box(es, b) { return false; }
     if es.tm[0] != 1.0 || es.tm[1] != 0.0 || es.tm[2] != 0.0 || es.tm[3] != 1.0 { return false; }
     let m = es.tm3;
     if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 { return false; }
@@ -355,7 +375,7 @@ fn keeps_depth(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep || ruby_text(es, b) { return false; }
     let s, _w = kept_of(es, x.st, "transform-style", "-webkit-transform-style", "transform-style", false);
-    return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
+    return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && !captured_box(es, b) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
 }
 // From how far what's in b is seen; less than 0 if not from anywhere.
 fn view_of(es: Es&, b: i64) -> f64 {
@@ -407,8 +427,10 @@ fn settle_form(es: Es&, b: i64) {
         }
     }
     if f.tf >= 0 {
-        transform_matrix(es, b);
-        let own = es.tm3;
+        // One that is only captured has no transform.
+        let moved = transformed(es, b);
+        if moved { transform_matrix(es, b); }
+        let own = if moved { es.tm3 } else { mat_one() };
         let px, py = transform_origin(es, b);
         let gx = x.ax + px; let gy = x.ay + py; let gz = es.org_z;
         m = mat_times(mat_times(mat_times(m, mat_move(gx, gy, gz)), own), mat_move(0.0 - gx, 0.0 - gy, 0.0 - gz));
@@ -567,6 +589,8 @@ recursive fn place(es: Es&, b: i64, ox: f64, oy: f64, inherited_clip: i64, aclip
         transform_matrix(es, b);
         turned = !only_moves(es, b);
     }
+    // A captured element is painted in coordinates of its own, cut by nothing around it.
+    if es.vt_caps.count > 0 && captured_box(es, b) { turned = true; }
     bx_set_m3(es, b, -1);
     let was = es.cur_tf;
     var base = was;
@@ -892,7 +916,11 @@ fn rounded(es: const Es&, st: i64) -> bool {
 fn clips_content(es: const Es&, b: i64) -> bool {
     let kind = es.boxes[b].kind;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_ROW || kind == BX_GROUP || es.boxes[b].anon { return false; }
-    if kind == BX_REPL { return true; }
+    if kind == BX_REPL {
+        // but the picture of a captured element can hold more than its box
+        let n = es.boxes[b].node as i64;
+        return n < 0 || es.nodes[n].ns != NS_VT || (style_flags(es, es.boxes[b].st) & SF_OVF) != 0;
+    }
     let parent = es.boxes[b].parent;
     if parent < 0 { return false; }
     if (style_flags(es, es.boxes[b].st) & SF_OVF) == 0 { return false; }
@@ -2238,7 +2266,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 let extra = lb_leg(es, p);
                 if axis == 0 { y0 -= extra; ch += extra; }
                 else { if axis > 0 { x0 -= extra; } cw += extra; }
-            } else if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
+            } else if clips_content(es, cb) && p.node >= 0 && (es.vts.len == 0 || !transition_root(es, es.boxes[c].node as i64)) { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
         }
     }
     // how far what is between it and what holds it is scrolled says nothing
@@ -3362,7 +3390,7 @@ recursive fn paint_scene(es: Es&, b: i64, context: bool) {
         let by = es.dl.len - a;
         for q in a..es.plane_at[at + k + 1] {
             var d = es.dl2[q - from];
-            if d.k == 3 || d.k == 4 { d.f = (d.f + by) as i32; }
+            if d.k == 3 || d.k == 4 || d.k == DL_CAPTURED { d.f = (d.f + by) as i32; }
             es.dl.push(d);
         }
     }
@@ -3389,6 +3417,22 @@ fn canvas_source(es: Es&) -> i64 {
     }
     return root;
 }
+// The pseudo-elements of a transition in box b, above everything else in it.
+recursive fn paint_transition(es: Es&, b: i64) {
+    let n = es.boxes[b].node;
+    if n < 0 || es.boxes[b].anon || es.nodes[n].box != b { return; }
+    for v in es.vts {
+        if v.ghost || v.scope != n || v.doc != es.doc { continue; }
+        let t = es.nodes[v.root].box as i64;
+        if t < 0 || es.boxes[t].node != v.root { continue; }
+        let m3 = bx_m3(es, b);
+        let turned = m3 >= 0 && b != es.root_box && bx_tf(es, b) != es.form3[m3].base;
+        let group = es.dl.len;
+        if turned { es.dl.push(DItem { k: 3, box: b as i32 }); }
+        paint_context(es, t, true);
+        if turned { es.dl[group].f = es.dl.len as i32; }
+    }
+}
 recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     let mark = es.zl.len;
     if context && dl_has_layer {
@@ -3405,6 +3449,8 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
         }
     }
     let end = es.zl.len;
+    var held: i64 = -1;
+    if es.vt_caps.count > 0 && captured_box(es, b) { held = es.dl.len; es.dl.push(DItem { k: DL_CAPTURED, box: b as i32 }); }
     let group = es.dl.len;
     let m3 = bx_m3(es, b);
     var turned = false;
@@ -3427,6 +3473,8 @@ recursive fn paint_flat(es: Es&, b: i64, context: bool) {
     for i in mark..end { let z = es.zl[i]; if z.z >= 0.0 { paint_context(es, z.box, z.sc); } }
     if whole >= 0 { es.dl[whole].f = es.dl.len as i32; }
     if turned { es.dl[group].f = es.dl.len as i32; }
+    if held >= 0 { es.dl[held].f = es.dl.len as i32; }
+    if es.vts.len > 0 { paint_transition(es, b); }
     es.zl.resize(mark);
 }
 // Does a box's children paint one whole after another?
@@ -3668,6 +3716,12 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     var y = vy + es.doc_sy;
     if es.realms[es.shown].layout_off { return rough_hit(es, x, y), 0; }
     let node, pseudo = hit_range(es, vx, vy, 0);
+    // Of a transition's pseudo-elements it is the element they are in that is hit.
+    if node >= 0 && es.nodes[node].ns == NS_VT {
+        var up = node;
+        while up >= 0 && es.nodes[up].ns == NS_VT { up = es.nodes[up].parent as i64; }
+        return if up >= 0 { up } else { doc_element(es) }, 0;
+    }
     return if node >= 0 { node } else { doc_element(es) }, pseudo;
 }
 recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
@@ -3676,7 +3730,17 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
     var tf: i64 = -1;
     var seen = true;
     var i = es.dl.len - 1;
+    // Pointers don't reach what a transition has captured.
+    var held: i64 = -1;
+    if es.vt_caps.count > 0 { for j in start..es.dl.len { if es.dl[j].k == DL_CAPTURED { held = j; } } }
     while i >= start {
+        if held >= 0 && i < es.dl[held].f && i >= held {
+            i = held - 1;
+            var j = i;
+            while j >= start && es.dl[j].k != DL_CAPTURED { j -= 1; }
+            held = if j >= start { j } else { -1 };
+            continue;
+        }
         let d = es.dl[i];
         i -= 1;
         if d.k >= 3 || d.k == 1 && es.boxes[d.box].kind == BX_COL { continue; }
@@ -6342,6 +6406,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, v_num(vw)); el_push(es, o, v_num(vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
         return v_obj(o), true;
     }
+    if id >= 1657 && id <= 1666 { return vt_native(es, id, a0, a1, a2), true; }
     if id == 1656 { // framedSize(): the width and height a frame can take from this document
         let o = array_new(es);
         el_push(es, o, v_num(framed_size(es, false))); el_push(es, o, v_num(framed_size(es, true)));
