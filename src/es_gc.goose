@@ -980,13 +980,15 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
     // A script can detach an element that a paused parser still has open.
+    // A finished parser's stacks are empty, and it must not keep its document.
     for n in es.hp_stack { gc_node(es, n); }
     for n in es.hp_fmt { gc_node(es, n); }
-    gc_node(es, es.h.form); gc_node(es, es.h.head);
-    // The template modes stored between these are small numbers, which at
-    // worst keep a node that is no longer needed.
-    for n in es.parsers { if n < es.nodes.len { gc_node(es, n); } }
-    for r in es.realms { if r.h_at + r.h_stack <= es.parsers.len { gc_node(es, r.h.form); gc_node(es, r.h.head); } }
+    if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); }
+    for r, i in es.realms {
+        if i == es.shown || r.gone || r.h_stack == 0 { continue; }
+        for k in r.h_stack + r.h_fmt { gc_node(es, es.parsers[r.h_at + k]); }
+        gc_node(es, r.h.form); gc_node(es, r.h.head);
+    }
     for m in es.dom_muts {
         if m.realm >= 0 && m.realm < es.realms.len && !es.realms[m.realm].gone {
             if m.parent >= 0 { gc_node(es, m.parent); }
