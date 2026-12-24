@@ -440,7 +440,7 @@ for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototy
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
-class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []); } }
+class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); const l = v ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []; return Object.freeze(l.some(x => /^none$/i.test(x)) ? [] : l); } }
 tag(CSSViewTransitionRule, 'CSSViewTransitionRule');
 class CSSFontFaceDescriptors extends CSSStyleDeclaration {}
 tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');

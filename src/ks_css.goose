@@ -3039,6 +3039,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     let regs0 = es.css_regs.len;
     let funcs0 = es.css_funcs.len;
     let fparams0 = es.css_fparams.len;
+    let vt_rules0 = es.vt_rules_read;
     let prev_base = es.cur_sheet_base;
     let prev_owner = es.cur_sheet_owner;
     let prev_start = es.cur_sheet_start;
@@ -3056,7 +3057,7 @@ fn css_sheet(es: Es&, text: i64, owner: i64) -> i64 {
     es.sel_ns_any = -1;
     // Web font loading uses UTF-16 positions relative to this sheet.
     for i in fonts..es.css_fonts.len { es.css_fonts[i].offset -= st.start; }
-    es.sheets.push(CssSheet { fonts: fonts, nfonts: es.css_fonts.len - fonts, first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0, funcs: funcs0, nfuncs: es.css_funcs.len - funcs0, fparams: fparams0, nfparams: es.css_fparams.len - fparams0 });
+    es.sheets.push(CssSheet { fonts: fonts, nfonts: es.css_fonts.len - fonts, first: first, n: es.rules.len - first, uses: uses, nuses: es.layer_uses.len - uses, named: named, nnamed: es.named_rules.len - named, regs: regs0, nregs: es.css_regs.len - regs0, funcs: funcs0, nfuncs: es.css_funcs.len - funcs0, fparams: fparams0, nfparams: es.css_fparams.len - fparams0, vt_rule: es.vt_rules_read != vt_rules0 });
     let id = es.sheets.len - 1;
     if has_base {
         es.sheet_by_str.insert(local, id);
@@ -3229,7 +3230,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
             let body = css_text(es, b + 1, e);
             es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, try_rule: true });
         }
-    } else if str_eq_ascii(es, name, "view-transition") { es.has_vt_rule = true;
+    } else if str_eq_ascii(es, name, "view-transition") { es.vt_rules_read += 1;
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "starting-style") && css_skip(es, sp.pos, b) == b {
             // Name-defining rules inside the block are active normally.
@@ -5296,6 +5297,7 @@ fn css_named_rules(es: Es&) {
 }
 fn css_activate(es: Es&, sheet: i64, origin: i64, root: i64) {
     let sh = es.sheets[sheet];
+    if sh.vt_rule { es.has_vt_rule = true; }
     for i in sh.nuses {
         let u = es.layer_uses[sh.uses + i];
         if es.layers[u.layer].seq >= 0 || !css_media(es, u.media) { continue; }

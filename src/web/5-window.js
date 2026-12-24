@@ -261,7 +261,7 @@ const showFrame = () => {
       $.checkpoint();
     }
     K.frame();
-    if (transitions.size) K.transitionFrame();
+    if (vtRunning.size) K.transitionFrame();
     presented++;
   } finally { inFrame = false; }
 };

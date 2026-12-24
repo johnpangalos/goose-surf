@@ -559,7 +559,7 @@ struct CssFnFrame { func_idx: i64, def_root: i64, loc0: i64, locn: i64, parent_f
 struct CssDep { kind: u8, id: i64 }
 struct CssFontRule { offset: i64, layer: i64, media: i64 }
 struct CssSourceRange { lo: i64, hi: i64, base: i64 }
-struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0 }
+struct CssSheet { fonts: i64 = 0, nfonts: i64 = 0, first: i64, n: i64, uses: i64 = 0, nuses: i64 = 0, named: i64 = 0, nnamed: i64 = 0, regs: i64 = 0, nregs: i64 = 0, funcs: i64 = 0, nfuncs: i64 = 0, fparams: i64 = 0, nfparams: i64 = 0, vt_rule: bool = false }
 struct ActRule { rule: i32, origin: i32, root: i32, flags: u8 = 0 }
 // A custom property (or one only script asks for) of a style, linked to those
 // before it and the inherited ones. how: 0 as written, 1 being worked out, 2 in
@@ -1605,6 +1605,7 @@ root struct Es {
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
     has_vt_rule: bool = false,
+    vt_rules_read: i64 = 0,
     framed_sizes: bool = false,     // does a document size the frame it is in?
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
