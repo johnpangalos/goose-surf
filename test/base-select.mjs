@@ -166,6 +166,46 @@ try {
   await page.mouse.up();
   check('nothing stays pressed after a drag', await page.evaluate(() => o.matches(':active')), false);
 
+  // Which option is selected after a script changed things. Expected values are Chromium's.
+  await load('<div id=d></div>');
+  const now = steps => page.evaluate(([steps]) => new Function('steps', `
+    const seen = [];
+    // The loop has the engine compile what adds the options.
+    for (const [html, ...todo] of steps) {
+      d.innerHTML = '<select>' + html + '</select>';
+      const s = d.firstChild, o = [...s.options];
+      for (const step of todo) new Function('s', 'o', step)(s, o);
+      seen.push(s.selectedIndex);
+    }
+    return seen;`)(steps), [steps]);
+  const two = '<option>0<option>1', three = two + '<option>2';
+  check('an option marked after another was chosen', await now([[three, 'o[1].selected = true', 'o[1].selected = false', 'o[2].defaultSelected = true']]), [2]);
+  check('disabling an option', await now([
+    [two, 'o[0].disabled = true'],
+    [two, 's.selectedIndex = -1', 'o[0].disabled = true'],
+    ['<option disabled>0<option>1', 'o[0].disabled = false'],
+    ['<optgroup disabled><option>0</optgroup><option>1', 's.firstChild.disabled = false'],
+  ]), [0, 1, 1, 1]);
+  check('a list and back', await now([[two, 's.size = 3'], [two, 's.selectedIndex = -1', 's.size = 3', 's.size = 1']]), [0, 0]);
+  check('taking back what is not selected', await now([[two, 's.selectedIndex = -1', 'o[1].selected = false'], [two, 's.selectedIndex = -1', 'o[1].defaultSelected = false']]), [-1, -1]);
+  check('adding an option in compiled script', await page.evaluate(() => {
+    const seen = [];
+    for (const add of ['append', 'appendChild']) {
+      d.innerHTML = '<select><option>0<option>1</select>';
+      const s = d.firstChild;
+      s.selectedIndex = -1;
+      if (add === 'append') s.append(document.createElement('option')); else s.appendChild(document.createElement('option'));
+      seen.push(s.selectedIndex);
+      const o = document.createElement('option');
+      o.setAttribute('selected', '');
+      if (add === 'append') s.append(o); else s.appendChild(o);
+      seen.push(s.selectedIndex);
+      o.remove();
+      seen.push(s.selectedIndex);
+    }
+    return seen;
+  }), [0, 3, 0, 0, 3, 0]);
+
   // Sizes at which work for every option of every option would show.
   await page.setDefaultTimeout(20000);
   await load(`<select id=s><button><selectedcontent id=c></selectedcontent></button>${many(20000, i => `<option>${i}`)}</select>`);

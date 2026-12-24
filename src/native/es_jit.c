@@ -576,6 +576,7 @@ struct JitCtx {
     int32_t dom_a_video, dom_a_audio, dom_a_script, dom_a_style, dom_a_textarea;
     int32_t dom_a_geo, dom_a_umedia, dom_a_install, dom_a_link, dom_a_img;
     int32_t dom_a_iframe, dom_a_frame, dom_a_object, dom_a_meta;
+    int32_t dom_a_option, dom_a_optgroup;
     int64_t dom_tag_proto_ver;
     int64_t dom_tag_proto_cnt;
     struct {
@@ -1657,6 +1658,8 @@ static inline int jit_dom_can_append_c(const JitCtx *ctx, int32_t parent, int32_
     if (ck != NK_ELEMENT && ck != NK_TEXT && ck != NK_COMMENT) return 0;
     int32_t pname = nodes[parent].name;
     if (pname == ctx->dom_a_video || pname == ctx->dom_a_audio) return 0;
+    /* What a select shows can change. can_append in ks_web.goose knows when. */
+    if (pname == ctx->dom_a_select || pname == ctx->dom_a_optgroup || nodes[child].name == ctx->dom_a_option) return 0;
     int32_t root = jit_dom_node_root(ctx, parent);
     if (root == child) return 0;
     if (nodes[root].ext >= 0) return 0;
@@ -17569,6 +17572,8 @@ void es_jit_set_meta(SliceI64 meta, SliceI64 lens) {
                 g_jit.dom_a_frame = (int32_t)m[56];
                 g_jit.dom_a_object = (int32_t)m[57];
                 g_jit.dom_a_meta = (int32_t)m[58];
+                g_jit.dom_a_option = (int32_t)m[72];
+                g_jit.dom_a_optgroup = (int32_t)m[73];
             }
             g_jit.dom_doc_ver = m[59];
             g_jit.dom_map_size_ver = m[60];

@@ -155,7 +155,8 @@ fn jit_load_dom_lens(es: Es&, lens: i64[:]) {
         df = df | 1;
         if es.sd_full { df = df | 2; }
         if es.dom_doc_ver == es.proto_ver && es.dom_doc_prop >= 0 && (es.dom_doc_prop as i64) < es.props.len { df = df | 4; }
-        if es.dom_map_size_ver == es.proto_ver { df = df | 8; }
+        // A <selectedcontent> copies what goes into options, in the prelude.
+        if es.dom_map_size_ver == es.proto_ver && !es.any_content { df = df | 8; }
     }
     lens[22] = df;
     var mv = es.style_ver;
@@ -232,7 +233,7 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
         return;
     }
     es_jit_set_arenas_b(es.code[..], es.wide_code[..], es.wide_base[..], es.consts[..], es.tmpls[..], es.reductions[..]);
-    var meta: i64[72] = [0; 72];
+    var meta: i64[74] = [0; 74];
     meta[0] = es.proto_ver;
     meta[1] = world;
     meta[2] = realm_global(es, world);
@@ -347,6 +348,8 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
             meta[56] = atom(es, "frame");
             meta[57] = atom(es, "object");
             meta[58] = atom(es, "meta");
+            meta[72] = atom(es, "option");
+            meta[73] = atom(es, "optgroup");
         } else {
             meta[41] = -1;
         }

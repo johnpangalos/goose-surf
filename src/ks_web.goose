@@ -2885,7 +2885,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         var c = node_next(es, n, n);
         while c >= 0 {
             if is_option_of(es, c, n) {
-                es.nodes[c].state = (if c == one { es.nodes[c].state | (NS_SELECTED as u16) } else { es.nodes[c].state & ~(NS_SELECTED as u16) }) | dirty;
+                es.nodes[c].state = if c == one { es.nodes[c].state | (NS_SELECTED as u16) | dirty } else { es.nodes[c].state & ~(NS_SELECTED as u16) };
             }
             c = node_next(es, c, n);
         }
