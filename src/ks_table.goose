@@ -6,8 +6,23 @@ fn table_collapsed(es: const Es&, b: i64) -> bool { return s_kw(es, es.boxes[b].
 fn table_spacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { return 0.0; } return s_px(es, es.boxes[b].st, X_BORDER_SPACING); }
 fn table_rowspacing(es: const Es&, b: i64) -> f64 { if table_collapsed(es, b) { return 0.0; } return s_px(es, es.boxes[b].st, X_BORDER_SPACING_Y); }
 // What a table has in it: es.tinfo's entry for b.
+// How the table's axes lie on the page: as they are, or with rows that
+// go left (1), go right (2), or go right with their cells upwards (3).
+fn table_turn(es: const Es&) -> i64 {
+    if es.axis_box < 0 { return 0; }
+    if !es.axis_lr { return 1; }
+    return if es.axis_sideways { 3 } else { 2 };
+}
 fn table_info(es: Es&, b: i64) -> i64 {
-    if bx_tbl(es, b) >= 0 { return bx_tbl(es, b); }
+    let had = bx_tbl(es, b);
+    if had >= 0 {
+        // The borders cells share follow the sides of the present axes.
+        if es.tinfo[had].turn != table_turn(es) {
+            es.tinfo[had].turn = table_turn(es);
+            if table_collapsed(es, b) { table_edges(es, b, had); }
+        }
+        return had;
+    }
     let id = es.tinfo.len;
     bx_set_tbl(es, b, id);
     var t = TInfo { cells: es.tcells.len, rows: es.trows.len };
@@ -93,6 +108,7 @@ fn table_info(es: Es&, b: i64) -> i64 {
     }
     t.nc = max(t.nc, n);
     for i in n..t.nc { es.tcols.push(-1); es.tcols.push(-1); }
+    t.turn = table_turn(es);
     es.tinfo.push(t);
     if table_collapsed(es, b) { table_edges(es, b, id); }
     return id;
@@ -806,25 +822,35 @@ fn draw_shared(es: Es&, b: i64) {
                     meets[k] = if e.w > w || turn == 0 && e.w == w { w / 2.0 } else { 0.0 - w / 2.0 };
                     if turn == 0 && k == 0 && c > 0 && es.tedge[t.eh + r * t.nc + c - 1].w >= e.w { meets[k] = 0.0 - w / 2.0; }
                 }
-                var x0 = q.ax + es.tlines[t.lines + c];
-                var y0 = q.ay + es.tlines[ky + r];
+                var x0 = es.tlines[t.lines + c];
+                var y0 = es.tlines[ky + r];
                 var x1 = x0;
                 var y1 = y0;
                 if turn == 0 {
-                    x1 = q.ax + es.tlines[t.lines + c + 1];
+                    x1 = es.tlines[t.lines + c + 1];
                     if x1 < x0 { let z = x0; x0 = x1; x1 = z; let y = meets[0]; meets[0] = meets[1]; meets[1] = y; }
                     x0 -= meets[0]; x1 += meets[1];
                     y0 -= e.w / 2.0; y1 += e.w / 2.0;
                 } else {
-                    y1 = q.ay + es.tlines[ky + r + 1];
+                    y1 = es.tlines[ky + r + 1];
                     if y1 - y0 < 0.001 { continue; }
                     y0 -= meets[0]; y1 += meets[1];
                     x0 -= e.w / 2.0; x1 += e.w / 2.0;
                 }
+                let across = (turn == 0) != (t.turn != 0);
+                if t.turn != 0 {
+                    let left = if t.turn == 1 { q.w - y1 } else { y0 };
+                    let top = if t.turn == 3 { q.h - x1 } else { x0 };
+                    let w = y1 - y0;
+                    y1 = top + x1 - x0; y0 = top;
+                    x0 = left; x1 = left + w;
+                }
+                x0 += q.ax; x1 += q.ax;
+                y0 += q.ay; y1 += q.ay;
                 let ax = r0(dev_x(es, x0)); let ay = r0(dev_y(es, y0));
                 var bx = r0(dev_x(es, x1)); var by = r0(dev_y(es, y1));
                 let fat = max(1.0, floor(e.w * es.p_s));
-                if turn == 0 { by = ay + fat; } else { bx = ax + fat; }
+                if across { by = ay + fat; } else { bx = ax + fat; }
                 // sunken sides make a ridge, raised ones a groove
                 var kind = e.kind;
                 if kind == W_INSET { kind = atom(es, "ridge"); } else if kind == W_OUTSET { kind = atom(es, "groove"); }
@@ -836,7 +862,7 @@ fn draw_shared(es: Es&, b: i64) {
                     }
                     continue;
                 }
-                draw_side(es, ax, ay, bx, by, kind, e.color, 1.0, turn == 0);
+                draw_side(es, ax, ay, bx, by, kind, e.color, 1.0, across);
             }
         }
     }
