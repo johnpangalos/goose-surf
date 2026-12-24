@@ -662,7 +662,7 @@ fn build_transitions(es: Es&) {
         if b < 0 { continue; }
         es.boxes[b].parent = up as i32;
         es.boxes[b].out = if v.scope == doc_element(es) { 4 } else { 3 };
-        bx_set_top(es, b, 1);
+        if v.scope == doc_element(es) { bx_set_top(es, b, 1); }
     }
 }
 fn place_transitions(es: Es&) {
@@ -676,7 +676,7 @@ fn place_transitions(es: Es&) {
         let stx = es.stx; let sty = es.sty;
         es.cur_tf = -1;
         var clip: i64 = 0;
-        if up != es.root_box { es.cur_tf = bx_tf(es, up); clip = es.boxes[up].iclip; }
+        if up != es.root_box { es.cur_tf = bx_tf(es, up); clip = es.boxes[up].clip; }
         let q = es.boxes[up];
         let _r, _d = place_abs(es, b, q.ax, q.ay, if up == es.root_box { -1 } else { up }, clip, clip, 1.0);
         es.cur_tf = tf;
@@ -2257,6 +2257,11 @@ fn contained_length(es: Es&, b: i64, down: bool) -> f64 {
     let st = es.boxes[b].st;
     let n = es.boxes[b].node;
     let is_block = down != (writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0);
+    // What holds a transition stays as big as it was until that has begun.
+    if es.vt_sized.count > 0 {
+        let was = es.vt_sized.get(n as i64);
+        if was { return if is_block { was.down } else { was.across }; }
+    }
     let i = remembered_index(es, n);
     if i >= 0 && skips_size_contents(es, st, n) {
         let saved = if is_block { es.remembered_sizes[i].block_size } else { es.remembered_sizes[i].inline_size };
@@ -3352,6 +3357,7 @@ fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     let d = s_kw(es, st, X_DISPLAY);
     if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, st) != 0 { return true; }
+    if es.vt_types.count > 0 && transition_scope(es, node) { return true; }
     let v = sv(es, st, X_CONTAIN);
     return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, st, X_CONTAIN, W_STRICT) || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "content"));
 }

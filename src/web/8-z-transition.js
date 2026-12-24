@@ -144,7 +144,7 @@ const vtStart = (root, options) => {
   const s = { t, root, update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), nodes: null, tree: null, held: new Set(), waiting: 0, called: false, whole: root === document.documentElement };
   s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (transitions.get(root) === t) $.vtActive(root, vtTypes(s.types)); });
   hide(t, TRANSITION, s);
-  if (K.hidden) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
+  if (K.hidden || !root.isConnected) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
   const before = transitions.get(root);
   if (before) vtSkip(before[TRANSITION], new DOMException('Transition was skipped', 'AbortError'));
   transitions.set(root, t);
@@ -205,10 +205,21 @@ const vtSkipped = el => {
   for (let p = flatUp(el); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'auto' && $.skipsContents(p)) return true;
   return false;
 };
-// Is el in the scope of a transition inside this one?
-const vtInner = () => false;
+// Does something inside root keep el's name to itself?
+const vtInner = (el, root) => {
+  for (let p = el; p && p !== root; p = flatUp(p)) if ($.kind(p) === 1 && (transitions.has(p) || COMPUTED.get(p, 'view-transition-scope', '') === 'all')) return true;
+  return false;
+};
+// Can an element have layout containment, and so a transition of its own?
+const VT_ATOMS = new Set(['img', 'video', 'audio', 'canvas', 'iframe', 'embed', 'object', 'svg', 'math', 'input', 'textarea', 'select', 'button', 'meter', 'progress']);
+const vtGood = s => {
+  if (!s.root.isConnected || s.root.ownerDocument !== document || s.whole !== (s.root === document.documentElement)) return false;
+  const d = $.style(s.root, 'display');
+  if (s.whole) return d !== 'none';
+  return !/^(none|contents|table-(row|column|header|footer).*|ruby.*)$/.test(d) && (d !== 'inline' || VT_ATOMS.has($.name(s.root))) && $.vtBox(s.root, s.root) !== null;
+};
 const vtHold = (s, el) => { if (!s.held.has(el)) { s.held.add(el); $.vtHold(el, true); } };
-const vtRelease = s => { for (const el of s.held) $.vtHold(el, false); s.held.clear(); };
+const vtRelease = s => { for (const el of s.held) if (el !== s.root || !s.still) $.vtHold(el, false); s.held.clear(); };
 const vtInvalid = why => new DOMException(why || 'Transition was aborted because of invalid state', 'InvalidStateError');
 const vtView = () => { const v = $.viewport(); return v[0] + ' ' + v[1]; };
 // Which group a group is in: none, or that of an element around it.
@@ -232,8 +243,10 @@ const vtBuild = (s, r) => {
   r.pair = put('image-pair', r.node);
 };
 const vtCaptureOld = s => {
+  if (!vtGood(s)) { vtSkip(s, vtInvalid()); return; }
   const list = vtNamed(s);
   if (!list) { vtSkip(s, vtInvalid('Transition was aborted because of duplicate view-transition-name values')); return; }
+  for (const t of transitions.values()) if (t !== s.t && list.some(x => t[TRANSITION].held.has(x.el))) { vtSkip(s, vtInvalid()); return; }
   s.view = vtView();
   s.nodes = new Map();
   s.tree = vtMake(s.root, '', '');
@@ -254,6 +267,7 @@ const vtCaptureOld = s => {
   }
   s.phase = 'captured';
   if (s.whole) { K.renderHeld = s; $.vtFreeze(true); }
+  else vtStill(s);
   // The pictures are taken when this task ends.
   setTimeout(() => {
     if (s.phase !== 'captured') return;
@@ -262,6 +276,27 @@ const vtCaptureOld = s => {
     s.timer = setTimeout(() => { if (s.phase === 'captured' || s.phase === 'called') vtSkip(s, new DOMException('Transition was aborted because of timeout in DOM update', 'TimeoutError')); }, 4000);
     vtCall(s);
   }, 0);
+};
+// Until the new state is there, a picture stands in for the element that the
+// transition is in, and that keeps its size.
+const vtStill = s => {
+  const [w, h] = $.vtBox(s.root, s.root), edge = p => $.style(s.root, `border-${p}-width`);
+  $.vtActive(s.root, vtTypes(s.types), true);
+  s.still = vtMake(s.root, 'still', '');
+  vtUa(s.still, 'display:block;position:absolute;inset:0;visibility:visible');
+  s.stillPicture = vtMake(s.root, 'still-picture', '', s.still);
+  vtUa(s.stillPicture, `display:block;position:absolute;left:-${edge('left')};top:-${edge('top')};width:${w}px;height:${h}px`);
+  $.vtShot(s.stillPicture, s.root, '');
+  $.vtHold(s.root, true);
+  $.vtTree(s.still, s.root);
+};
+const vtMove = s => {
+  if (!s.still) return;
+  $.vtShot(s.stillPicture, null);
+  $.vtTree(s.still, null);
+  if (!s.held.has(s.root)) $.vtHold(s.root, false);
+  s.still = s.stillPicture = null;
+  $.vtActive(s.root, vtTypes(s.types));
 };
 // A group comes after the one it is in.
 const vtSorted = s => {
@@ -292,7 +327,8 @@ const vtCall = s => {
   }, e => {
     s.settled = [false, e];
     s.updated.reject(e);
-    if (s.phase === 'done') s.finished.reject(e);
+    // The page has been told of it with the promise before.
+    if (s.phase === 'done') { s.finished.promise.catch(() => {}); s.finished.reject(e); }
     else vtSkip(s, e);
   });
 };
@@ -305,8 +341,9 @@ const vtThaw = s => {
 };
 const vtActivate = s => {
   vtThaw(s);
+  vtMove(s);
   if (s.view !== vtView()) { vtSkip(s, vtInvalid('Transition was aborted because the viewport size changed')); return; }
-  if (!s.root.isConnected) { vtSkip(s, vtInvalid()); return; }
+  if (!vtGood(s)) { vtSkip(s, vtInvalid()); return; }
   const list = vtNamed(s);
   if (!list) { vtSkip(s, vtInvalid('Transition was aborted because of duplicate view-transition-name values')); return; }
   for (const x of list) vtHold(s, x.el);
@@ -389,7 +426,7 @@ const vtMoving = s => {
   return false;
 };
 const vtTick = s => {
-  if (!s.root.isConnected || s.view !== vtView() || !vtDress(s)) { vtSkip(s, vtInvalid()); return; }
+  if (!vtGood(s) || s.view !== vtView() || !vtDress(s)) { vtSkip(s, vtInvalid()); return; }
   if (s.frames++ > 0 && !vtMoving(s) && !s.waiting) {
     vtClear(s);
     s.phase = 'done';
@@ -404,6 +441,7 @@ const vtClear = s => {
   if (s.timer) clearTimeout(s.timer);
   vtThaw(s);
   vtRelease(s);
+  vtMove(s);
   if (s.tree) $.vtTree(s.tree, null);
   if (s.nodes) for (const [k, n] of s.nodes) if (k.startsWith('old ') || k.startsWith('new ')) $.vtShot(n, null);
   s.nodes = null;

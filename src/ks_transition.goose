@@ -151,7 +151,9 @@ fn vt_refresh(es: Es&, scale: f64, only_new: bool) {
             i -= 1;
             let s = es.vt_shots[i];
             if s.src < 0 || s.doc != es.doc || only_new && !s.once { continue; }
+            es.vt_whole = s.whole;
             let img, ink = vt_picture(es, s.src, s.img, scale);
+            es.vt_whole = false;
             es.vt_shots[i].ink = ink;
             es.vt_shots[i].empty = img < 0;
             if img >= 0 && img != s.img { img_drop(es, s.img); es.vt_shots[i].img = img; }
@@ -325,9 +327,18 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         for v in [m.a, m.b, m.g, m.c, m.d, m.h, m.e, m.f, m.w] { el_push(es, o, v_num(v)); }
         return v_obj(o);
     }
-    if id == 1662 { // vtActive(element, its types or null)
+    if id == 1662 { // vtActive(element, its types or null, whether it keeps its size)
         let n = node_of(es, a0);
         if n < 0 { return v_undef(); }
+        if truthy(es, a2) {
+            layout_update(es);
+            let b = es.nodes[n].box as i64;
+            if b >= 0 && es.boxes[b].node == n && !es.boxes[b].anon {
+                let w = max(0.0, es.boxes[b].w - hedge(es, b)); let h = max(0.0, es.boxes[b].h - vedge(es, b));
+                let across = writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) != 0;
+                es.vt_sized.insert(n, if across { VtSize { across: h, down: w } } else { VtSize { across: w, down: h } });
+            }
+        } else if es.vt_sized.contains(n) { es.vt_sized.remove(n); }
         if a1.k == VK_STR { es.vt_types.insert(n, atom_units(es, str_units(es, a1.r))); } else { es.vt_types.remove(n); }
         touch_shown(es);
         return v_undef();
@@ -341,6 +352,7 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
     // vtShot(pseudo-element, element, live): the picture it shows, once the
     // running task has ended, or whenever the page is painted. Painting can't
     // happen inside a script. Without an element, it shows none any more.
+    // An empty string for `live` puts what is captured in the element in too.
     let n = node_of(es, a0);
     let src = node_of(es, a1);
     if n < 0 { return v_undef(); }
@@ -350,7 +362,7 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
     layout_update(es);
     let r, ok = vt_rect(es, src);
     if !ok { return v_undef(); }
-    let shot = VtShot { node: n as i32, src: src as i32, doc: es.doc, w: r.w, h: r.h, empty: true, once: !truthy(es, a2) };
+    let shot = VtShot { node: n as i32, src: src as i32, doc: es.doc, w: r.w, h: r.h, empty: true, once: !truthy(es, a2), whole: a2.k == VK_STR };
     if shot.once { es.vt_wanted = true; }
     es.vt_shot_at.insert(n, es.vt_shots.len);
     es.vt_shots.push(shot);

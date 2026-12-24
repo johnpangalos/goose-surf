@@ -37,9 +37,12 @@ fn captured_box(es: const Es&, b: i64) -> bool {
 fn transition_root(es: const Es&, n: i64) -> bool {
     return n >= 0 && es.nodes[n].ns == NS_VT && (es.nodes[n].parent < 0 || es.nodes[es.nodes[n].parent].ns != NS_VT);
 }
+// An element that a transition is in has layout containment.
+fn transition_scope(es: const Es&, n: i64) -> bool { return n >= 0 && es.vt_types.contains(n) && n != doc_element(es); }
 fn style_flags(es: const Es&, st: i64) -> i64 {
     var fl = style_row_flags(es, st);
     if es.vts.len > 0 && st >= 0 && transition_root(es, es.styles[st].node as i64) { fl = fl | SF_POS; }
+    if es.vt_types.count > 0 && st >= 0 && transition_scope(es, es.styles[st].node as i64) { fl = fl | SF_FIX_BLK; }
     if st < 0 || !es.styles[st].deep { return fl; }
     let more = if transition_named(es, st) { fl | SF_EFFECTS } else { fl };
     return if str_eq_ascii(es, perspective_value(es, st), "none") { more } else { more | SF_FIX_BLK };
