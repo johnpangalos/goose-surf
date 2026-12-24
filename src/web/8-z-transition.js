@@ -11,7 +11,7 @@ const publicEffect = s => {
   const v = s.target && $.ns(s.target) === VT_NS && vtNodes.get(s.target);
   return v ? [v[0], vtText(v)] : [s.target, s.pseudo];
 };
-const vtText = v => '::view-transition' + (v[1] ? `-${v[1]}(${CSSV.idText(v[2])})` : '');
+const vtText = v => '::view-transition' + (v[1] ? `-${v[1]}(${v[2]})` : '');
 // ::view-transition-old(name) as [part, name], or null.
 const VT_PE = /^:{0,2}view-transition(?:-(group|group-children|image-pair|old|new)\(\s*([^)]*?)\s*\)?)?$/i;
 const vtParse = text => {
@@ -62,19 +62,22 @@ const vtStyleNode = (el, text) => {
 };
 // The keyframes that the browser's own style sheet names.
 const vtFrames = (n, name) => {
-  if (!name.startsWith('-ua-') || $.ns(n) !== VT_NS) return null;
+  if (!name.startsWith('-ua-')) return null;
   if (name === VT_UA + 'fade-out') return 'to{opacity:0}';
   if (name === VT_UA + 'fade-in') return 'from{opacity:0}';
   if (name === '-ua-mix-blend-mode-plus-lighter') return 'from{mix-blend-mode:plus-lighter}to{mix-blend-mode:plus-lighter}';
-  if (name.startsWith(VT_UA + 'group-anim-')) {
-    const v = vtNodes.get(n), t = v && transitions.get(v[0]), r = t && t[TRANSITION].items.get(name.slice(VT_UA.length + 11));
-    return r && r.old ? `from{width:${r.old.w}px;height:${r.old.h}px;transform:${r.oldTransform};backdrop-filter:${r.old.props['backdrop-filter']}}` : null;
+  const m = $.ns(n) === VT_NS && name.match(/^-ua-view-transition-group-(children-)?anim-(.*)$/s);
+  if (m) {
+    const v = vtNodes.get(n), t = v && transitions.get(v[0]), r = t && t[TRANSITION].items.get(m[2]);
+    if (!r || !r.old) return null;
+    return m[1] ? `from{${vtEdges(r.old)}}` : `from{width:${r.old.w}px;height:${r.old.h}px;transform:${r.oldTransform};backdrop-filter:${r.old.props['backdrop-filter']}}`;
   }
   return null;
 };
 
 class ViewTransitionTypeSet {
-  constructor(k, list, told) {
+  constructor() {
+    const [k, list, told] = arguments;
     if (k !== TRANSITION) illegal();
     hide(this, TRANSITION, { set: new Set(list), told });
   }
@@ -97,13 +100,11 @@ Object.defineProperty(ViewTransitionTypeSet.prototype, Symbol.iterator, { value:
 const vtPromise = () => {
   const p = {};
   p.promise = new Promise((yes, no) => { p.resolve = yes; p.reject = no; });
-  // A page that never looks at one of these has not left an error unhandled.
-  p.promise.catch(() => {});
   return p;
 };
 const vtOf = t => { const s = t && t[TRANSITION]; if (!s || !(t instanceof ViewTransition)) throw new TypeError('Illegal invocation'); return s; };
 class ViewTransition {
-  constructor(k) { if (k !== TRANSITION) illegal(); }
+  constructor() { if (arguments[0] !== TRANSITION) illegal(); }
   get updateCallbackDone() { return vtOf(this).updated.promise; }
   get ready() { return vtOf(this).ready.promise; }
   get finished() { return vtOf(this).finished.promise; }
@@ -123,6 +124,8 @@ tag(ViewTransition, 'ViewTransition');
 for (const k of ['updateCallbackDone', 'ready', 'finished', 'types', 'transitionRoot', 'skipTransition', 'waitUntil'])
   Object.defineProperty(ViewTransition.prototype, k, { enumerable: true });
 
+// No selector finds these.
+const vtTypes = l => [...l].filter(x => !/^(none$|-ua-)/i.test(x) && !/\s/.test(x)).join(' ');
 const vtStart = (root, options) => {
   let update = null, types = [];
   if (typeof options === 'function') update = options;
@@ -139,18 +142,21 @@ const vtStart = (root, options) => {
   }
   const t = new ViewTransition(TRANSITION);
   const s = { t, root, update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), nodes: null, tree: null, held: new Set(), waiting: 0, called: false, whole: root === document.documentElement };
-  s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (transitions.get(root) === t) $.vtActive(root, [...s.types].join(' ')); });
+  s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (transitions.get(root) === t) $.vtActive(root, vtTypes(s.types)); });
   hide(t, TRANSITION, s);
   if (K.hidden) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
   const before = transitions.get(root);
   if (before) vtSkip(before[TRANSITION], new DOMException('Transition was skipped', 'AbortError'));
   transitions.set(root, t);
-  $.vtActive(root, types.join(' '));
+  $.vtActive(root, vtTypes(types));
   scheduleFrame();
   return t;
 };
 // What of the page each captured element says about its pseudo-elements.
 const VT_PROPS = ['mix-blend-mode', 'backdrop-filter', 'color-scheme', 'direction', 'text-orientation', 'writing-mode'];
+// What the group-children take after the element that they are in.
+const VT_EDGES = ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius', 'corner-top-left-shape', 'corner-top-right-shape', 'corner-bottom-right-shape', 'corner-bottom-left-shape'];
+const vtEdges = m => VT_EDGES.map((p, i) => `${p}:${m.edges[i]}`).join(';');
 const vtNumber = v => Math.abs(v) < 1e-9 ? 0 : +v.toFixed(6);
 // A box's matrix, by its corner, as a transform about its middle.
 const vtTransform = b => {
@@ -169,7 +175,7 @@ const vtMeasure = (s, el) => {
   if (!b) return null;
   const props = {};
   for (const p of VT_PROPS) props[p] = COMPUTED.get(el, p, '');
-  return { w: vtNumber(b[0]), h: vtNumber(b[1]), box: b, props };
+  return { w: vtNumber(b[0]), h: vtNumber(b[1]), box: b, props, edges: VT_EDGES.map(p => COMPUTED.get(el, p, '')) };
 };
 let vtSerial = 0;
 const vtOwnNames = new WeakMap();
@@ -183,7 +189,7 @@ const vtNamed = s => {
     let name = list[i + 1];
     if (name === null && el === s.root) name = 'root';
     if (name === null || name === 'none') continue;
-    if (s.phase === 'pending' && el !== s.root && vtInner(el, s.root)) continue;
+    if (el !== s.root && (vtInner(el, s.root) || vtSkipped(el))) continue;
     if (name === 'auto') name = $.attr(el, 'id') && el.getRootNode() === document ? '-ua-id-' + $.attr(el, 'id') : vtOwnName(el);
     else if (name === 'match-element') name = vtOwnName(el);
     else { const T = CSSV.tokenize(name); if (T.length === 1 && T[0].t === 'i') name = T[0].v; }
@@ -193,6 +199,11 @@ const vtNamed = s => {
     out.push({ el, name, classes, group: list[i + 3] || 'normal' });
   }
   return out;
+};
+// Is el in contents that aren't shown for now?
+const vtSkipped = el => {
+  for (let p = flatUp(el); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'auto' && $.skipsContents(p)) return true;
+  return false;
 };
 // Is el in the scope of a transition inside this one?
 const vtInner = () => false;
@@ -206,14 +217,17 @@ const vtParent = (s, found, x) => {
   if (x.group === 'normal' || x.group === 'contain') return near(y => y.group === 'contain');
   if (x.group === 'nearest') return near(() => true);
   const T = CSSV.tokenize(x.group), name = T.length === 1 && T[0].t === 'i' ? T[0].v : x.group;
-  return near(y => y.name === name) ?? near(y => y.group === 'contain');
+  return near(y => y.name === name);
 };
 const vtUa = (n, text) => { if ($.attr(n, 'ua') !== text) $.setAttr(n, 'ua', text); };
 const vtBuild = (s, r) => {
   const put = (part, parent) => { const n = vtMake(s.root, part, r.name, parent, r.classes); s.nodes.set(part + ' ' + r.name, n); return n; };
   let at = s.tree;
   const up = r.parent !== null && s.items.get(r.parent);
-  if (up) at = up.children ||= (() => { const n = vtMake(s.root, 'group-children', up.name, up.node, up.classes); s.nodes.set('group-children ' + up.name, n); return n; })();
+  if (up) {
+    if (!up.children) s.nodes.set('group-children ' + up.name, up.children = vtMake(s.root, 'group-children', up.name, up.node, up.classes));
+    at = up.children;
+  }
   r.node = put('group', at);
   r.pair = put('image-pair', r.node);
 };
@@ -271,13 +285,15 @@ const vtCall = s => {
   try { p = s.update ? Promise.resolve(s.update.call(undefined)) : Promise.resolve(); }
   catch (e) { p = Promise.reject(e); }
   p.then(() => {
+    s.settled = [true];
     s.updated.resolve();
     if (s.phase === 'done') s.finished.resolve();
     else vtActivate(s);
   }, e => {
+    s.settled = [false, e];
     s.updated.reject(e);
     if (s.phase === 'done') s.finished.reject(e);
-    else { s.failed = true; vtSkip(s, e); s.finished.reject(e); }
+    else vtSkip(s, e);
   });
 };
 const vtThaw = s => {
@@ -311,7 +327,7 @@ const vtActivate = s => {
   for (const r of vtSorted(s)) {
     vtBuild(s, r);
     if (r.old) {
-      if (r.classes.length) $.setAttr(r.oldNode, 'class', r.classes.join(' '));
+      $.setAttr(r.oldNode, 'class', r.classes.join(' '));
       $.insert(r.pair, r.oldNode, null);
     }
     if (r.el) {
@@ -323,7 +339,8 @@ const vtActivate = s => {
       vtUa(r.pair, 'isolation:isolate');
       vtUa(r.oldNode, `animation-name:${VT_UA}fade-out,-ua-mix-blend-mode-plus-lighter`);
       vtUa(r.newNode, `animation-name:${VT_UA}fade-in,-ua-mix-blend-mode-plus-lighter`);
-    }
+    } else if (r.old) vtUa(r.oldNode, `animation-name:${VT_UA}fade-out`);
+    else vtUa(r.newNode, `animation-name:${VT_UA}fade-in`);
   }
   $.vtTree(s.tree, s.root);
   if (!vtDress(s)) { vtSkip(s, vtInvalid()); return; }
@@ -345,19 +362,20 @@ const vtDress = s => {
   }
   for (const r of s.items.values()) {
     const m = r.now || r.old, up = r.parent !== null && s.items.get(r.parent);
-    if (r.old) r.oldTransform = vtTransform(vtWithin(r.old, up && (up.old || up.now), up));
-    let ua = `width:${m.w}px;height:${m.h}px;transform:${vtTransform(vtWithin(m, up && (up.now || up.old), up))}`;
+    if (r.old) r.oldTransform = vtTransform(vtWithin(r.old, up && (up.old || up.now)));
+    let ua = `width:${m.w}px;height:${m.h}px;transform:${vtTransform(vtWithin(m, up && (r.now && up.now || up.old || up.now)))}`;
     for (const p of VT_PROPS) ua += `;${p}:${m.props[p]}`;
     if (r.old && r.now) ua += `;animation-name:${CSSV.idText(VT_UA + 'group-anim-' + r.name)}`;
     vtUa(r.node, ua);
+    if (r.children) vtUa(r.children, `${vtEdges(m)};animation-name:${CSSV.idText(VT_UA + 'group-children-anim-' + r.name)}`);
   }
   return true;
 };
-// Where a box is in the group of another.
+// Where a box is within the borders of another.
 const vtWithin = (m, up) => {
   if (!up) return m.box;
   const at = x => { const b = x.box; return new DOMMatrix([b[2], b[3], 0, b[4], b[5], b[6], 0, b[7], 0, 0, 1, 0, b[8], b[9], 0, b[10]]); };
-  const r = at(up).inverse().multiply(at(m));
+  const r = at(up).translate(parseFloat(up.edges[3]) || 0, parseFloat(up.edges[0]) || 0).inverse().multiply(at(m));
   return [m.box[0], m.box[1], r.m11, r.m12, r.m14, r.m21, r.m22, r.m24, r.m41, r.m42, r.m44];
 };
 const vtMoving = s => {
@@ -398,7 +416,7 @@ const vtSkip = (s, reason) => {
   vtClear(s);
   s.phase = 'done';
   s.ready.reject(reason);
-  if (!s.failed) s.updated.promise.then(() => s.finished.resolve(), e => s.finished.reject(e));
+  if (s.settled) { if (s.settled[0]) s.finished.resolve(); else s.finished.reject(s.settled[1]); }
 };
 K.transitionFrame = () => {
   for (const t of [...transitions.values()]) {

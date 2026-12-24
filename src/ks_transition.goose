@@ -67,6 +67,7 @@ fn vt_paint(es: Es&, lo: i64, hi: i64, paper: bool, x0: f64, y0: f64, k: f64, w:
     }
     let view = layer_open(es, 0, 0, w, h);
     es.p_x = x0; es.p_y = y0; es.p_s = k;
+    if paper { fill_rect(es, 0.0, 0.0, w as f64, h as f64, (es.under << 24) | (es.under << 16) | (es.under << 8) | 255, 1.0); }
     if paper && es.canvas_box >= 0 {
         if (color & 255) != 0 { fill_rect(es, 0.0, 0.0, w as f64, h as f64, color, 1.0); }
         if sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
@@ -94,7 +95,11 @@ fn vt_picture(es: Es&, n: i64, reuse: i64, scale: f64) -> i64, Rect {
     let root = n == doc_element(es);
     let ti = bx_tf(es, b);
     var x0 = r.x; var y0 = r.y; var x1 = r.x + r.w; var y1 = r.y + r.h;
-    if !root { x0, y0, x1, y1 = items_bounds(es, lo, hi, ti); }
+    if !root {
+        es.vt_tight = true;
+        x0, y0, x1, y1 = items_bounds(es, lo, hi, ti);
+        es.vt_tight = false;
+    }
     if x1 <= x0 || y1 <= y0 { return -1, none; }
     var k = scale;
     let m = vt_matrix(es, b, -1);
@@ -102,8 +107,9 @@ fn vt_picture(es: Es&, n: i64, reuse: i64, scale: f64) -> i64, Rect {
         // Text is as sharp as it was on the page.
         let big = max(sqrt(m.a * m.a + m.b * m.b), sqrt(m.c * m.c + m.d * m.d));
         if big > 1.0 && big - big == 0.0 { k = scale * min(4.0, big); }
-        // Of something large keep what is within a view's size of the viewport.
-        if (x1 - x0) * (y1 - y0) * k * k > 16000000.0 {
+        // Of something large keep a part of three views' size, as near to the
+        // viewport as there is something to show.
+        if (x1 - x0) * (y1 - y0) * k * k > 16000000.0 || max(x1 - x0, y1 - y0) * k > 16000.0 {
             var ux0 = 1.0e9; var uy0 = 1.0e9; var ux1 = -1.0e9; var uy1 = -1.0e9;
             var seen = true;
             for c in 4 {
@@ -113,8 +119,11 @@ fn vt_picture(es: Es&, n: i64, reuse: i64, scale: f64) -> i64, Rect {
                 if !inside { seen = false; break; }
                 ux0 = min(ux0, ux); uy0 = min(uy0, uy); ux1 = max(ux1, ux); uy1 = max(uy1, uy);
             }
-            if seen { x0 = max(x0, ux0); y0 = max(y0, uy0); x1 = min(x1, ux1); y1 = min(y1, uy1); }
-            if x1 <= x0 || y1 <= y0 { return -1, none; }
+            if seen {
+                let wide = ux1 - ux0; let tall = uy1 - uy0;
+                x0 = max(x0, min(ux0, x1 - wide)); y0 = max(y0, min(uy0, y1 - tall));
+                x1 = min(x1, x0 + wide); y1 = min(y1, y0 + tall);
+            }
         }
     }
     x0 = floor(x0 * k) / k; y0 = floor(y0 * k) / k;
@@ -207,6 +216,12 @@ fn vt_forget(es: Es&, i: i64) {
     }
     es.vt_shots.pop();
 }
+fn vt_word(es: const Es&, st: i64, name: i64, tree: i64) -> CVal {
+    let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [name], false, false);
+    if v < 0 || es.cvars[v].val < 0 { return CVal {}; }
+    let from = if es.cvars[v].scope >= 0 { es.cvars[v].scope as i64 } else { node_root(es, es.styles[st].node as i64) };
+    return if from == tree { CVal { k: CV_STR, s: es.cvars[v].val } } else { CVal {} };
+}
 // The elements of `scope` that a transition captures, in the order they are
 // painted, with what their styles say of it.
 fn vt_named(es: Es&, scope: i64, out: i64) {
@@ -215,24 +230,26 @@ fn vt_named(es: Es&, scope: i64, out: i64) {
     let words = [word_name, atom(es, "view-transition-class"), atom(es, "view-transition-group"), atom(es, "view-transition-scope")];
     var seen: dictionary<i64, i64> = dictionary<i64, i64> {};
     let root = doc_element(es);
+    let tree = node_root(es, scope);
     for i in es.dl.len {
         let d = es.dl[i];
         if d.k == 3 || d.k == 4 || d.k == DL_CAPTURED { continue; }
         let b = if d.k == 2 { es.frags[d.f].box as i64 } else { d.box as i64 };
         let q = es.boxes[b];
-        if q.anon || q.node < 0 || q.st < 0 || q.kind == BX_TEXT { continue; }
+        if q.anon || q.node < 0 || q.st < 0 || q.kind == BX_TEXT || lb_sl_n(es, q) > 1 { continue; }
         let n = q.node as i64;
         if es.nodes[n].box != b || es.nodes[n].ns == NS_VT { continue; }
         if n != root && n != scope && es.styles[q.st].kept_mask & ((1 as u64) << ((word_name & 63) as u64)) == 0 { continue; }
         if seen.contains(n) { continue; }
         seen.insert(n, 1);
         if n != scope && !node_within(es, scope, n) { continue; }
-        let name = style_kept_value(es, q.st, word_name);
+        // Names, classes and groups of other trees say nothing here.
+        let name = vt_word(es, q.st, word_name, tree);
         if n != root && n != scope && (name.k != CV_STR || str_eq_ascii(es, name.s, "none")) { continue; }
         let node = v_node(es, n);
         el_push(es, out, node);
         for w in words {
-            let v = style_kept_value(es, q.st, w);
+            let v = vt_word(es, q.st, w, tree);
             el_push(es, out, if v.k == CV_STR { v_str(v.s) } else { v_null() });
         }
     }
@@ -280,7 +297,8 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         let n = node_of(es, a0);
         let scope = node_of(es, a1);
         let r, ok = vt_rect(es, n);
-        if !ok { return v_null(); }
+        // What is broken into pieces can't take part.
+        if !ok || lb_sl_n(es, es.boxes[es.nodes[n].box]) > 1 { return v_null(); }
         let o = array_new(es);
         el_push(es, o, v_num(r.w)); el_push(es, o, v_num(r.h));
         var m = TForm { parent: -1, clip: 0, a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0, g: 0.0, h: 0.0, w: 1.0 };

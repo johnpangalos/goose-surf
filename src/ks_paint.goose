@@ -4276,7 +4276,9 @@ fn draw_shot(es: Es&, b: i64) {
     // The picture of what overhangs the element shows outside the box too,
     // unless the box says it doesn't.
     let shape = if clips_content(es, b) {
-        Shape { x0: dev_x(es, q.ax + lb_bl(es, q)), y0: dev_y(es, q.ay + lb_bt(es, q)), x1: dev_x(es, q.ax + q.w - lb_br(es, q)), y1: dev_y(es, q.ay + q.h - lb_bb(es, q)) }
+        let m = clip_margins(es, b); let z = es.p_s;
+        let outer = box_shape(es, b, q.ax, q.ay, q.w, q.h);
+        shape_inset(outer, 0.0, r0((lb_bt(es, q) - m[0]) * z), r0((lb_br(es, q) - m[1]) * z), r0((lb_bb(es, q) - m[2]) * z), r0((lb_bl(es, q) - m[3]) * z))
     } else { Shape { x0: -1.0e9, y0: -1.0e9, x1: 1.0e9, y1: 1.0e9 } };
     set_clip(es, q.clip);
     draw_pixels(es, s.img, shape, r0(dev_x(es, a.x)), r0(dev_y(es, a.y)), r0(dev_x(es, a.x + a.w)), r0(dev_y(es, a.y + a.h)), 1.0, false);
@@ -4728,7 +4730,8 @@ fn some_bounds(es: Es&, lo: i64, hi: i64, ti: i64, b: i64) -> f64, f64, f64, f64
             es.tforms[k].parent = up;
             k = up;
         }
-        var edge = if b >= 0 { 0.0 } else { 4.0 };
+        // The picture of a box that nothing hangs out of is as big as the box.
+        var edge = if b >= 0 || es.vt_tight && d.k != 2 { 0.0 } else { 4.0 };
         if b >= 0 { }
         else if sv(es, q.st, X_BOX_SHADOW).k == CV_STR || sv(es, q.st, X_OUTLINE_STYLE).s != W_NONE || sv(es, q.st, X_TEXT_SHADOW).k == CV_STR { edge = 150.0; }
         else if d.k == 4 {

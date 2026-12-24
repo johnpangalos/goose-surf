@@ -588,12 +588,15 @@ fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     if hi == lo { return false; }
     var start = true;     // may a name, or a *, begin here?
-    for i in lo..hi {
+    var i = lo;
+    while i < hi {
         let c = es.units[i] as i64;
-        if c == '*' { if i != lo { return false; } start = false; }
-        else if c == '.' { if !trans || i > lo && start { return false; } start = true; }
-        else if start { if !is_css_ident_start(c) && c != '-' && c != 92 { return false; } start = false; }
-        else if es.units[i - 1] as i64 == '*' || !is_css_ident_start(c) && c != '-' && c != 92 && !(c >= '0' && c <= '9') { return false; }
+        i += 1;
+        if c == 92 && i < hi { i += 1; start = false; }
+        else if c == '*' { if i - 1 != lo { return false; } start = false; }
+        else if c == '.' { if !trans || i - 1 > lo && start { return false; } start = true; }
+        else if start { if !is_css_ident_start(c) && c != '-' { return false; } start = false; }
+        else if es.units[lo] as i64 == '*' && i - 2 == lo || !is_css_ident_start(c) && c != '-' && !(c >= '0' && c <= '9') { return false; }
     }
     if !trans {
         const WAYS = " * up down left right next prev block-start block-end inline-start inline-end ";

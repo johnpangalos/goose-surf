@@ -179,8 +179,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("::view-transition{display:block;position:absolute;inset:0}::view-transition-group(*){display:block;position:absolute;top:0;left:0;animation-duration:.25s;animation-fill-mode:both}\n");
     b.append("::view-transition-image-pair(*){display:block;position:absolute;inset:0}::view-transition-group-children(*){display:block;position:absolute;inset:0;border-style:solid;border-color:transparent}\n");
     b.append("::view-transition-old(*),::view-transition-new(*){display:block;position:absolute;inset-block-start:0;inline-size:100%;block-size:auto}\n");
-    b.append("::view-transition-image-pair(*),::view-transition-old(*),::view-transition-new(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit;animation-timing-function:inherit;animation-iteration-count:inherit;animation-direction:inherit;animation-play-state:inherit}\n");
-    b.append("::view-transition-old(*){animation-name:-ua-view-transition-fade-out}::view-transition-new(*){animation-name:-ua-view-transition-fade-in}\n");
+    b.append("::view-transition-image-pair(*),::view-transition-group-children(*),::view-transition-old(*),::view-transition-new(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit;animation-timing-function:inherit;animation-iteration-count:inherit;animation-direction:inherit;animation-play-state:inherit}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;

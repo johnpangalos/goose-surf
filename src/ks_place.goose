@@ -33,8 +33,13 @@ fn captured_box(es: const Es&, b: i64) -> bool {
     let q = es.boxes[b];
     return !q.anon && q.node >= 0 && q.kind != BX_TEXT && es.nodes[q.node].box == b && es.vt_caps.contains(q.node as i64);
 }
+// ::view-transition contains what is positioned in it, however it is itself.
+fn transition_root(es: const Es&, n: i64) -> bool {
+    return n >= 0 && es.nodes[n].ns == NS_VT && (es.nodes[n].parent < 0 || es.nodes[es.nodes[n].parent].ns != NS_VT);
+}
 fn style_flags(es: const Es&, st: i64) -> i64 {
-    let fl = style_row_flags(es, st);
+    var fl = style_row_flags(es, st);
+    if es.vts.len > 0 && st >= 0 && transition_root(es, es.styles[st].node as i64) { fl = fl | SF_POS; }
     if st < 0 || !es.styles[st].deep { return fl; }
     let more = if transition_named(es, st) { fl | SF_EFFECTS } else { fl };
     return if str_eq_ascii(es, perspective_value(es, st), "none") { more } else { more | SF_FIX_BLK };
@@ -343,7 +348,7 @@ fn transform_origin(es: Es&, b: i64, fragment_h: f64 = -1.0) -> f64, f64 {
 fn only_moves(es: Es&, b: i64) -> bool {
     // Printing must choose the page from the untransformed position.
     // A path is worked out again once the box has its place.
-    if es.paginating || es.tm_motion { return false; }
+    if es.paginating || es.tm_motion || captured_box(es, b) { return false; }
     if es.tm[0] != 1.0 || es.tm[1] != 0.0 || es.tm[2] != 0.0 || es.tm[3] != 1.0 { return false; }
     let m = es.tm3;
     if m[3] != 0.0 || m[7] != 0.0 || m[15] != 1.0 { return false; }
@@ -367,7 +372,7 @@ fn keeps_depth(es: Es&, b: i64) -> bool {
     let x = es.boxes[b];
     if x.anon || x.kind == BX_TEXT || x.kind == BX_INLINE || !es.styles[x.st].deep || ruby_text(es, b) { return false; }
     let s, _w = kept_of(es, x.st, "transform-style", "-webkit-transform-style", "transform-style", false);
-    return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
+    return s >= 0 && str_eq_ascii(es, s, "preserve-3d") && !clips_content(es, b) && !has_effects(es, x.st) && !captured_box(es, b) && s_num(es, x.st, X_OPACITY, 1.0) >= 1.0;
 }
 // From how far what's in b is seen; less than 0 if not from anywhere.
 fn view_of(es: Es&, b: i64) -> f64 {
@@ -419,8 +424,10 @@ fn settle_form(es: Es&, b: i64) {
         }
     }
     if f.tf >= 0 {
-        transform_matrix(es, b);
-        let own = es.tm3;
+        // One that is only captured has no transform.
+        let moved = transformed(es, b);
+        if moved { transform_matrix(es, b); }
+        let own = if moved { es.tm3 } else { mat_one() };
         let px, py = transform_origin(es, b);
         let gx = x.ax + px; let gy = x.ay + py; let gz = es.org_z;
         m = mat_times(mat_times(mat_times(m, mat_move(gx, gy, gz)), own), mat_move(0.0 - gx, 0.0 - gy, 0.0 - gz));
@@ -906,7 +913,11 @@ fn rounded(es: const Es&, st: i64) -> bool {
 fn clips_content(es: const Es&, b: i64) -> bool {
     let kind = es.boxes[b].kind;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_ROW || kind == BX_GROUP || es.boxes[b].anon { return false; }
-    if kind == BX_REPL { return true; }
+    if kind == BX_REPL {
+        // but the picture of a captured element can hold more than its box
+        let n = es.boxes[b].node as i64;
+        return n < 0 || es.nodes[n].ns != NS_VT || (style_flags(es, es.boxes[b].st) & SF_OVF) != 0;
+    }
     let parent = es.boxes[b].parent;
     if parent < 0 { return false; }
     if (style_flags(es, es.boxes[b].st) & SF_OVF) == 0 { return false; }
@@ -3702,6 +3713,12 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     var y = vy + es.doc_sy;
     if es.realms[es.shown].layout_off { return rough_hit(es, x, y), 0; }
     let node, pseudo = hit_range(es, vx, vy, 0);
+    // Of a transition's pseudo-elements it is the element they are in that is hit.
+    if node >= 0 && es.nodes[node].ns == NS_VT {
+        var up = node;
+        while up >= 0 && es.nodes[up].ns == NS_VT { up = es.nodes[up].parent as i64; }
+        return if up >= 0 { up } else { doc_element(es) }, 0;
+    }
     return if node >= 0 { node } else { doc_element(es) }, pseudo;
 }
 recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {

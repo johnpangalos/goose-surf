@@ -2757,7 +2757,7 @@ fn natural_ratio(es: Es&, b: i64) -> f64 {
             if sw > 0.0 && sh > 0.0 { return sw / sh; }
             return svg_ratio(es, n);
         }
-        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS { return 0.0; }
+        if es.boxes[b].ctl == CT_OTHER && es.nodes[n].name != A_CANVAS && es.nodes[n].ns != NS_VT { return 0.0; }
         if es.boxes[b].ctl == CT_IMG && !es.img_size.contains(n) { return 0.0; }
         let img = image_size(es, b);
         if img.flags >= 0 {
