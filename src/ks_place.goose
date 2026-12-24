@@ -2152,6 +2152,8 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     var columns = InlineColumns {};
     var split: i64 = -1;
     var flex_span = false;
+    // An inline box continues through the columns its lines are in.
+    var through_lines = false;
     if fixed { x0 += es.doc_sx; y0 += es.doc_sy; kcb = -1; kc = 0; }
     else if cb >= 0 {
         let p = es.boxes[cb];
@@ -2181,9 +2183,18 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 if span.count > 1 { columns = span; split = -1; }
                 x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
             } else {
-                let r, span = inline_cb_rect(es, cb, root, es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0, 0);
+                through_lines = split < 0 && root >= 0 && lb_sl_n(es, es.boxes[root]) > 1 && !es.boxes[root].vertical_stack &&
+                    s_auto(es, st, X_LEFT) && s_auto(es, st, X_RIGHT) && (!s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM)) &&
+                    positioned_column_root(es, cb) >= 0;
+                let r, span = inline_cb_rect(es, cb, root, !through_lines && es.boxes[c].kind == BX_BLOCK && es.boxes[c].first < 0, split >= 0 || through_lines, 0);
                 columns = span;
                 x0 = r.x; y0 = r.y; cw = r.w; ch = r.h;
+                if through_lines {
+                    let dx, dy = slice_shift(es.slices[lb_sl(es, es.boxes[root]) + span.slice], false);
+                    x0 += dx; y0 += dy;
+                    let ext = bx_ext_at(es, cb);
+                    es.b_ext[ext].col_first = span.first as i32;
+                }
             }
         } else {
             let g = box_gutters(es, p);
@@ -2354,6 +2365,10 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
             if root >= 0 {
                 let pitch = es.col_runs[lb_cr(es, es.boxes[root])].pitch;
                 nx += column_offset(pitch, column_of(es, cb)) - column_offset(pitch, column_of(es, between));
+            }
+            if through_lines {
+                let pitch = es.col_runs[lb_cr(es, es.boxes[positioned_column_root(es, cb)])].pitch;
+                nx += column_offset(pitch, column_of(es, cb)) - column_offset(pitch, if es.boxes[c].ext >= 0 { es.b_ext[es.boxes[c].ext].col_static as i64 } else { 0 });
             }
             let dx, dy, steps = earlier_column(es, cb, ny);
             nx += dx; ny += dy; previous = steps;
@@ -2882,6 +2897,7 @@ struct InlineColumns {
     count: i64 = 0, pitch: f64 = 0.0, depth: f64 = 0.0, edge: f64 = 0.0,
     vertical: bool = false, back: bool = false,
     first: i64 = 0, last: i64 = 0,
+    slice: i64 = 0, // of the box that holds the lines, where the first one is
 }
 fn inline_column_span(es: const Es&, q: const LBox&, first: i64, last: i64) -> InlineColumns {
     var span = InlineColumns { first: first, last: last };
@@ -3057,6 +3073,7 @@ fn inline_cb_rect(es: Es&, b: i64, root: i64, fragment: bool, split: bool, endpo
             // Undo each line's physical translation before forming the
             // containing rectangle. The two slices can have unequal depths.
             if a >= 0 && z >= a && z < lb_sl_n(es, q) {
+                span.slice = a;
                 let x, y = slice_shift(es.slices[lb_sl(es, q) + a], q.vertical_stack);
                 let ex, ey = slice_shift(es.slices[lb_sl(es, q) + z], q.vertical_stack);
                 dx = x; dy = y;
