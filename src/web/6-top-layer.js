@@ -7,9 +7,13 @@ const dlgOf = n => n[DLG] || hide(n, DLG, { modal: false, before: null, value: '
 const dropFrom = (l, x) => { const i = l.indexOf(x); if (i >= 0) l.splice(i, 1); };
 const isHTML = n => $.kind(n) === 1 && $.ns(n) === 0;
 const isDialog = n => isHTML(n) && $.name(n) === 'dialog';
-const flatUp = n => (K.shadows && slotOf(n)) || ($.kind(n) === 11 ? $.hostOf(n) : $.parent(n));
+const flatUp = n => {
+  const p = (K.shadows && slotOf(n)) || ($.kind(n) === 11 ? $.hostOf(n) : $.parent(n));
+  // What a select offers is in its picker.
+  return p && pickers.count && $.kind(p) === 1 && $.name(p) === 'select' && $.ns(p) === 0 ? pickerAround(n, p) || p : p;
+};
 const flatHas = (a, n) => { for (; n; n = flatUp(n)) if (n === a) return true; return false; };
-const popMode = n => { const v = isHTML(n) ? $.attr(n, 'popover') : null; if (v === null) return null; const l = lc(v); return l === '' || l === 'auto' ? 'auto' : l === 'hint' ? 'hint' : 'manual'; };
+const popMode = n => { if (isPicker(n)) return 'auto'; const v = isHTML(n) ? $.attr(n, 'popover') : null; if (v === null) return null; const l = lc(v); return l === '' || l === 'auto' ? 'auto' : l === 'hint' ? 'hint' : 'manual'; };
 const popShows = n => !!n[POP] && n[POP].showing;
 const isModal = n => !!n[DLG] && n[DLG].modal;
 const opened = n => $.attr(n, 'open') !== null;
@@ -17,12 +21,13 @@ const opened = n => $.attr(n, 'open') !== null;
 // Tells of a change of state, once for all changes since the last time.
 const TOLDPOP = $.symbol('popover toggle'), TOLDOPEN = $.symbol('open toggle');
 const tellToggle = (n, from, to, source, TOLD = TOLDPOP) => {
+  if (isPicker(n)) return;
   const was = n[TOLD];
   if (was) { was.gone = true; from = was.from; }
   const now = hide(n, TOLD, { from, gone: false });
   queueTask(() => { if (now.gone) return; hide(n, TOLD, null); fire(n, new ToggleEvent('toggle', { oldState: from, newState: to, source })); });
 };
-const toggling = (n, from, to, cancelable, source) => fire(n, new ToggleEvent('beforetoggle', { cancelable, oldState: from, newState: to, source }));
+const toggling = (n, from, to, cancelable, source) => isPicker(n) || fire(n, new ToggleEvent('beforetoggle', { cancelable, oldState: from, newState: to, source }));
 K.detailsToggled = (n, open) => {
   tellToggle(n, open ? 'closed' : 'open', open ? 'open' : 'closed', null, TOLDOPEN);
   const name = open && $.attr(n, 'name');
@@ -42,7 +47,7 @@ const popCheck = (n, showing, loud, doc) => {
 };
 const innerOpen = (n, l) => { for (; n; n = flatUp(n)) if ($.kind(n) === 1 && popShows(n) && l.includes(n)) return n; return null; };
 // The popover that shows which a button around a node works on.
-const aimedOpen = (n, l) => { for (; n; n = flatUp(n)) if ($.kind(n) === 1 && (isHTML(n) && /^(button|input)$/.test($.name(n)))) { const t = popTarget(n) || commandTarget(n); if (t && popShows(t) && l.includes(t)) return t; } return null; };
+const aimedOpen = (n, l) => { for (; n; n = flatUp(n)) if ($.kind(n) === 1 && (isHTML(n) && /^(button|input|select)$/.test($.name(n)))) { const t = $.name(n) === 'select' ? shownPicker(n) : popTarget(n) || commandTarget(n); if (t && popShows(t) && l.includes(t)) return t; } return null; };
 // The highest popover of a list that another is, or would be, inside of.
 const popParent = (n, l, source, popover) => {
   const at = p => l.indexOf(p), from = popover && at(n) >= 0 ? at(n) : l.length;
@@ -110,15 +115,17 @@ const showPop = (n, loud, source) => {
     const was = $.focus();
     s.showing = true;
     $.setState(n, $.state(n) | 256);
+    if (isPicker(n)) pickerShows(n, true);
     K.changeOverlay(n, true);
     popFocus(n);
-    if (refocus && popMode(n) !== null) s.before = was;
+    if (isPicker(n)) s.before = $.parent(n); else if (refocus && popMode(n) !== null) s.before = was;
     tellToggle(n, 'closed', 'open', source);
   } finally { s.busy = nested; }
 };
 const popFocus = n => {
   // Resolve the new popover style before running the focusing steps.
   $.metrics(n);
+  if (isPicker(n)) { K.focus(pickerFocus($.parent(n)), { focusVisible: !!K.keyed || !K.moused }); return; }
   if (isDialog(n)) { dialogFocus(n); return; }
   const to = $.attr(n, 'autofocus') !== null ? n : autofocused(n);
   if (to) K.focus(to);
@@ -145,11 +152,12 @@ const hidePop = (n, refocus, events, loud, source) => {
     s.showing = false;
     s.as = null;
     $.setState(n, $.state(n) & ~256);
+    if (isPicker(n)) pickerShows(n, false);
     K.changeOverlay(n, false);
     if (events) tellToggle(n, 'open', 'closed', source);
     const to = s.before;
     s.before = null;
-    if (to && refocus) { const f = $.focus(); if (!f || flatHas(n, f)) K.focus(to, { preventScroll: true }); }
+    if (to && refocus) { const f = $.focus(); if (!f || (isPicker(n) ? $.contains(to, f) : flatHas(n, f))) K.focus(to, { preventScroll: true }); }
   } finally { gone(); }
   void doc;
 };
@@ -230,6 +238,7 @@ const blocked = n => {
 };
 // What was taken out of the document goes from the top layer.
 K.topGone = () => {
+  if (pickers.list && !$.connected(pickers.list)) closeSelect(pickers.list);
   // Closing elements can still be painted after leaving the open lists.
   if (K.overlayState?.size) for (const n of K.overlayState.keys()) if (!$.connected(n)) K.dropOverlay(n);
   if (!popAuto.length && !popHint.length && !popManual.length && !openDialogs.length) return;
@@ -243,6 +252,7 @@ const leaveTop = n => {
   if (popShows(n)) { const s = n[POP]; s.showing = false; s.as = null; s.before = null; }
   if (isModal(n)) n[DLG].modal = false;
   $.setState(n, $.state(n) & ~768);
+  if (isPicker(n)) pickerShows(n, false);
 };
 K.topLeft = n => { if (popShows(n) || isModal(n) || openDialogs.includes(n)) leaveTop(n); };
 

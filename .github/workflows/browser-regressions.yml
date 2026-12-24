@@ -1905,6 +1905,8 @@ jobs:
           KS_HOST=out/ks-serve timeout 60s node test/responsive-frames.mjs
           timeout 60s node test/view-transitions.mjs
           KS_HOST=out/ks-serve timeout 60s node test/view-transitions.mjs
+          timeout 60s node test/base-select.mjs
+          KS_HOST=out/ks-serve timeout 60s node test/base-select.mjs
           timeout 150s node test/playwright-refusal.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

@@ -978,10 +978,11 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
         nd_set_backend(es, i, 0);
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
-    gc_node(es, es.focus); gc_node(es, es.hover);
+    gc_node(es, es.focus); gc_node(es, es.hover); gc_node(es, es.pressed);
     // A script can detach an element that a paused parser still has open.
     // A finished parser's stacks are empty, and it must not keep its document.
     for n in es.hp_stack { gc_node(es, n); }
+    for n in es.hp_options { gc_node(es, n); }
     for n in es.hp_fmt { gc_node(es, n); }
     if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); }
     for r, i in es.realms {
@@ -1136,7 +1137,7 @@ fn gc_drain(es: Es&) {
             }
             gc_mark(es, d.wrap);
             gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
-            if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.host); }
+            if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.picker); gc_node(es, ex.host); }
             continue;
         }
         let id = es.gc_work[es.gc_work.len - 1];

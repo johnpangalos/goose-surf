@@ -8,6 +8,7 @@ const VT_UA = '-ua-view-transition-';
 const vtRunning = new Map(); // by the element that each is in
 const vtNodes = new WeakMap(); // pseudo-element -> [its originating element, part, name]
 const publicEffect = s => {
+  if (s.target && $.ns(s.target) === PICKER_NS) return [$.parent(s.target), '::picker(select)' + (s.pseudo || '')];
   const v = s.target && $.ns(s.target) === VT_NS && vtNodes.get(s.target);
   return v ? [v[0], vtText(v)] : [s.target, s.pseudo];
 };

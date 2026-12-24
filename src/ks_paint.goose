@@ -1464,11 +1464,10 @@ recursive fn draw_glyph_run(es: Es&, st: i64, lo: i64, n: i64, x: f64, y: f64, c
     }
 }
 // Draw a whole string in st's font.
-fn draw_string(es: Es&, st: i64, s: i64, x: f64, y: f64, color: i64, alpha: f64) {
+fn draw_string(es: Es&, st: i64, s: i64, x: f64, y: f64, color: i64, alpha: f64, transform: i64 = -1) {
     let lo = es.ltext.len;
-    let q = es.strs[s];
-    for i in q.len { es.ltext.push(es.units[q.start + i]); }
-    draw_text(es, st, lo, q.len, x, y, color, alpha, 0.0);
+    let len = push_label(es, s, transform);
+    draw_text(es, st, lo, len, x, y, color, alpha, 0.0);
     es.ltext.resize(lo);
 }
 
@@ -2769,8 +2768,8 @@ fn draw_control(es: Es&, b: i64) {
             set_clip(es, clip_with(es, q.clip, x, q.ay, x + w, q.ay + q.h));
             var at = x;
             if !bare { at += 4.0; }
-            if is_rtl(es, b) { at = x + w - text_advance(es, st, t); if !bare { at -= 4.0; } }
-            draw_string(es, st, t, at, q.ay + lb_b0(es, q), ink, 1.0);
+            if is_rtl(es, b) { at = x + w - text_advance(es, st, t, s_kw(es, st, X_TEXT_TRANSFORM)); if !bare { at -= 4.0; } }
+            draw_string(es, st, t, at, q.ay + lb_b0(es, q), ink, 1.0, s_kw(es, st, X_TEXT_TRANSFORM));
             set_clip(es, q.clip);
         }
         if bare { return; }

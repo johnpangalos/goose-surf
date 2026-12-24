@@ -404,7 +404,7 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 28 {
         let rows = list_rows(es, n);
         // A multiple select with size=1 keeps the single-row defaults.
-        if rows > 1 {
+        if rows > 1 && !base_control(es, n) {
             say(es, "display:inline-block;vertical-align:text-bottom;background-color:field;border-radius:2px;white-space:nowrap;");
         }
     }

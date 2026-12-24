@@ -1277,6 +1277,7 @@ fn h_body_start(es: Es&, name: i64, c: i64) {
         },
         HT_SELECT => {
             if h_scope(es, HT_SELECT, 0) >= 0 { h_pop_until(es, HT_SELECT); return; }
+            if es.h.frag && es.h.ctx == A_SELECT && es.h.ctx_ns == 0 { return; }
             h_reconstruct(es);
             h_insert(es, name);
             es.h.frameset_ok = false;
@@ -1957,6 +1958,43 @@ fn h_defined(es: Es&, name: i64) -> bool {
     let key = intern(es, is_name);
     return es.protos.contains(key + base);
 }
+// A <selectedcontent> shows a copy of the option that is selected. That is
+// made when the option starts and when it is complete, before what follows.
+fn h_option_step(es: Es&, name: i64, starts: bool) -> bool {
+    var any = false;
+    while es.hp_options.len > 0 {
+        let o = es.hp_options[es.hp_options.len - 1];
+        if h_on_stack(es, o) >= 0 { break; }
+        es.hp_seen.push(o);
+        es.hp_options.resize(es.hp_options.len - 1);
+        any = true;
+    }
+    if !starts || h_len(es) == 0 { return any; }
+    let t = h_top(es);
+    if es.nodes[t].ns != 0 || es.nodes[t].name != name { return any; }
+    if name == A_OPTION { es.hp_options.push(t); }
+    else if name != A_SELECTEDCONTENT { return any; }
+    es.hp_seen.push(t);
+    return true;
+}
+// Will this end tag, of a formatting element, close the open option and take
+// from it what it has? Then the copy is made first.
+fn h_option_leaves(es: Es&, name: i64) -> bool {
+    if es.hp_options.len == 0 { return false; }
+    let o = es.hp_options[es.hp_options.len - 1];
+    let at = h_on_stack(es, o);
+    if at < 0 { return false; }
+    let fi = h_fmt_tag(es, tag_code(es, name));
+    if fi < 0 || node_code(es, es.hp_fmt[fi]) != tag_code(es, name) { return false; }
+    let start = h_on_stack(es, es.hp_fmt[fi]);
+    if start < 0 || start > at { return false; }
+    var far = start + 1;
+    while far < es.hp_stack.len && !h_special(es, es.hp_stack[far]) { far += 1; }
+    if far <= at || far >= es.hp_stack.len { return false; }
+    es.hp_options.resize(es.hp_options.len - 1);
+    es.hp_seen.push(o);
+    return true;
+}
 fn h_run(es: Es&) -> i64 {
     while es.h.pos < es.h.end {
         let p = es.h.pos;
@@ -1995,6 +2033,7 @@ fn h_run(es: Es&) -> i64 {
                         if !es.h.final { es.h.pos = p; }
                         return -1;
                     }
+                    if d == '/' && es.any_content && !es.h.whole && h_option_leaves(es, name) { es.h.pos = p; return HP_INSERTED; }
                     if d == '/' { h_end(es, name); }
                     else if es.hp_prebuilt >= 0 {
                         h_start(es, name);
@@ -2005,6 +2044,7 @@ fn h_run(es: Es&) -> i64 {
                         return HP_CONSTRUCT;
                     } else { h_start(es, name); }
                     if es.h.script >= 0 { let s = es.h.script; es.h.script = -1; return s; }
+                    if es.any_content && !es.h.whole && h_option_step(es, name, d != '/') { return HP_INSERTED; }
                     continue;
                 }
                 if d == '!' || d == '?' || (d == '/' && p + 2 < end) {
@@ -2136,6 +2176,7 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
     es.h.end = s.start + s.len;
     es.h.final = true;
     es.h.frag = true;
+    es.h.whole = true; // nothing runs before it's done
     es.h.scripting = es.h.scripting && scripts;
     if ctx < 0 {
         es.h.frag = false;

@@ -14,9 +14,9 @@ fn permission_control(name: i64) -> bool {
 var A_SELECT: i64 = -1; var A_BUTTON: i64 = -1; var A_A: i64 = -1; var A_HREF: i64 = -1;
 var A_SRC: i64 = -1; var A_IMG: i64 = -1; var A_SVG: i64 = -1; var A_TABLE: i64 = -1;
 var A_TBODY: i64 = -1; var A_TR: i64 = -1; var A_TD: i64 = -1; var A_TH: i64 = -1;
-var A_HIDDEN: i64 = -1; var A_DISABLED: i64 = -1; var A_CHECKED: i64 = -1; var A_SELECTED: i64 = -1;
+var A_DATALIST: i64 = -1; var A_HIDDEN: i64 = -1; var A_DISABLED: i64 = -1; var A_CHECKED: i64 = -1; var A_SELECTED: i64 = -1;
 var A_DIV: i64 = -1; var A_SPAN: i64 = -1; var A_FORM: i64 = -1; var A_LABEL: i64 = -1;
-var A_FIELDSET: i64 = -1; var A_LEGEND: i64 = -1; var A_OPTGROUP: i64 = -1; var A_DETAILS: i64 = -1;
+var A_FIELDSET: i64 = -1; var A_LEGEND: i64 = -1; var A_OPTGROUP: i64 = -1; var A_SELECTEDCONTENT: i64 = -1; var A_DETAILS: i64 = -1;
 var A_SUMMARY: i64 = -1; var A_OPEN: i64 = -1; var A_READONLY: i64 = -1; var A_REQUIRED: i64 = -1;
 var A_PLACEHOLDER: i64 = -1; var A_SLOT: i64 = -1; var A_IFRAME: i64 = -1; var A_CANVAS: i64 = -1;
 var A_META: i64 = -1; var A_BASE: i64 = -1; var A_FRAME: i64 = -1;
@@ -57,13 +57,13 @@ fn dom_init(es: Es&) {
     A_TBODY = atom(es, "tbody"); A_TR = atom(es, "tr"); A_TD = atom(es, "td"); A_TH = atom(es, "th");
     A_HIDDEN = atom(es, "hidden"); A_DISABLED = atom(es, "disabled"); A_CHECKED = atom(es, "checked"); A_SELECTED = atom(es, "selected");
     A_DIV = atom(es, "div"); A_SPAN = atom(es, "span"); A_FORM = atom(es, "form"); A_LABEL = atom(es, "label");
-    A_FIELDSET = atom(es, "fieldset"); A_LEGEND = atom(es, "legend"); A_OPTGROUP = atom(es, "optgroup"); A_DETAILS = atom(es, "details");
+    A_FIELDSET = atom(es, "fieldset"); A_LEGEND = atom(es, "legend"); A_OPTGROUP = atom(es, "optgroup"); A_SELECTEDCONTENT = atom(es, "selectedcontent"); A_DETAILS = atom(es, "details");
     A_SUMMARY = atom(es, "summary"); A_OPEN = atom(es, "open"); A_READONLY = atom(es, "readonly"); A_REQUIRED = atom(es, "required");
     A_PLACEHOLDER = atom(es, "placeholder"); A_SLOT = atom(es, "slot"); A_IFRAME = atom(es, "iframe"); A_CANVAS = atom(es, "canvas");
     A_META = atom(es, "meta"); A_BASE = atom(es, "base"); A_FRAME = atom(es, "frame");
     A_WIDTH = atom(es, "width"); A_HEIGHT = atom(es, "height"); A_LINK = atom(es, "link"); A_REL = atom(es, "rel");
     A_MEDIA = atom(es, "media"); A_VIDEO = atom(es, "video"); A_UL = atom(es, "ul"); A_OL = atom(es, "ol");
-    A_HR = atom(es, "hr"); A_PRE = atom(es, "pre"); A_MULTIPLE = atom(es, "multiple"); A_SIZE = atom(es, "size");
+    A_HR = atom(es, "hr"); A_DATALIST = atom(es, "datalist"); A_PRE = atom(es, "pre"); A_MULTIPLE = atom(es, "multiple"); A_SIZE = atom(es, "size");
     A_ROWS = atom(es, "rows"); A_COLS = atom(es, "cols"); A_COLSPAN = atom(es, "colspan"); A_ROWSPAN = atom(es, "rowspan");
     A_ALIGN = atom(es, "align"); A_VALIGN = atom(es, "valign"); A_BGCOLOR = atom(es, "bgcolor"); A_BORDER = atom(es, "border");
     A_START_ATTR = atom(es, "start"); A_VALUE_ATTR = atom(es, "value"); A_NAME_ATTR = atom(es, "name");
@@ -111,6 +111,7 @@ fn backend_node(es: const Es&, id: i64) -> i64 {
 fn node_new(es: Es&, kind: i64, name: i64) -> i64 {
     if kind == NK_ELEMENT && name >= 0 {
         es.doc_tags_bloom = es.doc_tags_bloom | ((1 as u64) << ((name & 63) as u64));
+        if name == A_SELECTEDCONTENT { es.any_content = true; }
     }
     var trace: i32 = -1;
     var epoch: i32 = 0;
@@ -326,7 +327,7 @@ fn touch_attr(es: Es&, n: i64, name: i64, was: i64, now: i64) {
 fn has_gate_active(es: const Es&) -> bool {
     let m = es.has_gate_mask;
     if m == 0 { return false; }
-    if es.forced_pseudo.count > 0 { return true; }
+    if es.forced_pseudo.count > 0 || es.pressed >= 0 { return true; }
     if (m & 1) != 0 && es.focus >= 0 { return true; }
     if (m & 2) != 0 && es.hover >= 0 { return true; }
     if (m & 8) != 0 && es.tops.len > 0 { return true; }

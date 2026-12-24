@@ -138,7 +138,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("select:is([size],[multiple]) option{line-height:normal}\n");
     // A focused list box keeps the selected foreground and background
     // even when an author sets important colors on the option.
-    let list_box = "select:is([multiple],[size]:not([size='1'],[size='0'],[size='']))";
+    let list_box = "select:is([multiple],[size]:not([size='1'],[size='0'],[size=''])):not(:-ks-base)";
     b.append(list_box); b.append(" option:checked{background-color:#cecece;color:#101010}\n");
     b.append(list_box); b.append(" option:checked:disabled,");
     b.append(list_box); b.append(":disabled option:checked{color:graytext}\n");
@@ -171,6 +171,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("[popover]:popover-open::backdrop{pointer-events:none}\n");
     b.append("option,optgroup{display:block}\n");
     b.append("slot{display:contents}\n");
+    ua_base_select(b);
     b.append("marquee{display:inline-block;width:-webkit-fill-available;overflow:hidden;white-space:nowrap;text-align:initial}\n");
     b.append("ruby{display:ruby}rb{display:ruby-base}rtc{display:ruby-text-container;font-size:50%}rtc>rt{font-size:inherit}rt{display:ruby-text;font-size:50%;line-height:normal;text-align:start;text-emphasis:none}ruby,rt{text-indent:0}\n");
     b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
@@ -180,6 +181,26 @@ fn ua_css(b: u8[>..]&) {
     b.append("::view-transition-image-pair(*){display:block;position:absolute;inset:0}::view-transition-group-children(*){display:block;position:absolute;inset:0;border-style:solid;border-color:transparent}\n");
     b.append("::view-transition-old(*),::view-transition-new(*){display:block;position:absolute;inset-block-start:0;inline-size:100%;block-size:auto}\n");
     b.append("::view-transition-image-pair(*),::view-transition-group-children(*),::view-transition-old(*),::view-transition-new(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit;animation-timing-function:inherit;animation-iteration-count:inherit;animation-direction:inherit;animation-play-state:inherit}\n");
+}
+
+fn ua_base_select(b: u8[>..]&) {
+    // Controls that ask for `appearance: base-select`. What is written here
+    // is in the standard, so that a page can count on it.
+    b.append("select:-ks-base{box-sizing:border-box;display:inline-flex;gap:.5em;padding-block:.25em;padding-inline:.5em;border:1px solid currentColor;border-radius:.5em;background-color:transparent;color:inherit;font:inherit;letter-spacing:inherit;word-spacing:inherit;text-transform:inherit;text-indent:inherit;text-shadow:inherit;text-align:inherit;white-space:initial;overflow:visible;user-select:none;min-inline-size:calc-size(auto,max(size,24px));min-block-size:calc-size(auto,max(size,24px,1lh))}\n");
+    b.append("select:-ks-base:enabled:hover{background-color:color-mix(in oklab,currentColor 10%,transparent)}select:-ks-base:enabled:active{background-color:color-mix(in oklab,currentColor 20%,transparent)}\n");
+    b.append("select:-ks-base:disabled{color:color-mix(in oklab,currentColor 50%,transparent)}\n");
+    b.append("select>button:-ks-select-button:-ks-base{all:unset;display:contents!important}\n");
+    b.append("select::picker-icon{content:counter(fake-counter-name,disclosure-open);display:block;margin-inline-start:auto}\n");
+    b.append("::picker(select){display:block}::picker(select):not(:popover-open){display:none}::picker(select):not(:-ks-base){display:none!important}::picker(select)::backdrop{display:block;position:fixed;inset:0;pointer-events:none}\n");
+    b.append("::picker(select):-ks-base{position:fixed;inset:auto;box-sizing:border-box;width:fit-content;height:fit-content;margin:0;border:1px solid;padding:0;color:canvastext;background-color:canvas;overflow:auto;min-inline-size:anchor-size(self-inline);min-block-size:1lh;max-block-size:stretch;position-area:block-end span-inline-end;position-try-order:most-block-size;position-try-fallbacks:block-start span-inline-end,block-end span-inline-start,block-start span-inline-start}\n");
+    b.append("option:-ks-base{font-weight:inherit;min-inline-size:24px;min-block-size:max(24px,1lh);padding-inline:.5em;padding-block-end:0;display:flex;align-items:center;gap:.5em;white-space:nowrap;line-height:inherit}\n");
+    b.append("option:-ks-base::checkmark{content:'\\2713'/''}option:-ks-base:not(:checked)::checkmark{visibility:hidden}\n");
+    b.append("option:-ks-base:enabled:hover{background-color:color-mix(in oklab,currentColor 10%,transparent)}option:-ks-base:enabled:active{background-color:color-mix(in oklab,currentColor 20%,transparent)}\n");
+    b.append("option:-ks-base:disabled{color:color-mix(in oklab,currentColor 50%,transparent)}\n");
+    b.append("select:-ks-base[hidden],option:-ks-base[hidden]{display:none}optgroup:-ks-base{color:inherit;white-space:inherit}optgroup:-ks-base:disabled{color:color-mix(in oklab,currentColor 50%,transparent)}optgroup option:-ks-base{padding-left:.5em;font-weight:normal}optgroup legend:-ks-base{padding-inline:.5em;min-block-size:1lh}select hr:-ks-base{margin:.5em auto;border:1px inset}\n");
+    // A list is a box that scrolls, as tall as its size says.
+    b.append("select:-ks-base:-ks-list{display:inline-block;box-sizing:content-box;padding:0;border-radius:0;overflow:auto;gap:normal;white-space:normal;vertical-align:baseline;background-color:transparent;cursor:auto}\n");
+    b.append("select:-ks-list:disabled option:-ks-base:disabled,select:-ks-list optgroup:disabled option:-ks-base:not([disabled]):disabled{color:inherit}select:-ks-list option:-ks-base{line-height:inherit;cursor:auto}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
@@ -327,6 +348,7 @@ fn css_init(es: Es&) {
     // Colours were unknown while the initial values were read.
     var ub: u8[>..] = [];
     ua_css(ub);
+    es.w_base_select = atom(es, "base-select");
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
     var mb: u8[>..] = [];
@@ -1809,6 +1831,8 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         css_push(es, id, cv_kw(t.s), imp);
         return;
     }
+    // The word for every control isn't known yet, so a declaration of it counts for nothing.
+    if id == X_APPEARANCE && n == 1 && t.t == VT_IDENT && str_eq_ascii(es, t.s, "base") { return; }
     if id == X_FONT_WEIGHT && n != 1 { return; }
     if ty == 'l' && t.t == VT_FUNC && css_is_math(es, t.s) && cq_dimension(es, t) == CQ_NUMBER { return; }
     if id == X_FONT_WEIGHT && t.t == VT_IDENT && t.s == W_BOLD { css_push(es, id, CVal { k: CV_NUM, a: 700.0 }, imp); return; }
@@ -4784,7 +4808,7 @@ fn style_update(es: Es&) {
     cls_cache_gen += 1;
     cur_style_root = es.doc;
     let sh_base = !sweep_images && !tag_rf_over && !cls_rf_over &&
-        !es.doc_quirks && es.hover < 0 && es.forced_pseudo.count == 0 &&
+        !es.doc_quirks && es.hover < 0 && es.pressed < 0 && es.forced_pseudo.count == 0 &&
         es.tops.len == 0 && !es.pseudo_motion && !es.cq_used && es.funcs.count == 0 &&
         es.ua_sheet >= 0 && es.act.len > 0;
     el_sh_active = sh_base;
@@ -5450,7 +5474,7 @@ recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i6
         let eb = if b.extra >= 0 { es.style_ext[b.extra] } else { StyleExtra {} };
         if ea.alignment != eb.alignment || ea.full != eb.full || ea.try_priority != eb.try_priority ||
            ea.zoom != eb.zoom || ea.first_line != eb.first_line || ea.marker != eb.marker ||
-           ea.backdrop != eb.backdrop { return false; }
+           ea.backdrop != eb.backdrop || ea.glyph != eb.glyph { return false; }
         if (ea.before < 0) != (eb.before < 0) || (ea.after < 0) != (eb.after < 0) { return false; }
         if ea.before >= 0 && ea.before != eb.before {
             if depth > 0 || !styles_paint_only_check(es, -1, ea.before, eb.before, 1) { return false; }
@@ -6104,8 +6128,7 @@ fn style_motion_fast(es: Es&, c: i64) -> bool {
     if !hit { return false; }
     let mb: MotionBase = hit;
     if mb.style < 0 || (mb.style as i64) >= es.styles.len || (mb.rule_gen as i64) != rule_idx_gen { return false; }
-    var pn = style_parent(es, c);
-    if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[c].parent == pn { let s = slot_of(es, c); if s >= 0 { pn = s; } }
+    let pn = flat_up(es, c);
     if pn < 0 || es.nodes[pn].style != mb.parent { return false; }
     let slot = dict_or(es.css_slot, c, -1);
     let is_held = slot >= 0 && es.css_held[slot];
@@ -6248,6 +6271,26 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
             else if c == es.flow_node && es.flow_inline && !es.sx_style_attr && !es.box_inherited &&
                 !es.cq_used && !es.css_motion && es.css_moving.len == 0 && es.css_easing.len == 0 { return; }
         }
+    }
+    if es.nodes[c].name == A_SELECT || es.nodes[c].ns == NS_PICKER {
+        // What a select offers inherits from its picker, all but the button.
+        let sel = if es.nodes[c].ns == NS_PICKER { es.nodes[c].parent as i64 } else { c };
+        let pick = picker_of(es, sel);
+        if pick >= 0 {
+            let button = select_button(es, sel);
+            if c == sel {
+                style_branch(es, pick, recurse_forced);
+                if button >= 0 { style_branch(es, button, recurse_forced); }
+                return;
+            }
+            var k = es.nodes[sel].first;
+            while k >= 0 {
+                if k != button && es.nodes[k].kind == NK_ELEMENT { style_branch(es, k, recurse_forced); }
+                k = es.nodes[k].next;
+            }
+            return;
+        }
+        if c != sel { return; }
     }
     if !recurse_forced && style_targeted { return; }
     let csh = nd_shadow(es, c);
@@ -6429,6 +6472,10 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                 }
             } else {
                 style_element(es, c);
+                if es.nodes[c].name == A_SELECT && es.nodes[c].ns == 0 {
+                    let pick = picker_of(es, c);
+                    if pick >= 0 { style_element(es, pick); }
+                }
                 if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
             }
             if csh >= 0 {
@@ -6509,9 +6556,11 @@ fn motion_style(es: const Es&, n: i64, part: i64) -> i64 {
     if part == 2 { return st_after(es, st); }
     if part == 4 { return st_first_line(es, st); }
     if part == MOTION_BACKDROP { return st_backdrop(es, st); }
+    if part == MOTION_GLYPH { return st_glyph(es, st); }
     return st_marker(es, st);
 }
-fn motion_name(es: Es&, part: i64) -> i64 {
+fn motion_name(es: Es&, part: i64, n: i64) -> i64 {
+    if part == MOTION_GLYPH { return glyph_name(es, n); }
     if part == 1 { return W_BEFORE; }
     if part == 2 { return W_AFTER; }
     if part == 3 { return atom(es, "marker"); }
@@ -7333,6 +7382,14 @@ fn css_index(es: Es&) {
         } else if kind == 5 {
             bit = bit | (1 << (8 + what));
         }
+        if r.pe >= 0 && pe_starts(es, r.pe, "picker::") {
+            // Also a rule for that part of any element, as the quick checks see it.
+            let s = es.strs[r.pe];
+            let part = intern(es, str_slice(es, r.pe, 8, s.len));
+            let had = dict_or(es.rule_pes, part, 0);
+            es.rule_pes.insert(part, had | bit);
+            if str_eq_ascii(es, part, "first-line") { pe_line = part; }
+        }
         let prev = dict_or(es.rule_pes, r.pe, 0);
         let mask = prev | bit;
         es.rule_pes.insert(r.pe, mask);
@@ -7421,8 +7478,26 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
         css_match_finish(es);
         return;
     }
-    css_match_collect(es, n, pe);
+    css_match_part(es, n, pe);
     css_match_finish(es);
+}
+// Collect the rules for a part of an element, or of a select's picker: those
+// name the select, then its picker and perhaps more.
+fn css_match_part(es: Es&, n: i64, pe: i64) {
+    if es.nodes[n].ns != NS_PICKER { css_match_collect(es, n, pe); return; }
+    var name = atom(es, "picker");
+    if pe >= 0 {
+        let u0 = es.units.len;
+        units_ascii(es, "picker::");
+        units_add(es, pe);
+        name = intern(es, str_from_tail(es, u0));
+    }
+    css_match_collect(es, es.nodes[n].parent, name);
+}
+// The pseudo-element that a control in its base look draws a sign with.
+fn glyph_name(es: Es&, n: i64) -> i64 {
+    if es.nodes[n].name == A_SELECT { return atom(es, "picker-icon"); }
+    return atom(es, "checkmark");
 }
 fn css_match_finish(es: Es&) {
     es.mroots.clear();
@@ -7613,7 +7688,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             let p = es.nodes[n].parent;
             if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_pseudo_cand(es, pe, PS_ROOT); }
         }
-        let has_fp = es.forced_pseudo.count > 0;
+        let has_fp = es.forced_pseudo.count > 0 || es.pressed >= 0;
         if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS); }
         if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_VISIBLE); }
         if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_WITHIN); }
@@ -7645,7 +7720,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
     let np = es.nodes[n].parent;
     let slot = if np >= 0 && es.nodes[np].kind == NK_ELEMENT && nd_shadow(es, np) >= 0 { slot_of(es, n) } else { -1 };
     let filtered = es.rule_cand.len > 1 && bl_ready(es, n);
-    let no_fp = es.forced_pseudo.count == 0;
+    let no_fp = es.forced_pseudo.count == 0 && es.pressed < 0;
     let no_hover = no_fp && es.hover < 0;
     let no_focus = no_fp && es.focus < 0;
     let has_starting = es.starting_rules.count > 0;
@@ -7766,8 +7841,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
     }
 }
 fn style_element(es: Es&, n: i64) {
-    var pn = style_parent(es, n);
-    if pn >= 0 && nd_shadow(es, pn) >= 0 && es.nodes[n].parent == pn { let s = slot_of(es, n); if s >= 0 { pn = s; } }
+    let pn = flat_up(es, n);
     var parent: i64 = -1;
     if pn >= 0 { parent = es.nodes[pn].style; }
     style_under(es, n, parent);
@@ -7864,7 +7938,7 @@ fn motion_start(es: Es&, n: i64, parent: i64, inl: i64) -> i64 {
     if es.mhosts.len > w { es.mhosts.resize(w); }
     return es.styles[st].values;
 }
-fn style_under(es: Es&, n: i64, parent: i64) {
+recursive fn style_under(es: Es&, n: i64, parent: i64) {
     es.mlist.clear();
     es.mkeys.clear();
     es.mroots.clear();
@@ -7917,6 +7991,18 @@ fn style_under(es: Es&, n: i64, parent: i64) {
         style_fix(es, st, n);
         shared_save(es, key, st, inl);
     }
+    if es.nodes[n].name == A_SELECT && es.nodes[n].ns == 0 || es.nodes[n].ns == NS_PICKER {
+        // The browser's own rules for a control depend on its appearance.
+        let base = s_kw(es, st, X_APPEARANCE) == es.w_base_select;
+        let state = es.nodes[n].state as i64;
+        if base && es.nodes[n].ns == 0 && !is_list(es, n) { picker_make(es, n); }
+        if base != (state & SELECT_BASE != 0) {
+            es.nodes[n].state = (state ^ SELECT_BASE) as! u16;
+            es.layout_struct_dirty = true;
+            style_under(es, n, parent);
+            return;
+        }
+    }
     var mb_base: i64 = -1;
     var mb_imp: i64 = 0;
     var mb_moving = false;
@@ -7947,12 +8033,14 @@ fn style_under(es: Es&, n: i64, parent: i64) {
            can_match_pseudo_content(es, n, nm, 1, pe_b_c_any, pe_b_c_has_tag, pe_b_c_has_cls, pe_b_c_has_attr, pe_b_c_tag[..], pe_b_c_cls[..], pe_b_c_attr[..]) {
             b = style_pseudo(es, st, n, W_BEFORE, false);
         }
+        if es.nodes[n].ns == NS_PICKER { b = style_pseudo(es, st, n, W_BEFORE, false); }
         st_set_before(es, st, b);
         var a: i64 = -1;
         if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) &&
            can_match_pseudo_content(es, n, nm, 2, pe_a_c_any, pe_a_c_has_tag, pe_a_c_has_cls, pe_a_c_has_attr, pe_a_c_tag[..], pe_a_c_cls[..], pe_a_c_attr[..]) {
             a = style_pseudo(es, st, n, W_AFTER, false);
         }
+        if es.nodes[n].ns == NS_PICKER { a = style_pseudo(es, st, n, W_AFTER, false); }
         st_set_after(es, st, a);
         if pe_line >= 0 {
             let line = style_pseudo(es, st, n, pe_line, false);
@@ -7969,6 +8057,10 @@ fn style_under(es: Es&, n: i64, parent: i64) {
                 }
                 break;
             }
+        }
+        if es.nodes[n].ns == 0 && (nm == A_OPTION || nm == A_SELECT && !is_list(es, n)) && base_control(es, n) {
+            let g = style_pseudo(es, st, n, glyph_name(es, n), false);
+            if g >= 0 { let x = st_ext_at(es, st); es.style_ext[x].glyph = g as i32; }
         }
         if (es.any_marker || es.pseudo_motion && es.css_over.contains(motion_key(n, 3))) && list_display(s_kw(es, st, X_DISPLAY)) {
             let m = style_pseudo(es, st, n, atom(es, "marker"), false);
@@ -8006,9 +8098,10 @@ fn style_pseudo(es: Es&, st: i64, n: i64, pe: i64, all: bool) -> i64 {
     let marker = str_eq_ascii(es, pe, "marker");
     let line = str_eq_ascii(es, pe, "first-line");
     let back = str_eq_ascii(es, pe, "backdrop");
-    let part = if back { MOTION_BACKDROP } else if line { 4 } else if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
+    let glyph = !all && (str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "picker-icon"));
+    let part = if back { MOTION_BACKDROP } else if glyph { MOTION_GLYPH } else if line { 4 } else if marker { 3 } else { if pe == W_BEFORE { 1 } else { 2 } };
     var starting: i64 = -1;
-    if !all && (back || line || marker || pe == W_BEFORE || pe == W_AFTER) {
+    if !all && (back || line || marker || glyph || pe == W_BEFORE || pe == W_AFTER) {
         motion_match(es, n, pe, motion_key(n, part));
         if es.matched_starting {
             es.hints.clear();
@@ -8112,8 +8205,8 @@ fn highlight_style(es: Es&, st: i64, pe: i64) -> HighlightStyle {
         es.mkeys.clear();
         es.mroots.clear();
         es.mhosts.clear();
-        css_match_collect(es, n, any);
-        if pe != any { css_match_collect(es, n, pe); }
+        css_match_part(es, n, any);
+        if pe != any { css_match_part(es, n, pe); }
         css_match_finish(es);
         if es.mlist.len > 0 {
             let ps = highlight_base(es, n, base, h);
@@ -8162,6 +8255,16 @@ fn style_displayed(es: const Es&, st: i64) -> bool {
     var p = st;
     while p >= 0 {
         if s_kw(es, p, X_DISPLAY) == W_NONE { return false; }
+        p = es.styles[p].parent;
+    }
+    return true;
+}
+// The same, but an element that a transition may keep in view as it goes still
+// counts: what is in it can start transitions of its own then.
+fn style_rendered(es: const Es&, st: i64) -> bool {
+    var p = st;
+    while p >= 0 {
+        if s_kw(es, p, X_DISPLAY) == W_NONE && !(es.styles[p].extra >= 0 && es.style_ext[es.styles[p].extra].leaving) { return false; }
         p = es.styles[p].parent;
     }
     return true;
@@ -8230,8 +8333,8 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // finishes. The animation layer checks the per-property behavior list.
     let hidden = s_kw(es, st, X_DISPLAY) == W_NONE;
     let behavior = sv(es, st, X_TRANSITION_BEHAVIOR);
-    let rendered = d.k == CV_STR && style_displayed(es, es.styles[st].parent);
-    let discrete = behavior.k == CV_STR && !str_eq_ascii(es, behavior.s, "normal");
+    let rendered = d.k == CV_STR && style_rendered(es, es.styles[st].parent);
+    let discrete = (behavior.k == CV_STR || behavior.k == CV_KW) && !str_eq_ascii(es, behavior.s, "normal");
     if rendered && (!hidden || discrete) {
         let s = es.strs[d.s];
         for i in s.len { let c = es.units[s.start + i] as i64; if c >= '1' && c <= '9' { on = true; } }
@@ -8241,7 +8344,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
     // A transition with a zero *new* duration can still be running.
     // Report changes to its destination until the last overlay is gone.
     // Otherwise an interrupted sample becomes the next before-change style.
-    if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && style_displayed(es, es.styles[st].parent) {
+    if on || over >= 0 && slot >= 0 && es.css_held[slot] && !hidden && style_rendered(es, es.styles[st].parent) {
         if key != n { es.pseudo_motion = true; }
         if on {
             es.css_easing.push(key);
@@ -8255,7 +8358,7 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
         }
         let prev = if key == n { es.nodes[n].values_prev as i64 } else { dict_or(es.pseudo_prev, key, -1) };
         var held = es.css_held[slot] && (key == n || prev >= 0);
-        if !held && starting >= 0 && es.cvals[starting + X_DISPLAY].s != W_NONE {
+        if (!held || es.css_base[slot * NX + X_DISPLAY].s == W_NONE) && starting >= 0 && es.cvals[starting + X_DISPLAY].s != W_NONE {
             for p in NX { es.css_base[slot * NX + p] = es.cvals[starting + p]; }
             held = true;
         }
@@ -8271,6 +8374,10 @@ fn style_motion(es: Es&, st: i64, n: i64, inl: i64, key: i64, starting: i64) {
         if dest >= 0 { motion_swap(es, st, dest); }
         // display:none has no before-change style for an entrance.
         if held && es.css_base[slot * NX + X_DISPLAY].s != W_NONE {
+            if hidden && on && discrete {
+                let names = sv(es, st, X_TRANSITION_PROPERTY);
+                if (names.k == CV_STR || names.k == CV_KW) && (has_word(es, names.s, "display") || has_word(es, names.s, "all")) { let x = st_ext_at(es, st); es.style_ext[x].leaving = true; }
+            }
             for p in NX {
                 let a = es.css_base[slot * NX + p];
                 let b = es.cvals[es.styles[st].values + p];
@@ -8429,7 +8536,7 @@ fn style_values(es: Es&, n: i64, text: i64, part: i64) -> i64 {
     es.mroots.clear();
     es.mhosts.clear();
     es.hints.clear();
-    let pe = motion_name(es, part);
+    let pe = motion_name(es, part, n);
     css_match_rules(es, n, pe);
     if part == 0 { style_hints(es, n); }
     style_outside(es);
@@ -10859,6 +10966,12 @@ recursive fn style_put(es: Es&, st: i64, p: i64, v: CVal) {
     }
     if v.k == CV_KW {
         let w = v.s;
+        if w == W_INHERIT && p == X_DISPLAY && es.nodes[es.styles[st].node].ns == 0 && es.nodes[es.styles[st].node].parent >= 0 &&
+           is_el(es, es.nodes[es.styles[st].node].parent, A_SELECT) {
+            // What is in a select is slotted, and the slot has no box.
+            es.cvals[at] = cv_kw(W_CONTENTS);
+            return;
+        }
         if w == W_INHERIT || (w == W_UNSET && es.css_inh[p]) {
             if w == W_INHERIT && !es.css_inh[p] {
                 if p < 64 { es.inh_used0 = es.inh_used0 | ((1 as u64) << (p as u64)); }
@@ -11393,7 +11506,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     }
     // Single-row selects clip even when an author requests overflow.
     // List boxes use overridable defaults on their logical axes.
-    if es.nodes[n].name == A_SELECT && es.nodes[n].ns == 0 && list_rows(es, n) <= 1 {
+    if es.nodes[n].name == A_SELECT && es.nodes[n].ns == 0 && list_rows(es, n) <= 1 && !base_control(es, n) {
         es.cvals[at + X_OVERFLOW_X] = cv_kw(W_CLIP);
         es.cvals[at + X_OVERFLOW_Y] = cv_kw(W_CLIP);
     }

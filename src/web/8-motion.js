@@ -6,7 +6,7 @@ const MOTION = $.symbol('animation');
 // separate from an effect's mutable target and pseudoElement.
 const pseudoBoxes = new WeakMap();
 const pseudoNames = [null, '::before', '::after', '::marker', '::first-line', '::backdrop'];
-const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : pe === '::first-line' ? 4 : pe === '::backdrop' ? 5 : 0;
+const pseudoPart = pe => pe === '::before' ? 1 : pe === '::after' ? 2 : pe === '::marker' ? 3 : pe === '::first-line' ? 4 : pe === '::backdrop' ? 5 : pe === '::checkmark' || pe === '::picker-icon' ? 6 : 0;
 const boxFor = (node, part) => {
   let boxes = pseudoBoxes.get(node);
   if (!boxes) pseudoBoxes.set(node, boxes = []);
@@ -14,18 +14,27 @@ const boxFor = (node, part) => {
 };
 const boxNode = box => Array.isArray(box) ? box[0] : box;
 const boxPart = box => Array.isArray(box) ? box[1] : 0;
-const boxPseudo = box => pseudoNames[boxPart(box)];
+const boxPseudo = box => boxPart(box) === 6 ? ($.name(box[0]) === 'select' ? '::picker-icon' : '::checkmark') : pseudoNames[boxPart(box)];
 const effectBox = s => {
   if (!s.pseudo || !s.target) return s.target;
   const part = pseudoPart(s.pseudo);
-  return part ? boxFor(s.target, part) : null;
+  if (!part) return null;
+  const box = boxFor(s.target, part);
+  return part === 6 && boxPseudo(box) !== s.pseudo ? null : box;
 };
-// A pseudo-element of a view transition is animated as the node it has, when
-// it is there. Pages see the element it is in, and its name.
+// A pseudo-element of a view transition, or a select's picker, is animated as
+// the node it has, when it is there. Pages see the element it is in, and its
+// name.
+const ownNode = n => $.ns(n) === VT_NS || $.ns(n) === PICKER_NS;
 const effectTarget = (target, pseudo) => {
-  if (target && $.ns(target) === VT_NS) [target, pseudo] = publicEffect({ target, pseudo });
+  if (target && ownNode(target)) [target, pseudo] = publicEffect({ target, pseudo });
   const node = target && pseudo && pseudo.startsWith('::view-transition') && vtNode(target, pseudo);
-  return node ? [node, null] : [target, pseudo];
+  if (node) return [node, null];
+  if (target && pseudo && pseudo.startsWith('::picker(')) {
+    const picker = $.name(target) === 'select' && $.ns(target) === 0 && $.picker(target);
+    if (picker) return [picker, pseudo.slice(16) || null];
+  }
+  return [target, pseudo];
 };
 // Declarative SVG animation shares the cascade override with CSS and
 // script effects. Preserve each layer when only the other one changes.
@@ -160,7 +169,7 @@ const animationListOrder = (a, b) => {
       if (!(pos & 1)) return pos & 4 ? -1 : 1;
     } else if (x.box !== y.box) {
       // The element precedes ::marker, ::before, then ::after.
-      const order = [0, 2, 3, 1, 4];
+      const order = [0, 2, 3, 1, 4, 5, 6];
       return order[boxPart(x.box)] - order[boxPart(y.box)];
     } else if (x.kind === 'transition') {
       return x.generation - y.generation || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
@@ -1788,7 +1797,7 @@ const animationPseudo = value => {
   const raw = str(value), paren = raw.indexOf('(');
   let name = paren < 0 ? lc(raw) : lc(raw.slice(0, paren)) + raw.slice(paren);
   if (/^:(before|after|first-line|first-letter)$/.test(name)) name = ':' + name;
-  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|(?:highlight|part)\([^)]+\))$/.test(name)) {
+  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|checkmark|picker-icon|picker\(select\)(?:::(?:before|after|first-line|first-letter|backdrop))?|(?:highlight|part)\([^)]+\))$/.test(name)) {
     const v = vtParse(raw);
     if (v && raw.startsWith('::')) return vtText([null, ...v]);
     fail('SyntaxError', 'Invalid animation pseudo-element');
@@ -3399,7 +3408,7 @@ const dispatchMotion = () => {
   }
   for (const {a, type, elapsed} of events) {
     const st = a[MOTION], css = st.kind === 'css';
-    const inTree = $.ns(st.target) === VT_NS && publicEffect({ target: st.target });
+    const inTree = ownNode(st.target) && publicEffect({ target: st.target, pseudo: boxPseudo(st.box) });
     const init = { bubbles:true, animation:a, pseudoElement:inTree ? inTree[1] : boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
     if (css) init.animationName = st.name;
     else init.propertyName = st.name;

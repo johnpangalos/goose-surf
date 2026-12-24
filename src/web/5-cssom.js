@@ -62,7 +62,8 @@ const compound = (T, i, o) => {
         if (o.noPseudo) return null;
         if (pe) {
           const okPair = pe.startsWith('::part(') ? (!p.startsWith('::part(') && !p.startsWith('::slotted('))
-            : pe.startsWith('::slotted(') ? /^::(before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection|target-text|spelling-error|grammar-error|search-text|highlight\()/.test(p)
+            : pe.startsWith('::slotted(') ? /^::(before|after|marker|placeholder|file-selector-button|first-line|first-letter|selection|target-text|spelling-error|grammar-error|search-text|checkmark|picker-icon|picker\(|highlight\()/.test(p)
+            : pe.startsWith('::picker(') ? /^::(picker\(|before|after|marker|placeholder|backdrop|first-line|first-letter|selection|target-text|spelling-error|grammar-error|search-text|highlight\()/.test(p)
             : (pe === '::before' || pe === '::after') ? (p === '::marker' || p === '::column')
             : (pe === '::column' || pe === '::before::column' || pe === '::after::column') ? p === '::scroll-marker'
             : pe === '::details-content' ? (p === '::before' || p === '::after')

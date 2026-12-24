@@ -3722,6 +3722,16 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
         while up >= 0 && es.nodes[up].ns == NS_VT { up = es.nodes[up].parent as i64; }
         return if up >= 0 { up } else { doc_element(es) }, 0;
     }
+    if node >= 0 && es.nodes[node].ns == NS_PICKER { return es.nodes[node].parent as i64, 4; }
+    if node >= 0 && es.uses_active {
+        // The button in a select is there for its looks.
+        var c = node;
+        while c >= 0 && es.nodes[c].name != A_BUTTON { c = es.nodes[c].parent as i64; }
+        if c >= 0 {
+            let p = es.nodes[c].parent as i64;
+            if p >= 0 && is_el(es, p, A_SELECT) && base_control(es, p) && select_button(es, p) == c { return p, 0; }
+        }
+    }
     return if node >= 0 { node } else { doc_element(es) }, pseudo;
 }
 recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
@@ -5767,7 +5777,7 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
     let n = node_of(es, a0);
     var pe: i64 = -1;
     if a2.k == VK_STR { pe = a2.r; }
-    if a2.k == VK_NUM { pe = motion_name(es, motion_arg(a2)); }
+    if a2.k == VK_NUM { pe = motion_name(es, motion_arg(a2), n); }
     var st = style_of(es, n, pe);
     if st < 0 { return v_undef(), true; }
     let s = web_str(es, a1);
@@ -5838,6 +5848,7 @@ fn native_customs(es: Es&, a0: Val) -> Val, bool {
 // The style of element n or its pseudo-element, or -1.
 fn cached_pseudo_style(es: Es&, st: i64, n: i64, name: i64) -> i64 {
     if str_eq_ascii(es, name, "backdrop") && st_backdrop(es, st) >= 0 { return st_backdrop(es, st); }
+    if st_glyph(es, st) >= 0 && glyph_name(es, n) == name { return st_glyph(es, st); }
     let key = st * 65536 + name;
     let had = dict_or(es.style_pes, key, -1);
     if had >= 0 { return had; }
@@ -5857,6 +5868,11 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
     }
     if st < 0 { return -1; }
     if pe >= 0 && es.strs[pe].len > 0 {
+        if has_ascii_end(es, pe, "picker(select)") && es.nodes[n].ns == 0 && es.nodes[n].name == A_SELECT {
+            let pick = picker_of(es, n);
+            if pick >= 0 { return es.nodes[pick].style; }
+            return if is_list(es, n) { -1 } else { cached_pseudo_style(es, st, n, atom(es, "picker")) };
+        }
         if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") {
             var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") }
                 else if str_eq_ascii(es, pe, "search-text") { atom(es, "search-text") }
@@ -5895,7 +5911,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
         if has_ascii_end(es, pe, "after") { return style_bare(es, st, W_AFTER); }
         if (str_eq_ascii(es, pe, "::marker") || str_eq_ascii(es, pe, ":marker") || str_eq_ascii(es, pe, "marker")) && st_marker(es, st) >= 0 { return st_marker(es, st); }
         if has_ascii_end(es, pe, "first-line") && st_first_line(es, st) >= 0 { return st_first_line(es, st); }
-        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") || has_ascii_end(es, pe, "column") {
+        if has_ascii_end(es, pe, "first-letter") || has_ascii_end(es, pe, "first-line") || has_ascii_end(es, pe, "marker") || has_ascii_end(es, pe, "backdrop") || has_ascii_end(es, pe, "placeholder") || has_ascii_end(es, pe, "file-selector-button") || has_ascii_end(es, pe, "details-content") || has_ascii_end(es, pe, "checkmark") || has_ascii_end(es, pe, "picker-icon") || has_ascii_end(es, pe, "column") {
             let s = es.strs[pe];
             var at = s.start;
             while es.units[at] as i64 == ':' { at += 1; }

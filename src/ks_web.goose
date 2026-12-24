@@ -228,7 +228,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1656 && id <= 1666) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -656,6 +656,13 @@ fn web_init(es: Es&) {
     web_fn(es, o, "vtRule", 1664);
     web_fn(es, o, "vtTaken", 1665);
     web_fn(es, o, "vtGive", 1666);
+    web_fn(es, o, "press", 1667);
+    web_fn(es, o, "picker", 1668);
+    web_fn(es, o, "contents", 1669);
+    web_fn(es, o, "options", 1670);
+    web_fn(es, o, "choice", 1671);
+    web_fn(es, o, "choose", 1672);
+    web_fn(es, o, "selectOf", 1673);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -1077,13 +1084,18 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
 // excludes registration-dependent hooks, observers and tracked ranges.
 // Fail before touching the tree so insertNode can perform full validation.
 fn can_append(es: Es&, parent: i64, child: i64) -> bool {
-    if parent < 0 || child < 0 || es.nodes[child].parent >= 0 { return false; }
+    if parent < 0 || child < 0 || es.nodes[child].parent >= 0 || es.any_content { return false; }
     let pk = es.nodes[parent].kind;
     let ck = es.nodes[child].kind;
     if pk != NK_ELEMENT && pk != NK_FRAGMENT { return false; }
     if ck != NK_ELEMENT && ck != NK_TEXT && ck != NK_COMMENT && ck != NK_FRAGMENT { return false; }
     // Media element children update a live TextTrackList even when detached.
     if pk == NK_ELEMENT && (es.nodes[parent].name == A_VIDEO || str_eq_ascii(es, es.nodes[parent].name, "audio")) { return false; }
+    // An option that is selected takes the choice from the others.
+    if ck == NK_ELEMENT && es.nodes[child].name == A_OPTION && (es.nodes[child].state & (NS_SELECTED as u16)) != 0 { return false; }
+    if pk == NK_ELEMENT && (es.nodes[parent].name == A_SELECT || es.nodes[parent].name == A_OPTGROUP) &&
+        (es.nodes[parent].name == A_SELECT && (es.nodes[parent].state & (NS_SELECTED as u16)) != 0 ||
+         ck == NK_FRAGMENT || es.nodes[child].first >= 0 && es.nodes[child].name != A_OPTION) { return false; }
     let root = node_root(es, parent);
     // A detached child can only contain parent if it is parent's root.
     if root == child { return false; }
@@ -1537,7 +1549,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id >= 1656 && id <= 1666 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if id == 1620 {
@@ -2619,6 +2631,10 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.hp_slots = a1.k == VK_OBJ;
         es.hp_observe = a0.k == VK_OBJ;
         h_eof(es); h_close(es);
+        while es.hp_options.len > 0 {
+            es.hp_seen.push(es.hp_options[es.hp_options.len - 1]);
+            es.hp_options.resize(es.hp_options.len - 1);
+        }
         finish_parse_changes(es, a0, a1);
         return v_undef(), true;
     }
@@ -2790,6 +2806,82 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if n < 0 { throw_type(es, "Illegal invocation"); return v_undef(), false; }
         return v_node(es, parsed_form_get(es, n)), true;
     }
+    if id == 1667 { // press(what a pointer went down on, the same, or null)
+        let h = node_of(es, a0);
+        es.pressed = h;
+        es.pressed_end = if h >= 0 { pointer_end(es, h, truthy(es, a1)) } else { -1 };
+        if es.uses_active { touch_shown(es); }
+        return v_undef(), true;
+    }
+    if id == 1668 { // picker(select): its ::picker(select) if that can show, or null
+        let n = node_of(es, a0);
+        if n < 0 { return v_null(), true; }
+        style_now(es);
+        let pick = picker_of(es, n);
+        if pick < 0 || !base_control(es, n) || es.nodes[pick].state & (SELECT_BASE as u16) == 0 { return v_null(), true; }
+        return v_node(es, pick), true;
+    }
+    if id == 1669 {
+        // contents(select): its <selectedcontent> elements that show the option
+        // selected in it, or null. With nothing given: is there any at all?
+        if a0.k != VK_OBJ { return v_bool(es.any_content), true; }
+        let n = node_of(es, a0);
+        if n < 0 || !es.any_content { return v_null(), true; }
+        let l = array_new(es);
+        var c = node_next(es, n, n);
+        while c >= 0 {
+            if is_el(es, c, A_SELECTEDCONTENT) && content_select(es, c) == n { el_push(es, l, v_node(es, c)); }
+            c = node_next(es, c, n);
+        }
+        return v_obj(l), true;
+    }
+    if id >= 1670 && id <= 1673 {
+        let n = node_of(es, a0);
+        if n < 0 { return v_null(), true; }
+        if id == 1673 { // selectOf(option): the select it belongs to, or null
+            let s, _group = option_owner(es, n);
+            return if s >= 0 { v_node(es, s) } else { v_null() }, true;
+        }
+        if id == 1670 { // options(select)
+            let l = array_new(es);
+            var c = node_next(es, n, n);
+            while c >= 0 {
+                if is_option_of(es, c, n) { el_push(es, l, v_node(es, c)); }
+                c = node_next(es, c, n);
+            }
+            return v_obj(l), true;
+        }
+        if id == 1671 {
+            // choice(select, nobody chose, none by itself): the last option that
+            // was chosen, or the first that can be.
+            let unmarked = truthy(es, a1);
+            let bare = truthy(es, a2);
+            var first: i64 = -1;
+            var last: i64 = -1;
+            var c = node_next(es, n, n);
+            while c >= 0 && !(unmarked && first >= 0) {
+                if is_option_of(es, c, n) {
+                    if (es.nodes[c].state & NS_SELECTED) != 0 { last = c; }
+                    if first < 0 && !bare && !node_disabled(es, c) { first = c; }
+                }
+                c = node_next(es, c, n);
+            }
+            if last >= 0 && !unmarked { first = last; }
+            return if first >= 0 { v_node(es, first) } else { v_null() }, true;
+        }
+        // choose(select, option or null, by hand or script): it and no other
+        let one = node_of(es, a1);
+        let dirty = if truthy(es, a2) { NS_SEL_DIRTY as u16 } else { 0 as u16 };
+        var c = node_next(es, n, n);
+        while c >= 0 {
+            if is_option_of(es, c, n) {
+                es.nodes[c].state = (if c == one { es.nodes[c].state | (NS_SELECTED as u16) } else { es.nodes[c].state & ~(NS_SELECTED as u16) }) | dirty;
+            }
+            c = node_next(es, c, n);
+        }
+        touch_document(es, n);
+        return v_undef(), true;
+    }
     if id >= 1450 { return native_layout(es, id, a0, a1, a2); }
     if id == 1400 {
         var key: i64 = 0;
@@ -2833,7 +2925,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         if es.focus >= 0 && !node_connected(es, es.focus) { es.focus = -1; }
         return v_node(es, es.focus), true;
     }
-    if id == 1436 { let h = node_of(es, a0); if h != es.hover { es.hover = h; touch_shown(es); } return v_undef(), true; }
+    if id == 1436 { // hover(what the pointer is on, whether it's on the select's picker)
+        let h = node_of(es, a0);
+        let end = if h >= 0 { pointer_end(es, h, truthy(es, a1)) } else { -1 };
+        if h != es.hover || end != es.hover_end { es.hover = h; es.hover_end = end; touch_shown(es); }
+        return v_undef(), true;
+    }
     if id == 1437 {
         let r = realm_now(es);
         if a0.k == VK_BOOL && a0.r != 0 {

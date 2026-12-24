@@ -255,6 +255,7 @@ const showFrame = () => {
   inFrame = true;
   try {
     K.flushAutofocus();
+    if (openPickers.size) checkPickers();
     K.checkMedia();
     K.advanceScrolls(t);
     if (videoPresentations.size) presentVideos();
@@ -1932,6 +1933,7 @@ const settleParsed = () => {
       K.meta(n, true);
     }
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
+    else if (name === 'option' || name === 'selectedcontent') K.choiceParsed(n);
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
   }
   // The parser links native nodes without going through insertInto.
@@ -2246,7 +2248,7 @@ K.open = (d, keepWindow = false) => {
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
-  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); return; }
+  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.showChoices(d); return; }
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);

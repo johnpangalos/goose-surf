@@ -21,6 +21,7 @@ const SK_HOST: i64 = 11;
 const SK_NS: i64 = 12;      // the namespace, as a node has it
 const SK_LANG: i64 = 13;
 const SK_DIR: i64 = 14;
+const SK_PICKER: i64 = 16;  // of ::picker(select): a pseudo-class it is in
 const SK_VT: i64 = 15;      // of a view transition pseudo-element: a name, a class, or :only-child
 // Flags of an attribute selector; its name as written is above them.
 const AS_FOLD: i64 = 1;
@@ -31,7 +32,7 @@ const PS_ROOT: i64 = 1; const PS_EMPTY: i64 = 2; const PS_CHECKED: i64 = 3; cons
 const PS_ENABLED: i64 = 5; const PS_FOCUS: i64 = 6; const PS_FOCUS_WITHIN: i64 = 7; const PS_HOVER: i64 = 8;
 const PS_ACTIVE: i64 = 9; const PS_LINK: i64 = 10; const PS_NEVER: i64 = 11; const PS_REQUIRED: i64 = 12;
 const PS_OPTIONAL: i64 = 13; const PS_READ_ONLY: i64 = 14; const PS_READ_WRITE: i64 = 15; const PS_PLACEHOLDER: i64 = 16;
-const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20;
+const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64 = 19; const PS_OPEN: i64 = 20; const PS_BASE: i64 = 45; const PS_THE_BUTTON: i64 = 46; const PS_LIST: i64 = 47;
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
 const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED: i64 = 34;
@@ -39,6 +40,7 @@ const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED
 var ever_parsed_host: bool = false;
 
 // mode: 1 inside :has(), 2 a single compound, 4 without pseudo-elements.
+const SP_PICKER: i64 = 64; // in SelP.mode: inside of a :not() or :is() on ::picker(select)
 struct SelP { pos: i64, end: i64, err: bool = false, mode: i64 = 0 }
 
 fn sp_unit(es: const Es&, sp: const SelP&, off: i64) -> i64 {
@@ -164,6 +166,7 @@ fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
         if d >= 0 { es.sx_nth_of = true; }
     }
     else if kind == SK_HAS { es.sx_has += 1; }
+    else if kind == SK_PSEUDO && a == PS_ACTIVE { if es.ua_sheet >= 0 { es.uses_active = true; } }
     else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; es.sx_empty = true; }
     else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }
     es.ktmp.push(kind); es.ktmp.push(a); es.ktmp.push(b); es.ktmp.push(c); es.ktmp.push(d);
@@ -466,6 +469,12 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
     if str_eq_ascii(es, n, "defined") { return PS_DEFINED; }
     if str_eq_ascii(es, n, "popover-open") { return PS_POPOVER; }
     if str_eq_ascii(es, n, "open") { return PS_OPEN; }
+    // Only for the browser's own sheet, which comes first.
+    if es.ua_sheet < 0 {
+        if str_eq_ascii(es, n, "-ks-base") { return PS_BASE; }
+        if str_eq_ascii(es, n, "-ks-select-button") { return PS_THE_BUTTON; }
+        if str_eq_ascii(es, n, "-ks-list") { return PS_LIST; }
+    }
     if str_eq_ascii(es, n, "modal") { return PS_MODAL; }
     if str_eq_ascii(es, n, "default") { return PS_DEFAULT; }
     if str_eq_ascii(es, n, "in-range") { return PS_IN_RANGE; }
@@ -484,6 +493,11 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
 }
 fn is_pseudo_el(es: const Es&, n: i64) -> bool {
     return str_eq_ascii(es, n, "before") || str_eq_ascii(es, n, "after") || str_eq_ascii(es, n, "first-line") || str_eq_ascii(es, n, "first-letter");
+}
+// Can a select's picker have this part?
+fn in_picker_too(es: const Es&, n: i64) -> bool {
+    let s = es.strs[n];
+    return is_pseudo_el(es, n) || words_have(es, " picker placeholder backdrop marker selection highlight target-text search-text spelling-error grammar-error ", s.start, s.start + s.len);
 }
 
 // May pseudo-element pe be in pseudo-class c?
@@ -579,7 +593,8 @@ fn sel_transition(es: const Es&, at: i64, kind: i64, a: i64) -> bool {
 // Is what's between the parentheses, es.units[lo..hi], good for pseudo-element nm?
 fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     let trans = pe_starts(es, nm, "view-transition-");
-    if !trans && !str_eq_ascii(es, nm, "scroll-button") { return true; }
+    let picker = str_eq_ascii(es, nm, "picker");
+    if !trans && !picker && !str_eq_ascii(es, nm, "scroll-button") { return true; }
     var lo = lo0;
     var hi = hi0;
     if hi <= lo || es.units[hi - 1] as i64 != ')' { return false; }
@@ -587,6 +602,7 @@ fn sel_pe_arg(es: const Es&, nm: i64, lo0: i64, hi0: i64) -> bool {
     while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     if hi == lo { return false; }
+    if picker { return words_have(es, " select ", lo, hi); }
     var start = true;     // may a name, or a *, begin here?
     var i = lo;
     while i < hi {
@@ -894,7 +910,8 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if pe >= 0 {
                         let ok_pair = ((pe == W_BEFORE || pe == W_AFTER) && (str_eq_ascii(es, nm, "marker") || str_eq_ascii(es, nm, "column"))) ||
                             ((str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column")) && str_eq_ascii(es, nm, "scroll-marker")) ||
-                            (str_eq_ascii(es, pe, "details-content") && (nm == W_BEFORE || nm == W_AFTER));
+                            (str_eq_ascii(es, pe, "details-content") && (nm == W_BEFORE || nm == W_AFTER)) ||
+                            (str_eq_ascii(es, pe, "picker") && in_picker_too(es, nm));
                         if !ok_pair { sp.err = true; return -1; }
                         let u0 = es.units.len;
                         units_add(es, pe);
@@ -909,6 +926,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     let before = es.sel.len;
                     let mode = sp.mode;
                     sp.mode = mode | 4;
+                    if pe >= 0 && str_eq_ascii(es, pe, "picker") { sp.mode = mode | 4 | SP_PICKER; }
                     if str_eq_ascii(es, nm, "not") {
                         let l = sel_parse_list(es, sp, true, false, false);
                         if sp.err { return -1; }
@@ -1006,7 +1024,8 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else {
                     let pid = pseudo_id(es, nm);
                     if pid < 0 { sp.err = true; return -1; }
-                    sp_simple(es, SK_PSEUDO, pid, 0, 0, 0);
+                    let of_picker = pe >= 0 && str_eq_ascii(es, pe, "picker") || pe < 0 && sp.mode & SP_PICKER != 0;
+                    sp_simple(es, if of_picker { SK_PICKER } else { SK_PSEUDO }, pid, 0, 0, 0);
                     spec += 1000;
                 }
             }
@@ -1478,12 +1497,102 @@ fn is_disableable(es: const Es&, n: i64) -> bool {
     let nm = es.nodes[n].name;
     return es.nodes[n].ns == 0 && (nm == A_BUTTON || nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA || nm == A_OPTION || nm == A_OPTGROUP || nm == A_FIELDSET || (es.nodes[n].state & (NS_FORM_ASSOC as u16)) != 0);
 }
+// The select an option belongs to and the group it is in, or -1. An option
+// inside another option, a rule, a datalist or a nested group has neither.
+fn option_owner(es: const Es&, n: i64) -> i64, i64 {
+    var group: i64 = -1;
+    var p = es.nodes[n].parent;
+    while p >= 0 && es.nodes[p].kind == NK_ELEMENT {
+        if es.nodes[p].ns == 0 {
+            let nm = es.nodes[p].name;
+            if nm == A_SELECT { return p, group; }
+            if nm == A_OPTION || nm == A_HR || nm == A_DATALIST || nm == A_SELECTEDCONTENT { return -1, -1; }
+            if nm == A_OPTGROUP {
+                if group >= 0 { return -1, -1; }
+                group = p;
+            }
+        }
+        p = es.nodes[p].parent;
+    }
+    return -1, group;
+}
+// The select that a <selectedcontent> shows the selected option of: not when it
+// is part of an option, of another <selectedcontent> or of a select in a select.
+fn content_select(es: const Es&, n: i64) -> i64 {
+    var select: i64 = -1;
+    var p = es.nodes[n].parent;
+    while p >= 0 && es.nodes[p].kind == NK_ELEMENT {
+        if is_el(es, p, A_SELECT) {
+            if select >= 0 { return -1; }
+            select = p;
+        } else if select < 0 && (is_el(es, p, A_OPTION) || is_el(es, p, A_SELECTEDCONTENT)) { return -1; }
+        p = es.nodes[p].parent;
+    }
+    return select;
+}
+fn is_option_of(es: const Es&, n: i64, select: i64) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].ns != 0 || es.nodes[n].name != A_OPTION { return false; }
+    let s, _group = option_owner(es, n);
+    return s == select;
+}
+// State bits of a select. NS_SELECTED on one means that a script has taken the
+// choice away.
+const SELECT_BASE: i64 = 1; // also of its picker: `appearance: base-select`
+const SELECT_OPEN: i64 = 2;
+// The button in a select that stands in for the one it draws by itself.
+fn select_button(es: const Es&, n: i64) -> i64 {
+    let c = next_el(es, es.nodes[n].first);
+    return if c >= 0 && is_el(es, c, A_BUTTON) { c } else { -1 };
+}
+// Has a control, or what is in one, the look that a page can style?
+fn base_control(es: const Es&, n: i64) -> bool {
+    if (es.nodes[n].ns == 0 && es.nodes[n].name == A_SELECT) { return (es.nodes[n].state & (SELECT_BASE as u16)) != 0; }
+    var p = n;
+    if es.nodes[n].ns != NS_PICKER {
+        p = es.nodes[n].parent;
+        while p >= 0 && !is_el(es, p, A_SELECT) { p = es.nodes[p].parent; }
+        if p < 0 { return false; }
+        let pick = nd_picker(es, p);
+        if pick < 0 || select_button(es, p) == n || is_list(es, p) { return (es.nodes[p].state & (SELECT_BASE as u16)) != 0; }
+        p = pick;
+    }
+    let s = es.nodes[p].parent as i64;
+    return s >= 0 && (es.nodes[p].state & (SELECT_BASE as u16)) != 0 && (es.nodes[s].state & (SELECT_BASE as u16)) != 0;
+}
+// Where what a pointer is on stops counting for the elements around it: at the
+// select whose picker it is in.
+fn pointer_end(es: const Es&, n: i64, in_picker: bool) -> i64 {
+    if in_picker { return n; }
+    var c = n;
+    while c >= 0 {
+        let p = es.nodes[c].parent as i64;
+        if p >= 0 && is_el(es, p, A_SELECT) && (es.nodes[p].state & (SELECT_OPEN as u16)) != 0 && nd_picker(es, p) >= 0 && select_button(es, p) != c { return p; }
+        c = p;
+    }
+    return -1;
+}
+fn pointed(es: const Es&, n: i64, at: i64, end: i64) -> bool {
+    if at < 0 { return false; }
+    if es.nodes[n].ns == NS_PICKER { return end >= 0 && es.nodes[n].parent == end; }
+    return node_contains(es, n, at) && !(end >= 0 && node_contains(es, n, end));
+}
+// Is a select shown as a list instead of a button with a picker?
+fn is_list(es: const Es&, n: i64) -> bool {
+    let v = attr_get(es, n, A_SIZE);
+    if v >= 0 {
+        let s = es.strs[v];
+        let size = units_to_num(es.units[s.start..s.start + s.len]);
+        if size > 1.0 { return true; }
+        if size == 1.0 { return false; }
+    }
+    return attr_has(es, n, A_MULTIPLE);
+}
 fn node_disabled(es: const Es&, n: i64) -> bool {
     if !is_disableable(es, n) { return false; }
     if attr_has(es, n, A_DISABLED) { return true; }
     if es.nodes[n].name == A_OPTION {
-        let p = es.nodes[n].parent;
-        return is_el(es, p, A_OPTGROUP) && attr_has(es, p, A_DISABLED);
+        let _s, group = option_owner(es, n);
+        return group >= 0 && attr_has(es, group, A_DISABLED);
     }
     var child = n;
     var p = es.nodes[n].parent;
@@ -1498,6 +1607,14 @@ fn node_disabled(es: const Es&, n: i64) -> bool {
         p = es.nodes[p].parent;
     }
     return false;
+}
+// What `:disabled` says also covers what is in a disabled select. Such an
+// option can still be the one that is selected.
+fn shows_disabled(es: const Es&, n: i64) -> bool {
+    if node_disabled(es, n) { return true; }
+    if es.nodes[n].ns != 0 || es.nodes[n].name != A_OPTION && es.nodes[n].name != A_OPTGROUP { return false; }
+    let select, group = option_owner(es, n);
+    return select >= 0 && !(group >= 0 && es.nodes[n].name == A_OPTGROUP) && attr_has(es, select, A_DISABLED);
 }
 // Does `required` mean something on this control?
 fn can_require(es: const Es&, n: i64) -> bool {
@@ -1612,7 +1729,8 @@ fn sel_control_validity(es: Es&, n: i64) -> i64 {
         } else if nm == A_SELECT {
             let option = select_shown(es, n);
             if option < 0 { return 2; }
-            if list_rows(es, n) == 0 && es.nodes[option].parent == n {
+            let _s, group = option_owner(es, option);
+            if list_rows(es, n) == 0 && group < 0 {
                 let v = attr_get(es, option, A_VALUE_ATTR);
                 if v == A_EMPTY { return 2; }
                 if v < 0 { let t = option_text(es, option); if es.strs[t].len == 0 { return 2; } }
@@ -1652,19 +1770,32 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
                 if (es.nodes[n].state & NS_SELECTED) != 0 || (es.nodes[n].state & NS_SEL_DIRTY) == 0 && attr_has(es, n, A_SELECTED) { return true; }
                 if (es.nodes[n].state & NS_SEL_DIRTY) != 0 { return false; }
                 // the one a menu shows though nobody chose it
-                var up = es.nodes[n].parent;
-                while up >= 0 && es.nodes[up].kind == NK_ELEMENT && es.nodes[up].name != A_SELECT { up = es.nodes[up].parent; }
-                return up >= 0 && is_el(es, up, A_SELECT) && list_rows(es, up) == 0 && select_shown(es, up) == n;
+                let up, _group = option_owner(es, n);
+                if up < 0 || list_rows(es, up) > 0 { return false; }
+                var at = n;
+                while at != up {
+                    var before = es.nodes[at].prev as i64;
+                    while before >= 0 {
+                        var c = before;
+                        while c >= 0 {
+                            if is_option_of(es, c, up) && !node_disabled(es, c) { return false; }
+                            c = node_next(es, c, before);
+                        }
+                        before = es.nodes[before].prev;
+                    }
+                    at = es.nodes[at].parent;
+                }
+                return select_shown(es, up) == n;
             }
             return nm == A_INPUT_TAG && (es.nodes[n].state & NS_CHECKED) != 0;
         },
-        PS_DISABLED => { return node_disabled(es, n); },
-        PS_ENABLED => { return is_disableable(es, n) && !node_disabled(es, n); },
-        PS_ACTIVE => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0; },
+        PS_DISABLED => { return shows_disabled(es, n); },
+        PS_ENABLED => { return is_disableable(es, n) && !shows_disabled(es, n); },
+        PS_ACTIVE => { return pointed(es, n, es.pressed, es.pressed_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0); },
         PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
         PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
         PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
-        PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
+        PS_HOVER => { return pointed(es, n, es.hover, es.hover_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
         PS_REQUIRED => { return can_require(es, n) && attr_has(es, n, A_REQUIRED); },
@@ -1689,7 +1820,15 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DEFAULT => { return sel_default(es, n); },
         PS_IN_RANGE => { return sel_range(es, n) == 1; },
         PS_OUT_RANGE => { return sel_range(es, n) == 2; },
-        PS_OPEN => { return attr_has(es, n, A_OPEN); },
+        PS_OPEN => {
+            if es.nodes[n].ns != 0 { return false; }
+            let nm = es.nodes[n].name;
+            if nm == A_SELECT { return (es.nodes[n].state & (SELECT_OPEN as u16)) != 0; }
+            return attr_has(es, n, A_OPEN);
+        },
+        PS_BASE => { return base_control(es, n); },
+        PS_LIST => { return is_el(es, n, A_SELECT) && is_list(es, n); },
+        PS_THE_BUTTON => { let p = es.nodes[n].parent; return p >= 0 && is_el(es, p, A_SELECT) && select_button(es, p) == n; },
         PS_VALID, PS_INVALID, PS_USER_VALID, PS_USER_INVALID => {
             let user = id == PS_USER_VALID || id == PS_USER_INVALID;
             if user && ((es.nodes[n].state & NS_USER_VALIDITY) == 0 || is_submit(es, n)) { return false; }
@@ -2003,6 +2142,7 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
             }
             return sel_pseudo(es, n, a, scope);
         },
+        SK_PICKER => { if es.sh_track_impure { es.sh_impure_hit = true; } let p = nd_picker(es, n); return p >= 0 && sel_pseudo(es, p, a, scope); },
         SK_NOT => { return !sel_list_match(es, n, a, scope); },
         SK_IS => { return sel_list_match(es, n, a, scope); },
         SK_NTH => { if es.sh_track_impure { es.sh_impure_hit = true; } return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
