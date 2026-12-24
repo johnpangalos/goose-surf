@@ -843,6 +843,13 @@ fn half_em(es: const Es&, size: f64) -> f64 {
     let half = floor(size / 2.0);
     return if under_first(es) { half } else { size - half };
 }
+// Lines keep the middle of a font on a whole pixel, but the room that an
+// annotation takes is measured from where it really is.
+fn middle_rest(es: Es&, st: i64) -> f64 {
+    let face = style_face(es, st);
+    let tall = face_asc(es, face, s_fs(es, st)) + face_desc(es, face, s_fs(es, st));
+    return tall / 2.0 - floor(tall / 2.0);
+}
 fn ruby_central(es: Es&, b: i64) -> bool {
     return es.boxes[b].ruby == 1 && es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, es.boxes[b].st) >= 0;
 }
@@ -942,6 +949,7 @@ fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) 
         let tface = style_face(es, tst);
         let tf = s_fs(es, tst);
         let tup = if central { half_em(es, tf) } else { tf * es.faces[tface].em };
+        let rest = if central { middle_rest(es, tst) } else { 0.0 };
         let after = under != (central && es.axis_lr);
         var t0 = bx_b0(es, t);
         var t1 = bx_b1(es, t);
@@ -968,10 +976,10 @@ fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) 
         } else if central {
             if after {
                 es.boxes[t].y = under_bot - t0 + tup + before;
-                under_bot = es.boxes[t].y + t1 + tup + beyond;
+                under_bot = es.boxes[t].y + t1 + rest + tup + beyond;
             } else {
                 es.boxes[t].y = over_top - t1 - tup - beyond;
-                over_top = es.boxes[t].y + t0 - tup - before;
+                over_top = es.boxes[t].y + t0 - rest - tup - before;
             }
         } else if under {
             es.boxes[t].y = floor(under_bot - t0 + tup + 0.45) + before;
@@ -1260,11 +1268,12 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
                 let face = style_face(es, ts);
                 let fs = s_fs(es, ts);
                 let rup = if central { half_em(es, fs) } else { fs * es.faces[face].em };
+                let rest = if central { middle_rest(es, ts) } else { 0.0 };
                 if t.y < lb_b0(es, x) {
-                    over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow - before);
+                    over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rest - rup - ruby_before(es, t) + allow - before);
                     if after > 0.0 { under = max(under, ty + lb_b1(es, x) + below + after); }
                 } else {
-                    under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + fs - rup + ruby_after(es, t) + after);
+                    under = max(under, ty + t.y + max(lb_b1(es, t), 0.0) + rest + fs - rup + ruby_after(es, t) + after);
                     if before > 0.0 { over = min(over, ty + lb_b0(es, x) - above + allow - before); }
                 }
             }

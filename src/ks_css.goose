@@ -9404,7 +9404,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
 // The last of the declarations named in `names` (a list) that were kept for
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or
 // -1; and the style that has it.
-recursive fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
+fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
     // Pass zero appends all custom properties, then pass four appends
     // ordinary declarations on top. Once we reach that boundary a query
     // for ordinary names can move straight to the parent style.
@@ -9441,14 +9441,7 @@ recursive fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], 
             for x in names {
                 if vs[v].name != x { continue; }
                 let w = css_var_back(es, vs, v, stop, names);
-                if w >= 0 {
-                    // The parent's own value, or what that inherits.
-                    if vs[w].val >= 0 && str_eq_ascii(es, vs[w].val, "inherit") {
-                        if parent < 0 { return -1, -1; }
-                        return style_kept(es, vs, ss, parent, names, up, false);
-                    }
-                    return w, st;
-                }
+                if w >= 0 { return w, st; }
                 reverted = true;
                 break;
             }

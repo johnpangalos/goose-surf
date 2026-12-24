@@ -2,13 +2,24 @@
 // then cut where it may be and its pieces put side by side.
 import ks_layout;
 
+// Where the last of the declarations named in `names` is that a style has, or
+// where the one is that it inherits the value of.
+fn kept_place(es: Es&, st: i64, names: const i64[:], up: bool) -> i64 {
+    var v, owner = style_kept(es, es.cvars[..], es.styles[..], st, names, up, false);
+    while v >= 0 && es.cvars[v].val >= 0 && str_is_nocase(es, es.cvars[v].val, "inherit") {
+        let parent = es.styles[owner].parent;
+        if parent < 0 { return -1; }
+        v, owner = style_kept(es, es.cvars[..], es.styles[..], parent, names, up, false);
+    }
+    return v;
+}
 // The text of the first of some properties that a style has, though layout
 // knows nothing of them, or -1; and which it is.
 fn kept_of(es: Es&, st: i64, a: const u8[:], b: const u8[:], c: const u8[:], up: bool) -> i64, i64 {
     let na = atom(es, a);
     let nb = atom(es, b);
     let nc = atom(es, c);
-    let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [na, nb, nc], up, false);
+    let v = kept_place(es, st, [na, nb, nc], up);
     if v < 0 { return -1, -1; }
     let x = es.cvars[v];
     return x.val, if x.name == na { 0 } else if x.name == nb { 1 } else { 2 };
