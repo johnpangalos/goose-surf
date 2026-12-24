@@ -223,6 +223,7 @@ fn css_str_holds_ci(es: const Es&, id: i64, w: const u8[:]) -> bool {
 fn css_init(es: Es&) {
     // The initial values and the browser's own sheet say nothing of the page.
     let sizes = es.has_intrinsic_sizes;
+    let flow = es.has_reading_flow;
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
@@ -354,6 +355,7 @@ fn css_init(es: Es&) {
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
     es.has_intrinsic_sizes = sizes;
+    es.has_reading_flow = flow;
     var mb: u8[>..] = [];
     ua_math_css(mb);
     math_tags(es);
@@ -1193,6 +1195,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     // Documents share what was parsed, so these count for all of them.
     if (nm.len >= 22 && str_starts_ascii(es, name, "contain-intrinsic-")) ||
         (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.has_intrinsic_sizes = true; }
+    if nm.len == 12 && str_eq_ascii(es, name, "reading-flow") { es.has_reading_flow = true; }
     if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
@@ -6347,7 +6350,7 @@ fn psig_intern(es: const Es&, psig: i64, tag: i64, cls: i64, vals: i64, vars: i6
 }
 fn psig_for_node(es: Es&, parent_sig: i64, n: i64, cls_known: bool, cls_atom0: i64) -> i64 {
     if parent_sig <= 0 || !el_sh_active || es.nodes[n].ns != 0 || es.nodes[n].state != 0 || nd_shadow(es, n) >= 0 { return 0; }
-    if es.focus >= 0 && (n == es.focus || node_contains(es, n, es.focus)) { return 0; }
+    if holds_focus(es, n) { return 0; }
     let nm = es.nodes[n].name;
     let st = es.nodes[n].style;
     if st < 0 { return 0; }
@@ -7693,7 +7696,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
             if p >= 0 && es.nodes[p].kind == NK_DOCUMENT { css_pseudo_cand(es, pe, PS_ROOT); }
         }
         let has_fp = es.forced_pseudo.count > 0 || es.pressed >= 0;
-        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS); }
+        if (mask & (1 << (8 + PS_FOCUS))) != 0 && (es.focus == n || has_fp || host_has_focus(es, n)) { css_pseudo_cand(es, pe, PS_FOCUS); }
         if (mask & (1 << (8 + PS_FOCUS_VISIBLE))) != 0 && ((es.focus == n && es.focus_seen) || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_VISIBLE); }
         if (mask & (1 << (8 + PS_FOCUS_WITHIN))) != 0 && (es.focus >= 0 || has_fp) { css_pseudo_cand(es, pe, PS_FOCUS_WITHIN); }
         if (mask & (1 << (8 + PS_HOVER))) != 0 && (es.hover >= 0 || has_fp) { css_pseudo_cand(es, pe, PS_HOVER); }

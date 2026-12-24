@@ -243,7 +243,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id == 1674 || id == 1675 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id == 1674 || id == 1675 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -681,6 +681,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "locked", 1674);
     web_fn(es, o, "skips", 1675);
     web_fn(es, o, "stir", 1676);
+    web_fn(es, o, "cells", 1677);
+    web_fn(es, o, "tabStops", 1678);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -1130,7 +1132,7 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
         while n >= 0 {
             if es.nodes[n].kind == NK_ELEMENT {
                 let tag = es.nodes[n].name;
-                if es.nodes[n].ns != 0 || permission_control(tag) || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
+                if es.nodes[n].ns != 0 || (es.nodes[n].state & (NS_CHECKED as u16)) != 0 || permission_control(tag) || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
                     tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META || attr_has(es, n, es.hp_autofocus) { return false; }
             }
             n = node_next(es, n, child);
@@ -1567,7 +1569,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1674 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1674 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if id == 1620 {

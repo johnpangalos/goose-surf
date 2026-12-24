@@ -789,6 +789,29 @@ fn node_contains(es: const Es&, a: i64, b: i64) -> bool {
     while n >= 0 { if n == a { return true; } n = es.nodes[n].parent; }
     return false;
 }
+// Is the focus in the shadow tree of an element, or in one inside that?
+fn host_has_focus(es: const Es&, n: i64) -> bool {
+    if es.focus < 0 || nd_shadow(es, n) < 0 { return false; }
+    var c = es.focus;
+    loop {
+        c = nd_host(es, node_root(es, c));
+        if c < 0 { return false; }
+        if c == n { return true; }
+    }
+    return false;
+}
+// Is the focus on an element, or in what is shown inside it?
+fn holds_focus(es: Es&, n: i64) -> bool {
+    var c = es.focus;
+    while c >= 0 {
+        if c == n { return true; }
+        let p = es.nodes[c].parent as i64;
+        if p < 0 { c = nd_host(es, c); continue; }
+        let s = if nd_shadow(es, p) >= 0 { slot_of(es, c) } else { -1 };
+        c = if s >= 0 { s } else { p };
+    }
+    return false;
+}
 // Topmost ancestor; shadow roots are their own roots.
 fn node_root(es: const Es&, n: i64) -> i64 {
     var r = n;

@@ -429,10 +429,36 @@ fn h_only_selected(es: Es&, n: i64) {
         }
     }
 }
+// Of the radio buttons of a group that are marked as checked the last one is.
+fn h_radio_owner(es: const Es&, n: i64) -> i64 {
+    let owner = parsed_form_get(es, n);
+    if owner >= 0 { return owner; }
+    var p = es.nodes[n].parent;
+    while p >= 0 && !is_el(es, p, A_FORM) { p = es.nodes[p].parent; }
+    return p;
+}
+fn h_only_checked(es: Es&, n: i64) {
+    let name = attr_get(es, n, A_NAME);
+    if name < 0 || str_len(es, name) == 0 || !input_type_is(es, n, "radio") || attr_has(es, n, A_FORM) { return; }
+    let root = node_root(es, n);
+    if es.nodes[root].kind != NK_DOCUMENT { return; }
+    let owner = h_radio_owner(es, n);
+    var key: i64 = root * 31 + owner;
+    let s = es.strs[name];
+    for i in s.len { key = (key * 31 + es.units[s.start + i] as i64) & 0xFFFFFFFFFFFF; }
+    if es.parser_radios.count > 4096 { es.parser_radios.clear(); }
+    let was = dict_or(es.parser_radios, key, -1);
+    es.parser_radios.insert(key, n);
+    if was < 0 || was == n || was >= es.nodes.len || !is_el(es, was, A_INPUT_TAG) || (es.nodes[was].state & NS_CHECKED) == 0 ||
+        !input_type_is(es, was, "radio") || attr_has(es, was, A_FORM) || node_root(es, was) != root || h_radio_owner(es, was) != owner { return; }
+    let other = attr_get(es, was, A_NAME);
+    if other >= 0 && str_eq(es, other, name) { es.nodes[was].state = es.nodes[was].state & ~(NS_CHECKED as u16); }
+}
 fn h_insert(es: Es&, name: i64) -> i64 {
     let n = h_create(es, name);
     h_put(es, n);
     if name == A_OPTION && (es.nodes[n].state & NS_SELECTED) != 0 { h_only_selected(es, n); }
+    if name == A_INPUT_TAG && (es.nodes[n].state & NS_CHECKED) != 0 { h_only_checked(es, n); }
     es.hp_stack.push(n);
     return n;
 }

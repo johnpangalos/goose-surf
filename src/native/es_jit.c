@@ -1671,7 +1671,7 @@ static inline int jit_dom_can_append_c(const JitCtx *ctx, int32_t parent, int32_
         int32_t af = (int32_t)ctx->dom_hp_autofocus;
         while (n >= 0) {
             if (nodes[n].kind == NK_ELEMENT) {
-                if (nodes[n].ns != 0) return 0;
+                if (nodes[n].ns != 0 || (nodes[n].state & 1)) return 0; /* 1: a checked input */
                 int32_t tag = nodes[n].name;
                 if (tag == ctx->dom_a_geo || tag == ctx->dom_a_umedia || tag == ctx->dom_a_install ||
                     tag == ctx->dom_a_script || tag == ctx->dom_a_style || tag == ctx->dom_a_link ||

@@ -6372,6 +6372,58 @@ recursive fn position_transitions(es: Es&) {
     }
     es.position_before.resize(mark);
 }
+// Elements that Tab may stop at, in document order, after two numbers: how
+// many come before n, and how many before or inside it. Whether each is a stop
+// is for the page to say. Null when something gives the document another order.
+// With whole, all below n that Tab can stop at or that orders what it holds.
+fn tab_stops(es: Es&, n: i64, whole: bool) -> Val, bool {
+    layout_update(es);
+    if es.doc < 0 || n < 0 || es.has_reading_flow { return v_null(), true; }
+    let popover = atom(es, "popover"); let slot = atom(es, "slot");
+    let top = if whole { n } else { es.doc };
+    let tabindex = atom(es, "tabindex"); let editable = atom(es, "contenteditable"); let controls = atom(es, "controls");
+    let group = atom(es, "focusgroup"); let summary = atom(es, "summary"); let iframe = atom(es, "iframe");
+    let result = array_new(es);
+    if !whole { el_push(es, result, v_num(-1.0)); el_push(es, result, v_num(-1.0)); }
+    var count: i64 = 0;
+    var before: i64 = -1;
+    var past: i64 = -1;
+    var end: i64 = -2;
+    var c = node_next(es, top, top);
+    while c >= 0 {
+        if c == end { past = count; end = -2; }
+        if c == n { before = count; end = node_skip(es, n, top); }
+        let d = es.nodes[c];
+        if d.kind == NK_ELEMENT {
+            var may = d.name == A_INPUT_TAG || d.name == A_BUTTON || d.name == A_SELECT || d.name == A_TEXTAREA || d.name == A_OPTION ||
+                d.name == summary || d.name == iframe || whole && (d.name == slot || nd_shadow(es, c) >= 0) || d.name == A_GEOLOCATION || d.name == A_USERMEDIA || d.name == A_INSTALL;
+            var a = d.attr;
+            while a >= 0 {
+                let name = es.attrs[a].name;
+                if name == group && !whole { return v_null(), true; }
+                if name == tabindex && !whole {
+                    let t = es.strs[es.attrs[a].val];
+                    if units_to_num(es.units[t.start..t.start + t.len]) >= 1.0 { return v_null(), true; }
+                    may = true;
+                } else if name == A_HREF || name == editable || name == controls || whole && (name == tabindex || name == group || name == popover) { may = true; }
+                a = es.attrs[a].next;
+            }
+            if !may && d.box >= 0 && d.box < es.boxes.len && es.boxes[d.box].node == c {
+                may = scrolls(es, d.box, X_OVERFLOW_X) || scrolls(es, d.box, X_OVERFLOW_Y);
+            }
+            // What a host holds goes by its own order.
+            let host = !whole && nd_shadow(es, c) >= 0;
+            if may || host { el_push(es, result, v_node(es, c)); count += 1; }
+            if host { c = node_skip(es, c, top); continue; }
+        }
+        c = node_next(es, c, top);
+    }
+    if whole { return v_obj(result), true; }
+    if before >= 0 && past < 0 { past = count; }
+    el_set(es, result, 0, v_num(before as f64));
+    el_set(es, result, 1, v_num(past as f64));
+    return v_obj(result), true;
+}
 recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, bool {
     if id == 1618 {
         layout_update(es);
@@ -6655,6 +6707,28 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         if changed { touch_shown(es); }
         return v_undef(), true;
+    }
+    if id == 1678 { return tab_stops(es, n, truthy(es, a1)); }
+    if id == 1677 {
+        // cells(grid): each item with the row and column it starts in, or null
+        layout_update(es);
+        let b = es.nodes[n].box;
+        if b < 0 || bx_grid(es, b) < 0 || bx_sub(es, b) >= es.subs.len { return v_null(), true; }
+        let st = es.boxes[b].st;
+        let w = es.boxes[b].w - hedge(es, b);
+        let h = if s_kw(es, st, X_HEIGHT) == W_AUTO { -1.0 } else { es.boxes[b].h - vedge(es, b) };
+        let s = grid_setup(es, b, w, h, s_len(es, st, X_COLUMN_GAP, w), s_len(es, st, X_ROW_GAP, max(h, 0.0)), bx_lc(es, b));
+        let result = array_new(es);
+        for i in s.gm..es.gi.len {
+            let g = es.gi[i];
+            let item = es.boxes[g.box].node;
+            if item < 0 { continue; }
+            el_push(es, result, v_node(es, item));
+            el_push(es, result, v_num(g.r as f64));
+            el_push(es, result, v_num(g.c as f64));
+        }
+        grid_close(es, s);
+        return v_obj(result), true;
     }
     if id == 1622 {
         layout_update(es);

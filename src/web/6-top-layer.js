@@ -203,6 +203,7 @@ const openDialog = (n, modal, source) => {
   s.before = $.focus();
   if (popAuto.length || popHint.length) hidePopsTo(popParent(n, popHint, null, false) || popParent(n, popAuto, null, false), false, true);
   dialogFocus(n);
+  autofocusDone = true;
 };
 const closeDialog = (n, value, source) => {
   if (!opened(n)) return;

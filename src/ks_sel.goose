@@ -1795,9 +1795,9 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DISABLED => { return shows_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !shows_disabled(es, n); },
         PS_ACTIVE => { return pointed(es, n, es.pressed, es.pressed_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0); },
-        PS_FOCUS => { return es.focus == n || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS => { return es.focus == n || host_has_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
         PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
-        PS_FOCUS_WITHIN => { return (es.focus >= 0 && node_contains(es, n, es.focus)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_FOCUS_WITHIN => { return holds_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
         PS_HOVER => { return pointed(es, n, es.hover, es.hover_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
@@ -2140,7 +2140,7 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
                 a == PS_READ_WRITE || a == PS_READ_ONLY ||
                 a == PS_VALID || a == PS_INVALID || a == PS_USER_VALID || a == PS_USER_INVALID ||
                 (es.focus >= 0 && (a == PS_FOCUS || a == PS_FOCUS_VISIBLE ||
-                    (a == PS_FOCUS_WITHIN && node_contains(es, n, es.focus))))) {
+                    (a == PS_FOCUS_WITHIN && holds_focus(es, n))))) {
                 es.sh_impure_hit = true;
             }
             return sel_pseudo(es, n, a, scope);

@@ -182,6 +182,21 @@ const stepBy = (n, by, name) => {
 };
 
 // -------------------------------------------------------------- validity
+// Checked radio buttons came into a tree: the last of each group stays so.
+const oneOfEach = came => {
+  const winners = new Map();
+  for (const n of came) {
+    const name = $.attr(n, 'name');
+    if (!name) continue;
+    if (!winners.has(name)) winners.set(name, new Map());
+    winners.get(name).set(formOf(n), n);
+  }
+  if (!winners.size) return;
+  for (const n of $.query($.root(came[0]), 'input[type="radio" i]:checked', true)) {
+    const to = winners.get($.attr(n, 'name'))?.get(formOf(n));
+    if (to && to !== n) $.setState(n, $.state(n) & ~1);
+  }
+};
 const radioGroup = n => { const name = $.attr(n, 'name'); if (!name) return [n]; const f = formOf(n), r = $.root(n); return r === n ? [n] : $.query(r, `input[type="radio" i][name="${CSS.escape(name)}"]`, true).filter(x => formOf(x) === f); };
 const EMAIL = /^[a-zA-Z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 const FLAWS = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch', 'badInput', 'customError'];
@@ -462,7 +477,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   },
   get defaultValue() { return $.attr(this, 'value') || ''; }, set defaultValue(v) { this.setAttribute('value', v); },
   get checked() { return !!($.state(this) & 1); },
-  set checked(v) { let s = $.state(this) | 2; s = v ? s | 1 : s & ~1; $.setState(this, s); if (v && this.type === 'radio') for (const r of radioGroup(this)) if (r !== this) $.setState(r, $.state(r) & ~1); syncControl(this); },
+  set checked(v) { if (!v && this.checked && this.type === 'radio') forgetRadios(this); let s = $.state(this) | 2; s = v ? s | 1 : s & ~1; $.setState(this, s); if (v && this.type === 'radio') for (const r of radioGroup(this)) if (r !== this) $.setState(r, $.state(r) & ~1); syncControl(this); },
   get indeterminate() { return !!($.state(this) & 32); }, set indeterminate(v) { const s = $.state(this); $.setState(this, v ? s | 32 : s & ~32); },
   get valueAsNumber() { const t = this.type; return READ[t] ? READ[t](this.value) : NaN; },
   set valueAsNumber(v) { const t = this.type; v = +v; if (v === Infinity || v === -Infinity) throw new TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite."); if (!READ[t]) noState("set the 'valueAsNumber' property on 'HTMLInputElement'", 'Number values'); this.value = Number.isNaN(v) ? '' : WRITE[t](v); },

@@ -196,6 +196,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
   const nextPic = pn === 'picture' && nk === 1 && $.name(node) === 'source' ? $.next(node) : null;
   const act = wasConnected ? $.focus() : null;
   if (act && $.contains(node, act)) $.focus(null);
+  if (wasConnected) K.keepTabPlace(node, moving);
   if (K.wheelActive) K.wheelNodeRemoved(node);
   if (ranges.length || iterators.length) rangesRemove(node, parent);
   const slot = K.shadows ? slotOf(node) : null;
@@ -238,17 +239,18 @@ const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', tru
 const guarded = f => { try { f(); } catch (e) { report(e); } };
 // Post-connection steps for an element subtree.
 const inserted = (list,batch,moving) => {
-  let last = null;
+  let last = null, radios = null;
   const contents = $.contents(), since = choices.made;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows || contents ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname],input:checked', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el)) || contents && (n === 'option' || n === 'selectedcontent')) (last ||= []).push(el);
+      else if (n === 'input' && $.state(el) & 1 && isRadio(el)) (radios ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) {
@@ -258,6 +260,7 @@ const inserted = (list,batch,moving) => {
       }
     }
   }
+  if (radios) oneOfEach(radios);
   if (batch && faceReactions) for (const node of list) {
     const parent = $.parent(node);
     if (!parent) continue;

@@ -341,7 +341,7 @@ K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
   if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;
   if (ns !== 0) return -1;
-  if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea'].includes(t) || isFirstSummary(n) || isPermissionTag(t)) return 0;
+  if (['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea', 'video', 'audio'].includes(t) || isFirstSummary(n) || isPermissionTag(t)) return 0;
   return -1;
 };
 K.naturallyFocusable = n => {
@@ -354,7 +354,7 @@ K.naturallyFocusable = n => {
   if (t === 'option') { const s = selectOf(n); return !!s && looksBase(s); }
   if (t === 'select') return !(isList(n) && looksBase(n));
   if (t === 'button') { const s = $.parent(n); return !(s && $.name(s) === 'select' && ownButton(s) === n); }
-  return isPermissionTag(t) || ['textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
+  return isPermissionTag(t) || hasControls(n) || ['textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
 };
 // Does it have a box, or, if its display is contents, does what it's in?
 const focusShown = n => {
@@ -368,7 +368,7 @@ const focusShown = n => {
 const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
    (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
-const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && !$.locked(n, false) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && !$.locked(n, false) && (K.naturallyFocusable(n) || (isDialog(n) && (opened(n) || popShows(n))) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -407,8 +407,23 @@ K.flushAutofocus = () => {
   }
   autofocusQueue=null;
 };
+// Before a frame is shown, the focus leaves what can't have it any more.
+let focusFixedAt = -1, focusTimer = false;
+K.fixFocus = () => {
+  const n = $.focus();
+  if (!n || focusFixedAt === $.renderVersion()) return;
+  if (!focusable(n, true)) K.focus(null);
+  focusFixedAt = $.renderVersion();
+};
+K.fixFocusSoon = () => {
+  if (focusTimer || K.rafOn || !$.focus() || focusFixedAt === $.renderVersion()) return;
+  focusTimer = true;
+  setTimeout(() => { focusTimer = false; if (!K.rafOn) K.fixFocus(); }, 16);
+};
 const radioFocusHistory = new WeakMap();
 let radioFocusSerial = 0;
+// Once a script takes the choice away, a group starts from its first button again.
+const forgetRadios = n => { for (const r of radioGroup(n)) radioFocusHistory.delete(r); };
 K.focus = (n, o) => {
   let old = $.focus();
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
@@ -434,15 +449,17 @@ K.focus = (n, o) => {
     $.focus(null);
     if ($.name(old) === 'input' && isEditable(old) && $.connected(old) && (old.scrollLeft || old.scrollTop)) K.scroll(old,0,0);
     if (!K.tabBlurred) {
-      fire(old, new FocusEvent('blur', { composed: true, relatedTarget: n }));
-      fire(old, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: n }));
+      fire(old, new FocusEvent('blur', { view: G, composed: true, relatedTarget: n }));
+      fire(old, new FocusEvent('focusout', { view: G, bubbles: true, composed: true, relatedTarget: n }));
     }
     if ($.focus() !== null && $.focus() !== n) return;
   }
   if (!n) return;
   $.focus(n, seen);
+  tabStartsAt(n);
   K.caretSince = K.now();
   if (isRadio(n)) radioFocusHistory.set(n, ++radioFocusSerial);
+  rememberItem(n);
   if (K.frameKey(n)) K.focusFrame(n);
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) {
@@ -468,100 +485,32 @@ K.focus = (n, o) => {
     K.reveal(n, { ifNeeded: true, focus: true });
   }
   if (K.tabBlurred) return;
-  fire(n, new FocusEvent('focus', { composed: true, relatedTarget: old }));
-  if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
+  fire(n, new FocusEvent('focus', { view: G, composed: true, relatedTarget: old }));
+  if ($.focus() === n) fire(n, new FocusEvent('focusin', { view: G, bubbles: true, composed: true, relatedTarget: old }));
 };
 hide(Document.prototype, K.FOCUS_IN, (n, o) => K.focus(n, o));
-hide(Document.prototype, K.BLUR_IN, n => { if ($.focus() === n) K.focus(null); });
-const isTabStop = n => ($.name(n) !== 'option' || listStop(n)) && focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
-const orderedTabStops = stops => {
-  const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };
-  return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
-};
-
-// A shadow host or slot owns a separate focus navigation scope. Order
-// positive tabindex values within that scope, then splice it at the
-// owner's position. Only walk distributed children, or fallback if empty.
-const scopedTabStops = (nodes, tree) => {
-  const pending = nodes.slice().reverse(), entries = [], scopes = new Map();
-  while (pending.length) {
-    const n = pending.pop();
-    if ($.kind(n) !== 1) continue;
-    tree.push(n);
-    const sr = $.shadow(n, false);
-    if (sr || (isSlot(n) && isRoot($.root(n)))) {
-      if (parseInt($.attr(n, 'tabindex')) < 0) continue;
-      const assigned = sr ? [] : slotted(n);
-      const children = assigned.length ? assigned : $.kids(sr || n, true);
-      const stops = scopedTabStops(children, tree);
-      if (!delegates(n) && isTabStop(n)) stops.unshift(n);
-      if (stops.length) {
-        scopes.set(n, stops);
-        entries.push(n);
-      }
-    } else {
-      if (isTabStop(n)) entries.push(n);
-      for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
-    }
-  }
-  return orderedTabStops(entries).flatMap(n => scopes.get(n) || [n]);
-};
-
-// Filter candidates while scanning the original order, so other controls
-// interleaved with a radio group keep their ordinary Tab positions.
-const nextTabFocus = (current, backward) => {
-  listStops.clear();
-  // Of a list that a page styles only one option is in the order.
-  const list = current && $.name(current) === 'option' && selectOf(current);
-  if (list && isList(list)) current = listStop(current, true) || current;
-  const tree = K.shadows ? [] : $.query(document, '*', true);
-  let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
-  const available = new Set(order), groupTarget = new Map();
-  if (backward) order.reverse();
-  let start = order.indexOf(current);
-  // A programmatically or pointer-focused negative tabindex is not in the
-  // sequential order. Resume from its DOM position in the requested direction.
-  if (start < 0 && current && parseInt($.attr(current, 'tabindex')) < 0) {
-    const at = tree.indexOf(current);
-    if (at >= 0) {
-      const near = (backward ? tree.slice(0, at).reverse() : tree.slice(at + 1)).filter(n => available.has(n));
-      order = near;
-    }
-  }
-  for (let i = start + 1; i < order.length; ++i) {
-    const candidate = order[i];
-    if (!isRadio(candidate) || !$.attr(candidate, 'name')) return candidate;
-    if (!groupTarget.has(candidate)) {
-      const group = radioGroup(candidate).filter(r => available.has(r));
-      let target = group.find(r => r.checked), last = 0;
-      if (!target) for (const r of group) {
-        const serial = radioFocusHistory.get(r) || 0;
-        if (serial > last) { last = serial; target = r; }
-      }
-      for (const r of group) groupTarget.set(r, target || null);
-    }
-    const target = groupTarget.get(candidate);
-    if (!target || target === candidate) return candidate;
-  }
-  return null;
-};
-
+hide(Document.prototype, K.BLUR_IN, n => {
+  const now = $.focus();
+  if (now && (now === n || (delegates(n) && !$.contains(n, now) && n.matches(':focus')))) K.focus(null);
+});
+// Whether a press on what is in an element gives the focus to it, or to what it chooses.
+const takesClick = n => focusable(n) || (delegates(n) && !blocked(n) && (flatHas(n, $.focus()) || !!focusDelegate(n, false)));
 // A local frame occupies one place in its parent's tab order, but
 // keyboard focus goes straight to the first or last control inside it.
 // At the outer boundary the headless shell clears focus for one step.
 K.advanceTab = (current, backward, entering = false) => {
-  const next = nextTabFocus(current, backward);
+  const next = entering || current !== $.focus() ? nextTabFocus(current, backward) : tabStop(backward);
   if (next) {
     const child = K.frameInner(next);
     if (child) return child.advanceTab(null, backward, true);
-    K.focus(next);
-    if (isEditable(next)) caret(next, 0, next.value.length);
+    focusStop(next);
     return;
   }
   if (!entering && K.frameParent) {
     const frame = K.frameParent.elementAt(K.framePlace);
     if (frame) return K.frameParent.advanceTab(frame, backward);
   }
+  tabStartsAt(null);
   if (K.focusOwner.current !== K) K.focusWindow();
   else K.focus(null);
 };
@@ -581,7 +530,8 @@ const hasActivation = n => {
 const activationTarget = (n, bubbles) => {
   if (!bubbles) return $.kind(n) === 1 && hasActivation(n) ? n : null;
   for (n = $.kind(n) === 1 ? n : $.parent(n); n && $.kind(n) === 1; n = $.parent(n)) {
-    if (hasActivation(n)) return n;
+    // A label for nothing leaves the click to what it is in.
+    if (hasActivation(n) && !($.name(n) === 'label' && $.ns(n) === 0 && !labelControl(n))) return n;
   }
   return null;
 };
@@ -1856,6 +1806,7 @@ const defaultKey = p => {
   if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
   if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
   if (k === 'Tab') return K.advanceTab(n, !!(p.modifiers & 8));
+  if (groupArrow(n, p)) return;
   if (n && (k === 'Backspace' || k === 'Delete')) {
     // Chromium on Linux dispatches the key events without deleting
     // text when Alt or Meta is held.
@@ -2429,9 +2380,10 @@ K.mouse = (p, hosted = false) => {
     if (!ok) downAt.tried = true;
     if (ok && !(mouseInit(p).button === 0 && selectDown(t, p))) {
       let f = t;
-      while (f && !($.kind(f) === 1 && focusable(f))) f = $.kind(f) === 11 ? $.hostOf(f) : $.parent(f);
+      while (f && !($.kind(f) === 1 && takesClick(f))) f = flatUp(f);
       const lab = !f && $.closest(t, 'label');
       if (!lab) K.focus(f || null, { mouse: true });
+      tabStartsAt(t);
       const { button } = mouseInit(p);
       if (button === 0) press(t, f, p, n);
       else if (button < 3 && f && !isEditable(f) && richHost(f) && (!selRange0() || selRange0().collapsed || p.modifiers & 8)) press(t, f, p, 1);
