@@ -230,16 +230,24 @@ class Geolocation {
 tag(Geolocation, 'Geolocation');
 
 const activationState = () => {
-  const a = treeState.activation ??= { ever: false, at: 0, told: 0 }, told = $.gestureAt();
+  const a = treeState.activation ??= { ever: false, at: 0, input: 0, told: 0 }, told = $.gestureAt();
   // A browser's controller can run code as if the user had asked for it.
   if (told > a.told) { a.told = a.at = told; a.ever = true; }
   return a;
 };
-K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = Date.now(); };
+K.recordActivation = () => { const a = activationState(); a.ever = true; a.at = a.input = Date.now(); };
+// Only what the user did themselves lets a page hold on to a dialog that
+// they close, not code that a controller ran for them.
+K.consumeInput = () => {
+  const a = activationState(), at = a.input;
+  if (!at || Date.now() - at >= 5000) return false;
+  a.at = a.input = 0;
+  return true;
+};
 K.consumeActivation = () => {
   const a = activationState();
   if (!a.ever || !a.at || Date.now() - a.at >= 5000) return false;
-  a.at = 0;
+  a.at = a.input = 0;
   return true;
 };
 const activationLive = a => !!a.ever && !!a.at && Date.now() - a.at < 5000;

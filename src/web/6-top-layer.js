@@ -251,7 +251,7 @@ K.escape = () => {
   const n = closeable[closeable.length - 1];
   if (!n) return false;
   if (popShows(n)) hidePop(n, true, true, false, null);
-  else if (closedBy(n) !== 'none') requestClose(n, '', null, K.consumeActivation());
+  else if (closedBy(n) !== 'none') requestClose(n, '', null, K.consumeInput());
   return true;
 };
 let pressedPop = null, pressedDialog = null;

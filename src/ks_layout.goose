@@ -7869,9 +7869,11 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
             measure = deferred && v.b != W_AUTO as f64 || size_intrinsic(k) || k >= 0 && str_eq_ascii(es, k, "content");
         }
         // A percentage of a height that isn't known stands for the content.
-        let lost = !basis_auto && base < 0.0;
+        // A calculation from `auto` starts at the height.
+        let calculated = deferred && sv(es, st, X_FLEX_BASIS).b == W_AUTO as f64;
+        let lost = !basis_auto && base < 0.0 && !calculated;
         let max_content = !x.anon && size_intrinsic(s_kw(es, st, X_MAX_HEIGHT));
-        if lost || max_content || base < 0.0 && spec < 0.0 && !x.anon { measure = true; }
+        if lost || max_content || base < 0.0 && spec < 0.0 && !x.anon && sv(es, st, X_HEIGHT).k != CV_SIZE { measure = true; }
         if base < 0.0 && !lost && (!measure || spec >= 0.0 && !deferred && s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; }
         let auto_min = !x.anon && sv(es, st, X_MIN_HEIGHT).k == CV_SIZE && sv(es, st, X_MIN_HEIGHT).b == W_AUTO as f64;
         let visible = !scrolls(es, c, X_OVERFLOW_Y);
