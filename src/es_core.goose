@@ -521,7 +521,7 @@ struct Realm {
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},
-    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
+    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_options: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
 }
 
 // CSS value kinds.

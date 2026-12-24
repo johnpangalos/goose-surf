@@ -79,6 +79,15 @@ try {
     return [new DOMParser().parseFromString(html, 'text/html').body, div].map(x => x.textContent);
   }), ['twoonetwo', 'twoonetwo']);
 
+  // A frame is parsed while an option of the page around it is still open.
+  await load(`<iframe id=f></iframe><select><button><selectedcontent id=c></selectedcontent></button><option>one<script>
+    const inner = f.contentDocument;
+    inner.open();
+    inner.write('<select><selectedcontent></selectedcontent><option>in<b>ner</b></select>');
+    inner.close();
+  </script><b>two</b></option></select>`);
+  check('a frame parsed inside an option', await page.evaluate(() => [c.textContent, f.contentDocument.querySelector('selectedcontent').textContent]), ['onetwo', 'inner']);
+
   // Its parts take styles, and a list has no picker.
   await load('<style>select::picker-icon{color:rgb(1,2,3)}::picker(select){color:rgb(4,5,6)}</style><select id=s><option>a</select><select id=l size=3><option>a<option>b</select><select disabled><button id=d>x</button><option>a</select>');
   check('parts', await page.evaluate(() => ['::picker-icon', '::picker(select)'].map(p => getComputedStyle(s, p).color)), ['rgb(1, 2, 3)', 'rgb(4, 5, 6)']);

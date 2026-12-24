@@ -987,7 +987,7 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); }
     for r, i in es.realms {
         if i == es.shown || r.gone || r.h_stack == 0 { continue; }
-        for k in r.h_stack + r.h_fmt { gc_node(es, es.parsers[r.h_at + k]); }
+        for k in r.h_stack + r.h_fmt + r.h_options { gc_node(es, es.parsers[r.h_at + k]); }
         gc_node(es, r.h.form); gc_node(es, r.h.head);
     }
     for m in es.dom_muts {

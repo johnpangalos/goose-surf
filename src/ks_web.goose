@@ -43,11 +43,12 @@ fn show_realm(es: Es&, r: i64) {
     // its parser's stacks make room
     es.realms[o].h = es.h;
     es.realms[o].h_at = es.parsers.len;
-    es.realms[o].h_stack = es.hp_stack.len; es.realms[o].h_fmt = es.hp_fmt.len; es.realms[o].h_tmodes = es.hp_tmodes.len;
+    es.realms[o].h_stack = es.hp_stack.len; es.realms[o].h_fmt = es.hp_fmt.len; es.realms[o].h_options = es.hp_options.len; es.realms[o].h_tmodes = es.hp_tmodes.len;
     for x in es.hp_stack { es.parsers.push(x); }
     for x in es.hp_fmt { es.parsers.push(x); }
+    for x in es.hp_options { es.parsers.push(x); }
     for x in es.hp_tmodes { es.parsers.push(x); }
-    es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_tmodes.clear();
+    es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_options.clear(); es.hp_tmodes.clear();
     let n = es.realms[r];
     es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
     es.doc_quirks = n.quirks; es.doc_lang = n.doc_lang; es.doc_limited = n.limited; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
@@ -60,8 +61,10 @@ fn show_realm(es: Es&, r: i64) {
     at += n.h_stack;
     for i in n.h_fmt { es.hp_fmt.push(es.parsers[at + i]); }
     at += n.h_fmt;
+    for i in n.h_options { es.hp_options.push(es.parsers[at + i]); }
+    at += n.h_options;
     for i in n.h_tmodes { es.hp_tmodes.push(es.parsers[at + i]); }
-    if n.h_at + n.h_stack + n.h_fmt + n.h_tmodes == es.parsers.len { es.parsers.resize(n.h_at, 0); }
+    if n.h_at + n.h_stack + n.h_fmt + n.h_options + n.h_tmodes == es.parsers.len { es.parsers.resize(n.h_at, 0); }
     es.style_ver = -1;
     es.raster_ver = -1;
     es.sd_full = true;     // the styles there are of the other document
