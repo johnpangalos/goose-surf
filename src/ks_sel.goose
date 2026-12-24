@@ -1767,10 +1767,13 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         },
         PS_CHECKED => {
             if nm == A_OPTION {
-                if (es.nodes[n].state & NS_SELECTED) != 0 || (es.nodes[n].state & NS_SEL_DIRTY) == 0 && attr_has(es, n, A_SELECTED) { return true; }
+                let up, _group = option_owner(es, n);
+                if (es.nodes[n].state & NS_SELECTED) != 0 {
+                    // Several can be marked. The last one counts, unless a select takes more.
+                    return up < 0 || attr_has(es, up, A_MULTIPLE) || select_shown(es, up) == n;
+                }
                 if (es.nodes[n].state & NS_SEL_DIRTY) != 0 { return false; }
                 // the one a menu shows though nobody chose it
-                let up, _group = option_owner(es, n);
                 if up < 0 || list_rows(es, up) > 0 { return false; }
                 var at = n;
                 while at != up {

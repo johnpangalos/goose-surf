@@ -1,6 +1,6 @@
 // Customizable selects: `appearance: base-select`, its picker, and the copy of
 // the selected option that <selectedcontent> shows.
-// KS_HOST names a native host; CHROMIUM a browser to compare with; without
+// KS_HOST names a native host; COMPARE_CHROMIUM a browser to compare with; without
 // either the Node host runs.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -17,7 +17,7 @@ const check = (name, got, want) => {
   failed++; console.log(`${name}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
 };
 try {
-  if (process.env.CHROMIUM) browser = await chromium.launch({executablePath: process.env.CHROMIUM, args: ['--no-sandbox']});
+  if (process.env.COMPARE_CHROMIUM) browser = await chromium.launch({executablePath: process.env.COMPARE_CHROMIUM, args: ['--no-sandbox']});
   else {
     const native = process.env.KS_HOST;
     host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], {stdio: ['ignore', 'pipe', 'inherit']});
@@ -86,7 +86,40 @@ try {
     inner.write('<select><selectedcontent></selectedcontent><option>in<b>ner</b></select>');
     inner.close();
   </script><b>two</b></option></select>`);
-  check('a frame parsed inside an option', await page.evaluate(() => [c.textContent, f.contentDocument.querySelector('selectedcontent').textContent]), ['onetwo', 'inner']);
+  check('a frame parsed inside an option', await page.evaluate(() => [c.querySelector('b')?.textContent, f.contentDocument.querySelector('selectedcontent').textContent]), ['two', 'inner']);
+
+  // Of several options marked as selected, the last one is.
+  await load('<form id=f><select id=s><option selected>a<option selected>b<option>c</select></form>');
+  const chosen = () => page.evaluate(() => [[...s].map(o => +o.selected).join(''), [...s].map(o => +o.matches(':checked')).join(''), s.value]);
+  check('two marked options', await chosen(), ['010', '010', 'b']);
+  await page.evaluate(() => { s.selectedIndex = 2; f.reset(); });
+  check('two marked options after a reset', await chosen(), ['010', '010', 'b']);
+  await page.evaluate(() => { s.multiple = true; s.multiple = false; });
+  check('no longer multiple', await chosen(), ['010', '010', 'b']);
+  await page.setContent('<select id=s multiple><option selected>a<option selected>b</select>');
+  check('multiple', await chosen(), ['11', '11', 'a']);
+  await page.evaluate(() => { s.multiple = false; });
+  check('one choice left of two', await chosen(), ['10', '10', 'a']);
+
+  // A letter typed in one select doesn't make a space part of a word in the next.
+  await load('<select id=s><option>one<option>two</select><select id=b><option>x</select>');
+  await page.focus('#s');
+  for (const key of ['t', 'Tab', 'Space']) await page.keyboard.press(key);
+  check('a space in the next select', await page.evaluate(() => [s.value, b.matches(':open')]), ['two', true]);
+
+  // One row of a select that takes several is a menu.
+  await page.setContent('<select id=s multiple size=1><option>one<option>two</select>');
+  await page.click('#s', {position: {x: 9, y: 9}});
+  check('several from one row', await page.evaluate(() => [s.matches(':open'), s.selectedOptions.length, s.options[0].getClientRects().length > 1]), [true, 0, false]);
+
+  // Nothing is pressed any more once a drag has ended.
+  await page.setContent('<div id=d draggable=true style="height:50px">x</div><div id=t style="height:90px" ondragover="event.preventDefault()"></div>');
+  await page.evaluate(() => { window.ended = 0; ondragend = () => ended++; });
+  await page.mouse.move(20, 20);
+  await page.mouse.down();
+  await page.mouse.move(30, 100, {steps: 5});
+  await page.mouse.up();
+  check('a drag', await page.evaluate(() => [ended, d.matches(':active')]), [1, false]);
 
   // Its parts take styles, and a list has no picker.
   await load('<style>select::picker-icon{color:rgb(1,2,3)}::picker(select){color:rgb(4,5,6)}</style><select id=s><option>a</select><select id=l size=3><option>a<option>b</select><select disabled><button id=d>x</button><option>a</select>');

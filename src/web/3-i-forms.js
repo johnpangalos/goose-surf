@@ -530,7 +530,7 @@ el('HTMLOptionElement', 'option', 'disabled:b', {
   get value() { const v = $.attr(this, 'value'); return v !== null ? v : this.text; }, set value(v) { this.setAttribute('value', v); },
   get text() { return optionText(this).replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, ''); }, set text(v) { this.textContent = v; },
   get label() { const l = $.attr(this, 'label'); return l !== null ? l : this.text; }, set label(v) { this.setAttribute('label', v); },
-  get selected() { const s = selectOf(this); return s && !s.multiple && !($.state(this) & 4) ? choiceNow(s) === this : !!($.state(this) & 4); },
+  get selected() { const s = selectOf(this); return s && !s.multiple ? choiceNow(s) === this : !!($.state(this) & 4); },
   set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) { unclear(s); syncControl(s); choiceChanged(s); } },
   get defaultSelected() { return $.attr(this, 'selected') !== null; }, set defaultSelected(v) { this.toggleAttribute('selected', !!v); },
   get index() { const s = selectOf(this); return s ? optionsOf(s).indexOf(this) : 0; }, get form() { const s = selectOf(this); return s ? s.form : null; },
@@ -565,6 +565,8 @@ K.optionsChanged = (parent, added) => {
 const onlySelected = (s, o) => $.choose(s, o, false);
 K.optionMarked = o => { const s = selectOf(o); if (s) { unclear(s); if ($.state(o) & 4 && !s.multiple) onlySelected(s, o); choiceChanged(s); } };
 K.optionEnabled = o => { const s = selectOf(o); if (s) choiceChanged(s); };
+// It takes several from now on. Of the options that are marked only the last one was selected.
+K.selectWidened = s => { const o = $.choice(s, false, true); if (o) onlySelected(s, o); };
 K.selectChanged = (s, was) => { if (was && !s.multiple) { const o = optionsOf(s).find(x => $.state(x) & 4); if (o) onlySelected(s, o); } if (isList(s)) closeSelect(s, false); if (was) showChoice(s); else if (!s.multiple) choiceChanged(s); };
 // ---------------------------------------------------------- selectedcontent
 // Every <selectedcontent> of a select holds a copy of what is in the selected

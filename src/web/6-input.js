@@ -2178,6 +2178,7 @@ const dragSource = (d, type, p) => {
 K.endDrag = p => {
   const d = dragging;
   dragging = null;
+  $.press(null);
   if (d) dragSource(d,'dragend',p);
 };
 // Selecting with the mouse: from where, in a control or text.
@@ -2231,7 +2232,7 @@ const dragList = t => {
   const n = working.list, o = $.closest($.kind(t) === 1 ? t : $.parent(t), 'option');
   if (!o || selectOf(o) !== n || $.disabled(o)) return;
   const l = optionsOf(n), i = l.indexOf(o);
-  if (!n.multiple) { if (!($.state(o) & 4)) pickOption(n, o); else $.setState(o, $.state(o) | 8); return; }
+  if (!n.multiple) { if (choiceNow(n) !== o) pickOption(n, o); else $.setState(o, $.state(o) | 8); return; }
   const a = Math.min(i, working.at), z = Math.max(i, working.at);
   l.forEach((x, k) => { const on = $.disabled(x) ? x.selected : k >= a && k <= z ? working.only || working.put : working.only ? false : working.keep[k]; if (x.selected !== on) x.selected = on; });
 };

@@ -131,10 +131,12 @@ const selectUp = (t, p) => {
 
 // -------------------------------------------------------------- keyboard
 const focusOption = o => { if (!o) return; K.focus(o, { focusVisible: true, preventScroll: true }); K.reveal(o, { block: 'nearest', inline: 'nearest', container: 'nearest' }); };
+// Is a word being typed in this select? A space is part of it then.
+const typingIn = s => pickers.typedIn === s && pickers.typed && K.now() - pickers.typedAt < 1000;
 // The option that a word being typed is the start of.
 const optionTyped = (s, key, from) => {
   const now = K.now();
-  pickers.typed = pickers.typedIn === s && now - pickers.typedAt < 1000 ? pickers.typed + key.toLowerCase() : key.toLowerCase();
+  pickers.typed = (typingIn(s) ? pickers.typed : '') + key.toLowerCase();
   pickers.typedAt = now;
   pickers.typedIn = s;
   const word = pickers.typed, os = optionsOf(s), one = [...word].every(c => c === word[0]);
@@ -173,7 +175,7 @@ const selectKey = p => {
     const base = !!$.picker(n), arrow = /^Arrow(Up|Down|Left|Right)$/.test(k);
     if (k === 'Escape' && pickers.list === n) { closeSelect(n); return true; }
     if (k === 'Tab' && selectOpen(n)) { closeSelect(n); return false; }
-    const typing = pickers.typed && K.now() - pickers.typedAt < 1000;
+    const typing = typingIn(n);
     if (plain && (k === 'Enter' || (k === ' ' && !typing)) || (base && plain && arrow) || (p.modifiers & 7) === 1 && (k === 'ArrowDown' || k === 'ArrowUp')) {
       if (!base && selectOpen(n)) closeSelect(n); else openSelect(n);
       return true;
@@ -194,7 +196,7 @@ const selectKey = p => {
     return false;
   }
   if (on && plain) {
-    const typing = pickers.typed && K.now() - pickers.typedAt < 1000;
+    const typing = typingIn(s);
     if (k === 'Enter' || (k === ' ' && !typing)) {
       if (isList(s) && !s.multiple) { if (!$.disabled(n) && !$.disabled(s)) { pickOption(s, n.selected ? null : n); toggleInput(s); } } else chooseOption(s, n);
       return true;

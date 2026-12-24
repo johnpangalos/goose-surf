@@ -1282,7 +1282,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
     else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) { $.setState(el, v === null ? s & ~4 : s | 4); K.optionMarked(el); } }
     else if ((t === 'option' || t === 'optgroup') && n === 'disabled') K.optionEnabled(el);
-    else if (t === 'select' && (n === 'multiple' || n === 'size')) K.selectChanged(el, n === 'multiple' && v === null);
+    else if (t === 'select' && (n === 'multiple' || n === 'size')) { if (n === 'multiple' && old === null && v !== null) K.selectWidened(el); K.selectChanged(el, n === 'multiple' && v === null); }
     else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {
       const coState = x => x === null ? 0 : lc(x) === 'use-credentials' ? 2 : 1;
       const rpState = x => x !== null && /^(no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url)$/i.test(x) ? lc(x) : '';
