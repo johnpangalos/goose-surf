@@ -1002,6 +1002,7 @@ recursive fn native_realm(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, b
             es.realms[r].vw = el_get(es, a1.r, 0).n;
             es.realms[r].vh = el_get(es, a1.r, 1).n;
             es.realms[r].frame_zoom = z;
+            es.realms[r].framed = true;
             es.realms[r].frame_hidden = truthy(es, el_get(es, a1.r, 3));
             es.realms[r].dpr *= z / es.realms[outer].frame_zoom;
             es.realms[r].frame_ver = max(es.render_all, es.realms[outer].render_ver);

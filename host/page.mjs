@@ -1220,11 +1220,11 @@ export class Page {
   }
 
   // Shows each frame's document in the frame element that holds it.
-  async #drawFrames(frame) {
+  async drawFrames(frame) {
     if (!frame.children.size) return;
     await Promise.all([...frame.children.values()].filter(c => c.engine && c.base).map(async c => {
       try {
-        await this.#drawFrames(c);
+        await this.drawFrames(c);
         // Let the frame element's background show through unpainted areas.
         const opts = { format: 'png', omitBackground: true, skipPartial: !this.browser.renderer.partialRaster, checkImages: true };
         let res = await c.call('Page.captureScreenshot', opts);
@@ -1257,7 +1257,7 @@ export class Page {
   }
 
   async #capture(options, sessionId, castViewport) {
-    if (this.main.children.size) await this.#drawFrames(this.main);
+    if (this.main.children.size) await this.drawFrames(this.main);
     if (!castViewport && !options.clip && this.#visual) {
       const {cssVisualViewport:v} = await this.#metrics();
       options = {...options, clip:{x:v.pageX,y:v.pageY,width:v.clientWidth,height:v.clientHeight,scale:v.scale}};

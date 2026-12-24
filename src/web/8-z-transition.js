@@ -516,10 +516,23 @@ const vtArrive = text => {
   return t;
 };
 const vtBegin = t => { const s = t[TRANSITION]; if (s.phase === 'called') vtActivate(s); };
+// The pictures of frames come from the host, and only when it needs them.
+const vtFramesReady = s => {
+  if (!K.hasFrames()) return true;
+  if (!s.asked) {
+    s.asked = true;
+    $.post('drawFrames', '{}');
+  }
+  return s.drawn;
+};
+K.framesDrawn = () => {
+  for (const t of vtRunning.values()) if (t[TRANSITION].asked) t[TRANSITION].drawn = true;
+  scheduleFrame();
+};
 K.transitionFrame = () => {
   for (const t of [...vtRunning.values()]) {
     const s = t[TRANSITION];
-    if (s.phase === 'pending') vtCaptureOld(s);
+    if (s.phase === 'pending') { if (vtFramesReady(s)) vtCaptureOld(s); }
     else if (s.phase === 'animating') vtTick(s);
   }
 };

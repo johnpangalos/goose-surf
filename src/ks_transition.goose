@@ -67,7 +67,8 @@ fn vt_paint(es: Es&, lo: i64, hi: i64, paper: bool, x0: f64, y0: f64, k: f64, w:
     }
     let view = layer_open(es, 0, 0, w, h);
     es.p_x = x0; es.p_y = y0; es.p_s = k;
-    if paper { fill_rect(es, 0.0, 0.0, w as f64, h as f64, (es.under << 24) | (es.under << 16) | (es.under << 8) | 255, 1.0); }
+    // What is behind a frame shows through it.
+    if paper && !es.realms[es.shown].framed { fill_rect(es, 0.0, 0.0, w as f64, h as f64, (es.under << 24) | (es.under << 16) | (es.under << 8) | 255, 1.0); }
     if paper && es.canvas_box >= 0 {
         if (color & 255) != 0 { fill_rect(es, 0.0, 0.0, w as f64, h as f64, color, 1.0); }
         if sv(es, es.boxes[es.canvas_box].st, X_BACKGROUND_IMAGE).k == CV_STR {
@@ -183,20 +184,20 @@ fn vt_take(es: Es&) {
         if es.shown != r { show_realm(es, r); }
         vt_refresh(es, es.dpr, true);
     }
-    if es.vt_freeze > 0 && es.vt_page < 0 {
-        let r = es.vt_freeze - 1;
-        if r >= es.realms.len || es.realms[r].gone { return; }
+    for r in es.realms.len {
+        if es.realms[r].vt_page != -2 || es.realms[r].gone { continue; }
         if es.shown != r { show_realm(es, r); }
         display_list(es);
         let w = max(1, ceil_f(es.vw * es.dpr) as! i64);
         let h = max(1, ceil_f(es.vh * es.dpr) as! i64);
-        if w * h > 40000000 { return; }
+        if w * h > 40000000 { es.realms[r].vt_page = -1; continue; }
         es.vt_whole = true;
         vt_paint(es, 0, es.dl.len, true, es.doc_sx, es.doc_sy, es.dpr, w, h);
         es.vt_whole = false;
-        es.vt_page = img_new(es, w, h, -1);
-        let at = es.imgs[es.vt_page].at;
+        let img = img_new(es, w, h, -1);
+        let at = es.imgs[img].at;
         es.ipix[at..at + w * h * 4].copy_from(es.lay[0..w * h * 4]);
+        es.realms[r].vt_page = img;
     }
 }
 // Show the view as it was when the page was stopped.
@@ -206,7 +207,7 @@ fn vt_draw_page(es: Es&, w: i64, h: i64) {
     es.cm_on = false;
     let all = Shape { x0: 0.0, y0: 0.0, x1: w as f64, y1: h as f64 };
     let x = r0(dev_x(es, es.doc_sx)); let y = r0(dev_y(es, es.doc_sy));
-    draw_pixels(es, es.vt_page, all, x, y, x + r0(es.vw * es.p_s), y + r0(es.vh * es.p_s), 1.0, false);
+    draw_pixels(es, es.realms[es.shown].vt_page, all, x, y, x + r0(es.vw * es.p_s), y + r0(es.vh * es.p_s), 1.0, false);
 }
 fn vt_forget(es: Es&, i: i64) {
     let last = es.vt_shots.len - 1;
@@ -345,8 +346,9 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
     }
     if id == 1663 {
         // vtFreeze(on): once the running task has ended, show the page as it is then
-        if truthy(es, a0) { es.vt_freeze = es.shown + 1; es.vt_wanted = true; }
-        else { es.vt_freeze = 0; img_drop(es, es.vt_page); es.vt_page = -1; touch_shown(es); }
+        img_drop(es, es.realms[es.shown].vt_page);
+        if truthy(es, a0) { es.realms[es.shown].vt_page = -2; es.vt_wanted = true; }
+        else { es.realms[es.shown].vt_page = -1; touch_shown(es); }
         return v_undef();
     }
     if id == 1664 { // vtRule(): do the style sheets have a @view-transition rule?

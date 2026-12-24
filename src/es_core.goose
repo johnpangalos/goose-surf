@@ -512,7 +512,9 @@ struct Realm {
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
     quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
-    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false,
+    vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false, framed: bool = false,
+    // The picture of the view that is shown for now: -1 none, -2 to be taken.
+    vt_page: i64 = -1,
     mobile: bool = false, print: bool = false, dark: bool = false, reduced: bool = false,
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
@@ -1706,7 +1708,7 @@ root struct Es {
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
     vts: VtTree[>..] = [], vt_shots: VtShot[>..] = [], vt_now: i64 = -1, vt_wanted: bool = false, vt_ghost: bool = false, vt_types: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_sized: dictionary<i64, VtSize> = dictionary<i64, VtSize> {},
-    vt_freeze: i64 = 0, vt_page: i64 = -1, vt_whole: bool = false, vt_tight: bool = false,
+    vt_whole: bool = false, vt_tight: bool = false,
     vt_shot_at: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_caps: dictionary<i64, i64> = dictionary<i64, i64> {},
     cmask: u8[>..] = [],      // what the rounded clips let through (tight bbox cm_x0..cm_x1 x cm_y0..cm_y1)
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,

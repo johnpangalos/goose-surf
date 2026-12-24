@@ -7826,7 +7826,7 @@ fn paint_regions(es: Es&, bg: i64) {
 }
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     display_list(es);
-    let moving = es.vts.len > 0 || es.vt_caps.count > 0 || es.vt_page >= 0;
+    let moving = es.vts.len > 0 || es.vt_caps.count > 0 || es.realms[es.shown].vt_page >= 0;
     if es.vt_shots.len > 0 { vt_refresh(es, scale, false); }
     // A highlight is paint-only. If it is the first consumer of container
     // sizes, make the completed layout available to its style resolution.
@@ -7888,7 +7888,7 @@ fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
     if es.frame_partial { paint_regions(es, bg); return; }
     // Nothing of this frame is kept for the next one.
     if es.strip_allow && !es.frame_ready && !moving && paint_and_encode_strips(es, x, y, w, h) { es.strip_done = true; return; }
-    if es.vt_page >= 0 && es.vt_freeze == es.shown + 1 {
+    if es.realms[es.shown].vt_page >= 0 {
         fb_fill(es, bg, w * h * 3);
         es.fb_clean_bg = -1;
         vt_draw_page(es, w, h);

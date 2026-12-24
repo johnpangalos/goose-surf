@@ -2691,6 +2691,7 @@ recursive fn set_viewport(es: Es&, p: Val) {
     let z = param_num(es, p, "frameZoom", 0.0);
     if z > 0.0 {
         es.realms[es.shown].frame_zoom = z;
+        es.realms[es.shown].framed = true;
         es.realms[es.shown].frame_hidden = param_true(es, p, "frameHidden");
     }
     if w > 0.0 || w == 0.0 && z > 0.0 { es.vw = w; }
