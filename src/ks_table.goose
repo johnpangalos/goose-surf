@@ -345,7 +345,13 @@ fn col_collapsed(es: const Es&, t: const TInfo&, c: i64) -> bool {
     }
     return false;
 }
-fn table_fixed_least(es: Es&, b: i64) -> f64 {
+recursive fn table_fixed_least(es: Es&, b: i64) -> f64 {
+    if es.axis_box >= 0 && reverse_block_flow(es, b) {
+        let o = own_axes(es, b);
+        let lo = table_fixed_least(es, b);
+        outer_axes(es, b, o);
+        return lo;
+    }
     let id = table_info(es, b);
     let t = es.tinfo[id];
     let sp = table_spacing(es, b);
@@ -391,6 +397,12 @@ fn table_fixed_least(es: Es&, b: i64) -> f64 {
 }
 // The least and the most a table is wide inside of its own borders.
 recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
+    if es.axis_box >= 0 && reverse_block_flow(es, b) {
+        let o = own_axes(es, b);
+        let lo, hi = table_intrinsic(es, b);
+        outer_axes(es, b, o);
+        return lo, hi;
+    }
     let id = table_info(es, b);
     let t = es.tinfo[id];
     let sp = table_spacing(es, b);

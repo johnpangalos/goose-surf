@@ -284,8 +284,12 @@ fn starts_apart(es: const Es&, b: i64) -> bool {
 // A block can stack its lines in the opposite direction to the parent
 // while sharing the same inline axis. Its outer position stays in the
 // parent's coordinates, but its line boxes and children use its own.
+fn own_stack(es: const Es&, b: i64) -> bool {
+    let k = es.boxes[b].kind;
+    return k == BX_BLOCK || k == BX_TABLE || k == BX_FLEX || k == BX_GRID && bx_sub(es, b) < 0;
+}
 fn reverse_block_flow(es: const Es&, b: i64) -> bool {
-    if es.boxes[b].kind != BX_BLOCK { return false; }
+    if !own_stack(es, b) { return false; }
     let mode = aligned_mode(es, b);
     let axis = writing_axis(mode);
     if axis == 0 { return false; }
@@ -313,28 +317,56 @@ fn flip_block_edges(es: Es&, b: i64) {
         es.pad_shim_bot = top;
     }
 }
-recursive fn lay_reverse_block(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
+// How the axes lay before a box took its own.
+struct OuterAxes { mark: i64, own: i64, lr: bool, sideways: bool, turned: bool, apart: bool }
+// Switch from the axes of the flow b is in to its own. The lines run the
+// same way, so what is known of its inline sizes stays true.
+fn own_axes(es: Es&, b: i64) -> OuterAxes {
     let mode = aligned_mode(es, b);
     let lr = writing_axis(mode) > 0;
-    let turned = lr != es.axis_lr;
-    let apart = starts_apart(es, b);
-    let sideways = es.axis_sideways;
-    let mark = es.axis_styles.len;
-    axis_open_subtree(es, b, !es.axis_lr, es.axis_lr && sideways, true);
-    let physical = es.axis_styles.len;
-    axis_open_subtree(es, b, !lr, mode == W_SIDEWAYS_LR, false);
+    var o = OuterAxes { mark: es.axis_styles.len, own: 0, lr: es.axis_lr, sideways: es.axis_sideways, turned: lr != es.axis_lr, apart: starts_apart(es, b) };
+    axis_turn_subtree(es, b, !es.axis_lr, es.axis_lr && es.axis_sideways, true);
+    o.own = es.axis_styles.len;
+    axis_turn_subtree(es, b, !lr, mode == W_SIDEWAYS_LR, false);
     es.axis_lr = lr;
     es.axis_sideways = mode == W_SIDEWAYS_LR || mode == W_SIDEWAYS_RL;
-    if turned { flip_block_edges(es, b); }
-    if apart { flip_inline_edges(es, b); }
+    if o.turned { flip_block_edges(es, b); }
+    if o.apart { flip_inline_edges(es, b); }
+    // Which borders cells share at the ends depends on where the rows start.
+    if es.boxes[b].kind == BX_TABLE && table_collapsed(es, b) { table_box_edges(es, b); }
+    return o;
+}
+fn outer_axes(es: Es&, b: i64, o: OuterAxes) {
+    if o.turned { flip_block_edges(es, b); }
+    if o.apart { flip_inline_edges(es, b); }
+    axis_leave(es, !es.axis_lr, o.own);
+    es.axis_lr = o.lr;
+    es.axis_sideways = o.sideways;
+    axis_leave(es, !o.lr, o.mark);
+}
+recursive fn axis_turn_subtree(es: Es&, b: i64, back: bool, up: bool, physical: bool) {
+    axis_turn(es, es.boxes[b].st, back, up, physical);
+    var c = es.boxes[b].first;
+    while c >= 0 { axis_turn_subtree(es, c, back, up, physical); c = es.boxes[c].next; }
+}
+recursive fn forget_sizes(es: Es&, b: i64) {
+    bx_set_lw(es, b, -1.0);
+    bx_set_imin(es, b, -1.0);
+    bx_set_imax(es, b, -1.0);
+    var c = es.boxes[b].first;
+    while c >= 0 { forget_sizes(es, c); c = es.boxes[c].next; }
+}
+recursive fn lay_reverse_block(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
+    let o = own_axes(es, b);
+    forget_sizes(es, b);
+    let owed = es.lay_owed;
+    es.lay_owed = false;
     lay_new(es, b, bw, bh, cbh, true);
-    if turned { flip_block_edges(es, b); }
-    if apart { flip_inline_edges(es, b); }
-    es.axis_lr = lr != turned;
-    es.axis_sideways = sideways;
-    axis_leave(es, !lr, physical);
-    axis_leave(es, !es.axis_lr, mark);
-    if !turned { return; }
+    if es.lay_owed { lay_owing(es, b); }
+    es.lay_owed = owed;
+    outer_axes(es, b, o);
+    bx_set_mbo(es, b, bx_mb(es, b));
+    if !o.turned { return; }
     let h = es.boxes[b].h;
     if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, h - bx_b0(es, b)); }
     if bx_b1(es, b) >= 0.0 { bx_set_b1(es, b, h - bx_b1(es, b)); }
@@ -397,12 +429,12 @@ recursive fn lay_vertical_root(es: Es&, r: i64, back: bool) {
     box_edges(es, r, es.icb.h);
     let bw = block_width(es, r, es.icb.h);
     lay(es, r, bw, -1.0, es.icb.w);
+    if es.lay_owed { es.lay_owed = false; lay_owing(es, r); }
     es.axis_box = -1;
     es.axis_lr = false;
     es.axis_sideways = false;
     axis_leave(es, back, mark);
     axis_close_subtree(es, r, es.icb.w, es.icb.h, back, up);
-    if es.lay_owed { es.lay_owed = false; lay_owing(es, r); }
     es.cvals[root + X_WRITING_MODE] = mode;
     // Transforms, scroll offsets and fixed positions use physical axes.
     layout_place(es);
@@ -439,7 +471,7 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
     // Orthogonal descendants are already in physical coordinates.
     let cross = !p.anon && (p.kind == BX_BLOCK || p.kind == BX_GRID || p.kind == BX_TABLE || p.kind == BX_FLEX)
         && s_kw(es, p.st, X_WRITING_MODE) == W_HORIZONTAL_TB;
-    let wm = if !p.anon && p.kind == BX_BLOCK { s_kw(es, p.st, X_WRITING_MODE) } else { -1 };
+    let wm = if !p.anon && own_stack(es, b) { s_kw(es, p.st, X_WRITING_MODE) } else { -1 };
     let axis = writing_axis(wm);
     let inner_back = if axis == 0 { back } else { axis < 0 };
     let inner_up = if axis == 0 { up } else { axis == 2 };
@@ -461,8 +493,8 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
                 let owner = es.boxes[a.box];
                 let after = if a.d > -0.5e9 { owner.h - lb_bt(es, owner) - lb_bb(es, owner) - a.d } else { 0.0 };
                 es.gabs[lb_garea(es, v)] = GAbs {
-                    l: if back { after } else { a.t }, r: if back { a.t } else { after },
-                    t: if up { a.r } else { a.l }, d: owner.w - lb_bl(es, owner) - lb_br(es, owner) - (if up { a.l } else { a.r }),
+                    l: if inner_back { after } else { a.t }, r: if inner_back { a.t } else { after },
+                    t: if inner_up { a.r } else { a.l }, d: owner.w - lb_bl(es, owner) - lb_br(es, owner) - (if inner_up { a.l } else { a.r }),
                     col: a.row, row: a.col, box: a.box,
                 };
             }
