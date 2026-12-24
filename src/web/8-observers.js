@@ -11,17 +11,23 @@ K.frameSoon = () => {
 };
 // A command can change layout after wake, with no further host input.
 const settledFrames = K.settled;
+// Whether asking again tells nothing new until the page runs or changes:
+// this document for 1, any of its tree for 2.
+// What makes this false outside the document's own tasks calls $.stir().
+const calm = () => !watchingDom && !inspectingStyles && !K.updateAX && !K.syncGL && !K.renderHeld && !scrollDirty &&
+  !clockDriven && !live.size && !painted.size && !fireSoon.length && !waitingPlayback.size && !!G.document;
 K.settled = () => {
   // The host settles every realm after draining its due timers. Release
   // the timeline here so sampling it never schedules another wake-up.
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames()) && !$.skips()) || !G.document) return;
+  if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames()) && !$.skips()) || !G.document) return calm() && 1;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(2);
   if (version !== frameSeen) { frameSeen = version; K.frameSoon(); }
+  return calm() && 2;
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
 const elementArg = (e, what) => { if (!$.isNode(e) || $.kind(e) !== 1) throw new TypeError(`Failed to execute ${what}: parameter 1 is not of type 'Element'.`); };

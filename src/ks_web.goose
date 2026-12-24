@@ -83,19 +83,29 @@ recursive fn sync_frame_layout(es: Es&, r: i64) {
     if parent > 0 { sync_frame_layout(es, parent); }
     let version = max(es.render_all, es.realms[parent].render_ver);
     if version == es.realms[r].frame_ver { return; }
-    es.realms[r].frame_ver = version;
-    if node_realm(es, n) != parent { return; }
+    if node_realm(es, n) != parent { es.realms[r].frame_ver = version; return; }
     show_realm(es, parent);
     layout_update(es);
-    let w, h, z, hidden = frame_metrics(es, n);
-    es.realms[r].frame_hidden = hidden;
-    if !hidden {
-        es.realms[r].vw = w;
-        es.realms[r].vh = h;
-        es.realms[r].frame_zoom = z;
-        es.realms[r].dpr = es.dpr * z / es.realms[parent].frame_zoom;
+    // Read the sizes of all its frames now. Each would lay the document out
+    // again after the engine has shown another one.
+    for q in 1..es.realms.len {
+        let f = es.realms[q].frame_owner;
+        if es.realms[q].parent != parent || es.realms[q].gone || es.realms[q].retired || es.realms[q].layout_off ||
+            f < 0 || f >= es.nodes.len || es.realms[q].frame_ver == version || node_realm(es, f) != parent { continue; }
+        es.realms[q].frame_ver = version;
+        let w, h, z, hidden = frame_metrics(es, f);
+        let dpr = es.dpr * z / es.realms[parent].frame_zoom;
+        let was = es.realms[q];
+        if hidden == was.frame_hidden && (hidden || w == was.vw && h == was.vh && z == was.frame_zoom && dpr == was.dpr) { continue; }
+        es.realms[q].frame_hidden = hidden;
+        if !hidden {
+            es.realms[q].vw = w;
+            es.realms[q].vh = h;
+            es.realms[q].frame_zoom = z;
+            es.realms[q].dpr = dpr;
+        }
+        es.realms[q].render_ver = es.dom_ver;
     }
-    es.realms[r].render_ver = es.dom_ver;
 }
 // The script compiled next is a URL's, from a line of it.
 fn source_is(es: Es&, url: Val, line: Val) {
@@ -670,6 +680,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "selectOf", 1673);
     web_fn(es, o, "locked", 1674);
     web_fn(es, o, "skips", 1675);
+    web_fn(es, o, "stir", 1676);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
