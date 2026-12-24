@@ -233,6 +233,7 @@ let inFrame = false, rafDue = 0;
 // and a transition from the page before takes hold.
 const reveal = () => {
   K.revealed = true;
+  K.lookForSwap(true);
   const from = K.inbound;
   K.inbound = null;
   if (K.left) return;
@@ -2293,7 +2294,8 @@ const finishLoad = () => {
   if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
   if (!K.left && initialPosition) restorePosition(true);
   if (!K.revealed && hasWinListener('pagereveal')) scheduleFrame();
-  K.lookForSwap();
+  // Nothing is worked out for this alone, since most pages have no use for it.
+  K.lookForSwap(true);
   if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.

@@ -368,8 +368,10 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         else { es.realms[es.shown].vt_page = -1; touch_shown(es); }
         return v_undef();
     }
-    if id == 1664 { // vtRule(): do the style sheets have a @view-transition rule?
-        if es.style_ver != es.dom_ver { style_update(es); }
+    if id == 1664 {
+        // vtRule(known): do the style sheets have a @view-transition rule, or
+        // as far as is known without working the styles out?
+        if !truthy(es, a0) && es.style_ver != es.dom_ver { style_update(es); }
         return v_bool(es.has_vt_rule);
     }
     if id == 1665 {

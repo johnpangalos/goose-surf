@@ -1259,8 +1259,8 @@ K.transitionRule = () => {
   return best && best[1];
 };
 // The host asks a page before it goes only if there is something to ask.
-K.lookForSwap = () => {
-  if (K.watchSwap || !$.vtRule()) return;
+K.lookForSwap = known => {
+  if (K.watchSwap || !$.vtRule(known)) return;
   K.watchSwap = true;
   $.post('watchSwap', '{}');
 };

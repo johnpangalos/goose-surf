@@ -497,8 +497,11 @@ const vtDropped = () => {
 };
 const vtPack = s => {
   const items = [];
+  // As many pixels as the engine keeps for one picture have to do for all.
+  let room = 4e7 / devicePixelRatio ** 2;
   for (const r of s.items.values()) {
-    const taken = $.vtTaken(r.oldNode);
+    let taken = $.vtTaken(r.oldNode);
+    if (taken && (room -= taken[5] * taken[6]) < 0) taken = null;
     items.push({ name: r.name, classes: r.classes, parent: r.parent, old: r.old, taken, picture: taken && $.encodeImage(taken[0], 0, 100, true) });
   }
   vtTold(JSON.stringify({ view: s.view, items }));
