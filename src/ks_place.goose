@@ -911,11 +911,41 @@ fn scroll_axis(es: const Es&, st: i64, prop: i64) -> bool {
     let v = s_kw(es, st, prop);
     return v != W_VISIBLE && v != W_CLIP;
 }
+// What the `clip` property leaves of an absolutely positioned box at (ax, ay)
+// and of all that it holds. Offsets are from its top left border corner.
+fn legacy_clip(es: Es&, b: i64, clip: i64, ax: f64, ay: f64) -> i64 {
+    let st = es.boxes[b].st;
+    let s, _k = kept_of(es, st, "clip", "clip", "clip", false);
+    if s < 0 { return clip; }
+    let x = es.strs[s];
+    let mark = es.vt.len;
+    css_tokens(es, x.start, x.start + x.len);
+    var at = clip;
+    if es.vt.len > mark && es.vt[mark].t == VT_FUNC && str_eq_ascii(es, es.vt[mark].s, "rect") {
+        let t = es.vt[mark];
+        es.vt.resize(mark);
+        css_tokens(es, t.lo, t.hi);
+        var e = [0.0, es.boxes[b].w, es.boxes[b].h, 0.0];
+        var n: i64 = 0;
+        var commas: i64 = 0;
+        var good = true;
+        es.cx_st = st; es.cx_lh = st; es.cx_node = es.styles[st].node;
+        for i in mark..es.vt.len {
+            let q = es.vt[i];
+            if q.t == VT_CHAR && q.s == ',' { commas += 1; good = good && n == commas; continue; }
+            if n < 4 && q.t != VT_IDENT { e[n] = css_calc_tok(es, q, fs_for(es, st), 0.0); }
+            n += 1;
+        }
+        if good && n == 4 && (commas == 0 || commas == 3) { at = clip_with(es, clip, ax + e[3], ay + e[0], max(ax + e[3], ax + e[1]), max(ay + e[0], ay + e[2])); }
+    }
+    es.vt.resize(mark);
+    return at;
+}
 // Give b and everything below it absolute (document) positions. (ox, oy) is
 // the parent's content origin; clip applies here, aclip to absolute
 // descendants of the containing block cb.
 // Returns the rightmost and lowest extent.
-recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
+recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64, cb: i64, alpha: f64) -> f64, f64 {
     let kind = es.boxes[b].kind;
     let anon = es.boxes[b].anon;
     let st = es.boxes[b].st;
@@ -928,6 +958,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
     var ay = oy + es.boxes[b].y;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
     var al = alpha;
+    var clip = clip_;
     // The anonymous block between inline continuations shares their
     // relative shift, but never establishes its own containing block.
     let split_owner = if anon && kind == BX_BLOCK { split_inline_owner(es, b) } else { -1 };
@@ -940,10 +971,16 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 var bw = es.vw;
                 var bh = -1.0;
                 var c = flow_cb(es, parent);
-                var rtl_cb = false;
+                // Of two opposite offsets the one on the start side of the
+                // containing block's own axes holds.
+                var from_right = false;
+                var from_bottom = false;
                 if c >= 0 {
                     bw = max(0.0, es.boxes[c].w - hedge(es, c));
-                    rtl_cb = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
+                    let axis = writing_axis(s_kw(es, es.boxes[c].st, X_WRITING_MODE));
+                    let rtl = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
+                    from_right = if axis == 0 { rtl } else { axis < 0 };
+                    from_bottom = axis != 0 && rtl != (axis == 2);
                     if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
                 }
                 let area = lb_garea(es, es.boxes[b]);
@@ -967,8 +1004,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
                 let t0 = !s_auto(es, st, X_TOP) && !(bh < 0.0 && s_pct(es, st, X_TOP));
                 let t1 = !s_auto(es, st, X_BOTTOM) && !(bh < 0.0 && s_pct(es, st, X_BOTTOM));
                 var dx = 0.0; var dy = 0.0;
-                if !s_auto(es, st, X_LEFT) && (!rtl_cb || s_auto(es, st, X_RIGHT)) { dx = s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { dx = -s_len(es, st, X_RIGHT, bw); }
-                if t0 { dy = s_len(es, st, X_TOP, bh); } else if t1 { dy = -s_len(es, st, X_BOTTOM, bh); }
+                if !s_auto(es, st, X_LEFT) && (!from_right || s_auto(es, st, X_RIGHT)) { dx = s_len(es, st, X_LEFT, bw); } else if !s_auto(es, st, X_RIGHT) { dx = -s_len(es, st, X_RIGHT, bw); }
+                if t0 && !(from_bottom && t1) { dy = s_len(es, st, X_TOP, bh); } else if t1 { dy = -s_len(es, st, X_BOTTOM, bh); }
                 ax += dx; ay += dy;
                 if area >= 0 {
                     es.gabs[area].left = dx; es.gabs[area].right = -dx;
@@ -993,6 +1030,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip: i64, aclip: i64, 
         }
         if own && takes_transform(es, b, st, fl) { transform_matrix(es, b); if only_moves(es, b) { ax += es.tm[4]; ay += es.tm[5]; } }
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
+        if own && (fl & SF_POS) != 0 && es.boxes[b].out >= 3 { clip = legacy_clip(es, b, clip, ax, ay); }
     }
     es.boxes[b].ax = ax;
     es.boxes[b].ay = ay;
@@ -1357,7 +1395,7 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
         return at, size, align_share(W_START, back != rev, own);
     }
     let al = item_align(es, b, c);
-    let flip = s_kw(es, p.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let flip = flex_wraps_back(es, p.st);
     if flip && (al == W_FLEX_END || al == W_FLEX_START || al == W_STRETCH) { return at, size, align_share(al, !back, own); }
     return at, size, align_share(al, back, own);
 }
@@ -3930,7 +3968,7 @@ fn scrolls_back(es: Es&, b: i64, scroller: bool) -> i64 {
     let row = flex_is_row(es, b);
     let dir = s_kw(es, x.st, X_FLEX_DIRECTION);
     let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
-    let flip = s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let flip = flex_wraps_back(es, x.st);
     let across = if row { rev } else { flip };
     let down = if row { flip } else { rev };
     return (if across != rtl { 1 } else { 0 }) | (if down { 2 } else { 0 });

@@ -660,6 +660,15 @@ struct BoxEdges {
     pt: f64 = 0.0, pr: f64 = 0.0, pb: f64 = 0.0, pl: f64 = 0.0,
     bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
 }
+// What laying out a box whose lines cross those of its container came to,
+// and all that it depended on. Each such box is measured before it is laid
+// out, so without this the work would double with every level of nesting.
+struct TurnMemo {
+    prev: i32 = -1, known: u8 = 0, cross: bool = false, back: bool = false, up: bool = false, sideways: bool = false,
+    bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, room: f64 = 0.0, ih: f64 = 0.0, stretch: f64 = -1e9, edges: BoxEdges = BoxEdges {},
+    natural: f64 = 0.0, first: f64 = 0.0, last: f64 = 0.0,
+    w: f64 = 0.0, h: f64 = 0.0, sw: f64 = 0.0, sh: f64 = 0.0, gutters: Gutters = Gutters {}, stack: bool = false,
+}
 struct BoxLay {
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
@@ -762,7 +771,7 @@ struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w:
 struct TextCut { n: i32, left: bool, w: f64, node: i32, pos: i32 }
 // A line of a box in columns: es.frags from f0 to f1 and, of es.col_atoms, a0 to a1.
 struct ColLine { baseline: f64, placed_y: f64 = 0.0, column: i32 = 0, slice: i32 = 0, y0: f64, y1: f64, f0: i64, f1: i64, a0: i64, a1: i64 }
-struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
+struct TInfo { cells: i64 = 0, cells_n: i64 = 0, rows: i64 = 0, nr: i64 = 0, cols: i64 = 0, nc: i64 = 0, ev: i64 = 0, eh: i64 = 0, lines: i64 = -1, turn: i64 = 0, bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0, endless: bool = false }
 // A border between cells; shut: it is inside of one.
 struct TEdge { w: f64 = 0.0, kind: i64 = -1, color: i64 = 0, rank: i64 = 0, shut: bool = false }
 // A column: the least and the most it may be, its part of the whole and whether it's of a given width.
@@ -1468,7 +1477,7 @@ root struct Es {
     motion_values: MotionValue[>..] = [],
     motion_inherits: bool[>..] = [], track_inheritance: bool = false,
     cvals: CVal[>..] = [],
-    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
+    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, span_lo: f64 = 0.0, span_hi: f64 = 0.0, top_floats: i64 = 0, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],
@@ -1547,7 +1556,7 @@ root struct Es {
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
     boxes: LBox[>..] = [],
     b_edges: BoxEdges[>..] = [],
-    b_lay: BoxLay[>..] = [],
+    b_lay: BoxLay[>..] = [], turn_memos: TurnMemo[>..] = [], turn_last: i32[>..] = [],
     b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
     ruby_lines: RubyLine[>..] = [],

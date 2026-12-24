@@ -210,7 +210,6 @@ fn axis_style(es: Es&, v: i64, back: bool, up: bool, restore: bool) {
     axis_pair(es, v + X_MIN_WIDTH, v + X_MIN_HEIGHT);
     axis_pair(es, v + X_MAX_WIDTH, v + X_MAX_HEIGHT);
     axis_pair(es, v + X_OVERFLOW_X, v + X_OVERFLOW_Y);
-    axis_pair(es, v + X_BORDER_SPACING, v + X_BORDER_SPACING_Y);
     for group in FLOW_GROUPS {
         let at = v + group;
         if back {
@@ -268,16 +267,37 @@ fn axis_start(pos: f64, length: f64, span: f64, back: bool) -> f64 {
     if back { return span - pos - length; }
     return pos;
 }
+// The writing mode of a box whose lines run the same way as the flow it is
+// in, or -1.
+fn aligned_mode(es: const Es&, b: i64) -> i64 {
+    let x = es.boxes[b];
+    if es.axis_box < 0 || x.anon || x.st < 0 { return -1; }
+    let wm = sv(es, x.st, X_WRITING_MODE);
+    if wm.k != CV_KW || wm.a < 1.0 { return -1; }
+    return es.axis_styles[(wm.a as! i64) - 1].mode.s;
+}
+// Do the lines of b start from the other end than those of its flow?
+fn starts_apart(es: const Es&, b: i64) -> bool {
+    let axis = writing_axis(aligned_mode(es, b));
+    return axis != 0 && (axis == 2) != (es.axis_lr && es.axis_sideways);
+}
 // A block can stack its lines in the opposite direction to the parent
 // while sharing the same inline axis. Its outer position stays in the
 // parent's coordinates, but its line boxes and children use its own.
 fn reverse_block_flow(es: const Es&, b: i64) -> bool {
-    let x = es.boxes[b];
-    if x.anon || x.kind != BX_BLOCK { return false; }
-    let wm = sv(es, x.st, X_WRITING_MODE);
-    if wm.a < 1.0 { return false; }
-    let mode = es.axis_styles[(wm.a as! i64) - 1].mode.s;
-    return mode == W_VERTICAL_LR && !es.axis_lr || mode == W_VERTICAL_RL && es.axis_lr;
+    if es.boxes[b].kind != BX_BLOCK { return false; }
+    let mode = aligned_mode(es, b);
+    let axis = writing_axis(mode);
+    if axis == 0 { return false; }
+    return (axis > 0) != es.axis_lr || (mode == W_SIDEWAYS_LR || mode == W_SIDEWAYS_RL) != es.axis_sideways;
+}
+fn flip_inline_edges(es: Es&, b: i64) {
+    let k = es.boxes[b].edges;
+    if k < 0 { return; }
+    let e = es.b_edges[k];
+    es.b_edges[k].ml = e.mr; es.b_edges[k].mr = e.ml;
+    es.b_edges[k].pl = e.pr; es.b_edges[k].pr = e.pl;
+    es.b_edges[k].bl = e.br; es.b_edges[k].br = e.bl;
 }
 fn flip_block_edges(es: Es&, b: i64) {
     let k = es.boxes[b].edges;
@@ -294,26 +314,32 @@ fn flip_block_edges(es: Es&, b: i64) {
     }
 }
 recursive fn lay_reverse_block(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
-    let parent_back = !es.axis_lr;
+    let mode = aligned_mode(es, b);
+    let lr = writing_axis(mode) > 0;
+    let turned = lr != es.axis_lr;
+    let apart = starts_apart(es, b);
     let sideways = es.axis_sideways;
     let mark = es.axis_styles.len;
-    axis_open_subtree(es, b, parent_back, !parent_back && sideways, true);
+    axis_open_subtree(es, b, !es.axis_lr, es.axis_lr && sideways, true);
     let physical = es.axis_styles.len;
-    axis_open_subtree(es, b, !parent_back, false, false);
-    es.axis_lr = parent_back;
-    es.axis_sideways = false;
-    flip_block_edges(es, b);
+    axis_open_subtree(es, b, !lr, mode == W_SIDEWAYS_LR, false);
+    es.axis_lr = lr;
+    es.axis_sideways = mode == W_SIDEWAYS_LR || mode == W_SIDEWAYS_RL;
+    if turned { flip_block_edges(es, b); }
+    if apart { flip_inline_edges(es, b); }
     lay_new(es, b, bw, bh, cbh, true);
-    flip_block_edges(es, b);
-    es.axis_lr = !parent_back;
+    if turned { flip_block_edges(es, b); }
+    if apart { flip_inline_edges(es, b); }
+    es.axis_lr = lr != turned;
     es.axis_sideways = sideways;
-    axis_leave(es, !parent_back, physical);
-    axis_leave(es, parent_back, mark);
+    axis_leave(es, !lr, physical);
+    axis_leave(es, !es.axis_lr, mark);
+    if !turned { return; }
     let h = es.boxes[b].h;
     if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, h - bx_b0(es, b)); }
     if bx_b1(es, b) >= 0.0 { bx_set_b1(es, b, h - bx_b1(es, b)); }
 }
-fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross: bool, inner_back: bool) {
+fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross: bool, inner_back: bool, inner_up: bool) {
     let x = es.boxes[b];
     if !cross {
         // Fragments on this line are relative to the line container. Inline
@@ -321,9 +347,9 @@ fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross:
         for i in x.f0..x.f0 + x.fn_ {
             let f = es.frags[i];
             let left = axis_start(f.y, f.h, x.h, inner_back);
-            es.frags[i].x = left; es.frags[i].y = axis_start(f.x, f.w, x.w, up);
+            es.frags[i].x = left; es.frags[i].y = axis_start(f.x, f.w, x.w, inner_up);
             es.frags[i].w = f.h; es.frags[i].h = f.w;
-            es.frags[i].base = if up { left + f.base - f.y } else { left + f.h - (f.base - f.y) };
+            es.frags[i].base = if inner_up { left + f.base - f.y } else { left + f.h - (f.base - f.y) };
         }
         for i in lb_sl(es, x)..lb_sl(es, x) + lb_sl_n(es, x) {
             let s = es.slices[i];
@@ -405,23 +431,28 @@ recursive fn axis_open_subtree(es: Es&, b: i64, back: bool, up: bool, physical: 
     }
 }
 recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool) {
+    // What a cell aligns away from its edge moves along the block axis.
+    let down = bx_cdy(es, b);
+    if down != 0.0 { shift_inside(es, b, down); }
     let p = es.boxes[b];
     // Orthogonal descendants are already in physical coordinates.
     let cross = !p.anon && (p.kind == BX_BLOCK || p.kind == BX_GRID || p.kind == BX_TABLE || p.kind == BX_FLEX)
         && s_kw(es, p.st, X_WRITING_MODE) == W_HORIZONTAL_TB;
     let wm = if !p.anon && p.kind == BX_BLOCK { s_kw(es, p.st, X_WRITING_MODE) } else { -1 };
-    let inner_back = if wm == W_VERTICAL_RL { true } else if wm == W_VERTICAL_LR { false } else { back };
+    let axis = writing_axis(wm);
+    let inner_back = if axis == 0 { back } else { axis < 0 };
+    let inner_up = if axis == 0 { up } else { axis == 2 };
     var c = if cross { -1 } else { p.first };
     while c >= 0 {
         let v = es.boxes[c];
         let inner = if p.kind == BX_INLINE { span } else { p.h };
         let line = if p.kind == BX_INLINE { along } else { p.w };
-        if v.out < 3 { axis_close_subtree(es, c, inner, line, inner_back, up); }
+        if v.out < 3 { axis_close_subtree(es, c, inner, line, inner_back, inner_up); }
         else {
             let vsux = lb_sux(es, v);
             let vsuy = lb_suy(es, v);
             bx_set_sux(es, c, axis_start(vsuy, 0.0, inner, inner_back));
-            bx_set_suy(es, c, axis_start(vsux, 0.0, line, up));
+            bx_set_suy(es, c, axis_start(vsux, 0.0, line, inner_up));
             if lb_garea(es, v) >= 0 {
                 // Stored grid offsets are relative to the padding box.
                 // The end inset in the block direction is a coordinate.
@@ -437,13 +468,13 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
         }
         c = v.next;
     }
-    axis_box(es, b, span, along, back, up, cross, inner_back);
+    axis_box(es, b, span, along, back, up, cross, inner_back, inner_up);
     bx_set_lw(es, b, -1.0);
     bx_set_imin(es, b, -1.0);
     bx_set_imax(es, b, -1.0);
 }
 recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
-    let natural, _first, _last = orthogonal_metrics(es, b, bw, bh, cbh);
+    let natural, _first, _last = orthogonal_metrics(es, b, bw, bh, cbh, true);
     return natural;
 }
 
@@ -471,6 +502,7 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, 0.0);
+    if shares_borders(es, b) { turn_edges(es, b, edges, back, up, cross); }
     bx_set_imin(es, b, -1.0);
     es.ih = -1.0;
     let lo, hi = intrinsic(es, b);
@@ -487,9 +519,66 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     return lo, hi;
 }
 
+// Is b in a box whose lines run the same way? A grid measures the items of
+// its subgrids before it has turned to their axes.
+fn same_lines(es: const Es&, b: i64) -> bool {
+    var p = es.boxes[b].parent;
+    while p >= 0 && es.boxes[p].anon { p = es.boxes[p].parent; }
+    return es.axis_box < 0 && p >= 0 && p != es.root_box && vertical_context(es, p);
+}
+// The inline room of a box whose lines run along its container's block axis,
+// when that isn't known: what the container may be at most, or the viewport.
+fn orthogonal_room(es: Es&, b: i64) -> f64 {
+    let all = if es.axis_box >= 0 { es.vw } else { es.vh };
+    var p = es.boxes[b].parent;
+    while p >= 0 && es.boxes[p].anon { p = es.boxes[p].parent; }
+    if p < 0 || es.boxes[p].kind != BX_BLOCK { return all; }
+    var most = height_prop(es, p, X_MAX_HEIGHT, -1.0);
+    if most < 0.0 { return all; }
+    most = max(most, height_prop(es, p, X_MIN_HEIGHT, -1.0));
+    return min(all, max(0.0, most - vedge(es, p)));
+}
+fn shift_inside(es: Es&, b: i64, dy: f64) {
+    let x = es.boxes[b];
+    for i in x.f0..x.f0 + x.fn_ { es.frags[i].y += dy; es.frags[i].base += dy; }
+    var c = x.first;
+    while c >= 0 {
+        if es.boxes[c].out < 3 { es.boxes[c].y += dy; } else { bx_set_suy(es, c, lb_suy(es, es.boxes[c]) + dy); }
+        c = es.boxes[c].next;
+    }
+}
+fn pct_edges(es: const Es&, st: i64) -> bool {
+    return s_pct(es, st, X_PADDING_TOP) || s_pct(es, st, X_PADDING_RIGHT) || s_pct(es, st, X_PADDING_BOTTOM) || s_pct(es, st, X_PADDING_LEFT) ||
+        s_pct(es, st, X_MARGIN_TOP) || s_pct(es, st, X_MARGIN_RIGHT) || s_pct(es, st, X_MARGIN_BOTTOM) || s_pct(es, st, X_MARGIN_LEFT);
+}
+fn shares_borders(es: const Es&, b: i64) -> bool { return is_cell(es, b) && s_kw(es, es.boxes[b].st, X_BORDER_COLLAPSE) == W_COLLAPSE; }
+// The container has already resolved the percentages in margins and padding,
+// and the borders that cells share. Turn those edges to the axes of b.
+fn turn_edges(es: Es&, b: i64, e: BoxEdges, back: bool, up: bool, cross: bool) {
+    let k = es.boxes[b].edges;
+    if k < 0 || !pct_edges(es, es.boxes[b].st) && !shares_borders(es, b) { return; }
+    var t = es.b_edges[k];
+    if cross {
+        t.pt = if up { e.pr } else { e.pl }; t.pb = if up { e.pl } else { e.pr };
+        t.pl = if back { e.pb } else { e.pt }; t.pr = if back { e.pt } else { e.pb };
+        t.mt = if up { e.mr } else { e.ml }; t.mb = if up { e.ml } else { e.mr };
+        t.ml = if back { e.mb } else { e.mt }; t.mr = if back { e.mt } else { e.mb };
+        t.bt = if up { e.br } else { e.bl }; t.bb = if up { e.bl } else { e.br };
+        t.bl = if back { e.bb } else { e.bt }; t.br = if back { e.bt } else { e.bb };
+    } else {
+        t.pt = if back { e.pr } else { e.pl }; t.pb = if back { e.pl } else { e.pr };
+        t.pl = if up { e.pb } else { e.pt }; t.pr = if up { e.pt } else { e.pb };
+        t.mt = if back { e.mr } else { e.ml }; t.mb = if back { e.ml } else { e.mr };
+        t.ml = if up { e.mb } else { e.mt }; t.mr = if up { e.mt } else { e.mb };
+        t.bt = if back { e.br } else { e.bl }; t.bb = if back { e.bl } else { e.br };
+        t.bl = if up { e.bb } else { e.bt }; t.br = if up { e.bt } else { e.bb };
+    }
+    es.b_edges[k] = t;
+}
 // The box's own line baselines are perpendicular to the lines of the
 // containing flow. A grid can use them to align items within a column.
-recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64, f64, f64 {
+// With `size_only` the box itself need not be laid out afterwards.
+recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, size_only: bool = false) -> f64, f64, f64 {
     let x = es.boxes[b];
     let xsux = lb_sux(es, x); let xsuy = lb_suy(es, x);
     let xmt = lb_mt(es, x); let xmr = lb_mr(es, x); let xmb = lb_mb(es, x); let xml = lb_ml(es, x);
@@ -500,48 +589,71 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let edges = if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} };
     let ih = es.ih;
     var h = bh;
-    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, cbh); }
+    let avail = if cbh >= 0.0 { cbh } else { orthogonal_room(es, b) };
+    let sideways = axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL;
+    var memo = TurnMemo { known: x.known, cross: cross, back: back, up: up, sideways: sideways, bw: bw, bh: bh, cbh: cbh, room: avail, ih: ih, edges: edges };
+    if es.stretch_box == b { memo.stretch = es.stretch_h; }
+    let kept = turn_kept(es, b);
+    if kept {
+        var at = es.turn_last[b] as i64;
+        let newest = at;
+        var tries: i64 = 0;
+        while at >= 0 && tries < 32 {
+            let m = es.turn_memos[at];
+            if same_turn(m, memo) && (size_only || at == newest) {
+                if x.pct { es.pct_miss += 1; }
+                if !size_only { turn_restore(es, b, m); }
+                return m.natural, m.first, m.last;
+            }
+            at = m.prev as i64;
+            tries += 1;
+        }
+    }
+    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, if is_cell(es, b) || same_lines(es, b) { cbh } else { avail }); }
     if h < 0.0 && b == es.stretch_box { h = es.stretch_h; }
     let ratio, border = preferred_ratio(es, b);
     if ratio > 0.0 && bw >= 0.0 && (h < 0.0 || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT))) {
         h = max(h, ratio_block(es, b, bw, ratio, border));
     }
-    let avail = if cbh >= 0.0 { cbh } else if cross { es.vw } else { es.vh };
     let outer = es.axis_box;
     let previous_root = es.horizontal_root;
     if cross { es.horizontal_root = b; }
     let was_lr = es.axis_lr;
     let was_sideways = es.axis_sideways;
-    es.axis_sideways = !cross && (axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL);
+    es.axis_sideways = !cross && sideways;
     es.axis_box = if cross { -1 } else { b };
     es.axis_lr = !cross && !back;
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, avail);
-    // Rotate the padding already resolved against the parent's inline
-    // size. The child's own available inline size is perpendicular to it.
-    if x.parent >= 0 && es.boxes[x.parent].kind == BX_GRID && es.boxes[b].edges >= 0 &&
-        (s_pct(es, x.st, X_PADDING_TOP) || s_pct(es, x.st, X_PADDING_RIGHT) ||
-         s_pct(es, x.st, X_PADDING_BOTTOM) || s_pct(es, x.st, X_PADDING_LEFT)) {
-        let e = es.boxes[b].edges;
-        es.b_edges[e].pt = if back { edges.pr } else { edges.pl };
-        es.b_edges[e].pb = if back { edges.pl } else { edges.pr };
-        es.b_edges[e].pl = if up { edges.pb } else { edges.pt };
-        es.b_edges[e].pr = if up { edges.pt } else { edges.pb };
-    }
+    turn_edges(es, b, edges, back, up, cross);
     es.ih = bw;
     if ratio > 0.0 && bh < 0.0 && h >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO { h = ratio_min_width(es, b, h); }
     if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }
     // An inherited axis fills its parent's tracks, even when the item
     // has a more restrictive min or max size in the other writing mode.
     else if bh < 0.0 || bx_sub(es, b) < 0 || es.subs[bx_sub(es, b)].cs == 0 { h = clamp_w(es, b, h, avail); }
+    if x.kind == BX_TABLE { h = max(h, table_least(es, b)); }
+    // A block size that comes from the content is nothing to take shares of,
+    // also when the container lays the box out again at that size.
+    let from_content = x.known == 0 && x.out < 3 && x.kind == BX_BLOCK && bw >= 0.0 && s_kw(es, x.st, X_HEIGHT) == W_AUTO &&
+        x.parent >= 0 && es.boxes[x.parent].kind == BX_BLOCK;
+    if from_content { es.boxes[b].known = 2; }
     lay(es, b, h, bw, -1.0);
+    if from_content { es.boxes[b].known = 0; }
     es.ih = ih;
     es.axis_box = outer;
     es.horizontal_root = previous_root;
     es.axis_lr = was_lr;
     es.axis_sideways = was_sideways;
     let natural = es.boxes[b].h;
+    // A cell that is orthogonal to its table aligns its content along its
+    // own block axis.
+    if is_cell(es, b) {
+        let va = s_kw(es, x.st, X_VERTICAL_ALIGN);
+        let room = natural - lb_cont(es, es.boxes[b]) - vedge(es, b);
+        if room > 0.0 && (va == W_MIDDLE || va == W_BOTTOM) { shift_inside(es, b, if va == W_MIDDLE { room / 2.0 } else { room }); }
+    }
     var first = bx_b0(es, b);
     var last = bx_b1(es, b);
     if (!cross && back) || (cross && up) {
@@ -575,7 +687,49 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     // parent's height constraint. The parent measures the other axis.
     bx_set_imin(es, b, -1.0);
     bx_set_lw(es, b, bw); bx_set_lh(es, b, bh); bx_set_lc(es, b, cbh);
+    if kept {
+        let y = es.boxes[b];
+        memo.natural = natural; memo.first = first; memo.last = last;
+        memo.w = y.w; memo.h = y.h; memo.sw = lb_sw(es, y); memo.sh = lb_sh(es, y);
+        memo.stack = y.vertical_stack;
+        if y.ext >= 0 { memo.gutters = es.b_ext[y.ext].gutters; }
+        memo.prev = es.turn_last[b];
+        es.turn_last[b] = es.turn_memos.len as i32;
+        es.turn_memos.push(memo);
+    } else if b < es.turn_last.len && es.turn_last[b] >= 0 {
+        // What is in b now is of no layout kept, though their sizes still hold.
+        let prev = es.turn_last[b];
+        es.turn_last[b] = es.turn_memos.len as i32;
+        es.turn_memos.push(TurnMemo { prev: prev, known: 255 });
+    }
     return natural, first, last;
+}
+// Can what a layout of b comes to be used again? Not where more than its
+// container's lengths have a say in it.
+fn turn_kept(es: Es&, b: i64) -> bool {
+    if es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 { return false; }
+    if es.pad_shim_box >= 0 || es.free_box == b { return false; }
+    while es.turn_last.len <= b { es.turn_last.push(-1); }
+    return true;
+}
+fn same_edges(a: BoxEdges, b: BoxEdges) -> bool {
+    return a.mt == b.mt && a.mr == b.mr && a.mb == b.mb && a.ml == b.ml && a.pt == b.pt && a.pr == b.pr && a.pb == b.pb && a.pl == b.pl &&
+        a.bt == b.bt && a.br == b.br && a.bb == b.bb && a.bl == b.bl;
+}
+fn same_turn(a: const TurnMemo&, b: const TurnMemo&) -> bool {
+    return a.known == b.known && a.cross == b.cross && a.back == b.back && a.up == b.up && a.sideways == b.sideways && a.bw == b.bw && a.bh == b.bh &&
+        a.cbh == b.cbh && a.room == b.room && a.ih == b.ih && a.stretch == b.stretch && same_edges(a.edges, b.edges);
+}
+// The last layout of b still stands, but its container may have turned its
+// outer size since.
+fn turn_restore(es: Es&, b: i64, m: TurnMemo) {
+    es.boxes[b].w = m.w; es.boxes[b].h = m.h;
+    es.boxes[b].vertical_stack = m.stack;
+    bx_set_sw(es, b, m.sw); bx_set_sh(es, b, m.sh);
+    if es.boxes[b].ext >= 0 { es.b_ext[es.boxes[b].ext].gutters = m.gutters; }
+    bx_set_mbo(es, b, bx_mb(es, b));
+    bx_set_b0(es, b, -1.0); bx_set_b1(es, b, -1.0);
+    bx_set_lw(es, b, m.bw); bx_set_lh(es, b, m.bh); bx_set_lc(es, b, m.cbh);
 }
 
 // Overflow on a reversed physical axis extends toward decreasing offsets.

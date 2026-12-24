@@ -1074,7 +1074,7 @@ const shadowPlan = (k, from, to) => {
     return result;
   };
 };
-const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|outline-width|column-width|column-height|flex-basis|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
+const NONNEG_PROP = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding-[a-z-]+|border-(?:top|right|bottom|left)-width|border-.*-radius|border-image-(?:width|outset|slice)|mask-border-(?:width|outset|slice)|row-gap|column-gap|outline-width|column-width|column-height|flex-basis|flex-grow|flex-shrink|interest-delay-(?:start|end)|font-size|font-size-adjust|line-height|border-spacing)$/;
 const box4Expand = parts => {
   const [a, b = a, c = a, d = b] = parts;
   return [a, b, c, d];

@@ -116,7 +116,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("a:link{color:linktext;text-decoration:underline;cursor:pointer}\n");
     b.append("hr{color:gray;border:1px inset;margin:.5em auto;overflow:hidden}\n");
     b.append("table{display:table;border-spacing:2px;box-sizing:border-box;text-indent:0}\n");
-    b.append("caption{display:table-caption;text-align:center}\n");
+    b.append("caption{display:table-caption;text-align:-webkit-center}\n");
     b.append("thead{display:table-header-group;vertical-align:middle}\n");
     b.append("tbody{display:table-row-group;vertical-align:middle}\n");
     b.append("tfoot{display:table-footer-group;vertical-align:middle}\n");
@@ -1218,6 +1218,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
+            if css_whole(id) && css_has_point(es, es.vt[mark]) { es.vt.resize(mark); return; }
             let first = es.decls.len;
             es.quirks_color_prop = es.doc_quirks && css_quirky_color_prop(id);
             if id == X_TEXT_ALIGN && !str_eq_ascii(es, name, "text-align-all") {
@@ -1243,7 +1244,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             es.quirks_color_prop = es.doc_quirks && code == SH_BCOLOR;
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             es.quirks_color_prop = false;
-            if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
+            if code <= 0 && (!scrollbar_decl(es, name, mark, n) || !columns_decl(es, name, mark, n)) { es.vt.resize(mark); return; }
             if nm.len == 21 && str_starts_ascii(es, name, "background-position-") &&
                 !background_axis_ok(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
@@ -1282,6 +1283,47 @@ fn background_axis_ok(es: Es&, name: i64, m: i64, n: i64) -> bool {
         if dim >= 0 && dim != CQ_LENGTH && dim != CQ_PERCENT { return false; }
     }
     return true;
+}
+// Is t a number that is written with a decimal point? No integer is.
+fn css_has_point(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_NUM { return false; }
+    for i in t.lo..t.hi { if es.units[i] as i64 == '.' { return true; } }
+    return false;
+}
+fn column_length(es: const Es&, t: VTok) -> bool {
+    return t.t == VT_NUM && t.a == 0.0 || t.t == VT_DIM && css_len_unit(t.s) && t.a >= 0.0 || t.t == VT_FUNC && css_is_math(es, t.s);
+}
+// Whether a declaration about columns that is kept as text means anything.
+// A single width, style and colour make a column rule. Lists of them are
+// left to the code that reads them.
+fn columns_decl(es: Es&, name: i64, mark: i64, n: i64) -> bool {
+    let nm = es.strs[name];
+    let at = nm.start + (if str_starts_ascii(es, name, "-webkit-column") { 8 } else { 0 });
+    if !str_starts_ascii(es, name, "column-") && at == nm.start { return true; }
+    let u = es.units[at..nm.start + nm.len];
+    let width = units_are(u, "column-width");
+    let rule = units_are(u, "column-rule");
+    if !width && !rule || n == 1 && css_wide(es, es.vt[mark]) { return true; }
+    if width { return n == 1 && (es.vt[mark].t == VT_IDENT && es.vt[mark].s == W_AUTO || column_length(es, es.vt[mark])); }
+    var seen: i64[3] = [0; 3];
+    for i in mark..mark + n {
+        let t = es.vt[i];
+        if t.t == VT_CHAR || t.t == VT_FUNC && str_eq_ascii(es, t.s, "repeat") { return true; }
+        if column_length(es, t) || t.t == VT_IDENT && (t.s == W_THIN || t.s == W_THICK || str_eq_ascii(es, t.s, "medium")) { seen[0] += 1; }
+        else if t.t == VT_IDENT && rule_style(es, t.s) { seen[1] += 1; }
+        else if css_value(es, t, 'c').k != CV_NONE { seen[2] += 1; }
+        else { return false; }
+    }
+    return seen[0] < 2 && seen[1] < 2 && seen[2] < 2;
+}
+fn units_are(u: const u16[:], t: const u8[:]) -> bool {
+    if u.len != t.len { return false; }
+    for j in t.len { if u[j] as i64 != (t[j] as i64) { return false; } }
+    return true;
+}
+fn rule_style(es: const Es&, w: i64) -> bool {
+    return w == W_NONE || w == W_HIDDEN || w == W_SOLID || w == W_DASHED || w == W_DOTTED || w == W_DOUBLE || w == W_INSET || w == W_OUTSET ||
+        str_eq_ascii(es, w, "ridge") || str_eq_ascii(es, w, "groove");
 }
 // These properties stay in the cascade's text store. Reject invalid
 // declarations before they can hide an earlier valid gutter.
@@ -1770,6 +1812,11 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         return;
     }
     // "safe center", "unsafe end", "underline dotted" and friends: last keyword wins
+    if id == X_FLEX_WRAP && n == 2 {
+        let how = flex_balance(es.vt[m], es.vt[m + 1]);
+        if how >= 0 { css_push(es, id, cv_kw(how), imp); }
+        return;
+    }
     if css_aligns(id) {
         let v, used = css_align(es, id, m, m + n);
         if used == n { css_push(es, id, v, imp); }
@@ -1892,6 +1939,13 @@ fn text_alignment(es: const Es&, st: i64) -> i64 {
     if v == W_WEBKIT_CENTER { return W_CENTER; }
     if v == W_WEBKIT_RIGHT { return W_RIGHT; }
     return v;
+}
+// `wrap` or `wrap-reverse` with `balance`, in either order, or -1.
+fn flex_balance(a: VTok, b: VTok) -> i64 {
+    if a.t != VT_IDENT || b.t != VT_IDENT { return -1; }
+    let other = if a.s == W_BALANCE { b.s } else if b.s == W_BALANCE { a.s } else { -1 };
+    if other == W_WRAP { return W_BALANCE; }
+    return if other == W_WRAP_REVERSE { W_REVERSE_BALANCE } else { -1 };
 }
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
@@ -2578,6 +2632,10 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_FLOW {
         for i in m..(m + n) {
             let t = es.vt[i];
+            var pair: i64 = -1;
+            if i + 1 < m + n { pair = flex_balance(t, es.vt[i + 1]); }
+            if pair < 0 && i > m { if flex_balance(es.vt[i - 1], t) >= 0 { continue; } }
+            if pair >= 0 { css_push(es, X_FLEX_WRAP, cv_kw(pair), imp); continue; }
             if t.s == W_ROW || t.s == W_COLUMN || t.s == W_ROW_REVERSE || t.s == W_COLUMN_REVERSE { css_push(es, X_FLEX_DIRECTION, cv_kw(t.s), imp); }
             else { css_push(es, X_FLEX_WRAP, cv_kw(t.s), imp); }
         }

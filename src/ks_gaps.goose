@@ -118,7 +118,7 @@ fn gap_pick(l: const GapList&, vals: const f64[:], i: i64, n: i64) -> f64 {
     return vals[l.at + l.head + (i - l.head) % l.auto];
 }
 fn gap_kept(es: Es&, st: i64, names: const i64[:]) -> i64 {
-    let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, names, false, false);
+    let v = kept_place(es, st, names, false);
     return if v >= 0 && es.cvars[v].val < 0 { -1 } else { v };
 }
 // One value of a list, from the tokens lo up to hi.
