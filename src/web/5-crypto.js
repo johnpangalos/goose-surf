@@ -103,8 +103,10 @@ const hostSupportsCrypto = (host, op, name) => {
   if (!host.native) return !!host.methods?.includes(op);
   if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
   if (!host.keys) return false;
-  if (name === 'HKDF') return true;
-  return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
+  if (name === 'HKDF' || name === 'PBKDF2') return true;
+  if (['ECDSA', 'ECDH', 'ED25519', 'X25519', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
+  if (name === 'RSA-OAEP') return /^(generateKey|importKey|exportKey|encrypt|decrypt|wrapKey|unwrapKey)$/.test(op);
+  return nativeSecret(name) && (name !== 'HMAC' || !/wrapKey$/i.test(op));
 };
 class SubtleCrypto {
   constructor() { illegal(); }
@@ -241,6 +243,8 @@ class SubtleCrypto {
           if (!obj) return false;
           const ml = Number(obj.modulusLength);
           if (!Number.isInteger(ml) || ml < 4 || !parseHash(obj.hash) || !checkRsaExp(obj.publicExponent, ml)) return false;
+          // The native host makes only the usual sizes and exponents.
+          if (host.native && (ml < 512 || ml > 16384 || ml % 8 || !['\x03', '\x01\x00\x01'].includes(bytesOf(obj.publicExponent).replace(/^\0+/, '')))) return false;
         } else if (name === 'ECDSA' || name === 'ECDH') {
           if (!obj || !CURVE_BITS[str(obj.namedCurve ?? '')]) return false;
         } else if (isAes) {
@@ -261,6 +265,7 @@ class SubtleCrypto {
         return true;
       }
       if (operationName === 'encrypt' || operationName === 'decrypt') {
+        if (name === 'RSA-OAEP') return obj?.label === undefined || isBuf(obj.label);
         if (name === 'AES-CBC') return !!obj && isBuf(obj.iv) && bufLen(obj.iv) === 16;
         if (name === 'AES-CTR') {
           if (!obj || !isBuf(obj.counter) || bufLen(obj.counter) !== 16) return false;
@@ -320,7 +325,7 @@ class SubtleCrypto {
       if (operationName === 'deriveKey') {
         const dst = norm(ext);
         if (!dst || !RAW_SECRET.has(dst.name) || !hostSupportsCrypto(cryptoHost(dst.name), 'importKey', dst.name)) return false;
-        if (host.native && !nativeSecret(dst.name)) return false;
+        if (host.native && !nativeSecret(dst.name) && dst.name !== 'HKDF' && dst.name !== 'PBKDF2') return false;
         let bits = null;
         if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
           if (!dst.obj || ![128, 192, 256].includes(Number(dst.obj.length))) return false;
