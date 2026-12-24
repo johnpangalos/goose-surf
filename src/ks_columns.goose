@@ -2696,6 +2696,17 @@ fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
     return b;
 }
 
+// How far down cb is moved from its place in the columns of root.
+// Breaks are at the same content wherever that is painted.
+fn moved_in_columns(es: const Es&, cb: i64, root: i64) -> f64 {
+    var dy = 0.0;
+    var b = cb;
+    while b >= 0 && b != root {
+        if es.boxes[b].ext >= 0 { dy += es.b_ext[es.boxes[b].ext].moved; }
+        b = es.boxes[b].parent;
+    }
+    return dy;
+}
 fn block_column_inset(es: const Es&, c: i64, cb: i64) -> bool {
     let holder = es.boxes[cb];
     let x = es.boxes[c];
@@ -2714,7 +2725,7 @@ fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
     if root < 0 { return 0.0, 0.0, 0; }
     let p = es.boxes[root];
     let run = es.col_runs[lb_cr(es, p)];
-    let before = p.ay + run.y - y;
+    let before = p.ay + run.y + moved_in_columns(es, cb, root) - y;
     if run.h <= 0.0 || before <= 0.0 { return 0.0, 0.0, 0; }
     let first = es.b_ext[holder.ext].col_first as i64;
     let steps = min(first as f64, ceil(before / run.h)) as! i64;
@@ -2736,7 +2747,7 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     if b < 0 { return; }
     let p = es.boxes[b];
     let run = es.col_runs[lb_cr(es, p)];
-    var inset = y - p.ay - run.y;
+    var inset = y - p.ay - run.y - moved_in_columns(es, cb, b);
     var dx = 0.0;
     var dy = 0.0;
     let holder = es.boxes[cb];

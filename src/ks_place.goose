@@ -957,6 +957,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
     var ax = ox + es.boxes[b].x;
     var ay = oy + es.boxes[b].y;
     if kind == BX_TEXT || kind == BX_INLINE || kind == BX_BR || parent < 0 { ax = ox; ay = oy; }
+    let flow_y = ay;
     var al = alpha;
     var clip = clip_;
     // The anonymous block between inline continuations shares their
@@ -1032,6 +1033,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
         if (fl & SF_EFFECTS) != 0 { al = alpha * s_num(es, st, X_OPACITY, 1.0); }
         if own && (fl & SF_POS) != 0 && es.boxes[b].out >= 3 { clip = legacy_clip(es, b, clip, ax, ay); }
     }
+    if ay != flow_y || es.boxes[b].ext >= 0 { let ext = bx_ext_at(es, b); es.b_ext[ext].moved = ay - flow_y; }
     es.boxes[b].ax = ax;
     es.boxes[b].ay = ay;
     bx_set_ostx(es, b, stx);
