@@ -402,6 +402,7 @@ recursive fn lay_vertical_root(es: Es&, r: i64, back: bool) {
     es.axis_sideways = false;
     axis_leave(es, back, mark);
     axis_close_subtree(es, r, es.icb.w, es.icb.h, back, up);
+    if es.lay_owed { es.lay_owed = false; lay_owing(es, r); }
     es.cvals[root + X_WRITING_MODE] = mode;
     // Transforms, scroll offsets and fixed positions use physical axes.
     layout_place(es);
@@ -639,7 +640,12 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
     let from_content = x.known == 0 && x.out < 3 && x.kind == BX_BLOCK && bw >= 0.0 && s_kw(es, x.st, X_HEIGHT) == W_AUTO &&
         x.parent >= 0 && es.boxes[x.parent].kind == BX_BLOCK;
     if from_content { es.boxes[b].known = 2; }
+    // What boxes in b owe is due before its axes are turned back.
+    let owed = es.lay_owed;
+    es.lay_owed = false;
     lay(es, b, h, bw, -1.0);
+    if es.lay_owed { lay_owing(es, b); }
+    es.lay_owed = owed;
     if from_content { es.boxes[b].known = 0; }
     es.ih = ih;
     es.axis_box = outer;

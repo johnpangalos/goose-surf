@@ -91,6 +91,16 @@ add('nested cells', 'table{border-spacing:0}td{padding:1px}u{display:block;width
   nest(20, i => `<table style="writing-mode:${turning[i % 5]}"><tr><td style="writing-mode:${turning[(i + 1) % 5]}">`, '</table>'));
 add('nested grids', 'div{display:grid;grid-template-columns:auto 1fr;padding:1px}u{display:block;width:9px;height:7px;background:#edc}',
   nest(20, i => `<div style="writing-mode:${turning[i % 5]}">`, '</div>'));
+// Nor with every flexbox or grid that tries its items at more than one size.
+const boxes = 'main{width:200px;height:200px}div{min-width:0;padding:1px}u{display:block;width:9px;height:7px;background:#edc}';
+for (const [name, style] of [
+  ['column flexboxes', () => 'display:flex;flex-direction:column;flex:1 1 0%'],
+  ['tall column flexboxes', () => 'display:flex;flex-direction:column;height:100%;box-sizing:border-box'],
+  ['alternating flexboxes', i => `display:flex;flex:1;flex-direction:${i % 2 ? 'column' : 'row'};height:100%;box-sizing:border-box`],
+  ['wrapping flexboxes', () => 'display:flex;flex-wrap:wrap;flex:1 1 auto'],
+  ['tall grids', () => 'display:grid;height:100%;box-sizing:border-box'],
+  ['grids in flexboxes', i => i % 2 ? 'display:grid;grid-template-rows:auto 1fr' : 'display:flex;flex-direction:column;flex:1'],
+]) add(`nested ${name}`, boxes, `<main>${nest(30, i => `<div style="${style(i)}">`, '</div>')}</main>`);
 // A container that asks how wide a table is leaves the borders its cells share where they are.
 for (const [outer, inner] of [['vertical-rl', 'horizontal-tb'], ['vertical-lr', 'horizontal-tb'], ['horizontal-tb', 'vertical-rl'], ['horizontal-tb', 'vertical-lr']]) {
   for (const [name, open, close] of [['cell', '<table><tr><td>', '</table>'], ['grid', '<main style="display:grid;place-items:start">', '</main>'],
