@@ -4846,6 +4846,64 @@ fn emergency_breaks(es: Es&, mark: i64, cw: f64) {
 }
 // Distance from the line's baseline (positive down) of an inline box's own baseline.
 fn inl_shift(es: Es&, b: i64) -> f64 {
+    if es.axis_box >= 0 { return turned_shift(es, b); }
+    return alphabetic_shift(es, b);
+}
+// How far below the middle of a font its alphabetic baseline is.
+fn below_middle(es: Es&, st: i64) -> f64 {
+    let face = style_face(es, st);
+    let size = s_fs(es, st);
+    let up = face_asc(es, face, size);
+    let all = up + face_desc(es, face, size);
+    return up - all + floor(all / 2.0);
+}
+// Vertical lines with mixed or upright text align the middles of their
+// fonts, not their alphabetic baselines.
+fn central_line(es: const Es&, st: i64) -> bool {
+    return es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
+}
+// Lines are laid out as if their over side came first. In vertical-lr
+// it comes last, so the ascent and descent of a font trade places.
+// Is the under side of the line where lines are laid out from?
+fn under_first(es: const Es&) -> bool { return es.axis_box >= 0 && es.axis_lr && !es.axis_sideways; }
+fn turned_shift(es: Es&, b: i64) -> f64 {
+    let st = es.boxes[b].st;
+    let p = es.boxes[b].parent;
+    if st < 0 || p < 0 || es.boxes[b].anon { return 0.0; }
+    let pst = es.boxes[p].st;
+    let central = central_line(es, pst);
+    if !central && !under_first(es) { return alphabetic_shift(es, b); }
+    let from = if central { below_middle(es, pst) } else { over_under(es, pst) };
+    let v = sv(es, st, X_VERTICAL_ALIGN);
+    let align = inline_alignment(es, st);
+    let edge = if align == W_TEXT_TOP || align == W_TEXT_BOTTOM { align } else if v.k == CV_KW && (v.s == W_TEXT_TOP || v.s == W_TEXT_BOTTOM) { v.s } else { -1 };
+    if edge >= 0 && !under_first(es) { return alphabetic_shift(es, b); }
+    if edge >= 0 {
+        let face = style_face(es, pst);
+        let size = s_fs(es, pst);
+        let offset = if v.k == CV_LEN { v.a + v.b * line_height(es, st) / 100.0 } else { 0.0 };
+        var a = 0.0;
+        var d = 0.0;
+        if edge == align { let own = style_face(es, st); a = face_asc(es, own, s_fs(es, st)); d = face_desc(es, own, s_fs(es, st)); }
+        else { a, d = inl_extent(es, st); }
+        return offset + (if edge == W_TEXT_TOP { face_desc(es, face, size) - d } else { a - face_asc(es, face, size) });
+    }
+    if v.k == CV_KW && v.s == W_MIDDLE {
+        if !under_first(es) { return alphabetic_shift(es, b) - from; }
+        let face = style_face(es, pst);
+        let a, d = inl_extent(es, st);
+        return (a - d) / 2.0 + floor(es.faces[face].xh * s_fs(es, pst) / es.faces[face].upem * 32.0) / 64.0 - from;
+    }
+    let own = if central { below_middle(es, st) } else { over_under(es, st) };
+    let up = alphabetic_shift(es, b);
+    return own - from + (if under_first(es) { -up } else { up });
+}
+fn over_under(es: Es&, st: i64) -> f64 {
+    let face = style_face(es, st);
+    let size = s_fs(es, st);
+    return face_asc(es, face, size) - face_desc(es, face, size);
+}
+fn alphabetic_shift(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
     if st < 0 || es.boxes[b].anon { return 0.0; }
     let align = inline_alignment(es, st);
@@ -4923,18 +4981,18 @@ fn finish_inline_group(groups: InlineGroup[>..]&, active: i64&, a: f64&, d: f64&
 fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64, groups: const InlineGroup[:], cursor: i64&) -> f64 {
     let st = es.boxes[b].st;
     if st < 0 || es.boxes[b].anon { return parent; }
-    if (layout_flags(es, st) & LF_VA_BASELINE) != 0 && inline_alignment(es, st) < 0 { return parent; }
+    if (layout_flags(es, st) & LF_VA_BASELINE) != 0 && inline_alignment(es, st) < 0 && es.axis_box < 0 { return parent; }
     if cursor < groups.len && groups[cursor].box == b {
         let g = groups[cursor];
         cursor += 1;
-        if g.bottom != es.axis_lr { return d - g.d; }
+        if g.bottom != under_first(es) { return d - g.d; }
         return g.a - a;
     }
     // A blank line or quirks-mode inline can skip the extent pass.
     let v = s_kw(es, st, X_VERTICAL_ALIGN);
     if v == W_TOP || v == W_BOTTOM {
         let ba, bd = inl_extent(es, st);
-        if (v == W_BOTTOM) != es.axis_lr { return d - bd; }
+        if (v == W_BOTTOM) != under_first(es) { return d - bd; }
         return ba - a;
     }
     return parent + inl_shift(es, b);
@@ -6118,7 +6176,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                             if check_baseline {
                                 if text_orientation(es, st) >= 0 {
                                     up = (ua + ud + gap) / 2.0 + central_offset(es, asc, desc);
-                                } else if es.axis_lr { up = ua + ud + gap - up + asc - desc; }
+                                } else if under_first(es) { up = ua + ud + gap - up + asc - desc; }
                             }
                             a = max(a, up - shift);
                             d = max(d, ua + ud + gap - up + shift);
@@ -6400,8 +6458,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     var full = atom_cfull; var edge = atom_edge;
                     if it.box != atom_cbox { let u2, _d2, f2, e2 = atom_extent(es, it.box, xh, asc, desc); up = u2; full = f2; edge = e2; }
                     var ty = y + a + shift - up;
-                    if es.axis_lr && !ruby_central(es, it.box) && !check_inline(es, it.box) { ty = y + d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
-                    if edge { ty = base - line_a; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = base + line_d - full; } }
+                    if edge { ty = base - line_a; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != under_first(es) { ty = base + line_d - full; } }
                     es.boxes[it.box].cut = false;
                     es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
                     es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -6479,11 +6536,10 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             let central = es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
             // A ruby column aligns to the center of the text beside it,
             // even if font fallback adds unequal leading on its two sides.
-            line_baseline = if central && es.boxes[b].ruby >= 2 { y0 + base - (asc - desc) / 2.0 }
+            line_baseline =
                 // A tall edge- or middle-aligned atom grows the line
                 // asymmetrically. Keep the baseline on the font's axis.
-                else if central && has_atom { y0 + y + (if es.axis_lr { d + (asc - desc) / 2.0 } else { a - (asc - desc) / 2.0 }) }
-                else if central { y0 + y + (a + d) / 2.0 } else if es.axis_lr { y0 + y + d } else { y0 + base };
+                if central { y0 + y + a - (asc - desc) / 2.0 } else if under_first(es) { y0 + y + (if has_atom || has_open { a - (asc - desc) } else { d }) } else { y0 + base };
             if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, line_baseline, a, d, lw, hanging, wrapped); }
             // Only a vertical-rl item at the axis boundary exports an
             // alphabetic baseline to its horizontal grid. Column trimming
@@ -6623,8 +6679,7 @@ fn place_leaf(es: Es&, it: LItem, cx: f64, shift: f64, ln: const LineAt&) {
     else if it.k == IT_ATOM {
         let up, _dn, full, edge = atom_extent(es, it.box, ln.xh, ln.asc, ln.desc);
         var ty = ln.y + ln.a + shift - up;
-        if es.axis_lr && !ruby_central(es, it.box) && !check_inline(es, it.box) { ty = ln.y + ln.d - shift + up - es.boxes[it.box].h - bx_mt(es, it.box) - bx_mb(es, it.box); }
-        if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != es.axis_lr { ty = ln.y + ln.a + ln.d - full; } }
+        if edge { ty = ln.y; if (s_kw(es, es.boxes[it.box].st, X_VERTICAL_ALIGN) == W_BOTTOM) != under_first(es) { ty = ln.y + ln.a + ln.d - full; } }
         es.boxes[it.box].cut = false;
         es.boxes[it.box].x = up64(x0 + cx + bx_ml(es, it.box));
         es.boxes[it.box].y = y0 + ty + bx_mt(es, it.box);
@@ -7066,31 +7121,36 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
             if !es.axis_sideways {
                 if text_orientation(es, st) >= 0 {
                     up = mt + es.boxes[b].h / 2.0 + central_offset(es, asc, desc);
-                } else if es.axis_lr { up = mt + asc - desc; }
+                } else if under_first(es) { up = mt + asc - desc; }
             }
         }
         else if b1 < 0.0 || scrolls && kind == BX_BLOCK {
             if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
+            else if under_first(es) { up = asc - desc; }
         }
         else {
             let central = !es.axis_sideways && text_orientation(es, st) >= 0;
-            if es.axis_lr && !ruby_central(es, b) && (!scrolls || kind == BX_REPL) { up = full - up; }
+            if under_first(es) && kind == BX_REPL { up = full - up; }
+            else if under_first(es) && !central && !scrolls { up += asc - desc; }
             if central && (!scrolls || kind == BX_REPL) { up += (asc - desc) / 2.0; }
         }
     }
     if (fl & LF_VA_BASELINE) == 0 {
         let v = sv(es, st, X_VERTICAL_ALIGN);
-        if v.k == CV_LEN { up += v.a; if v.b != 0.0 { up += v.b * line_height(es, st) / 100.0; } }
+        // The over side of the line comes last in vertical-lr.
+        let over = if under_first(es) { -1.0 } else { 1.0 };
+        if v.k == CV_LEN { up += over * v.a; if v.b != 0.0 { up += over * v.b * line_height(es, st) / 100.0; } }
         else if v.k == CV_KW {
             if v.s == W_MIDDLE {
-                up = full / 2.0 + xh / 2.0;
+                up = full / 2.0 + over * xh / 2.0;
                 if es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0 { up += (asc - desc) / 2.0; }
+                else if over < 0.0 { up += asc - desc; }
             }
             else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full, true; }
-            else if v.s == W_TEXT_TOP { up = asc; }
-            else if v.s == W_TEXT_BOTTOM { up = full - desc; }
-            else if v.s == W_SUPER { up += s_fs(es, st) * 0.4; }
-            else if v.s == W_SUB { up -= s_fs(es, st) * 0.2; }
+            else if v.s == W_TEXT_TOP { up = if over < 0.0 { full - desc } else { asc }; }
+            else if v.s == W_TEXT_BOTTOM { up = if over < 0.0 { asc } else { full - desc }; }
+            else if v.s == W_SUPER { up += over * s_fs(es, st) * 0.4; }
+            else if v.s == W_SUB { up -= over * s_fs(es, st) * 0.2; }
         }
     }
     return up, full - up, 0.0, false;
