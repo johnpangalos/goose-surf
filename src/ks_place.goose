@@ -1102,7 +1102,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
         }
     }
     let skipped = skipped_inside(es, b);
-    if skipped { es.realms[es.shown].has_intrinsic_sizes = true; }
+    if skipped { es.has_intrinsic_sizes = true; }
     let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
     let open_x = clips && visible_axis(es, b, X_OVERFLOW_X);
     let open_y = clips && visible_axis(es, b, X_OVERFLOW_Y);
@@ -1572,7 +1572,7 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
         }
         let b = es.nodes[source].box;
         if b < 0 || b >= es.boxes.len || es.boxes[b].node != source || !anchor_acceptable(es, b, c, cb) { return -1; }
-        if es.realms[es.shown].has_intrinsic_sizes {
+        if es.has_intrinsic_sizes {
             if anchor_hidden(es, source, q.node) { return -1; }
             anchor_used(es, source, q.node);
         }
@@ -1593,10 +1593,10 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
         if !anchor_scope_visible(es, aroot, query_root) { continue; }
         if anchor_scope_owner(es, bx.node, name, aroot) != qscope { continue; }
         if !anchor_acceptable(es, i, c, cb) { continue; }
-        if es.realms[es.shown].has_intrinsic_sizes && anchor_hidden(es, bx.node, es.boxes[c].node) { continue; }
+        if es.has_intrinsic_sizes && anchor_hidden(es, bx.node, es.boxes[c].node) { continue; }
         best = i;
     }
-    if best >= 0 && es.realms[es.shown].has_intrinsic_sizes { anchor_used(es, es.boxes[best].node, es.boxes[c].node); }
+    if best >= 0 && es.has_intrinsic_sizes { anchor_used(es, es.boxes[best].node, es.boxes[c].node); }
     if best >= 0 && es.boxes[best].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
     return best;
 }
@@ -5814,7 +5814,7 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
         return v_undef(), true;
     }
     if id < 0 { return v_undef(), true; }
-    if id >= X_WIDTH && id <= X_LEFT && es.realms[es.shown].has_position_tries &&
+    if id >= X_WIDTH && id <= X_LEFT && es.has_position_tries &&
        es.styles[st].vars >= 0 && es.nodes[n].style == st {
         let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-try-fallbacks")], false, false);
         if vi >= 0 {
@@ -6203,9 +6203,10 @@ fn commit_intrinsic_sizes(es: Es&) -> bool {
 }
 // Before a picture is taken: what has come near since the last frame shows.
 fn settle_skipped(es: Es&) {
+    if !es.has_intrinsic_sizes { return; }
     let shown = es.shown;
     for r in es.realms.len {
-        if !es.realms[r].has_intrinsic_sizes || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
+        if es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
         show_realm(es, r);
         // What shows can move the next of them near, or out of reach.
         for _k in 4 {
@@ -6329,7 +6330,7 @@ fn motion_position_area(es: const Es&, n: i64) -> i64 {
     return if area < es.gabs.len { area } else { -1 };
 }
 recursive fn position_transitions(es: Es&) {
-    if !es.realms[es.shown].has_position_tries || es.realms[es.shown].layout_off || es.css_easing.len == 0 ||
+    if !es.has_position_tries || es.realms[es.shown].layout_off || es.css_easing.len == 0 ||
         es.layout_ver == es.dom_ver || es.gabs.len == 0 { return; }
     let mark = es.position_before.len;
     for n in es.css_easing {
@@ -6392,20 +6393,20 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let shown = es.shown;
         // Discover fallback declarations before the first geometry read.
         // Ordinary pages need no extra layout pass.
-        if !es.realms[root].has_position_tries && es.realms[root].styled_ver != max(es.render_all, es.realms[root].render_ver) {
+        if !es.has_position_tries && es.realms[root].styled_ver != max(es.render_all, es.realms[root].render_ver) {
             show_realm(es, root);
             style_update(es);
         }
         for r in es.realms.len {
-            if (!es.realms[r].has_position_tries && !es.realms[r].has_intrinsic_sizes) || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
+            if (!es.has_position_tries && !es.has_intrinsic_sizes) || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
             var owner = r;
             while owner != root && owner > 0 && es.realms[owner].frame_owner >= 0 { owner = es.realms[owner].parent; }
             if owner != root { continue; }
             if r > 0 { sync_frame_layout(es, r); }
             show_realm(es, r);
             layout_update(es);
-            if es.realms[r].has_intrinsic_sizes { let _changed = commit_intrinsic_sizes(es); }
-            if !es.realms[r].has_position_tries || !truthy(es, a0) { continue; }
+            if es.has_intrinsic_sizes { let _changed = commit_intrinsic_sizes(es); }
+            if !es.has_position_tries || !truthy(es, a0) { continue; }
             // A box that disappears for a rendered frame loses its last
             // successful fallback. Layout reads alone do not advance time.
             es.realms[r].try_frame += 1;
@@ -6433,7 +6434,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         return if told >= 0 { v_obj(told) } else { v_undef() }, true;
     }
-    if id == 1675 { return v_bool(es.realms[realm_now(es)].has_intrinsic_sizes), true; } // skips()
+    if id == 1675 { return v_bool(es.has_intrinsic_sizes), true; } // skips()
     if id == 1609 {
         layout_update(es);
         var events = -1;

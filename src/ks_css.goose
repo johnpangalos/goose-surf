@@ -222,7 +222,7 @@ fn css_str_holds_ci(es: const Es&, id: i64, w: const u8[:]) -> bool {
 
 fn css_init(es: Es&) {
     // The initial values and the browser's own sheet say nothing of the page.
-    let sizes = es.realms[es.shown].has_intrinsic_sizes;
+    let sizes = es.has_intrinsic_sizes;
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
@@ -353,7 +353,7 @@ fn css_init(es: Es&) {
     es.w_base_select = atom(es, "base-select");
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
-    es.realms[es.shown].has_intrinsic_sizes = sizes;
+    es.has_intrinsic_sizes = sizes;
     var mb: u8[>..] = [];
     ua_math_css(mb);
     math_tags(es);
@@ -1190,9 +1190,10 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     let nm = es.strs[name];
+    // Documents share what was parsed, so these count for all of them.
     if (nm.len >= 22 && str_starts_ascii(es, name, "contain-intrinsic-")) ||
-        (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.realms[es.shown].has_intrinsic_sizes = true; }
-    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.realms[es.shown].has_position_tries = true; }
+        (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.has_intrinsic_sizes = true; }
+    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
@@ -9429,7 +9430,7 @@ fn css_resolve_urls(es: Es&, text: i64, base: i64) -> i64 {
 // declarations or sampled effects. Preserve their physical longhands
 // until placement, where the winning option is determined.
 fn position_priority(es: Es&, st: i64, p: i64) {
-    if !es.realms[es.shown].has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
+    if !es.has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
     let x = st_ext_at(es, st);
     es.style_ext[x].try_priority = es.style_ext[x].try_priority | (1 << (p - X_MARGIN_TOP)) as i32;
 }

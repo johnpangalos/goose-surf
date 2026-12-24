@@ -229,7 +229,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
     else {
         if es.anchors.len != 0 { anchor_check_flow(es); }
         layout_pass(es, size_only && !watching && es.anchors.len == 0);
-        if es.realms[es.shown].has_intrinsic_sizes && initial_offscreen_sizes(es) { layout_pass(es, false); }
+        if es.has_intrinsic_sizes && initial_offscreen_sizes(es) { layout_pass(es, false); }
         // Containers' sizes bear on styles, and those on sizes.
         if es.cq_used {
             for _k in 8 {
@@ -1022,7 +1022,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
        !lay_has_ruby && es.styles[st].extra < 0 &&
        nd_shadow(es, c) < 0 && s_kw(es, st, X_POSITION) != W_ABSOLUTE && s_kw(es, st, X_POSITION) != W_FIXED &&
        s_kw(es, st, X_FLOAT) == W_NONE && sv(es, st, X_CONTENT).k != CV_STR {
-        if es.realms[es.shown].has_intrinsic_sizes &&
+        if es.has_intrinsic_sizes &&
            (es.styles[st].has_intrinsic || s_kw(es, st, X_CONTENT_VISIBILITY) == W_AUTO ||
             (es.remembered_sizes.len > 0 && es.nodes[c].ext >= 0)) { track_intrinsic_sizes(es, c, st); }
         let b = box_new(es, pb, c, st, BX_INLINE);
@@ -1057,7 +1057,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
         if !all_inl { box_fixup(es, b); }
         return;
     }
-    if es.realms[es.shown].has_intrinsic_sizes &&
+    if es.has_intrinsic_sizes &&
        (es.styles[st].has_intrinsic || s_kw(es, st, X_CONTENT_VISIBILITY) == W_AUTO ||
         (es.remembered_sizes.len > 0 && es.nodes[c].ext >= 0)) { track_intrinsic_sizes(es, c, st); }
     if (disp == W_TABLE_COLUMN || disp == W_TABLE_COLUMN_GROUP) && !is_el(es, c, A_FIELDSET) && !is_el(es, c, A_BUTTON) &&

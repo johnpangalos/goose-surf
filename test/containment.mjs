@@ -53,7 +53,8 @@ try {
   await load('<style>body{background:#0a0}</style>');
   check('a screenshot after scrolling', bottom.equals(await page.screenshot()), true);
 
-  // A frame hears of its own contents, also when the page around it skips some.
+  // A frame hears of its own contents, also when the page around it skips some
+  // and has the same style sheet.
   await load('<style>.s{content-visibility:auto}</style><div style="height:3000px"></div><div class=s>x</div><iframe id=f style="position:fixed;top:0;height:100px" srcdoc="<style>.s{content-visibility:auto}</style><div style=height:3000px></div><div class=s>x</div><script>document.querySelector(\'.s\').addEventListener(\'contentvisibilityautostatechange\',e=>parent.log.push(e.skipped+\' \'+(e instanceof ContentVisibilityAutoStateChangeEvent)))</script>"></iframe>');
   check('in a frame', await page.evaluate(async () => {
     const heard = [];
