@@ -75,17 +75,29 @@ recursive fn settle(es: Es&) {
     // Timers can dispatch load or another event that posts a message.
     if es.page_tasks.len > 0 { dispatch_tasks(es); }
     report_rejections(es);
-    for i in es.slots.len {
-        let r = slot_realm(es, es.slots[i]);
-        if es.realms[r].gone { continue; }
-        // With hundreds of frames, only ask those that can have news.
-        let own = max(es.render_all, es.realms[r].render_ver) + es.scroll_seq;
-        let any = max(own, es.render_tree + es.scroll_seq);
-        if es.realms[r].calm == (if es.realms[r].calm_alone { own } else { any }) { continue; }
-        es.realm = r;
-        let calm, ok = hook0(es, "settled");
-        es.realms[r].calm_alone = ok && calm.k == VK_NUM && calm.n == 1.0;
-        es.realms[r].calm = if !ok || !truthy(es, calm) { -1 } else if es.realms[r].calm_alone { own } else { any };
+    // An animation can end while a document is asked. What it tells the page
+    // is run here, as nothing else may come, and that can be news again.
+    var again = true;
+    for pass in 3 {
+        if !again { break; }
+        again = false;
+        for i in es.slots.len {
+            let r = slot_realm(es, es.slots[i]);
+            if es.realms[r].gone { continue; }
+            // With hundreds of frames, only ask those that can have news.
+            let own = max(es.render_all, es.realms[r].render_ver) + es.scroll_seq;
+            let any = max(own, es.render_tree + es.scroll_seq);
+            if es.realms[r].calm == (if es.realms[r].calm_alone { own } else { any }) { continue; }
+            es.realm = r;
+            let calm, ok = hook0(es, "settled");
+            es.realms[r].calm_alone = ok && calm.k == VK_NUM && calm.n == 1.0;
+            es.realms[r].calm = if !ok || !truthy(es, calm) { -1 } else if es.realms[r].calm_alone { own } else { any };
+            if es.job_head < es.jobs.len {
+                run_microtasks(es);
+                es.realms[r].calm = -1;
+                again = true;
+            }
+        }
     }
 }
 // A subscriber can ask to receive the next frame before its callback

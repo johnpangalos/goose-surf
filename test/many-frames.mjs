@@ -47,6 +47,15 @@ try {
     setTimeout(() => (0, eval)(what)(w, doc, got), 200);
   }), String(what));
   check('an animation another page starts', await heard((w, doc, got) => { doc.querySelector('p').animate([{opacity: 0}, {opacity: 1}], 50).onfinish = () => got('finish'); }), 'finish');
+  // The last thing that happens is that the engine sees the animation is over.
+  check('an animation that ends just before its timer', await heard(async (w, doc, got) => {
+    for (let i = 0; i < 20; i++) {
+      const start = performance.now(), a = doc.querySelector('p').animate([{opacity: 0}, {opacity: 1}], 20.1);
+      setTimeout(() => { while (performance.now() < start + 20.6); }, 20);
+      if (await Promise.race([new Promise(done => { a.onfinish = done; }), new Promise(done => setTimeout(done, 150, 'late'))]) === 'late') return got('late');
+    }
+    got('finish');
+  }), 'finish');
   check('a transition another page starts', await heard((w, doc, got) => {
     const p = doc.querySelector('p');
     p.style.transition = 'opacity 50ms'; p.style.opacity = 1; w.getComputedStyle(p).opacity;
