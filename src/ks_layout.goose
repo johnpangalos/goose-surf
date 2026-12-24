@@ -3497,7 +3497,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         // A size-contained fieldset still lays out its caption and
         // aligns its children, but the caption cannot grow auto height.
         let inset = if legend >= 0 && sz_less & 2 != 0 { bx_leg(es, b) } else { 0.0 };
-        h = clamp_h(es, b, content + ve - inset, cbh);
+        h = if bh == MEASURE_CONTENT { max(ve, content + ve - inset) } else { clamp_h(es, b, content + ve - inset, cbh) };
         // A capped box ends before its overflowing last child. Their
         // bottom margins are no longer adjoining.
         if h < content + ve && bx_mbo(es, b) != bx_mb(es, b) {
@@ -7334,7 +7334,7 @@ recursive fn measure_flex_lines(es: Es&, b: i64, mark: i64, cw: f64, ch: f64, cb
                     es.fx[k].cross = f.cross;
                 }
             }
-            let kn: u8 = if def_main || flex_ratio_height(es, b, f.box) { 1 } else if height_prop(es, f.box, X_HEIGHT, ch) < 0.0 && (es.boxes[f.box].anon || height_prop(es, f.box, X_FLEX_BASIS, ch) < 0.0) { 2 } else { 0 };
+            let kn: u8 = if def_main || flex_ratio_height(es, b, f.box) { 1 } else if es.boxes[f.box].anon || (if s_auto(es, es.boxes[f.box].st, X_FLEX_BASIS) { height_prop(es, f.box, X_HEIGHT, ch) } else { height_prop(es, f.box, X_FLEX_BASIS, ch) }) < 0.0 { 2 } else { 0 };
             es.boxes[f.box].known = kn;
             let al = item_align(es, b, f.box);
             let last = al == W_LAST_BASELINE;
@@ -7442,6 +7442,11 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var cpos = 0.0;
     var cstep = 0.0;
     var definite = cross_avail;
+    // The line of a container with one line is no taller than that may be.
+    if row && definite < 0.0 && lines == 1 && !wraps && !es.boxes[b].anon {
+        let most = height_prop(es, b, X_MAX_HEIGHT, cbh);
+        if most >= 0.0 && total_cross > max(0.0, most - vedge(es, b)) { definite = max(max(0.0, most - vedge(es, b)), -2.0 - definite); }
+    }
     if definite < -1.5 { definite = max(total_cross, -2.0 - definite); }
     if definite >= 0.0 && (wraps || true) {
         let room = definite - total_cross;
@@ -7587,6 +7592,7 @@ fn min_content_height(es: Es&, b: i64, cbh: f64 = -1.0) -> f64 {
     return max(0.0, h - vedge(es, b));
 }
 // `lane` is the width of one of several balanced columns, if that is known.
+fn s_pct_part(es: const Es&, x: const LBox&, p: i64) -> bool { return !x.anon && s_pct(es, x.st, p); }
 recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lane: f64 = -1.0) {
     let x = es.boxes[c];
     let st = x.st;
@@ -7680,6 +7686,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         else if ratio_min >= 0.0 && !scrolls(es, c, X_OVERFLOW_X) { f.lo = ratio_min; }
         else if !scrolls(es, c, X_OVERFLOW_X) { f.lo = lo; if spec >= 0.0 { f.lo = spec; if x.kind == BX_REPL { f.lo = min(spec, replaced_least(es, c, ch)); } else { let cm, cx = intrinsic_content(es, c); let _x = cx; f.lo = min(cm + hedge(es, c), spec); } } }
         else { f.lo = hedge(es, c); }
+        if mn < 0.0 && s_pct_part(es, x, X_WIDTH) && compressible(es, c) { f.lo = max(hedge(es, c), width_prop(es, c, X_WIDTH, 0.0)); }
         var mx = width_prop(es, c, X_MAX_WIDTH, cw);
         if mx < 0.0 && !x.anon { let k = s_kw(es, st, X_MAX_WIDTH); if size_intrinsic(k) { mx = width_limit(es, c, k, cw); } }
         if mx >= 0.0 { f.hi = max(mx, 0.0); if mn < 0.0 { f.lo = min(f.lo, mx); } }
@@ -7715,7 +7722,11 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
             deferred = v.k == CV_SIZE && (size_intrinsic(v.b as i64) || v.b == W_AUTO as f64);
             measure = deferred && v.b != W_AUTO as f64 || size_intrinsic(k) || k >= 0 && str_eq_ascii(es, k, "content");
         }
-        if base < 0.0 && !measure { base = spec; }
+        // A percentage of a height that isn't known stands for the content.
+        let lost = !basis_auto && base < 0.0;
+        let max_content = !x.anon && size_intrinsic(s_kw(es, st, X_MAX_HEIGHT));
+        if lost || max_content || base < 0.0 && spec < 0.0 && !x.anon { measure = true; }
+        if base < 0.0 && !lost && (!measure || spec >= 0.0 && !deferred && s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; }
         let auto_min = !x.anon && sv(es, st, X_MIN_HEIGHT).k == CV_SIZE && sv(es, st, X_MIN_HEIGHT).b == W_AUTO as f64;
         let visible = !scrolls(es, c, X_OVERFLOW_Y);
         // The automatic minimum is capped by the specified size, so a
@@ -7757,10 +7768,23 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
             // specified height, rather than as an intrinsic block.
             if !basis_auto && spec >= 0.0 && vertical_context(es, c) { f.lo = min(f.lo, base); }
         }
-        let mx = height_prop(es, c, X_MAX_HEIGHT, ch);
+        if !x.anon && size_intrinsic(min_kw) { f.lo = natural; }
+        else if mn < 0.0 && s_pct_part(es, x, X_HEIGHT) && compressible(es, c) { f.lo = max(vedge(es, c), height_prop(es, c, X_HEIGHT, 0.0)); }
+        var mx = height_prop(es, c, X_MAX_HEIGHT, ch);
+        if max_content { mx = natural; }
         if mx >= 0.0 { f.hi = mx; if mn < 0.0 { f.lo = min(f.lo, mx); } }
     }
+    // A minimum beats a maximum.
+    f.hi = max(f.hi, f.lo);
     es.fx.push(f);
+}
+// Controls that aren't buttons can shrink below a width or height that is a
+// percentage: only its fixed part counts for their automatic minimum.
+fn compressible(es: const Es&, b: i64) -> bool {
+    if es.boxes[b].anon { return false; }
+    let n = es.boxes[b].node;
+    if is_el(es, n, A_SELECT) || is_el(es, n, A_TEXTAREA) { return true; }
+    return is_el(es, n, A_INPUT_TAG) && !input_type_is(es, n, "button") && !input_type_is(es, n, "submit") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "image");
 }
 // How a flex container lays its items out: along rows; from the end of the
 // main axis; in the reverse direction; with its cross axis, `cross` long,

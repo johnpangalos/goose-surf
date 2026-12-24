@@ -398,6 +398,8 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
     }
     var c = es.boxes[b].first;
     while c >= 0 { if is_caption(es, c) { box_edges(es, c, 0.0); let a, _z = intrinsic(es, c); let w = a + bx_ml(es, c) + bx_mr(es, c) - e; lo = max(lo, w); hi = max(hi, w); } c = es.boxes[c].next; }
+    // A fixed table that is a share of its container's width fills whatever it gets.
+    if !es.boxes[b].anon && s_kw(es, es.boxes[b].st, X_TABLE_LAYOUT) == W_FIXED && s_pct(es, es.boxes[b].st, X_WIDTH) { hi = 1.0e6; }
     return lo, max(lo, hi);
 }
 // How little a table's border box may be.
