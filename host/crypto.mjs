@@ -3,11 +3,12 @@
 import { webcrypto } from 'node:crypto';
 
 const isKey = v => v instanceof CryptoKey;
-// What a page sends: {b} bytes as text, {k} a key, plain values and dictionaries.
+// What a page sends: {b} bytes as text, {z} bytes as base64, {k} a key, plain values and dictionaries.
 const read = (keys, v) => {
   if (v === null || typeof v !== 'object') return v;
   if (Array.isArray(v)) return v.map(x => read(keys, x));
   if (typeof v.b === 'string') return new Uint8Array(Buffer.from(v.b, 'latin1'));
+  if (typeof v.z === 'string') { const z = Buffer.from(v.z, 'base64'); return new Uint8Array(z.buffer, z.byteOffset, z.length); }
   if (typeof v.k === 'number') { const key = keys.get(v.k); if (!key) throw new DOMException('The key is gone', 'InvalidStateError'); return key; }
   if (v.j !== undefined) return v.j;
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, read(keys, x)]));

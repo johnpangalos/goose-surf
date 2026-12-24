@@ -2313,14 +2313,31 @@ fn units_to_utf8(out: u8[>..]&, u: const u16[:]) {
         i += 1;
     }
     if i >= ulen { return; }
-    out.resize(base + i);
+    // Count the bytes of the rest, so that they can be put in place.
+    var size = i;
+    for k in i..ulen { let c = u[k]; size += if c < 0x80 { 1 } else if c < 0x800 { 2 } else { 3 }; }
+    out.resize(base + size, 0);
+    var at = base + i;
     while i < ulen {
         let c = u[i];
-        if c < 0x80 { out.push(c as! u8); i += 1; continue; }
+        if c < 0x80 { out[at] = c as! u8; at += 1; i += 1; continue; }
+        if c < 0x800 { out[at] = (0xC0 | (c >> 6)) as! u8; out[at + 1] = (0x80 | (c & 0x3F)) as! u8; at += 2; i += 1; continue; }
         let cp, n = utf16_scalar(u, i);
-        push_utf8_cp(out, cp);
+        if n == 2 {
+            out[at] = (0xF0 | (cp >> 18)) as! u8;
+            out[at + 1] = (0x80 | ((cp >> 12) & 0x3F)) as! u8;
+            at += 2;
+        } else {
+            out[at] = (0xE0 | (cp >> 12)) as! u8;
+            at += 1;
+        }
+        out[at] = (0x80 | ((cp >> 6) & 0x3F)) as! u8;
+        out[at + 1] = (0x80 | (cp & 0x3F)) as! u8;
+        at += 2;
         i += n;
     }
+    // A pair of surrogates takes four bytes, not six.
+    out.resize(at);
 }
 fn push_utf8_cp(out: u8[>..]&, cp: i64) {
     if cp < 0x80 { out.push(cp as u8); }
