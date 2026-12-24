@@ -4849,13 +4849,16 @@ fn inl_shift(es: Es&, b: i64) -> f64 {
     if es.axis_box >= 0 { return turned_shift(es, b); }
     return alphabetic_shift(es, b);
 }
-// How far below the middle of a font its alphabetic baseline is.
+// How far below the middle of a font its alphabetic baseline is. The half of
+// an odd height that is over the middle is the larger one.
 fn below_middle(es: Es&, st: i64) -> f64 {
     let face = style_face(es, st);
     let size = s_fs(es, st);
-    let up = face_asc(es, face, size);
-    let all = up + face_desc(es, face, size);
-    return up - all + floor(all / 2.0);
+    return middle_drop(es, face_asc(es, face, size), face_desc(es, face, size));
+}
+fn middle_drop(es: const Es&, asc: f64, desc: f64) -> f64 {
+    let half = floor((asc + desc) / 2.0);
+    return if under_first(es) { asc - half } else { half - desc };
 }
 // Vertical lines with mixed or upright text align the middles of their
 // fonts, not their alphabetic baselines.
@@ -6540,7 +6543,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             line_baseline =
                 // A tall edge- or middle-aligned atom grows the line
                 // asymmetrically. Keep the baseline on the font's axis.
-                if central { y0 + y + a - (asc - desc) / 2.0 } else if under_first(es) { y0 + y + (if has_atom || has_open { a - (asc - desc) } else { d }) } else { y0 + base };
+                if central { y0 + y + a - middle_drop(es, asc, desc) } else if under_first(es) { y0 + y + (if has_atom || has_open { a - (asc - desc) } else { d }) } else { y0 + base };
             if es.boxes[b].ruby == 2 { ruby_record_line(es, b, p, e, lf, line_baseline, a, d, lw, hanging, wrapped); }
             // Only a vertical-rl item at the axis boundary exports an
             // alphabetic baseline to its horizontal grid. Column trimming
@@ -7126,14 +7129,14 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
             }
         }
         else if b1 < 0.0 || scrolls && kind == BX_BLOCK {
-            if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + (asc - desc) / 2.0; }
+            if !es.axis_sideways && text_orientation(es, st) >= 0 { up = full / 2.0 + middle_drop(es, asc, desc); }
             else if under_first(es) { up = asc - desc; }
         }
         else {
             let central = !es.axis_sideways && text_orientation(es, st) >= 0;
             if under_first(es) && kind == BX_REPL { up = full - up; }
             else if under_first(es) && !central && !scrolls { up += asc - desc; }
-            if central && (!scrolls || kind == BX_REPL) { up += (asc - desc) / 2.0; }
+            if central && (!scrolls || kind == BX_REPL) { up += middle_drop(es, asc, desc); }
         }
     }
     if (fl & LF_VA_BASELINE) == 0 {
@@ -7144,7 +7147,7 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         else if v.k == CV_KW {
             if v.s == W_MIDDLE {
                 up = full / 2.0 + over * xh / 2.0;
-                if es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0 { up += (asc - desc) / 2.0; }
+                if es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0 { up += middle_drop(es, asc, desc); }
                 else if over < 0.0 { up += asc - desc; }
             }
             else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full, true; }

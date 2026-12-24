@@ -499,7 +499,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     let py = cap_t + bx_bt(es, b) + bx_pt(es, b);
     var ch = ch0;
     // a height it is made to have has room for them too
-    if ch >= 0.0 && bx_lh(es, b) >= 0.0 { ch = max(0.0, ch - cap_t); }
+    if ch >= 0.0 && bx_lh(es, b) >= 0.0 { ch = max(0.0, ch - cap_t - lay_captions(es, b, 0.0, true)); }
     if !es.boxes[b].anon { let least = height_prop(es, b, X_MIN_HEIGHT, -1.0); if least > 0.0 { ch = max(ch, least - vedge(es, b)); } }
     var vis_cols: i64 = 0;
     for i in t.nc { if !col_collapsed(es, t, i) { vis_cols += 1; } }
