@@ -1430,7 +1430,17 @@ recursive fn json_revive(es: Es&, p: JsonP&, holder: Val, key: i64, reviver: Val
 fn json_quote(es: Es&, s: i64) {
     let st = es.strs[s];
     es.jout.push(34);
-    for i in st.len {
+    var i: i64 = 0;
+    while i < st.len {
+        // Most text stands for itself.
+        let from_ = i;
+        while i < st.len {
+            let u = es.units[st.start + i];
+            if u < 32 || u == 34 || u == 92 || u >= 0xD800 && u < 0xE000 { break; }
+            i += 1;
+        }
+        if i > from_ { es.jout.append(es.units[(st.start + from_)..(st.start + i)]); }
+        if i >= st.len { break; }
         let c = es.units[st.start + i] as i64;
         if c == 34 { es.jout.push(92); es.jout.push(34); }
         else if c == 92 { es.jout.push(92); es.jout.push(92); }
@@ -1448,6 +1458,7 @@ fn json_quote(es: Es&, s: i64) {
             es.jout.push(hex[c & 15] as u16);
         }
         else { es.jout.push(c as! u16); }
+        i += 1;
     }
     es.jout.push(34);
 }
@@ -1942,28 +1953,28 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             let s, ok = to_string(es, a0);
             if !ok { return v_undef(), false; }
             let tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            var out: u16[>..] = [];
             let len = es.strs[s].len;
+            let from = es.strs[s].start;
+            var seen: u16 = 0;
+            for c in es.units[from..from + len] { seen = seen | c; }
+            if seen > 255 { es.exc = make_error(es, P_ERROR, "Invalid character"); return v_undef(), false; }
+            // Goes to the end of the texts at once. A large one is not copied.
+            let u0 = es.units.len;
+            es.units.resize(u0 + (len + 2) / 3 * 4, 61);
+            var at = u0;
             var i: i64 = 0;
             while i < len {
-                var b: i64[>..] = [];
-                for k in 3 {
-                    if i + k < len {
-                        let c = unit_at(es, s, i + k);
-                        if c > 255 { es.exc = make_error(es, P_ERROR, "Invalid character"); return v_undef(), false; }
-                        b.push(c);
-                    }
-                }
-                let n = b.len;
-                var x: i64 = 0;
-                for k in 3 { x = x << 8; if k < n { x = x | b[k]; } }
-                out.push(tbl[(x >> 18) & 63] as u16);
-                out.push(tbl[(x >> 12) & 63] as u16);
-                if n > 1 { out.push(tbl[(x >> 6) & 63] as u16); } else { out.push(61); }
-                if n > 2 { out.push(tbl[x & 63] as u16); } else { out.push(61); }
+                var x = (es.units[from + i] as i64) << 16;
+                if i + 1 < len { x = x | (es.units[from + i + 1] as i64) << 8; }
+                if i + 2 < len { x = x | es.units[from + i + 2] as i64; }
+                es.units[at] = tbl[(x >> 18) & 63] as u16;
+                es.units[at + 1] = tbl[(x >> 12) & 63] as u16;
+                if i + 1 < len { es.units[at + 2] = tbl[(x >> 6) & 63] as u16; }
+                if i + 2 < len { es.units[at + 3] = tbl[x & 63] as u16; }
                 i += 3;
+                at += 4;
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return fresh_text_result(es, js_tail(es, u0)), true;
         },
         718 => {
             if a0.k != VK_STR { return a0, true; }

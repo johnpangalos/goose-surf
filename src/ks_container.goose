@@ -23,7 +23,7 @@ fn remembered_index(es: const Es&, n: i64) -> i64 {
 // An offscreen auto box is still relevant while it contains focus or
 // overlaps the selection. Focus follows the flat tree through slots.
 fn auto_relevant(es: Es&, i: i64) -> bool {
-    if es.remembered_sizes[i].selected { return true; }
+    if es.remembered_sizes[i].selected || es.remembered_sizes[i].anchored { return true; }
     var n = es.focus;
     while n >= 0 {
         if n == es.remembered_sizes[i].node { return true; }
@@ -37,6 +37,86 @@ fn skips_size_contents(es: Es&, st: i64, n: i64) -> bool {
     if cv != W_AUTO { return false; }
     let i = remembered_index(es, n);
     return i >= 0 && es.remembered_sizes[i].offscreen && !auto_relevant(es, i);
+}
+// What a style contains: its layout, its paint, and its counters and quotes.
+const HOLD_LAYOUT: i64 = 4;
+const HOLD_PAINT: i64 = 8;
+const HOLD_STYLE: i64 = 16;
+fn contained(es: const Es&, st: i64) -> i64 {
+    var r: i64 = 0;
+    let v = sv(es, st, X_CONTAIN);
+    if v.k == CV_STR || v.k == CV_KW && v.s != W_NONE {
+        if s_word(es, st, X_CONTAIN, W_STRICT) || s_says(es, st, X_CONTAIN, "content") { r = HOLD_LAYOUT | HOLD_PAINT | HOLD_STYLE; }
+        else {
+            if s_says(es, st, X_CONTAIN, "layout") { r |= HOLD_LAYOUT; }
+            if s_says(es, st, X_CONTAIN, "paint") { r |= HOLD_PAINT; }
+            if s_says(es, st, X_CONTAIN, "style") { r |= HOLD_STYLE; }
+        }
+    }
+    if s_kw(es, st, X_CONTENT_VISIBILITY) != W_VISIBLE { r = HOLD_LAYOUT | HOLD_PAINT | HOLD_STYLE; }
+    if cq_type(es, st) != 0 { r |= HOLD_STYLE; }
+    if r & (HOLD_LAYOUT | HOLD_PAINT) == 0 { return r; }
+    // The parts of a table other than its cells, and of ruby, have no
+    // principal box of the kind that can be contained.
+    let d = s_kw(es, st, X_DISPLAY);
+    if d == W_TABLE_ROW || d == W_TABLE_ROW_GROUP || d == W_TABLE_HEADER_GROUP || d == W_TABLE_FOOTER_GROUP || d == W_TABLE_COLUMN || d == W_TABLE_COLUMN_GROUP ||
+       d == W_RUBY_BASE || d == W_RUBY_BASE_CONTAINER || d == W_RUBY_TEXT || d == W_RUBY_TEXT_CONTAINER || d == W_RUBY || d == W_CONTENTS || d == W_NONE { return r & HOLD_STYLE; }
+    return r;
+}
+// Is what is in this box left out of rendering?
+fn skipped_inside(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || x.st < 0 || x.node < 0 || x.kind == BX_INLINE || x.kind == BX_TEXT || x.kind == BX_BR || x.kind == BX_ROW || x.kind == BX_GROUP { return false; }
+    return s_kw(es, x.st, X_CONTENT_VISIBILITY) != W_VISIBLE && contained(es, x.st) & HOLD_PAINT != 0 && skips_size_contents(es, x.st, x.node);
+}
+// The outermost element around n that hides its contents, if only for now, or
+// -1. What a page may still reach in it by asking counts when `soft`.
+fn locked_by(es: Es&, n: i64, soft: bool) -> i64 {
+    var found: i64 = -1;
+    var p = flat_up(es, n);
+    while p >= 0 {
+        if hides_inside(es, p, soft) { found = p; }
+        p = flat_up(es, p);
+    }
+    return found;
+}
+// Does this element hide what is in it? With `soft`, also for being far off.
+fn hides_inside(es: Es&, n: i64, soft: bool) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].style < 0 { return false; }
+    let st = es.nodes[n].style as i64;
+    let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
+    if cv == W_VISIBLE || cv == W_AUTO && !soft { return false; }
+    return skips_size_contents(es, st, n) && contained(es, st) & HOLD_PAINT != 0 && s_kw(es, st, X_DISPLAY) != W_INLINE;
+}
+// Can the box of `n` be the anchor of the box of `by`? Not when it is hidden
+// by something that doesn't hide both.
+fn anchor_hidden(es: Es&, n: i64, by: i64) -> bool {
+    var p = flat_up(es, n);
+    while p >= 0 {
+        if hides_inside(es, p, true) {
+            var q = by;
+            while q >= 0 && q != p { q = flat_up(es, q); }
+            if q < 0 { return true; }
+        }
+        p = flat_up(es, p);
+    }
+    return false;
+}
+// What is placed by an anchor keeps the anchor from being skipped.
+fn anchor_used(es: Es&, n: i64, by: i64) {
+    var p = flat_up(es, n);
+    while p >= 0 {
+        let i = remembered_index(es, p);
+        var q = by;
+        while i >= 0 && q >= 0 && q != p { q = flat_up(es, q); }
+        if i >= 0 && q < 0 { es.remembered_sizes[i].anchor_tick = es.realms[es.shown].placings; }
+        p = flat_up(es, p);
+    }
+}
+// Overflow and backgrounds of the body and the root stay where they are when
+// either of them is contained.
+fn root_contained(es: const Es&, root: i64, body: i64) -> bool {
+    return root >= 0 && (contained(es, root) != 0 || flow_contained(es, root)) || body >= 0 && (contained(es, body) != 0 || flow_contained(es, body));
 }
 // The directions in which a box's size takes no account of what is in it:
 // 1 across, 2 down.

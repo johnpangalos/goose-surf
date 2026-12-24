@@ -134,6 +134,38 @@ try {
   await page.click('#s', {position: {x: 3, y: 3}});
   check('starting style', await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(getComputedStyle(o).color))))), 'rgb(100, 0, 0)');
 
+  // One option at most is selected, however the marks came about.
+  await load('<form id=f><select id=s><option selected>a<option selected>b<option>c</select></form>');
+  const marked = () => page.evaluate(() => [...s.options].map(o => [o.selected, o.matches(':checked')].join()).join(' '));
+  check('two marked options', await marked(), 'false,false true,true false,false');
+  await page.evaluate(() => { s.value = 'c'; f.reset(); });
+  check('and after a reset', await marked(), 'false,false true,true false,false');
+  await page.evaluate(() => { s.options[0].defaultSelected = true; });
+  check('a mark that was there', [await marked(), await page.evaluate(() => s.value)], ['false,false true,true false,false', 'b']);
+  await load('<select id=s><button><selectedcontent id=c></selectedcontent></button><div id=h><div id=w><option>a</div></div><option>b</select>');
+  check('options in a wrapper', await page.evaluate(async () => {
+    const seen = [], w = document.getElementById('w'), turn = () => new Promise(done => setTimeout(() => { seen.push(s.value + c.textContent); done(); }));
+    w.remove(); await turn();
+    w.firstChild.selected = true; h.append(w); await turn();
+    h.innerHTML = ''; await turn();
+    return seen.join();
+  }), 'bb,aa,bb');
+  await load('<label id=l for=s>name</label><select id=s><button id=b>x</button><option>a</select><input id=i>');
+  await page.evaluate(() => { window.log = []; addEventListener('click', e => log.push(e.target.id)); });
+  await page.click('#l');
+  check('its label', await page.evaluate(() => [log.join(), s.matches(':open')]), ['l,s', true]);
+  await page.keyboard.press('Escape');
+  await page.focus('#s');
+  await page.keyboard.press('Tab');
+  check('its button is not a tab stop', await page.evaluate(() => document.activeElement.id), 'i');
+  await load('<div id=o><div id=d draggable=true style="width:90px;height:40px"></div></div>');
+  await page.mouse.move(20, 20);
+  await page.mouse.down();
+  await page.mouse.move(40, 60);
+  await page.mouse.move(60, 90);
+  await page.mouse.up();
+  check('nothing stays pressed after a drag', await page.evaluate(() => o.matches(':active')), false);
+
   // Sizes at which work for every option of every option would show.
   await page.setDefaultTimeout(20000);
   await load(`<select id=s><button><selectedcontent id=c></selectedcontent></button>${many(20000, i => `<option>${i}`)}</select>`);

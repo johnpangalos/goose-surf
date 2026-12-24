@@ -239,6 +239,8 @@ K.reveal = (n, o, area) => {
   if (o === false) o = { block: 'end' };
   o = typeof o === 'object' && o ? o : {};
   $.revealContents(n);
+  // What is hidden with its contents can't show, but where it is can.
+  if ($.locked(n, false)) return;
   // A real zero-size box can scroll into view; an element without a box cannot.
   if (!o.ifNeeded && (!$.connected(n) || !$.rects(n).length)) return;
   const block = o.block || (o.ifNeeded ? 'nearest' : 'start'), inline = o.inline || 'nearest';
@@ -351,7 +353,7 @@ K.naturallyFocusable = n => {
   if (t === 'summary') return isFirstSummary(n);
   if (t === 'option') { const s = selectOf(n); return !!s && looksBase(s); }
   if (t === 'select') return !(isList(n) && looksBase(n));
-  if (t === 'button') { const s = $.parent(n); return !(s && $.name(s) === 'select' && $.disabled(s) && ownButton(s) === n); }
+  if (t === 'button') { const s = $.parent(n); return !(s && $.name(s) === 'select' && ownButton(s) === n); }
   return isPermissionTag(t) || ['textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
 };
 // Does it have a box, or, if its display is contents, does what it's in?
@@ -366,7 +368,7 @@ const focusShown = n => {
 const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
    (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
-const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && !$.locked(n, false) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -697,7 +699,7 @@ K.click = (target, ev, trusted) => {
       if (!c || c === target || $.contains(c, target)) return true;
       for (let n = target; n && n !== a; n = $.parent(n)) if (isInteractive(n)) return true;
       if ($.disabled(c)) return true;
-      if (trusted) { K.focus(c); if ($.name(c) === 'select' && !isList(c)) { openSelect(c); return true; } }
+      if (trusted) { K.focus(c); if ($.name(c) === 'select' && !isList(c)) openSelect(c); }
       K.click(c, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: ev.detail, ...FORWARDED.reduce((o, k) => ({ ...o, [k]: ev[k] }), {}) }), trusted);
       return true;
     }

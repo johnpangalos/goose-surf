@@ -120,10 +120,7 @@ fn propagates_breaks(es: Es&, b: i64) -> bool {
     if x.kind != BX_BLOCK || x.ifc || x.inl || x.out != 0 { return false; }
     if x.anon { return true; }
     if x.st < 0 || in_columns(es, b) || column_monolith(es, b) { return false; }
-    let contain = sv(es, x.st, X_CONTAIN);
-    if contain.k != CV_STR && (contain.k != CV_KW || contain.s == W_NONE) { return true; }
-    return !(s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") ||
-        s_says(es, x.st, X_CONTAIN, "content"));
+    return contained(es, x.st) & HOLD_LAYOUT == 0;
 }
 // A kept block contributes one cut unit. Walk down its in-flow edge
 // once, since a forced break deeper in the chain outranks an avoid.
@@ -279,8 +276,7 @@ fn may_cut(es: Es&, c: i64) -> bool {
     // columns, but the containing block can itself break across them.
     let can_split_block = x.kind == BX_BLOCK && (fieldset || item || column_grid_flow(es, x.parent) || column_grid_rows(es, x.parent) || !is_bfc(es, c) ||
         x.out != 0 || !x.anon && (s_kw(es, x.st, X_DISPLAY) == W_FLOW_ROOT ||
-        !in_columns(es, c) && (s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") ||
-            s_says(es, x.st, X_CONTAIN, "content"))));
+        !in_columns(es, c) && contained(es, x.st) & (HOLD_LAYOUT | HOLD_PAINT) != 0));
     if !tbl_part && !grid && x.kind != BX_FLEX && !can_split_block { return false; }
     if x.anon || !es.styles[x.st].broken { return true; }
     let s, _w = kept_of(es, x.st, "break-inside", "-webkit-column-break-inside", "page-break-inside", false);

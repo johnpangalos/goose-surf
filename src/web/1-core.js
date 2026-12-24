@@ -425,6 +425,7 @@ const BeforeUnloadEvent = subEvent('BeforeUnloadEvent', Event, {}, { get returnV
 subEvent('CloseEvent', Event, { wasClean: false, code: 0, reason: '' });
 // The button an event came from, as far in as what hears of it may know.
 const fromButton = () => ({ get source() { const s = this[DATA].source; return s && retarget(s, this.currentTarget); } });
+const SkipEvent = subEvent('ContentVisibilityAutoStateChangeEvent', Event, { skipped: false });
 subEvent('ToggleEvent', Event, { oldState: '', newState: '', source: null }, fromButton());
 subEvent('CommandEvent', Event, { command: '', source: null }, fromButton());
 subEvent('InterestEvent', Event, { source: null }, fromButton());
@@ -729,6 +730,21 @@ const isClosed = n => !!K.shadows && isClosedRoot(n);
 K.PARENT = $.symbol('event parent');
 // Dispatch a browser-generated event.
 const fire = (target, ev) => { ev[EV].trusted = true; return dispatch(target, ev); };
+// Asks for many targets in turn whether anyone would hear an event that is not
+// composed. What was found deaf stays so until a listener runs: call reset().
+const hearing = type => {
+  const deaf = new Set(), as = { type, composed: false }, on = 'on' + type;
+  const heard = target => {
+    if (K.shadows) return true;
+    for (let t = target; t && !deaf.has(t); t = pathParent(t, as, target)) {
+      if (t[LIST]?.get(type)?.length || t[HAND]?.[type] || $.isNode(t) && $.kind(t) === 1 && $.attr(t, on) !== null) return true;
+      deaf.add(t);
+    }
+    return false;
+  };
+  heard.reset = () => deaf.clear();
+  return heard;
+};
 const fireSimple = (target, type, bubbles, cancelable) => fire(target, new Event(type, { bubbles: !!bubbles, cancelable: !!cancelable }));
 
 const listOf = (t, key) => {
@@ -805,7 +821,7 @@ const onAbort = (signal, f) => { signal[ALGOS].add(f); };
 tag(EventTarget, 'EventTarget');
 Object.setPrototypeOf(Event.prototype, Object.prototype);
 const ON_TOUCH = ['touchcancel', 'touchend', 'touchmove', 'touchstart'];
-const ON = ['abort', 'installresult', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'mousewheel', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
+const ON = ['abort', 'installresult', 'animationend', 'animationiteration', 'animationstart', 'animationcancel', 'auxclick', 'beforeinput', 'beforematch', 'beforetoggle', 'beforexrselect', 'blur', 'cancel', 'canplay', 'canplaythrough', 'change', 'click', 'close', 'command', 'contentvisibilityautostatechange', 'contextlost', 'contextmenu', 'contextrestored', 'copy', 'cuechange', 'cut', 'dblclick', 'drag', 'dragend', 'dragenter', 'dragleave', 'dragover', 'dragstart', 'drop', 'durationchange', 'emptied', 'ended', 'error', 'focus', 'formdata', 'gotpointercapture', 'input', 'invalid', 'keydown', 'keypress', 'keyup', 'load', 'loadeddata', 'loadedmetadata', 'loadstart', 'lostpointercapture', 'mousedown', 'mouseenter', 'mouseleave', 'mousemove', 'mouseout', 'mouseover', 'mouseup', 'mousewheel', 'paste', 'pause', 'play', 'playing', 'pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerrawupdate', 'pointerup', 'progress', 'ratechange', 'reset', 'resize', 'scroll', 'scrollend', 'securitypolicyviolation', 'seeked', 'seeking', 'select', 'selectionchange', 'selectstart', 'slotchange', 'stalled', 'submit', 'suspend', 'timeupdate', 'toggle', 'transitionend', 'transitionrun', 'transitionstart', 'transitioncancel', 'volumechange', 'waiting', 'webkitanimationend', 'webkitanimationiteration', 'webkitanimationstart', 'webkittransitionend', 'wheel'];
 const handlerTypes = { webkitanimationend: 'webkitAnimationEnd', webkitanimationiteration: 'webkitAnimationIteration', webkitanimationstart: 'webkitAnimationStart', webkittransitionend: 'webkitTransitionEnd' };
 // Some of body's handlers are really the window's.
 const handlerTarget = (t, n) => (BODY_EVENTS.has(n) && t !== G && $.isNode(t) && $.kind(t) === 1 && /^(body|frameset)$/.test($.name(t)) ? G : t);

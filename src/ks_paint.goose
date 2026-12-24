@@ -3057,7 +3057,8 @@ fn draw_marker(es: Es&, b: i64) {
     var base = lb_b0(es, q);
     if base < 0.0 { base = lb_bt(es, q) + lb_pt(es, q) + face_asc(es, face, fs); }
     let y = q.ay + base;
-    set_clip(es, q.clip);
+    // It is content of the box, and is cut off with the rest of it.
+    set_clip(es, q.iclip);
     let rtl = s_kw(es, q.st, X_DIRECTION) == W_RTL;
     if lb_mkind(es, q) == MARK_IMAGE { draw_marker_image(es, b); return; }
     if lb_mkind(es, q) > 0 {
@@ -4210,7 +4211,7 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
     if lb_gaps(es, q) >= 0 { draw_gaps(es, d.box, lb_gaps(es, q)); }
     if lb_marks(es, q) > 0 { draw_math(es, d.box, q.ax, q.ay); }
     if q.kind == BX_REPL {
-        if !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
+        if !skipped_inside(es, d.box) && !draw_replaced_image(es, d.box) { draw_control(es, d.box); }
         if es.hi_spans.len > 0 && (q.ctl == CT_IMG || q.ctl == CT_OTHER) {
             var at = dict_or(es.hi_at, q.node, -1);
             var layers: HighlightStyle[>..] = [];
@@ -10285,6 +10286,7 @@ fn paint_overlay(es: Es&, rects: Val) {
     }
 }
 recursive fn cdp_screenshot(es: Es&, id: i64, p: Val, caret: Val) {
+    settle_skipped(es);
     let profile = (param_true(es, p, "profileCast") && param(es, p, "castViewport").k == VK_OBJ) ||
         (param_true(es, p, "profileScene") && param_num(es, p, "sceneTicket", -1.0) >= 0.0);
     let begin = if profile { page_ticks(es) } else { 0 };

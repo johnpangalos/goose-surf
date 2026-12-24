@@ -73,7 +73,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("@namespace url(http://www.w3.org/1999/xhtml);\n@namespace math url(http://www.w3.org/1998/Math/MathML);\nstyle,script,title,desc,metadata{display:none}*|*:root{color:canvastext}\n");
     b.append("html,address,blockquote,body,center,dialog,dir,div,dl,dt,dd,fieldset,figcaption,figure,footer,form,header,hgroup,hr,legend,listing,main,menu,nav,ol,optgroup,option,p,plaintext,pre,search,section,article,aside,summary,ul,xmp,h1,h2,h3,h4,h5,h6,details{display:block}\n");
     b.append("area,base,basefont,datalist,head,link,meta,noembed,noframes,param,rp,script,style,template,title{display:none}@media (scripting:enabled){noscript{display:none}}\n");
-    b.append("[hidden]{display:none}\n");
+    b.append("[hidden]:not([hidden=until-found i]){display:none}[hidden=until-found i]{content-visibility:hidden}embed[hidden]{display:inline;width:0;height:0}\n");
     b.append("frame{display:block!important;position:static!important;overflow:clip}frameset{display:block!important;position:static!important;width:auto!important;height:100vh!important}\n");
     b.append("[dir]:dir(ltr),bdi:dir(ltr),input[type=tel i]:dir(ltr){direction:ltr}[dir]:dir(rtl),bdi:dir(rtl){direction:rtl}\n");
     b.append("address,blockquote,center,div,figure,figcaption,footer,form,header,hr,legend,listing,main,p,plaintext,pre,search,summary,xmp,article,aside,h1,h2,h3,h4,h5,h6,hgroup,nav,section,table,caption,colgroup,col,thead,tbody,tfoot,tr,td,th,dir,dd,dl,dt,menu,ol,ul,li,bdi,output,[dir=ltr i],[dir=rtl i],[dir=auto i]{unicode-bidi:isolate}\n");
@@ -221,6 +221,8 @@ fn css_str_holds_ci(es: const Es&, id: i64, w: const u8[:]) -> bool {
 }
 
 fn css_init(es: Es&) {
+    // The initial values and the browser's own sheet say nothing of the page.
+    let sizes = es.has_intrinsic_sizes;
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
@@ -351,6 +353,7 @@ fn css_init(es: Es&) {
     es.w_base_select = atom(es, "base-select");
     let ua = str_new(es, ub[..]);
     es.ua_sheet = css_sheet(es, ua, 0);
+    es.has_intrinsic_sizes = sizes;
     var mb: u8[>..] = [];
     ua_math_css(mb);
     math_tags(es);
@@ -1187,9 +1190,10 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
     while lo < hi && is_css_space(es.units[lo] as i64) { lo += 1; }
     while hi > lo && is_css_space(es.units[hi - 1] as i64) { hi -= 1; }
     let nm = es.strs[name];
+    // Documents share what was parsed, so these count for all of them.
     if (nm.len >= 22 && str_starts_ascii(es, name, "contain-intrinsic-")) ||
-        (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.realms[es.shown].has_intrinsic_sizes = true; }
-    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.realms[es.shown].has_position_tries = true; }
+        (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.has_intrinsic_sizes = true; }
+    if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.has_position_tries = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
@@ -9426,7 +9430,7 @@ fn css_resolve_urls(es: Es&, text: i64, base: i64) -> i64 {
 // declarations or sampled effects. Preserve their physical longhands
 // until placement, where the winning option is determined.
 fn position_priority(es: Es&, st: i64, p: i64) {
-    if !es.realms[es.shown].has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
+    if !es.has_position_tries || p < X_MARGIN_TOP || p > X_LEFT || p > X_MARGIN_LEFT && p < X_WIDTH { return; }
     let x = st_ext_at(es, st);
     es.style_ext[x].try_priority = es.style_ext[x].try_priority | (1 << (p - X_MARGIN_TOP)) as i32;
 }

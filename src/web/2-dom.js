@@ -126,6 +126,8 @@ const simpleTree = () => !treeState.editLog && !observers.length && !K.shadows &
   !ranges.length && !iterators.length && !customs.size;
 const simpleAppend = (parent, node) => simpleTree() && $.name(node) !== 'audio' && $.name(node) !== 'video' && $.tryAppend(parent, node);
 const OPTION_PLACES = new Set(['select', 'optgroup', 'option']);
+// Options can also come and go in a wrapper that is inside a select.
+const holdsOptions = (parent, c) => OPTION_PLACES.has($.name(c)) || ($.kind(c) === 1 && !!$.first(c) && !!$.closest(parent, 'select') && $.query(c, 'option', true).length > 0);
 const insertNode = (parent, node, before) => {
   if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
@@ -173,7 +175,7 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
       else if (cn === 'source') for (let s = $.next(c); s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
     }
   }
-  if (OPTION_PLACES.has(name) || list.some(c => OPTION_PLACES.has($.name(c)))) K.optionsChanged(parent, list);
+  if (OPTION_PLACES.has(name) || list.some(c => holdsOptions(parent, c))) K.optionsChanged(parent, list);
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
@@ -207,7 +209,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
     if (nk === 1 && $.name(node) === 'img') K.image(node, true);
     else if (nextPic) for (let s = nextPic; s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
   }
-  if (OPTION_PLACES.has(pn) || OPTION_PLACES.has($.name(node))) K.optionsChanged(parent, null);
+  if (OPTION_PLACES.has(pn) || holdsOptions(parent, node)) K.optionsChanged(parent, null);
   if (pn === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
   if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
@@ -1774,8 +1776,8 @@ class HTMLElement extends Element {
   set innerText(v) {
     replaceAll(this, innerFragment(v));
   }
-  get hidden() { return this.hasAttribute('hidden'); }
-  set hidden(v) { this.toggleAttribute('hidden', !!v); }
+  get hidden() { const v = $.attr(this, 'hidden'); return v !== null && lc(v) === 'until-found' ? 'until-found' : v !== null; }
+  set hidden(v) { if (typeof v === 'string' && lc(v) === 'until-found') this.setAttribute('hidden', 'until-found'); else if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
