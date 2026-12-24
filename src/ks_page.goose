@@ -2472,6 +2472,7 @@ recursive fn cdp_call(es: Es&, id: i64, m: i64, p: Val) {
     if str_eq_ascii(es, m, "Runtime.callFunctionOn") || str_eq_ascii(es, m, "Runtime.evaluate") ||
        str_eq_ascii(es, m, "Runtime.compileScript") || str_eq_ascii(es, m, "Runtime.runScript") {
         es.debug_eval = true;
+        if param_true(es, p, "userGesture") { es.gesture_at = host_now_ms(es); }
         if es.realms[es.realm].debug_mask != 0 {
             es.debug_silent = param_true(es, p, "disableBreaks") || param_true(es, p, "silent");
             es.debug_script = param_num(es, p, "debugScript", 0.0) as! i64;

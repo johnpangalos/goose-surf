@@ -1082,6 +1082,7 @@ root struct Es {
     reactions: Reaction[>..] = [],
     jobs: Job[>..] = [],
     debug_escape: i64 = 0, debug_resume_pc: i64 = -1,
+    gesture_at: f64 = 0.0, // when CDP last ran code as if the user had asked for it
     debug_eval: bool = false, debug_silent: bool = false, debug_script: i64 = 0,
     debug_scopes: DebugScope[>..] = [],
     debug_binds: DebugBind[>..] = [],
@@ -1267,6 +1268,7 @@ root struct Es {
     h: Hs = Hs {},
     hp_stack: i64[>..] = [],
     hp_fmt: i64[>..] = [],
+    hp_fmt_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, // their start tags' attributes, once a script may have changed them
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
     // Only the exceptional non-ancestor associations from full HTML parses.

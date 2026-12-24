@@ -979,6 +979,16 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover);
+    // A script can detach an element that a paused parser still has open.
+    // A finished parser's stacks are empty, and it must not keep its document.
+    for n in es.hp_stack { gc_node(es, n); }
+    for n in es.hp_fmt { gc_node(es, n); }
+    if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); }
+    for r, i in es.realms {
+        if i == es.shown || r.gone || r.h_stack == 0 { continue; }
+        for k in r.h_stack + r.h_fmt { gc_node(es, es.parsers[r.h_at + k]); }
+        gc_node(es, r.h.form); gc_node(es, r.h.head);
+    }
     for m in es.dom_muts {
         if m.realm >= 0 && m.realm < es.realms.len && !es.realms[m.realm].gone {
             if m.parent >= 0 { gc_node(es, m.parent); }
@@ -1110,6 +1120,10 @@ fn gc_drain(es: Es&) {
             if es.node_img.count > 0 {
                 let img = es.node_img.get(node);
                 if img { gc_mark(es, es.imgs[img].owner); }
+            }
+            if es.hp_fmt_tags.count > 0 {
+                let tag = es.hp_fmt_tags.get(node);
+                if tag { gc_node(es, tag); }
             }
             if es.node_svg.count > 0 {
                 let svg = es.node_svg.get(node);
@@ -1874,7 +1888,7 @@ fn gc_dom(es: Es&) {
             es.free_attr = a;
             a = next;
         }
-        es.node_img.remove(i); es.node_svg.remove(i); es.node_svg_frag.remove(i); es.svg_pan.remove(i); if es.sheet_base.contains(i) { clear_sheet_sources(es, i); }
+        es.node_img.remove(i); if es.hp_fmt_tags.count > 0 { es.hp_fmt_tags.remove(i); } es.node_svg.remove(i); es.node_svg_frag.remove(i); es.svg_pan.remove(i); if es.sheet_base.contains(i) { clear_sheet_sources(es, i); }
         es.img_size.remove(i); es.tops_shown.remove(i);
         if es.try_last.count > 0 {
             for part in 0..MOTION_PARTS { es.try_last.remove(motion_key(i, part)); }

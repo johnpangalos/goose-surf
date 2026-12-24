@@ -1301,6 +1301,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'form' && (n === 'toolname' || n === 'tooldescription')) K.formToolTouched?.();
     else if (t === 'meta' && (n === 'content' || n === 'http-equiv' || n === 'name')) K.meta(el);
     else if (t === 'canvas' && (n === 'width' || n === 'height')) K.canvasSized(el);
+    else if (t === 'script' && n === 'async' && v !== null && $.ns(el) === 0) hide(el, FORCE_ASYNC, false);
     else if (t === 'script' && n === 'src' && v !== null && $.ns(el) === 0) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled' || n === 'as')) K.link(el);
     else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }

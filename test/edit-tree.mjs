@@ -211,3 +211,36 @@ export async function editingSelectionChange({page}) {
     assert.deepEqual(observed,[events,'foo',html,point,point]);
   }
 }
+
+// Joining blocks that treat white space differently keeps each line's own
+// style, and deleting a whole line leaves a nested block after it alone.
+export async function editingBlockJoins({page}) {
+  await editor(page);
+  const rows = await page.evaluate(() => {
+    const host = document.getElementById('editor'), sel = getSelection(), rows = [];
+    const text = (root,data) => {
+      const walk = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) if (walk.currentNode.data.includes(data)) return walk.currentNode;
+    };
+    const run = (html,from,to,op,value) => {
+      host.innerHTML = html;
+      host.focus();
+      const a = text(host,from), b = text(host,to);
+      if (from === to) sel.collapse(a,op === 'delete' ? 0 : a.length);
+      else sel.setBaseAndExtent(a,0,b,0);
+      rows.push([document.execCommand(op,false,value),host.innerHTML]);
+    };
+    run('<div>abc</div><pre>def\nghi</pre>','abc','abc','forwardDelete');
+    run('<pre>abc\ndef</pre><div>ghi</div>','ghi','ghi','delete');
+    run('abc<br>def<br><div>ghi<br>jkl</div>','def','ghi','delete');
+    run('<div>abc</div>','abc','abc','insertHTML','<b style="color: red;">x</b>');
+    return rows;
+  });
+  console.log('edit block joins',JSON.stringify(rows));
+  assert.deepEqual(rows,[
+    '<div>abcdef</div><pre>ghi</pre>',
+    '<pre>abc\ndefghi</pre>',
+    'abc<br><div>ghi<br>jkl</div>',
+    '<div>abc<b style="color: red;">x</b></div>',
+  ].map(html => [true,html]));
+}

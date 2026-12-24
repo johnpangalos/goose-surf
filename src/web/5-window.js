@@ -1756,13 +1756,16 @@ const scriptJob = (n, job) => {
 const moduleScript = (n, run) => {
   const src = scriptSource(n);
   const owner = document;
-  if (!allowed(n, 'script', src === null ? undefined : new URL(src, K.baseURL()).href)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
+  let url;
+  // Ordered and deferred scripts wait for this one, so it still takes its turn.
+  if (src !== null) try { url = new URL(src, K.baseURL()).href; } catch { setTimeout(() => run(scriptJob(n, () => fireSimple(n, 'error'))), 0); return; }
+  if (!allowed(n, 'script', url)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
   K.pending++;
   const failed = f => { if (f.fetch) fireSimple(n, 'error'); else report(f.e || f); };
   (async () => {
     let go = () => {};
     try {
-      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(new URL(src, K.baseURL()).href);
+      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(url);
       await loadGraph(m);
       go = () => {
         const done = () => { if (src !== null) fireSimple(n, 'load'); };
@@ -1773,7 +1776,18 @@ const moduleScript = (n, run) => {
     K.settle();
   })();
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { setTimeout(() => cb(null), 0); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+// Scripts a page adds with async set to false run in the order it added them.
+let scriptOrder = [];
+const inOrder = () => {
+  const job = { run: null };
+  scriptOrder.push(job);
+  return go => {
+    job.run = go;
+    // A script here can add others, or make the next one ready.
+    while (scriptOrder[0]?.run) { const { run } = scriptOrder.shift(); run(); }
+  };
+};
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   if (K.scriptsDisabled) return;
@@ -1783,18 +1797,21 @@ K.script = n => {
   if (!isClassic(n) && !isModule(n)) return;
   const src = scriptSource(n);
   if (src === null && !$.text(n)) return;
+  hide(n, FORCE_ASYNC, forcedAsync(n));
+  const ordered = $.name(n) === 'script' && !$.ns(n) && !n.async;
   $.setState(n, st | 16);
   if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  if (isModule(n)) { moduleScript(n, go => go()); return; }
+  if (isModule(n)) { moduleScript(n, ordered ? inOrder() : go => go()); return; }
   if ($.attr(n, 'nomodule') !== null) return;
   if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
   const owner = document;
-  fetchScript(n, t => {
+  const turn = ordered ? inOrder() : go => go();
+  fetchScript(n, t => turn(() => {
     if (docOf(n) !== owner) return;
     if (t === null) { fireSimple(n, 'error'); return; }
     runScript(n, t, true);
     fireSimple(n, 'load');
-  });
+  }));
 };
 const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange'); };
 // Templates with a shadowrootmode become shadow roots.
@@ -1827,7 +1844,7 @@ const declareShadow = t => {
     if (sheets.length) s.adoptedStyleSheets = sheets;
   }
 };
-const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
+const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.ns(x)) continue; else if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
 const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
@@ -2183,11 +2200,14 @@ K.open = (d, keepWindow = false) => {
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, busy: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
+  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
   $.parseOpen(d, replacing, K.srcdoc);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
   K.readyState = 'loading';
+  // The initial empty document reports no load of its own. The one that
+  // replaces it does. The host reports the load of an <object>.
+  if (K.frameParent && !K.svgObject) K.localLoad = true;
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
@@ -2195,6 +2215,9 @@ K.write = (d, h) => {
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);
+  // A line end can be split between two calls.
+  if (parser.cr && h[0] === '\n') h = h.slice(1);
+  if (h) parser.cr = h.endsWith('\r');
   parser.rest += h;
   parse();
 };
@@ -2330,6 +2353,7 @@ K.start = (url, html, o) => {
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
   restoreHistory(o.session, url);
   K.refreshActivation?.();
+  K.lastModified = o.lastModified ?? null;
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   // Only process initial text directives in a top-level browsing context.
   // Same-document navigations can subsequently indicate text in a frame.

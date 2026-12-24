@@ -122,8 +122,70 @@ async function checkTokenLists(page) {
                    ['008000','008000','ffffff','ffffff']);
 }
 
+// Split writes, frames that are written instead of loaded, and scripts that
+// a page adds itself.
+async function writtenPages(page) {
+  await page.setContent('<!doctype html><body></body>');
+  const result = await page.evaluate(async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const doc = frame.contentDocument, loads = [];
+    doc.open();
+    for (const part of ['<!doctype html><html><p>a\r','\nb</p><b>on','e<p>two</b>','<table> <tr><td>x']) doc.write(part);
+    const loaded = new Promise(resolve => { frame.contentWindow.onload = () => { loads.push('window'); resolve(); }; });
+    doc.close();
+    await loaded;
+    const order = window.order = [];
+    const scripts = ['one','two','three'].map(name => {
+      const script = document.createElement('script');
+      const forced = script.async;
+      script.async = false;
+      script.src = 'data:text/javascript,order.push("' + name + '")' + (name === 'one' ? '%2F%2F'.padEnd(200000,'x') : '');
+      const done = new Promise(resolve => { script.onload = script.onerror = resolve; });
+      document.head.append(script);
+      return [forced,script.async,done];
+    });
+    // A module that cannot be fetched still gives its turn to the next script.
+    const bad = document.createElement('script'), last = document.createElement('script');
+    bad.type = 'module';
+    bad.async = last.async = false;
+    bad.src = 'http://[bad';
+    last.src = 'data:text/javascript,order.push("last")';
+    bad.onerror = () => order.push('bad');
+    const ran = new Promise(resolve => { last.onload = resolve; });
+    document.head.append(bad);
+    document.head.append(last);
+    await Promise.all([...scripts.map(s => s[2]),ran]);
+    const controls = document.createElement('form');
+    controls.innerHTML = ['text','hidden','range','color','submit','checkbox'].map(t => '<input required type=' + t + '>').join('') + '<select required></select>';
+    const picker = attrs => {
+      const input = Object.assign(document.createElement('input'),attrs);
+      try { input.showPicker(); return 'shown'; } catch (e) { return e.name; }
+    };
+    const list = attrs => {
+      const select = Object.assign(document.createElement('select'),attrs);
+      try { select.showPicker(); return 'shown'; } catch (e) { return e.name; }
+    };
+    return {html: doc.body.innerHTML,loads,order,asyncs: scripts.map(s => s.slice(0,2)),
+      required: Array.from(controls.querySelectorAll(':required'),n => n.type),
+      optional: Array.from(controls.querySelectorAll(':optional'),n => n.type),
+      pickers: [picker({type: 'date',disabled: true}),picker({type: 'date',readOnly: true}),list({disabled: true}),list({})]};
+  });
+  console.log('written pages',JSON.stringify(result));
+  assert.deepEqual(result,{
+    html: '<p>a\nb</p><b>one</b><p><b>two</b></p><table> <tbody><tr><td>x</td></tr></tbody></table>',
+    loads: ['window'],
+    order: ['one','two','three','bad','last'],
+    asyncs: Array(3).fill([true,false]),
+    required: ['text','checkbox','select-one'],
+    optional: ['hidden','range','color','submit'],
+    pickers: ['InvalidStateError','InvalidStateError','InvalidStateError','NotSupportedError'],
+  });
+}
+
 export function domAcceptance(base) {
   return {
+    writtenPages: ({page}) => writtenPages(page),
     async collapsedRanges({page}) {
       const positions = await page.evaluate(() => {
         const root = document.createElement('main');
