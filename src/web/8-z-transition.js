@@ -1,0 +1,431 @@
+// ------------------------------------------------------- view transitions
+// The engine shows a tree of pseudo-elements over a page, and paints captured
+// elements into pictures for them. When what is captured, how the tree looks
+// and when it goes away again are decided here.
+const TRANSITION = $.symbol('view transition');
+const VT_NS = -7;             // the namespace of the pseudo-elements' nodes
+const VT_UA = '-ua-view-transition-';
+const transitions = new Map(); // by the element that each is in
+const vtNodes = new WeakMap(); // pseudo-element -> [its originating element, part, name]
+const publicEffect = s => {
+  const v = s.target && $.ns(s.target) === VT_NS && vtNodes.get(s.target);
+  return v ? [v[0], vtText(v)] : [s.target, s.pseudo];
+};
+const vtText = v => '::view-transition' + (v[1] ? `-${v[1]}(${CSSV.idText(v[2])})` : '');
+// ::view-transition-old(name) as [part, name], or null.
+const VT_PE = /^:{0,2}view-transition(?:-(group|group-children|image-pair|old|new)\(\s*([^)]*?)\s*\)?)?$/i;
+const vtParse = text => {
+  const m = VT_PE.exec(text);
+  if (!m) return null;
+  if (!m[1]) return ['', ''];
+  const T = CSSV.tokenize(m[2]);
+  return T.length === 1 && T[0].t === 'i' ? [lc(m[1]), T[0].v] : null;
+};
+const vtMake = (el, part, name, parent, classes) => {
+  const n = $.create(1, part ? 'view-transition-' + part : 'view-transition', VT_NS);
+  vtNodes.set(n, [el, part, name]);
+  if (part) $.setAttr(n, 'name', name);
+  if (classes && classes.length) $.setAttr(n, 'class', classes.join(' '));
+  if (parent) $.insert(parent, n, null);
+  return n;
+};
+// The node that stands for a pseudo-element of el, when there is one.
+const vtNode = (el, text) => {
+  const v = vtParse(text), t = v && transitions.get(el);
+  if (!t) return null;
+  return t[TRANSITION].nodes?.get(v[0] + ' ' + v[1]) || null;
+};
+// Without a transition the pseudo-elements have styles still, in a tree that
+// is never shown.
+const vtGhosts = new WeakMap();
+const vtStyleNode = (el, text) => {
+  const v = vtParse(text);
+  if (!v) return null;
+  const real = vtNode(el, text);
+  if (real) return real;
+  let g = vtGhosts.get(el);
+  if (!g || g.size > 100) {
+    if (g) $.vtTree(g.get(' '), null);
+    vtGhosts.set(el, g = new Map());
+    const root = vtMake(el, '', '');
+    g.set(' ', root);
+    $.vtTree(root, el, true);
+  }
+  let at = g.get(' ');
+  for (const part of v[0] === '' ? [] : v[0] === 'group' || v[0] === 'group-children' || v[0] === 'image-pair' ? ['group', v[0]] : ['group', 'image-pair', v[0]]) {
+    const key = part + ' ' + v[1];
+    let n = g.get(key);
+    if (!n) g.set(key, n = vtMake(el, part, v[1], at));
+    at = n;
+  }
+  return at;
+};
+// The keyframes that the browser's own style sheet names.
+const vtFrames = (n, name) => {
+  if (!name.startsWith('-ua-') || $.ns(n) !== VT_NS) return null;
+  if (name === VT_UA + 'fade-out') return 'to{opacity:0}';
+  if (name === VT_UA + 'fade-in') return 'from{opacity:0}';
+  if (name === '-ua-mix-blend-mode-plus-lighter') return 'from{mix-blend-mode:plus-lighter}to{mix-blend-mode:plus-lighter}';
+  if (name.startsWith(VT_UA + 'group-anim-')) {
+    const v = vtNodes.get(n), t = v && transitions.get(v[0]), r = t && t[TRANSITION].items.get(name.slice(VT_UA.length + 11));
+    return r && r.old ? `from{width:${r.old.w}px;height:${r.old.h}px;transform:${r.oldTransform};backdrop-filter:${r.old.props['backdrop-filter']}}` : null;
+  }
+  return null;
+};
+
+class ViewTransitionTypeSet {
+  constructor(k, list, told) {
+    if (k !== TRANSITION) illegal();
+    hide(this, TRANSITION, { set: new Set(list), told });
+  }
+  get size() { return this[TRANSITION].set.size; }
+  has(v) { need(1, arguments, "'has' on 'ViewTransitionTypeSet'"); return this[TRANSITION].set.has(str(v)); }
+  add(v) { need(1, arguments, "'add' on 'ViewTransitionTypeSet'"); const s = this[TRANSITION]; s.set.add(str(v)); s.told(); return this; }
+  delete(v) { need(1, arguments, "'delete' on 'ViewTransitionTypeSet'"); const s = this[TRANSITION], had = s.set.delete(str(v)); s.told(); return had; }
+  clear() { const s = this[TRANSITION]; s.set.clear(); s.told(); }
+  forEach(f, that) { need(1, arguments, "'forEach' on 'ViewTransitionTypeSet'"); this[TRANSITION].set.forEach(v => f.call(that, v, v, this)); }
+  entries() { return this[TRANSITION].set.entries(); }
+  keys() { return this[TRANSITION].set.values(); }
+  values() { return this[TRANSITION].set.values(); }
+}
+tag(ViewTransitionTypeSet, 'ViewTransitionTypeSet');
+for (const k of ['size', 'has', 'add', 'delete', 'clear', 'forEach', 'entries', 'keys', 'values'])
+  Object.defineProperty(ViewTransitionTypeSet.prototype, k, { enumerable: true });
+Object.defineProperty(ViewTransitionTypeSet.prototype, 'keys', { value: ViewTransitionTypeSet.prototype.values, writable: true, configurable: true, enumerable: true });
+Object.defineProperty(ViewTransitionTypeSet.prototype, Symbol.iterator, { value: ViewTransitionTypeSet.prototype.values, writable: true, configurable: true, enumerable: false });
+
+const vtPromise = () => {
+  const p = {};
+  p.promise = new Promise((yes, no) => { p.resolve = yes; p.reject = no; });
+  // A page that never looks at one of these has not left an error unhandled.
+  p.promise.catch(() => {});
+  return p;
+};
+const vtOf = t => { const s = t && t[TRANSITION]; if (!s || !(t instanceof ViewTransition)) throw new TypeError('Illegal invocation'); return s; };
+class ViewTransition {
+  constructor(k) { if (k !== TRANSITION) illegal(); }
+  get updateCallbackDone() { return vtOf(this).updated.promise; }
+  get ready() { return vtOf(this).ready.promise; }
+  get finished() { return vtOf(this).finished.promise; }
+  get types() { return vtOf(this).types; }
+  get transitionRoot() { return vtOf(this).root; }
+  skipTransition() { const s = vtOf(this); if (s.phase !== 'done') vtSkip(s, new DOMException('Transition was skipped', 'AbortError')); }
+  waitUntil(promise) {
+    const s = vtOf(this);
+    need(1, arguments, "'waitUntil' on 'ViewTransition'");
+    if (s.phase === 'done') return;
+    s.waiting++;
+    const over = () => { s.waiting--; if (s.phase === 'animating') scheduleFrame(); };
+    Promise.resolve(promise).then(over, over);
+  }
+}
+tag(ViewTransition, 'ViewTransition');
+for (const k of ['updateCallbackDone', 'ready', 'finished', 'types', 'transitionRoot', 'skipTransition', 'waitUntil'])
+  Object.defineProperty(ViewTransition.prototype, k, { enumerable: true });
+
+const vtStart = (root, options) => {
+  let update = null, types = [];
+  if (typeof options === 'function') update = options;
+  else if (options !== undefined && options !== null) {
+    if (typeof options !== 'object') throw new TypeError("The provided value is not of type '(StartViewTransitionOptions or ViewTransitionUpdateCallback)'");
+    if (options.types !== undefined && options.types !== null) {
+      if (typeof options.types !== 'object' || typeof options.types[Symbol.iterator] !== 'function') throw new TypeError("Failed to read the 'types' property: The object must have a callable @@iterator property.");
+      types = [...options.types].map(str);
+    }
+    if (options.update !== undefined && options.update !== null) {
+      if (typeof options.update !== 'function') throw new TypeError("Failed to read the 'update' property: The provided value is not of type 'Function'.");
+      update = options.update;
+    }
+  }
+  const t = new ViewTransition(TRANSITION);
+  const s = { t, root, update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), nodes: null, tree: null, held: new Set(), waiting: 0, called: false, whole: root === document.documentElement };
+  s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (transitions.get(root) === t) $.vtActive(root, [...s.types].join(' ')); });
+  hide(t, TRANSITION, s);
+  if (K.hidden) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
+  const before = transitions.get(root);
+  if (before) vtSkip(before[TRANSITION], new DOMException('Transition was skipped', 'AbortError'));
+  transitions.set(root, t);
+  $.vtActive(root, types.join(' '));
+  scheduleFrame();
+  return t;
+};
+// What of the page each captured element says about its pseudo-elements.
+const VT_PROPS = ['mix-blend-mode', 'backdrop-filter', 'color-scheme', 'direction', 'text-orientation', 'writing-mode'];
+const vtNumber = v => Math.abs(v) < 1e-9 ? 0 : +v.toFixed(6);
+// A box's matrix, by its corner, as a transform about its middle.
+const vtTransform = b => {
+  let [w, h, a, b1, g, c, d, h1, e, f, k] = b;
+  if (g === 0 && h1 === 0) {
+    if (k !== 1) { a /= k; b1 /= k; c /= k; d /= k; e /= k; f /= k; }
+    e += a * w / 2 + c * h / 2 - w / 2;
+    f += b1 * w / 2 + d * h / 2 - h / 2;
+    return `matrix(${[a, b1, c, d, e, f].map(vtNumber).join(', ')})`;
+  }
+  const m = new DOMMatrix([a, b1, 0, g, c, d, 0, h1, 0, 0, 1, 0, e, f, 0, k]);
+  return new DOMMatrix().translate(-w / 2, -h / 2).multiply(m).translate(w / 2, h / 2).toString();
+};
+const vtMeasure = (s, el) => {
+  const b = $.vtBox(el, s.root);
+  if (!b) return null;
+  const props = {};
+  for (const p of VT_PROPS) props[p] = COMPUTED.get(el, p, '');
+  return { w: vtNumber(b[0]), h: vtNumber(b[1]), box: b, props };
+};
+let vtSerial = 0;
+const vtOwnNames = new WeakMap();
+const vtOwnName = el => { let v = vtOwnNames.get(el); if (!v) vtOwnNames.set(el, v = '-ua-auto-' + ++vtSerial); return v; };
+// The elements to capture, in the order they are painted: [element, name,
+// classes, view-transition-group], or null if a name is there twice.
+const vtNamed = s => {
+  const list = $.vtNamed(s.root), out = [], seen = new Set();
+  for (let i = 0; i < list.length; i += 5) {
+    const el = list[i];
+    let name = list[i + 1];
+    if (name === null && el === s.root) name = 'root';
+    if (name === null || name === 'none') continue;
+    if (s.phase === 'pending' && el !== s.root && vtInner(el, s.root)) continue;
+    if (name === 'auto') name = $.attr(el, 'id') && el.getRootNode() === document ? '-ua-id-' + $.attr(el, 'id') : vtOwnName(el);
+    else if (name === 'match-element') name = vtOwnName(el);
+    else { const T = CSSV.tokenize(name); if (T.length === 1 && T[0].t === 'i') name = T[0].v; }
+    if (seen.has(name)) return null;
+    seen.add(name);
+    const c = list[i + 2], classes = c && c !== 'none' ? CSSV.tokenize(c).filter(x => x.t === 'i').map(x => x.v) : [];
+    out.push({ el, name, classes, group: list[i + 3] || 'normal' });
+  }
+  return out;
+};
+// Is el in the scope of a transition inside this one?
+const vtInner = () => false;
+const vtHold = (s, el) => { if (!s.held.has(el)) { s.held.add(el); $.vtHold(el, true); } };
+const vtRelease = s => { for (const el of s.held) $.vtHold(el, false); s.held.clear(); };
+const vtInvalid = why => new DOMException(why || 'Transition was aborted because of invalid state', 'InvalidStateError');
+const vtView = () => { const v = $.viewport(); return v[0] + ' ' + v[1]; };
+// Which group a group is in: none, or that of an element around it.
+const vtParent = (s, found, x) => {
+  const near = f => { for (let p = flatUp(x.el); p; p = flatUp(p)) { const y = found.get(p); if (y && f(y)) return y.name; if (p === s.root) break; } return null; };
+  if (x.group === 'normal' || x.group === 'contain') return near(y => y.group === 'contain');
+  if (x.group === 'nearest') return near(() => true);
+  const T = CSSV.tokenize(x.group), name = T.length === 1 && T[0].t === 'i' ? T[0].v : x.group;
+  return near(y => y.name === name) ?? near(y => y.group === 'contain');
+};
+const vtUa = (n, text) => { if ($.attr(n, 'ua') !== text) $.setAttr(n, 'ua', text); };
+const vtBuild = (s, r) => {
+  const put = (part, parent) => { const n = vtMake(s.root, part, r.name, parent, r.classes); s.nodes.set(part + ' ' + r.name, n); return n; };
+  let at = s.tree;
+  const up = r.parent !== null && s.items.get(r.parent);
+  if (up) at = up.children ||= (() => { const n = vtMake(s.root, 'group-children', up.name, up.node, up.classes); s.nodes.set('group-children ' + up.name, n); return n; })();
+  r.node = put('group', at);
+  r.pair = put('image-pair', r.node);
+};
+const vtCaptureOld = s => {
+  const list = vtNamed(s);
+  if (!list) { vtSkip(s, vtInvalid('Transition was aborted because of duplicate view-transition-name values')); return; }
+  s.view = vtView();
+  s.nodes = new Map();
+  s.tree = vtMake(s.root, '', '');
+  s.nodes.set(' ', s.tree);
+  for (const x of list) vtHold(s, x.el);
+  const found = new Map(list.map(x => [x.el, x]));
+  for (const x of list) {
+    const old = vtMeasure(s, x.el);
+    if (!old) continue;
+    s.items.set(x.name, { name: x.name, classes: x.classes, parent: vtParent(s, found, x), old, oldEl: x.el, now: null, el: null, children: null });
+  }
+  for (const r of vtSorted(s)) {
+    vtBuild(s, r);
+    r.oldNode = vtMake(s.root, 'old', r.name, r.pair, r.classes);
+    s.nodes.set('old ' + r.name, r.oldNode);
+    $.vtShot(r.oldNode, r.oldEl, false);
+    r.oldEl = null;
+  }
+  s.phase = 'captured';
+  if (s.whole) { K.renderHeld = s; $.vtFreeze(true); }
+  // The pictures are taken when this task ends.
+  setTimeout(() => {
+    if (s.phase !== 'captured') return;
+    vtRelease(s);
+    $.vtTree(s.tree, s.root, true);
+    s.timer = setTimeout(() => { if (s.phase === 'captured' || s.phase === 'called') vtSkip(s, new DOMException('Transition was aborted because of timeout in DOM update', 'TimeoutError')); }, 4000);
+    vtCall(s);
+  }, 0);
+};
+// A group comes after the one it is in.
+const vtSorted = s => {
+  const out = [], done = new Set();
+  const add = r => {
+    if (done.has(r)) return;
+    done.add(r);
+    const up = r.parent !== null && s.items.get(r.parent);
+    if (up) add(up);
+    out.push(r);
+  };
+  for (const r of s.items.values()) add(r);
+  return out;
+};
+// Run the page's callback, at most once.
+const vtCall = s => {
+  if (s.called) return;
+  s.called = true;
+  if (s.phase !== 'done') s.phase = 'called';
+  let p;
+  try { p = s.update ? Promise.resolve(s.update.call(undefined)) : Promise.resolve(); }
+  catch (e) { p = Promise.reject(e); }
+  p.then(() => {
+    s.updated.resolve();
+    if (s.phase === 'done') s.finished.resolve();
+    else vtActivate(s);
+  }, e => {
+    s.updated.reject(e);
+    if (s.phase === 'done') s.finished.reject(e);
+    else { s.failed = true; vtSkip(s, e); s.finished.reject(e); }
+  });
+};
+const vtThaw = s => {
+  if (K.renderHeld !== s) return;
+  K.renderHeld = null;
+  $.vtFreeze(false);
+  K.rafOn = false;
+  scheduleFrame();
+};
+const vtActivate = s => {
+  vtThaw(s);
+  if (s.view !== vtView()) { vtSkip(s, vtInvalid('Transition was aborted because the viewport size changed')); return; }
+  if (!s.root.isConnected) { vtSkip(s, vtInvalid()); return; }
+  const list = vtNamed(s);
+  if (!list) { vtSkip(s, vtInvalid('Transition was aborted because of duplicate view-transition-name values')); return; }
+  for (const x of list) vtHold(s, x.el);
+  const found = new Map(list.map(x => [x.el, x]));
+  for (const x of list) {
+    let r = s.items.get(x.name);
+    if (!r) s.items.set(x.name, r = { name: x.name, old: null, node: null, children: null });
+    r.el = x.el;
+    r.classes = x.classes;
+    r.parent = vtParent(s, found, x);
+  }
+  // The new state decides what is in what, so put the tree together afresh.
+  for (const r of s.items.values()) {
+    if (r.parent === r.name) r.parent = null;
+    r.children = null;
+  }
+  for (const n of $.kids(s.tree, true)) $.remove(n);
+  for (const r of vtSorted(s)) {
+    vtBuild(s, r);
+    if (r.old) {
+      if (r.classes.length) $.setAttr(r.oldNode, 'class', r.classes.join(' '));
+      $.insert(r.pair, r.oldNode, null);
+    }
+    if (r.el) {
+      r.newNode = vtMake(s.root, 'new', r.name, r.pair, r.classes);
+      s.nodes.set('new ' + r.name, r.newNode);
+      $.vtShot(r.newNode, r.el, true);
+    }
+    if (r.old && r.el) {
+      vtUa(r.pair, 'isolation:isolate');
+      vtUa(r.oldNode, `animation-name:${VT_UA}fade-out,-ua-mix-blend-mode-plus-lighter`);
+      vtUa(r.newNode, `animation-name:${VT_UA}fade-in,-ua-mix-blend-mode-plus-lighter`);
+    }
+  }
+  $.vtTree(s.tree, s.root);
+  if (!vtDress(s)) { vtSkip(s, vtInvalid()); return; }
+  s.phase = 'animating';
+  s.frames = 0;
+  s.ready.resolve();
+  scheduleFrame();
+};
+// Give the groups the size and place of what they show. False if something
+// new has gone away.
+const vtDress = s => {
+  for (const r of s.items.values()) {
+    if (r.el) {
+      const now = r.el.isConnected ? vtMeasure(s, r.el) : null;
+      if (!now) return false;
+      if (r.newNode && r.now && (r.now.w !== now.w || r.now.h !== now.h)) $.vtShot(r.newNode, r.el, true);
+      r.now = now;
+    }
+  }
+  for (const r of s.items.values()) {
+    const m = r.now || r.old, up = r.parent !== null && s.items.get(r.parent);
+    if (r.old) r.oldTransform = vtTransform(vtWithin(r.old, up && (up.old || up.now), up));
+    let ua = `width:${m.w}px;height:${m.h}px;transform:${vtTransform(vtWithin(m, up && (up.now || up.old), up))}`;
+    for (const p of VT_PROPS) ua += `;${p}:${m.props[p]}`;
+    if (r.old && r.now) ua += `;animation-name:${CSSV.idText(VT_UA + 'group-anim-' + r.name)}`;
+    vtUa(r.node, ua);
+  }
+  return true;
+};
+// Where a box is in the group of another.
+const vtWithin = (m, up) => {
+  if (!up) return m.box;
+  const at = x => { const b = x.box; return new DOMMatrix([b[2], b[3], 0, b[4], b[5], b[6], 0, b[7], 0, 0, 1, 0, b[8], b[9], 0, b[10]]); };
+  const r = at(up).inverse().multiply(at(m));
+  return [m.box[0], m.box[1], r.m11, r.m12, r.m14, r.m21, r.m22, r.m24, r.m41, r.m42, r.m44];
+};
+const vtMoving = s => {
+  K.motion(true);
+  for (const a of live) {
+    const e = a[MOTION].effect, n = e && e[MOTION].target;
+    if (!n || $.ns(n) !== VT_NS || vtNodes.get(n)?.[0] !== s.root) continue;
+    const p = a.playState;
+    if (p === 'running' || p === 'paused') return true;
+  }
+  return false;
+};
+const vtTick = s => {
+  if (!s.root.isConnected || s.view !== vtView() || !vtDress(s)) { vtSkip(s, vtInvalid()); return; }
+  if (s.frames++ > 0 && !vtMoving(s) && !s.waiting) {
+    vtClear(s);
+    s.phase = 'done';
+    s.finished.resolve();
+    return;
+  }
+  scheduleFrame();
+};
+const vtClear = s => {
+  if (transitions.get(s.root) !== s.t) return;
+  transitions.delete(s.root);
+  if (s.timer) clearTimeout(s.timer);
+  vtThaw(s);
+  vtRelease(s);
+  if (s.tree) $.vtTree(s.tree, null);
+  if (s.nodes) for (const [k, n] of s.nodes) if (k.startsWith('old ') || k.startsWith('new ')) $.vtShot(n, null);
+  s.nodes = null;
+  $.vtActive(s.root, null);
+  scheduleFrame();
+};
+const vtSkip = (s, reason) => {
+  if (s.phase === 'done') return;
+  if (!s.called) setTimeout(() => vtCall(s), 0);
+  vtClear(s);
+  s.phase = 'done';
+  s.ready.reject(reason);
+  if (!s.failed) s.updated.promise.then(() => s.finished.resolve(), e => s.finished.reject(e));
+};
+K.transitionFrame = () => {
+  for (const t of [...transitions.values()]) {
+    const s = t[TRANSITION];
+    if (s.phase === 'pending') vtCaptureOld(s);
+    else if (s.phase === 'animating') vtTick(s);
+  }
+};
+K.transitionsNow = transitions;
+
+const vtRootOf = d => d.documentElement;
+for (const [C, rootOf] of [[Document, vtRootOf], [Element, el => el]]) Object.defineProperties(C.prototype, {
+  startViewTransition: { value: function startViewTransition(callbackOptions = undefined) {
+    if (!$.isNode(this) || $.kind(this) !== (C === Document ? 9 : 1)) throw new TypeError('Illegal invocation');
+    const root = rootOf(this);
+    if (!root || C === Document && this !== document) {
+      const s = { t: new ViewTransition(TRANSITION), root, update: typeof callbackOptions === 'function' ? callbackOptions : callbackOptions?.update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), held: new Set(), waiting: 0 };
+      s.types = new ViewTransitionTypeSet(TRANSITION, [], () => {});
+      hide(s.t, TRANSITION, s);
+      vtSkip(s, vtInvalid());
+      return s.t;
+    }
+    return vtStart(root, callbackOptions);
+  }, writable: true, configurable: true, enumerable: true },
+  activeViewTransition: { get() {
+    if (!$.isNode(this) || $.kind(this) !== (C === Document ? 9 : 1)) throw new TypeError('Illegal invocation');
+    const root = rootOf(this);
+    return root && transitions.get(root) || null;
+  }, configurable: true, enumerable: true },
+});

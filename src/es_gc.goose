@@ -1003,6 +1003,7 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
         let source = dict_or(es.top_sources, n, -1);
         if source >= 0 { gc_node(es, source); }
     }
+    for v in es.vts { gc_node(es, v.root); gc_node(es, v.scope); }
     gc_roots(es);
     if es.fp > 0 {
         gc_val(es, request);

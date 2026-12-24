@@ -20,6 +20,13 @@ const effectBox = s => {
   const part = pseudoPart(s.pseudo);
   return part ? boxFor(s.target, part) : null;
 };
+// A pseudo-element of a view transition is animated as the node it has, when
+// it is there. Pages see the element it is in, and its name.
+const effectTarget = (target, pseudo) => {
+  if (target && $.ns(target) === VT_NS) [target, pseudo] = publicEffect({ target, pseudo });
+  const node = target && pseudo && pseudo.startsWith('::view-transition') && vtNode(target, pseudo);
+  return node ? [node, null] : [target, pseudo];
+};
 // Declarative SVG animation shares the cascade override with CSS and
 // script effects. Preserve each layer when only the other one changes.
 const svgApplySample = target => applyMotion(target, painted.get(target) || held.get(target)?.[MOTION].declaration || null);
@@ -1781,8 +1788,11 @@ const animationPseudo = value => {
   const raw = str(value), paren = raw.indexOf('(');
   let name = paren < 0 ? lc(raw) : lc(raw.slice(0, paren)) + raw.slice(paren);
   if (/^:(before|after|first-line|first-letter)$/.test(name)) name = ':' + name;
-  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|(?:highlight|part)\([^)]+\)|view-transition(?:-(?:group|image-pair|old|new)\([^)]+\))?)$/.test(name))
+  if (!/^::(before|after|marker|first-line|first-letter|backdrop|placeholder|selection|file-selector-button|(?:highlight|part)\([^)]+\))$/.test(name)) {
+    const v = vtParse(raw);
+    if (v && raw.startsWith('::')) return vtText([null, ...v]);
     fail('SyntaxError', 'Invalid animation pseudo-element');
+  }
   return name;
 };
 const effectNow = (state, inclusive = false) => {
@@ -1830,31 +1840,32 @@ class KeyframeEffect extends AnimationEffect {
   constructor(target, frames = null, opts) {
     super();
     if (!(target instanceof KeyframeEffect)) need(2, arguments, "'KeyframeEffect'");
-    if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = { ...s.timing, composite:s.composite, pseudoElement:s.pseudo }; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = s.target; }
+    if (target instanceof KeyframeEffect) { const s = target[MOTION]; opts = { ...s.timing, composite:s.composite, pseudoElement:target.pseudoElement }; frames = target.getKeyframes().map(f => ({ ...f, computedOffset: undefined })); target = target.target; }
     const state = { target: target || null, frames: readFrames(frames), timing: timingOf(opts), composite: opts && opts.composite !== undefined ? keyComposite(opts.composite, false) : 'replace', iterationComposite: opts && opts.iterationComposite !== undefined ? (['replace', 'accumulate'].includes(str(opts.iterationComposite)) ? str(opts.iterationComposite) : (() => { throw new TypeError('Invalid iterationComposite'); })()) : 'replace', pseudo: animationPseudo(opts && typeof opts === 'object' ? opts.pseudoElement : null), owner: null, tracks: null };
+    if (state.pseudo) [state.target, state.pseudo] = effectTarget(state.target, state.pseudo);
     hide(this, MOTION, state);
     setEffectTiming(state, state.timing);
   }
-  get target() { return this[MOTION].target; }
+  get target() { return publicEffect(this[MOTION])[0]; }
   set target(t) {
     const s = this[MOTION];
-    if (t === s.target) return;
+    if (t === publicEffect(s)[0]) return;
     composition = null;
     needSweep = true;
     if (s.owner && s.owner[MOTION].watching) watchContext(s.owner,null);
-    s.target = t;
+    [s.target, s.pseudo] = effectTarget(t, publicEffect(s)[1]);
     s.tracks = null;
     if (s.owner) animChanged(s.owner, s.owner[MOTION]);
   }
-  get pseudoElement() { return this[MOTION].pseudo; }
+  get pseudoElement() { return publicEffect(this[MOTION])[1]; }
   set pseudoElement(value) {
     const s = this[MOTION];
     if (!s) illegal();
     const pe = animationPseudo(value);
-    if (pe === s.pseudo) return;
+    if (pe === publicEffect(s)[1]) return;
     composition = null;
     needSweep = true;
-    s.pseudo = pe;
+    [s.target, s.pseudo] = effectTarget(publicEffect(s)[0], pe);
     s.tracks = null;
     if (s.owner) animChanged(s.owner, s.owner[MOTION]);
   }
@@ -3249,7 +3260,7 @@ const listAnimations = keep => {
   K.motion(true);
   const animations = [...live];
   if (foreignEffects.size) for (const a of foreignEffects) animations.push(a);
-  return animations.filter(a => { const e = a[MOTION].effect; return e && e[MOTION].target && relevant(a) && keep(e[MOTION].target, e[MOTION].pseudo); }).sort(animationListOrder);
+  return animations.filter(a => { const e = a[MOTION].effect; if (!e || !e[MOTION].target || !relevant(a)) return false; const [n, pe] = publicEffect(e[MOTION]); return keep(n, pe); }).sort(animationListOrder);
 };
 const within = (root, n) => { for (; n; n = n.parentNode) if (n === root) return true; return false; };
 Object.defineProperties(Element.prototype, {
@@ -3387,10 +3398,11 @@ const dispatchMotion = () => {
   }
   for (const {a, type, elapsed} of events) {
     const st = a[MOTION], css = st.kind === 'css';
-    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
+    const inTree = $.ns(st.target) === VT_NS && publicEffect({ target: st.target });
+    const init = { bubbles:true, animation:a, pseudoElement:inTree ? inTree[1] : boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
     if (css) init.animationName = st.name;
     else init.propertyName = st.name;
-    fire(st.target, css ? new AnimationEvent(type, init) : new TransitionEvent(type, init));
+    fire(inTree ? inTree[0] : st.target, css ? new AnimationEvent(type, init) : new TransitionEvent(type, init));
   }
 };
 const SIMPLE_POS_TIME = /^(?:\d+\.?\d*|\.\d+)m?s$/;
@@ -3541,7 +3553,7 @@ const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, ke
   const n = boxNode(box), pseudo = boxPseudo(box);
   const timing = { duration: dur, delay: del, iterations: iters, direction: dir, fill };
   const had = by && by.get(key);
-  const body = $.keyframes(name);
+  const body = vtFrames(n, name) ?? $.keyframes(name);
   if (body === null) {
     if (had) { by.delete(key); stopCss(had); }
     return by;

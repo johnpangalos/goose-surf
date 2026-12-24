@@ -329,7 +329,7 @@ fn flow_replace(es: Es&, n: i64, b: i64) -> bool {
 }
 fn flow_prepare(es: Es&) -> bool {
     if es.flow_ver != es.dom_ver || es.flow_edit < 0 || es.flow_base != es.layout_ver || es.layout_ver < 0 ||
-        es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.quirks || es.any_letter { return false; }
+        es.cq_used || es.root_box < 0 || es.tops.len > 0 || es.vts.len > 0 || es.vt_caps.count > 0 || es.quirks || es.any_letter { return false; }
     // Fragments in changed branches are appended. Rebuild to reclaim old runs.
     if es.frags.len > es.flow_frags * 2 + 256 || es.ltext.len > es.flow_text * 2 + 4096 { return false; }
     let n = es.flow_node;
@@ -459,6 +459,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     let r = es.nodes[h].box;
     if r < 0 { return; }
     if es.tops.len > 0 { build_tops(es, r); }
+    if es.vts.len > 0 { build_transitions(es); }
     es.root_box = r;
     let axis = document_axis(es, r);
     // The viewport still defines vw and vh. A stable gutter only reduces
@@ -615,6 +616,7 @@ fn layout_place(es: Es&) {
         if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; es.try_pending.clear(); let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
     }
     es.anchor_pass = 0;
+    if es.vts.len > 0 { place_transitions(es); }
     if es.svg_has_foreign { svg_layout_foreign(es); }
 }
 
@@ -645,6 +647,40 @@ fn build_tops(es: Es&, r: i64) {
                 if es.boxes[b].out < 3 { es.boxes[b].out = 3; }
             }
         }
+    }
+}
+// The pseudo-elements of transitions. Their boxes are apart from those of the
+// element they are in, so that nothing of its layout sees them.
+fn build_transitions(es: Es&) {
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if v.ghost || v.doc != es.doc || es.nodes[v.root].style < 0 { continue; }
+        let up = es.nodes[v.scope].box as i64;
+        if up < 0 || es.boxes[up].node != v.scope { continue; }
+        build_box(es, v.root, -1, es.nodes[v.scope].style);
+        let b = es.nodes[v.root].box as i64;
+        if b < 0 { continue; }
+        es.boxes[b].parent = up as i32;
+        es.boxes[b].out = if v.scope == doc_element(es) { 4 } else { 3 };
+        bx_set_top(es, b, 1);
+    }
+}
+fn place_transitions(es: Es&) {
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if v.ghost || v.doc != es.doc { continue; }
+        let b = es.nodes[v.root].box as i64;
+        let up = es.nodes[v.scope].box as i64;
+        if b < 0 || up < 0 || es.boxes[b].node != v.root { continue; }
+        let tf = es.cur_tf;
+        let stx = es.stx; let sty = es.sty;
+        es.cur_tf = -1;
+        var clip: i64 = 0;
+        if up != es.root_box { es.cur_tf = bx_tf(es, up); clip = es.boxes[up].iclip; }
+        let q = es.boxes[up];
+        let _r, _d = place_abs(es, b, q.ax, q.ay, if up == es.root_box { -1 } else { up }, clip, clip, 1.0);
+        es.cur_tf = tf;
+        es.stx = stx; es.sty = sty;
     }
 }
 fn box_new(es: Es&, parent: i64, node: i64, st: i64, kind: i64) -> i64 {
@@ -1107,6 +1143,7 @@ fn html_dimension(es: Es&, n: i64, attr: i64, fallback: i64) -> f64 {
 // What kind of control or replaced element is n? 0 for ordinary elements.
 fn control_kind(es: Es&, n: i64) -> i64 {
     let d = es.nodes[n];
+    if d.ns == NS_VT && es.vt_shot_at.count > 0 && es.vt_shot_at.contains(n) { return CT_OTHER; }
     if d.ns != 0 { return 0; }
     if permission_control(d.name) { return CT_PERMISSION; }
     if d.name == A_IMG { return CT_IMG; }
@@ -2298,6 +2335,10 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     let x = es.boxes[b];
     let n = x.node;
     let fs = s_fs(es, x.st);
+    if n >= 0 && es.nodes[n].ns == NS_VT {
+        let at = dict_or(es.vt_shot_at, n, -1);
+        return if at >= 0 { es.vt_shots[at].w } else { 0.0 }, if at >= 0 { es.vt_shots[at].h } else { 0.0 };
+    }
     if x.ctl == CT_GENERATED {
         let pic = content_picture(es, x.st);
         return pic.w, pic.h;

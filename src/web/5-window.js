@@ -198,6 +198,7 @@ expose('getComputedStyle', function getComputedStyle(el, pseudo = null) {
   const name = pseudo ? str(pseudo).replace(/^:+/, '') : '';
   // Only the pseudo-element name is ASCII case-insensitive.
   const pe = /^highlight\(/i.test(name) ? 'highlight' + name.slice(9) : lc(name);
+  if (pe.startsWith('view-transition')) { const n = vtStyleNode(el, name); if (n) return COMPUTED.style(n, ''); }
   return COMPUTED.style(el, pe);
 });
 Object.defineProperty(G, 'getComputedStyle', { enumerable: true });
@@ -228,6 +229,8 @@ const heldBack = () => {
 let inFrame = false, rafDue = 0;
 const showFrame = () => {
   if (heldBack()) { setTimeout(showFrame, 8); return; }
+  // While a view transition waits for the page, no frame is shown.
+  if (K.renderHeld) return;
   K.rafOn = false;
   K.motionFrame();
   const l = [...raf], t = motionNow();
@@ -245,6 +248,7 @@ const showFrame = () => {
       $.checkpoint();
     }
     K.frame();
+    if (transitions.size) K.transitionFrame();
     presented++;
   } finally { inFrame = false; }
 };

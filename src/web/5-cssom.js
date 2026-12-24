@@ -106,7 +106,7 @@ const pseudoElement = (c, o) => {
     case 'highlight': a = c.a.length === 1 ? words(c.a, 1) : null; break;
     case 'picker': a = c.a.length === 1 && c.a[0].l === 'select' ? 'select' : null; break;
     case 'scroll-button': a = c.a.length === 1 ? (c.a[0].t === 'i' ? (/^(up|down|left|right|next|prev|(block|inline)-(start|end))$/.test(c.a[0].l) ? c.a[0].l : null) : isC(c.a[0], '*') ? '*' : null) : null; break;
-    case 'view-transition-group': case 'view-transition-image-pair': case 'view-transition-old': case 'view-transition-new': {
+    case 'view-transition-group': case 'view-transition-group-children': case 'view-transition-image-pair': case 'view-transition-old': case 'view-transition-new': {
       let i = 0; a = '';
       if (isC(c.a[0], '*')) { a = '*'; i = 1; } else if (c.a[0] && c.a[0].t === 'i') { if (/^(default|inherit|initial|unset|revert|revert-layer|none)$/.test(c.a[0].l) && c.a[0].l !== 'none') return null; a = idText(c.a[0].v); i = 1; }
       for (; i < c.a.length; i += 2) { if (!isC(c.a[i], '.') || !c.a[i + 1] || c.a[i + 1].t !== 'i' || c.a[i + 1].w) return null; a += '.' + idText(c.a[i + 1].v); }

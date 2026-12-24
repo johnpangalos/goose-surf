@@ -176,11 +176,17 @@ fn ua_css(b: u8[>..]&) {
     b.append("rt:lang(zh){ruby-align:center}rt:lang(zh-TW){font-size:30%}\n");
     b.append("br[clear=left i]{clear:left}br[clear=right i]{clear:right}br[clear=all i],br[clear=both i]{clear:both}\n");
     b.append(":focus-visible{outline:2px auto #101010}\n");
+    b.append("::view-transition{display:block;position:absolute;inset:0}::view-transition-group(*){display:block;position:absolute;top:0;left:0;animation-duration:.25s;animation-fill-mode:both}\n");
+    b.append("::view-transition-image-pair(*){display:block;position:absolute;inset:0}::view-transition-group-children(*){display:block;position:absolute;inset:0;border-style:solid;border-color:transparent}\n");
+    b.append("::view-transition-old(*),::view-transition-new(*){display:block;position:absolute;inset-block-start:0;inline-size:100%;block-size:auto}\n");
+    b.append("::view-transition-image-pair(*),::view-transition-old(*),::view-transition-new(*){animation-duration:inherit;animation-fill-mode:inherit;animation-delay:inherit;animation-timing-function:inherit;animation-iteration-count:inherit;animation-direction:inherit;animation-play-state:inherit}\n");
+    b.append("::view-transition-old(*){animation-name:-ua-view-transition-fade-out}::view-transition-new(*){animation-name:-ua-view-transition-fade-in}\n");
 }
 
 var W_PERSPECTIVE: i64 = -1;
 var W_WEBKIT_PERSPECTIVE: i64 = -1;
 var W_FONT_PROP: i64 = -1;
+var W_VIEW_TRANSITION_NAME: i64 = -1;
 
 fn css_str_holds_ci(es: const Es&, id: i64, w: const u8[:]) -> bool {
     let s = es.strs[id];
@@ -199,11 +205,12 @@ fn css_init(es: Es&) {
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
     W_FONT_PROP = atom(es, "font");
+    W_VIEW_TRANSITION_NAME = atom(es, "view-transition-name");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
     for w in [W_MATH_STYLE, W_MATH_DEPTH, W_MATH_SHIFT] { es.keep_bits.insert(w, KEEP_MATH); }
     for w in ["box-decoration-break", "-webkit-box-decoration-break"] { es.keep_bits.insert(atom(es, w), KEEP_CLONE); }
     for w in [W_OFFSET, W_OFFSET_PATH] { es.keep_bits.insert(w, KEEP_MOTION); }
-    for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
+    for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility"), W_VIEW_TRANSITION_NAME] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
     for w in ["font-variant", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-position", "font-variant-alternates", "font-variant-east-asian", "font-kerning", "font-feature-settings", "-webkit-font-feature-settings", "font-width", "font-stretch", "font-variation-settings", "font-optical-sizing", "font-size-adjust", "font-palette", "font"] {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
@@ -4783,6 +4790,7 @@ fn style_update(es: Es&) {
     psig_next = 2;
     style_tree_sig(es, es.doc, 0);
     el_sh_active = false;
+    if es.vts.len > 0 { style_transitions(es, true); }
     el_sh_mode = 0;
     es.sh_track_impure = false;
     cur_style_root = -1;
@@ -5869,7 +5877,7 @@ fn style_partial(es: Es&, layout_synced: bool) {
     let e0 = es.css_easing.len;
     es.sd_inc = true;
     po_track = layout_synced && !es.layout_struct_dirty && es.layout_ver >= 0 && es.root_box >= 0 &&
-        !es.any_letter && es.tops.len == 0 &&
+        !es.any_letter && es.tops.len == 0 && es.vts.len == 0 && es.vt_caps.count == 0 &&
         !es.realms[es.shown].layout_off && !es.paginating && !es.print;
     po_ok = po_track;
     po_need_place = false;
@@ -5891,7 +5899,7 @@ fn style_partial(es: Es&, layout_synced: bool) {
         } else {
             cls_cache_gen += 1;
             let n0 = es.sd_nodes.len;
-            var targeted = n0 > 0 && n0 <= 64;
+            var targeted = n0 > 0 && n0 <= 64 && es.vts.len == 0;
             if targeted {
                 for i in n0 {
                     let nd = es.sd_nodes[i];
@@ -5931,6 +5939,7 @@ fn style_partial(es: Es&, layout_synced: bool) {
                 cur_style_root = es.doc;
                 style_walk(es, es.doc, false);
                 cur_style_root = -1;
+                if es.vts.len > 0 { style_transitions(es, false); }
             }
         }
     }
@@ -7394,6 +7403,21 @@ fn css_push_chain(es: Es&, head: i64) {
     while i >= 0 { es.rule_cand.push(i); i = es.rule_next[i]; }
 }
 fn css_match_rules(es: Es&, n: i64, pe: i64) {
+    if es.nodes[n].ns == NS_VT {
+        // A rule names the element the transition is in, then the pseudo-element.
+        if pe >= 0 { es.mroots.clear(); return; }
+        var scope = es.nodes[n].parent as i64;
+        while scope >= 0 && es.nodes[scope].ns == NS_VT { scope = es.nodes[scope].parent; }
+        if scope >= 0 {
+            es.vt_now = n;
+            es.vt_ghost = false;
+            for v in es.vts { if v.ghost && node_contains(es, v.root, n) { es.vt_ghost = true; } }
+            css_match_collect(es, scope, es.nodes[n].name);
+            es.vt_now = -1;
+        }
+        css_match_finish(es);
+        return;
+    }
     css_match_collect(es, n, pe);
     css_match_finish(es);
 }
@@ -7912,7 +7936,7 @@ fn style_under(es: Es&, n: i64, parent: i64) {
             mb_easing = true;
         }
     }
-    if es.ua_sheet >= 0 && es.act.len > 0 {
+    if es.ua_sheet >= 0 && es.act.len > 0 && es.nodes[n].ns != NS_VT {
         if es.rule_stale { css_index(es); }
         let nm = es.nodes[n].name;
         var b: i64 = -1;
@@ -8516,9 +8540,40 @@ fn counter_hint(es: Es&, what: const u8[:], k: i64) -> CVal {
     units_num(es, k as f64);
     return CVal { k: CV_STR, s: str_from_tail(es, u0) as i32 };
 }
+// What the transition itself says of a pseudo-element: its size and place,
+// and the keyframes it follows.
+fn transition_hints(es: Es&, n: i64) {
+    let a = attr_get(es, n, atom(es, "ua"));
+    if a < 0 { return; }
+    let m = es.decls.len;
+    let s = es.strs[a];
+    css_decl_list(es, s.start, s.start + s.len);
+    for j in m..es.decls.len {
+        let d = es.decls[j];
+        if d.prop >= 0 { style_hint(es, d.prop, d.v); }
+        else if d.prop == -4 || d.prop == -3 { es.hints.push(CssHint { prop: d.prop, v: d.v, name: d.name }); }
+    }
+    es.decls.resize(m);
+}
+// Style the pseudo-elements of transitions, after the elements they are in.
+fn style_transitions(es: Es&, all: bool) {
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if v.doc != es.doc || es.nodes[v.scope].style < 0 { continue; }
+        let was = cur_style_root;
+        cur_style_root = node_root(es, v.scope);
+        if all { style_element(es, v.root); style_tree_sig(es, v.root, 0); }
+        else {
+            let forced = es.nodes[v.scope].sdirty == 1 || es.nodes[v.scope].sdirty == 2;
+            style_branch(es, v.root, forced);
+        }
+        cur_style_root = was;
+    }
+}
 fn style_hints(es: Es&, n: i64) {
     let nm = es.nodes[n].name;
     let ns = es.nodes[n].ns;
+    if ns == NS_VT { transition_hints(es, n); return; }
     if ns == 0 {
         if es.doc_quirks && nm == A_TABLE {
             var body: i64 = -1;

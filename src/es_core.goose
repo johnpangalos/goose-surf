@@ -970,6 +970,15 @@ struct FillMask { key: f64[31], at: i64, tag_at: i64 = -1 }
 struct ImageSize { w: f64, h: f64, ratio: f64 = 0.0, flags: i64 = -1, failed: bool = false }
 struct CssImg { used: bool = true, filter: bool = false, affects_layout: bool = false, source: i32 = -1, next: i64 = -1, url: i64, doc: i64, how: i64 = 0, img: i64 = -1, node: i64 = -1, w: f64 = 0.0, h: f64 = 0.0 }
 struct DItem { k: u8, box: i32, f: i32 = -1 }
+// A tree of ::view-transition pseudo-elements, over the element it is in.
+struct VtTree { root: i32, scope: i32, doc: i64, ghost: bool = false }
+// What an old or new pseudo-element shows: a picture, the size of the border
+// box it is of, and what of it the picture covers. src is on the page still.
+struct VtShot { node: i32, src: i32 = -1, doc: i64, img: i64 = -1, w: f64, h: f64, ink: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, empty: bool = false, once: bool = false }
+// The namespace of the elements that stand for those pseudo-elements.
+const NS_VT: i32 = -7;
+// Items up to f belong to an element that a transition captured.
+const DL_CAPTURED: u8 = 7;
 struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
 struct Img {
     orientation: i64 = 1, raw: i64 = -1,
@@ -1692,6 +1701,9 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
+    vts: VtTree[>..] = [], vt_shots: VtShot[>..] = [], vt_now: i64 = -1, vt_wanted: bool = false, vt_ghost: bool = false, vt_types: dictionary<i64, i64> = dictionary<i64, i64> {},
+    vt_freeze: i64 = 0, vt_page: i64 = -1, vt_whole: bool = false,
+    vt_shot_at: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_caps: dictionary<i64, i64> = dictionary<i64, i64> {},
     cmask: u8[>..] = [],      // what the rounded clips let through (tight bbox cm_x0..cm_x1 x cm_y0..cm_y1)
     clip_base: i64 = -1, p_exact: bool = false, cm_on: bool = false, cm_for: i64 = -1, clip_now: i64 = 0,
     cm_rb: i64 = -1, cm_convex: bool = false, cm_x0: i64 = 0, cm_y0: i64 = 0, cm_x1: i64 = 0, cm_y1: i64 = 0,
