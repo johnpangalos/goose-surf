@@ -735,6 +735,7 @@ fn realm_end(es: Es&, r: i64) {
         }
     }
     es.realms[r].gone = true;
+    if es.vts.len > 0 || es.vt_shots.len > 0 || es.realms[r].vt_page >= 0 { vt_end(es, r); }
     for i in es.task_head..es.page_tasks.len {
         if es.page_tasks[i].realm == r { es.page_tasks[i].callback = -1; }
     }

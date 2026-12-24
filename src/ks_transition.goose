@@ -219,6 +219,22 @@ fn vt_forget(es: Es&, i: i64) {
     }
     es.vt_shots.pop();
 }
+// The document of a realm goes away, and with it all of its transitions.
+fn vt_end(es: Es&, r: i64) {
+    var w: i64 = 0;
+    for i in es.vts.len {
+        let v = es.vts[i];
+        if dict_or(es.doc_realm, v.doc, 0) == r { es.nodes[v.root].parent = -1; } else { es.vts[w] = v; w += 1; }
+    }
+    es.vts.resize(w);
+    var i = es.vt_shots.len;
+    while i > 0 {
+        i -= 1;
+        if dict_or(es.doc_realm, es.vt_shots[i].doc, 0) == r { vt_forget(es, i); }
+    }
+    img_drop(es, es.realms[r].vt_page);
+    es.realms[r].vt_page = -1;
+}
 fn vt_word(es: const Es&, st: i64, name: i64, tree: i64) -> CVal {
     let v, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [name], false, false);
     if v < 0 || es.cvars[v].val < 0 { return CVal {}; }

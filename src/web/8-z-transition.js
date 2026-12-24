@@ -37,7 +37,7 @@ const vtNode = (el, text) => {
 };
 // Without a transition the pseudo-elements have styles still, in a tree that
 // is never shown.
-const vtGhosts = new WeakMap();
+const vtGhosts = new WeakMap(), vtGhostly = []; // the engine keeps their trees, so only a few
 const vtStyleNode = (el, text) => {
   const v = vtParse(text);
   if (!v) return null;
@@ -46,6 +46,11 @@ const vtStyleNode = (el, text) => {
   let g = vtGhosts.get(el);
   if (!g || g.size > 100) {
     if (g) $.vtTree(g.get(' '), null);
+    else if (vtGhostly.push(el) > 8) {
+      const last = vtGhostly.shift();
+      $.vtTree(vtGhosts.get(last).get(' '), null);
+      vtGhosts.delete(last);
+    }
     vtGhosts.set(el, g = new Map());
     const root = vtMake(el, '', '');
     g.set(' ', root);
