@@ -669,6 +669,12 @@ struct TurnMemo {
     natural: f64 = 0.0, first: f64 = 0.0, last: f64 = 0.0,
     w: f64 = 0.0, h: f64 = 0.0, sw: f64 = 0.0, sh: f64 = 0.0, gutters: Gutters = Gutters {}, stack: bool = false,
 }
+// The outer results of an earlier layout of a box, and what they came from.
+struct LayMemo {
+    prev: i32 = -1, known: u8 = 0, pct: bool = false,
+    bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, ih: f64 = 0.0, edges: BoxEdges = BoxEdges {},
+    h: f64 = 0.0, b0: f64 = 0.0, b1: f64 = 0.0, mbo: f64 = 0.0, cdy: f64 = 0.0,
+}
 struct BoxLay {
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
@@ -757,6 +763,7 @@ struct LBox {
     vertical_stack: bool = false,
     pct: bool = false,        // has percentages of a height that is not known
     cut: bool = false, bare: bool = false, hid: bool = false,
+    owed: bool = false,       // its size is known from an earlier layout, but what is in it isn't in place
     x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0,
     ax: f64 = 0.0, ay: f64 = 0.0,
 }
@@ -1556,7 +1563,7 @@ root struct Es {
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
     boxes: LBox[>..] = [],
     b_edges: BoxEdges[>..] = [],
-    b_lay: BoxLay[>..] = [], turn_memos: TurnMemo[>..] = [], turn_last: i32[>..] = [],
+    b_lay: BoxLay[>..] = [], turn_memos: TurnMemo[>..] = [], turn_last: i32[>..] = [], lay_memos: LayMemo[>..] = [], lay_last: i32[>..] = [], lay_debt: i32[>..] = [], lay_depth: i64 = 0, lay_owed: bool = false, lay_paying: i64 = -1,
     b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
     ruby_lines: RubyLine[>..] = [],

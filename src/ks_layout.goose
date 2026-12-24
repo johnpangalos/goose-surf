@@ -390,6 +390,12 @@ fn layout_pass(es: Es&, size_only: bool) {
     }
     es.turn_memos.clear();
     es.turn_last.clear();
+    es.lay_memos.clear();
+    es.lay_last.clear();
+    es.lay_debt.clear();
+    es.lay_depth = 0;
+    es.lay_owed = false;
+    es.lay_paying = -1;
     es.col_lines.clear();
     es.tinfo.clear();
     es.subs.clear();
@@ -3224,10 +3230,19 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
             return;
         }
     }
+    let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
+    let kept = bfc && !vc && lay_kept(es, b);
+    var memo = LayMemo {};
+    if kept {
+        let x = es.boxes[b];
+        memo = LayMemo { known: x.known, bw: bw, bh: bh, cbh: cbh, ih: es.ih, edges: if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} } };
+        if es.lay_paying != b && lay_known(es, b, memo) { return; }
+    }
+    es.boxes[b].owed = false;
+    es.lay_depth += 1;
     let misses = es.pct_miss;
     let cl = es.clamp;
     if bfc { es.clamp = LineClamp {}; }
-    let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
     if vc { let _w, _f, _l = orthogonal_metrics(es, b, bw, bh, cbh); }
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
     else {
@@ -3255,6 +3270,75 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     }
     if bfc { es.clamp = cl; }
     es.boxes[b].pct = es.pct_miss != misses;
+    es.lay_depth -= 1;
+    if kept && es.lay_paying != b {
+        memo.h = es.boxes[b].h; memo.b0 = bx_b0(es, b); memo.b1 = bx_b1(es, b);
+        memo.mbo = bx_mbo(es, b); memo.cdy = bx_cdy(es, b); memo.pct = es.boxes[b].pct;
+        memo.prev = es.lay_last[b];
+        es.lay_last[b] = es.lay_memos.len as i32;
+        es.lay_memos.push(memo);
+    }
+    if es.lay_owed && es.lay_depth == 0 && es.axis_box < 0 { es.lay_owed = false; lay_owing(es, b); }
+}
+// Flexboxes and grids lay their items out at several sizes, and end with one
+// they had tried before. Doing it all again would double the work with every
+// level of nesting. So a box takes the size that such a layout came to, and
+// owes its contents until the outermost box is done.
+fn lay_kept(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    // A table moves what is in its cells, and columns lay out more than once.
+    if x.first < 0 || x.ifc || x.anon || is_cell(es, b) || in_columns(es, b) || x.kind != BX_FLEX && x.kind != BX_GRID && x.kind != BX_BLOCK { return false; }
+    if es.axis_box >= 0 || es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 || es.pad_shim_box >= 0 { return false; }
+    while es.lay_last.len <= b { es.lay_last.push(-1); es.lay_debt.push(-1); }
+    return true;
+}
+fn lay_known(es: Es&, b: i64, want: const LayMemo&) -> bool {
+    var at = es.lay_last[b] as i64;
+    var tries: i64 = 0;
+    while at >= 0 && tries < 64 {
+        let m = es.lay_memos[at];
+        if m.bw == want.bw && m.bh == want.bh && m.cbh == want.cbh && m.ih == want.ih && m.known == want.known && same_edges(m.edges, want.edges) {
+            es.boxes[b].w = m.bw; es.boxes[b].h = m.h;
+            bx_set_b0(es, b, m.b0); bx_set_b1(es, b, m.b1); bx_set_mbo(es, b, m.mbo); bx_set_cdy(es, b, m.cdy);
+            bx_set_lw(es, b, m.bw); bx_set_lh(es, b, m.bh); bx_set_lc(es, b, m.cbh);
+            es.boxes[b].pct = m.pct;
+            if m.pct { es.pct_miss += 1; }
+            es.boxes[b].owed = true;
+            es.lay_owed = true;
+            es.lay_debt[b] = at as i32;
+            return true;
+        }
+        at = m.prev as i64;
+        tries += 1;
+    }
+    return false;
+}
+// Put in place what b and the boxes in it owe, from the outside in.
+recursive fn lay_owing(es: Es&, b: i64) {
+    if es.boxes[b].owed {
+        let m = es.lay_memos[es.lay_debt[b]];
+        // Its container may have given it another size since.
+        let as_placed = es.boxes[b];
+        let known = as_placed.known;
+        let ih = es.ih;
+        let misses = es.pct_miss;
+        let paying = es.lay_paying;
+        es.boxes[b].known = m.known;
+        es.ih = m.ih;
+        bx_set_lw(es, b, -1.0); bx_set_lh(es, b, -3.0);
+        es.lay_paying = b;
+        es.lay_depth += 1;
+        lay(es, b, m.bw, m.bh, m.cbh);
+        es.lay_depth -= 1;
+        es.lay_paying = paying;
+        es.pct_miss = misses;
+        es.ih = ih;
+        es.boxes[b].known = known;
+        es.boxes[b].w = as_placed.w;
+        es.boxes[b].h = as_placed.h;
+    }
+    var c = es.boxes[b].first as i64;
+    while c >= 0 { lay_owing(es, c); c = es.boxes[c].next; }
 }
 // A frameset partitions its allocated rectangle, including nested sets.
 // Resolve pixels, then percentages of the space between separators, then
