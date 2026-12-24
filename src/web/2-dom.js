@@ -878,10 +878,12 @@ const findAttrNS = (el, ns, local) => { const i = attrNs(ns); return attrsOf(el)
 const loseAttr = (el, i, local, old) => { const map = el[ATTRS], key = i + '|' + local, a = map && map.get(key); if (a) { map.delete(key); hide(a, AOWNER, null); $.setData(a, old); own2(a, docOf(el)); } };
 const putAttr = (el, x, value) => {
   const old = x.value === undefined ? null : x.value;
+  if (!x.ns) holdChoice(el, x.local);
   $.putAttr(el, x.name, value, x.i, x.local);
   attrChanged(el, x.local, old, value, x.ns);
 };
 const dropAttr = (el, x) => {
+  if (!x.ns) holdChoice(el, x.local);
   $.dropAttr(el, x.i, x.local);
   if (el[ATTRS]) loseAttr(el, x.i, x.local, x.value);
   attrChanged(el, x.local, x.value, null, x.ns);
@@ -1059,6 +1061,7 @@ const setStringAttribute = (el, n, v) => {
   }
   const old = $.attr(el, n);
   if (el[ATTRS] && old !== null) { const x = findAttr(el, n); if (x.i) { putAttr(el, x, v); return; } }
+  holdChoice(el, n);
   $.setAttr(el, n, v);
   attrChanged(el, n, old, v, null);
 };
@@ -1282,7 +1285,7 @@ const attrChanged = (el, n, old, v, ns) => {
     if (t === 'input' && n === 'type') K.typeChanged(el, old, v);
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
-    else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) { $.setState(el, v === null ? s & ~4 : s | 4); K.optionMarked(el); } }
+    else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8) && (v === null) === !!(s & 4)) { $.setState(el, s ^ 4); K.optionMarked(el); } }
     else if ((t === 'option' || t === 'optgroup') && n === 'disabled') K.optionEnabled(el);
     else if (t === 'select' && (n === 'multiple' || n === 'size')) { if (n === 'multiple' && old === null && v !== null) K.selectWidened(el); K.selectChanged(el, n === 'multiple' && v === null); }
     else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {

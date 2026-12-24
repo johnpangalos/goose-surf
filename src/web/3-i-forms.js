@@ -531,7 +531,7 @@ el('HTMLOptionElement', 'option', 'disabled:b', {
   get text() { return optionText(this).replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, ''); }, set text(v) { this.textContent = v; },
   get label() { const l = $.attr(this, 'label'); return l !== null ? l : this.text; }, set label(v) { this.setAttribute('label', v); },
   get selected() { const s = selectOf(this); return s && !s.multiple ? choiceNow(s) === this : !!($.state(this) & 4); },
-  set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) { unclear(s); syncControl(s); choiceChanged(s); } },
+  set selected(v) { v = !!v; if (this.selected === v) { if (v) $.setState(this, $.state(this) | 12); return; } const s = selectOf(this); if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this); $.setState(this, v ? st | 12 : st & ~4 | 8); if (s) { unclear(s); if (!v && !s.multiple && choiceNow(s) === this) $.setState(this, (st | 4) & ~8); syncControl(s); choiceChanged(s); } },
   get defaultSelected() { return $.attr(this, 'selected') !== null; }, set defaultSelected(v) { this.toggleAttribute('selected', !!v); },
   get index() { const s = selectOf(this); return s ? optionsOf(s).indexOf(this) : 0; }, get form() { const s = selectOf(this); return s ? s.form : null; },
 });
@@ -560,6 +560,17 @@ const CLEARED = 4;
 const unclear = s => { const st = $.state(s); if (st & CLEARED) $.setState(s, st & ~CLEARED); };
 // An option that was selected for want of another stays so when it moves.
 const keepChoice = o => { const s = !($.state(o) & 4) && selectOf(o); if (s && !s.multiple && choiceNow(s) === o) $.setState(o, $.state(o) | 4); };
+// Before an attribute changes that says what can be selected for want of
+// another: what is selected now stays.
+const holdChoice = (n, attr) => {
+  if (attr !== 'disabled' && attr !== 'size') return;
+  const t = $.name(n);
+  if (attr === 'size' ? t !== 'select' : t !== 'option' && t !== 'optgroup') return;
+  const s = t === 'select' ? n : selectOf(n);
+  if (!s || s.multiple || $.ns(s) !== 0) return;
+  const o = choiceNow(s);
+  if (o) { if (!($.state(o) & 4)) $.setState(o, $.state(o) | 4); }
+};
 // Options came or went. What came last and says that it is selected wins.
 K.optionsChanged = (parent, added) => {
   const s = $.name(parent) === 'select' ? parent : selectOf(parent);
@@ -576,10 +587,10 @@ K.optionsChanged = (parent, added) => {
 };
 const onlySelected = (s, o) => $.choose(s, o, false);
 K.optionMarked = o => { const s = selectOf(o); if (s) { unclear(s); if ($.state(o) & 4 && !s.multiple) onlySelected(s, o); choiceChanged(s); } };
-K.optionEnabled = o => { const s = selectOf(o); if (s) choiceChanged(s); };
+K.optionEnabled = o => { const s = selectOf(o); if (s) { unclear(s); choiceChanged(s); } };
 // It takes several from now on. Of the options that are marked only the last one was selected.
 K.selectWidened = s => { const o = $.choice(s, false, true); if (o) onlySelected(s, o); };
-K.selectChanged = (s, was) => { if (was && !s.multiple) { const o = optionsOf(s).find(x => $.state(x) & 4); if (o) onlySelected(s, o); } if (isList(s)) closeSelect(s, false); if (was) showChoice(s); else if (!s.multiple) choiceChanged(s); };
+K.selectChanged = (s, was) => { if (was && !s.multiple) { const o = optionsOf(s).find(x => $.state(x) & 4); if (o) onlySelected(s, o); } if (isList(s)) closeSelect(s, false); if (was) showChoice(s); else if (!s.multiple) { unclear(s); choiceChanged(s); } };
 // ---------------------------------------------------------- selectedcontent
 // Every <selectedcontent> of a select holds a copy of what is in the selected
 // option. It is made when the choice changes, not when the option does.
