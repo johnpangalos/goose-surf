@@ -486,6 +486,15 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     return lo, hi;
 }
 
+fn shift_inside(es: Es&, b: i64, dy: f64) {
+    let x = es.boxes[b];
+    for i in x.f0..x.f0 + x.fn_ { es.frags[i].y += dy; es.frags[i].base += dy; }
+    var c = x.first;
+    while c >= 0 {
+        if es.boxes[c].out < 3 { es.boxes[c].y += dy; } else { bx_set_suy(es, c, lb_suy(es, es.boxes[c]) + dy); }
+        c = es.boxes[c].next;
+    }
+}
 fn pct_edges(es: const Es&, st: i64) -> bool {
     return s_pct(es, st, X_PADDING_TOP) || s_pct(es, st, X_PADDING_RIGHT) || s_pct(es, st, X_PADDING_BOTTOM) || s_pct(es, st, X_PADDING_LEFT) ||
         s_pct(es, st, X_MARGIN_TOP) || s_pct(es, st, X_MARGIN_RIGHT) || s_pct(es, st, X_MARGIN_BOTTOM) || s_pct(es, st, X_MARGIN_LEFT);
@@ -560,6 +569,13 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     es.axis_lr = was_lr;
     es.axis_sideways = was_sideways;
     let natural = es.boxes[b].h;
+    // A cell that is orthogonal to its table aligns its content along its
+    // own block axis.
+    if is_cell(es, b) {
+        let va = s_kw(es, x.st, X_VERTICAL_ALIGN);
+        let room = natural - lb_cont(es, es.boxes[b]) - vedge(es, b);
+        if room > 0.0 && (va == W_MIDDLE || va == W_BOTTOM) { shift_inside(es, b, if va == W_MIDDLE { room / 2.0 } else { room }); }
+    }
     var first = bx_b0(es, b);
     var last = bx_b1(es, b);
     if (!cross && back) || (cross && up) {

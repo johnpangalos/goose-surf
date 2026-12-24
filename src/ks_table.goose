@@ -258,7 +258,10 @@ recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
             let anon = es.boxes[g.box].anon;
             let st = es.boxes[g.box].st;
             let e = hedge(es, g.box);
-            let a, z = intrinsic_content(es, g.box);
+            var a = 0.0;
+            var z = 0.0;
+            if vertical_context(es, g.box) { z = max(0.0, vertical_size(es, g.box, -1.0, -1.0, -1.0) - e); a = z; }
+            else { a, z = intrinsic_content(es, g.box); }
             // Keep the measured advances until the columns are positioned.
             // Rounding up each cell independently shifts later glyphs relative
             // to the same text laid out as one continuous run.
@@ -650,10 +653,17 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
             lay(es, g.box, w, h, -1.0);
             bx_set_lw(es, g.box, -1.0);
         }
+        let turned = vertical_context(es, g.box);
+        if turned && es.boxes[g.box].h != h {
+            let w = es.boxes[g.box].w;
+            lay(es, g.box, w, h, -1.0);
+            bx_set_lw(es, g.box, -1.0);
+        }
         let q = es.boxes[g.box];
         let tall = lb_cont(es, q) + vedge(es, g.box);
         var shift = 0.0;
-        if q.anon {
+        if turned { }
+        else if q.anon {
             if lb_b0(es, q) >= 0.0 { shift = es.gt[k].minv - lb_b0(es, q); }
         } else {
             let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
