@@ -4142,7 +4142,13 @@ recursive fn paint_single_item(es: Es&, d: DItem) {
         }
     }
     if d.k == DL_OUTLINE {
-        if q.w > 0.0 || q.h > 0.0 {
+        if lb_sl_n(es, q) > 0 && es.slices[lb_sl(es, q)].whole {
+            for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+                let s = es.slices[i];
+                let shape = box_shape(es, d.box, q.ax + s.x, q.ay + s.y, s.w, s.h);
+                draw_outline(es, q.st, shape);
+            }
+        } else if q.w > 0.0 || q.h > 0.0 {
             let shape = box_shape(es, d.box, q.ax, q.ay, q.w, q.h);
             draw_outline(es, q.st, shape);
         }

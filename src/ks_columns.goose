@@ -366,8 +366,33 @@ fn column_row_trailing_margin(es: Es&, b: i64, edge: f64) -> bool {
     return false;
 }
 // What of c, whose parent is at oy, has to be kept whole.
-recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
+// The height of a border box takes in the borders that it repeats. So less
+// of it is left for contents, and what follows moves up.
+fn clone_border_box(es: Es&, c: i64, top: f64) {
     let x = es.boxes[c];
+    if es.lane_h <= 0.0 || x.out != 0 || s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_BOX_SIZING) != W_BORDER_BOX ||
+        x.ext >= 0 && es.b_ext[x.ext].clone_h == x.h { return; }
+    let edges = lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x);
+    let room = es.lane_h - (top - floor(top / es.lane_h) * es.lane_h);
+    if x.h <= room + 0.01 || edges >= es.lane_h { return; }
+    let less = min(ceil((x.h - room) / es.lane_h - 0.001) * edges, x.h - edges);
+    if less <= 0.0 { return; }
+    es.boxes[c].h -= less;
+    let ext = bx_ext_at(es, c);
+    es.b_ext[ext].clone_h = es.boxes[c].h;
+    var b = c;
+    while es.boxes[b].parent >= 0 {
+        var after = es.boxes[b].next;
+        let parent = es.boxes[b].parent;
+        if es.boxes[parent].kind != BX_BLOCK { break; }
+        while after >= 0 { if es.boxes[after].out == 0 { es.boxes[after].y -= less; } after = es.boxes[after].next; }
+        if in_columns(es, parent) || !es.boxes[parent].anon && !s_auto(es, es.boxes[parent].st, X_HEIGHT) { break; }
+        es.boxes[parent].h -= less;
+        b = parent;
+    }
+}
+recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
+    var x = es.boxes[c];
     if x.kind == BX_INLINE {
         // Inline line boxes account for the text, but a float nested
         // inside the inline still contributes its own break constraints.
@@ -441,6 +466,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
     else {
         let clones = clones_edges(es, c);
         let clone = es.cut_clones.len;
+        if clones { clone_border_box(es, c, top); x = es.boxes[c]; }
         let outer_clone = es.clone_up;
         if clones {
             es.cut_clones.push(ColClone { unit: m, up: outer_clone, y0: top, y1: top + x.h,
@@ -449,15 +475,7 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         }
         cut_inside(es, c, top, fixed);
         es.clone_up = outer_clone;
-        if clones && es.cut_units.len > m && es.cut_units[m].soft && x.h > 0.0 && !es.cut_units[m].forced {
-            // The first borders and padding stay with something.
-            es.cut_units.push(ColUnit { y0: top, y1: top + lb_pt(es, x) + lb_bt(es, x) + 0.02, forced: false, soft: false });
-        }
-        if es.cut_units.len == m && clones && x.h > 0.0 {
-            cut_unit(es, top, top + x.h, true);
-            es.cut_units.push(ColUnit { y0: top, y1: top + lb_pt(es, x) + lb_bt(es, x) + 0.02, forced: false, soft: false });
-        }
-        else if es.cut_units.len == m { if x.h > 0.0 { cut_unit(es, top, top + x.h, true); } }
+        if es.cut_units.len == m { if x.h > 0.0 { cut_unit(es, top, top + x.h, true); } }
         else {
             let leading = es.cut_units[m].y0 > top + lb_pt(es, x) + lb_bt(es, x) + 0.01;
             // Keep clearance separate from the first line. Alignment in
@@ -1224,6 +1242,11 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
                         }
                     }
                     if target < brk - eps { brk = target; moved = true; }
+                }
+                // A repeated border isn't broken, and stays with some contents.
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && q.y0 > s + eps && brk > q.y0 + eps && brk <= q.y0 + q.before + eps { brk = q.y0; moved = true; }
                 }
             }
         }
@@ -2658,7 +2681,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         var x0 = mx;
         var x1 = mx;
         var y0 = my;
-        let clone = clones_edges(es, c);
+        let clone = !x.anon && !x.vertical_stack && !es.paginating && x.kind != BX_TABLE && column_clone(es, x.st);
         for j in k + 1..z + 1 {
             let a = fx + column_x(es, j);
             x0 = min(x0, a);
