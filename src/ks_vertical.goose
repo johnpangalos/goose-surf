@@ -385,7 +385,7 @@ fn axis_box(es: Es&, b: i64, span: f64, along: f64, back: bool, up: bool, cross:
         }
         for i in lb_sl(es, x)..lb_sl(es, x) + lb_sl_n(es, x) {
             let s = es.slices[i];
-            es.slices[i] = Slice { x: axis_start(s.y, s.h, x.h, back), y: axis_start(s.x, s.w, x.w, up), w: s.h, h: s.w, off: axis_start(s.off, s.h, s.all, back), all: s.all };
+            es.slices[i] = Slice { x: axis_start(s.y, s.h, x.h, back), y: axis_start(s.x, s.w, x.w, up), w: s.h, h: s.w, off: axis_start(s.off, s.h, s.all, back), all: s.all, whole: s.whole };
         }
     }
     let sw = lb_sw(es, x); let sh = lb_sh(es, x);

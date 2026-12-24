@@ -2677,7 +2677,7 @@ fn expand_grid_rows(es: Es&, s: GridS, ge: i64, height: f64, inset: f64) -> f64 
         let g = es.gi[i];
         let q = es.boxes[g.box];
         if g.rs != 1 || g.r < 0 || g.r >= s.nr || rows[g.r] >= 0 || column_edge_avoid(es, g.box, true) ||
-            column_edge_avoid(es, g.box, false) { return -1.0; }
+            column_edge_avoid(es, g.box, false) || forced_item_end(es, g.box) { return -1.0; }
         let t = es.gt[rt + g.r];
         grow[g.r] = t.maxk == GK_AUTO && q.kind == BX_BLOCK && !q.anon && q.first >= 0 &&
             !column_monolith(es, g.box) && !clips_content(es, g.box) &&

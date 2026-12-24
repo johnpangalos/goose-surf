@@ -711,6 +711,7 @@ struct BoxExt {
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
     before_clip: i32 = -1,       // box starts and ends before this containing block
     col_static: i32 = 0,         // the column that the static position of an absolute box is in
+    clone_h: f64 = -1.0,         // the height left of a border box that repeats its borders
     col_first: i32 = 0,          // first column occupied by a positioned containing block
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
@@ -805,7 +806,8 @@ struct ColCut {
     before_clip: i32 = -1, // no clipping fragment of this ancestor in this column
     forced: bool = false,
     at: f64, start: f64, trim: f64 = 0.0, whole_end: f64 = 0.0,
-    head: f64 = 0.0, foot: f64 = 0.0 // repeated sections reserved in this column
+    head: f64 = 0.0, foot: f64 = 0.0, // repeated sections reserved in this column
+    clone_head: f64 = 0.0, clone_foot: f64 = 0.0 // the part of those that boxes with cloned decorations take
 }
 struct ColRun {
     x: f64, y: f64, w: f64, pitch: f64, n: i64, h: f64, final_row: bool,
@@ -813,7 +815,9 @@ struct ColRun {
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
-struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1, before_clip: i32 = -1 }
+struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1, before_clip: i32 = -1, whole: bool = false } // whole: with borders and padding of its own
+// A box that repeats its borders and padding in each column.
+struct ColClone { unit: i64, up: i64, y0: f64, y1: f64, before: f64, after: f64, sum_before: f64 = 0.0, sum_after: f64 = 0.0 }
 struct RubyLine {
     f0: i32, end: i32, base: f64, a: f64, d: f64, w: f64, hang: f64,
     atom0: i32, atom_end: i32, rt_start: i32 = 0, rt_end: i32 = 0,
@@ -1580,8 +1584,8 @@ root struct Es {
     col_deep: i64 = 0, col_lines: ColLine[>..] = [], col_atoms: i64[>..] = [], col_runs: ColRun[>..] = [], slices: Slice[>..] = [],
     flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
-    cut_units: ColUnit[>..] = [], cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
-    has_text_trim: bool = false, has_gap_rules: bool = false,
+    cut_units: ColUnit[>..] = [], cut_clones: ColClone[>..] = [], clone_path: ColClone[>..] = [], clone_base: i64 = 0, cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
+    has_text_trim: bool = false, has_deco_clone: bool = false, clone_up: i64 = -1, has_gap_rules: bool = false,
     math_names: dictionary<i64, i64> = dictionary<i64, i64> {}, math_fit: MathFit = MathFit {}, math_fits: dictionary<i64, MathFit> = dictionary<i64, MathFit> {}, // box -> how it was last stretched
     math_cores: dictionary<i64, i64> = dictionary<i64, i64> {}, math_ops: dictionary<i64, MathOp> = dictionary<i64, MathOp> {}, // box -> what math_core and math_op said
     math_dom: i64 = -1, math_style: i64 = -1, // the versions those are of

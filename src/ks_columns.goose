@@ -242,6 +242,12 @@ fn column_independent_float(es: Es&, c: i64) -> bool {
     let p = es.boxes[q.parent];
     return p.kind == BX_BLOCK && !p.anon && !s_auto(es, p.st, X_HEIGHT) && !in_columns(es, q.parent);
 }
+// A grid of one column whose rows break where their items do.
+fn column_grid_rows(es: const Es&, b: i64) -> bool {
+    if b < 0 || es.boxes[b].kind != BX_GRID || bx_grid(es, b) < 0 { return false; }
+    let g = es.ginfo[bx_grid(es, b)];
+    return g.nc == 1 && g.row_pos >= 0;
+}
 // May a box be cut?
 fn may_cut(es: Es&, c: i64) -> bool {
     let x = es.boxes[c];
@@ -271,7 +277,7 @@ fn may_cut(es: Es&, c: i64) -> bool {
     }
     // Layout containment stops a descendant from spanning the outer
     // columns, but the containing block can itself break across them.
-    let can_split_block = x.kind == BX_BLOCK && (fieldset || item || column_grid_flow(es, x.parent) || !is_bfc(es, c) ||
+    let can_split_block = x.kind == BX_BLOCK && (fieldset || item || column_grid_flow(es, x.parent) || column_grid_rows(es, x.parent) || !is_bfc(es, c) ||
         x.out != 0 || !x.anon && (s_kw(es, x.st, X_DISPLAY) == W_FLOW_ROOT ||
         !in_columns(es, c) && (s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") ||
             s_says(es, x.st, X_CONTAIN, "content"))));
@@ -296,6 +302,57 @@ fn column_sized_item(es: Es&, c: i64) -> bool {
         flex_is_row(es, x.parent) || s_auto(es, x.st, X_HEIGHT) || s_auto(es, es.boxes[x.parent].st, X_HEIGHT) { return false; }
     let basis = s_kw(es, x.st, X_FLEX_BASIS);
     return s_num(es, x.st, X_FLEX_SHRINK, 1.0) > 0.0 || !(size_intrinsic(basis) || basis >= 0 && str_eq_ascii(es, basis, "content"));
+}
+fn drop_units(es: Es&, um: i64) {
+    es.cut_units.resize(um);
+    while es.cut_clones.len > 0 && es.cut_clones[es.cut_clones.len - 1].unit >= um { es.cut_clones.pop(); }
+}
+fn clones_edges(es: Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    return es.has_deco_clone && !x.anon && !x.vertical_stack && !es.paginating &&
+        (x.kind == BX_BLOCK || x.kind == BX_FLEX || x.kind == BX_GRID) &&
+        lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x) > 0.0 && column_clone(es, x.st);
+}
+fn clone_open(q: const ColClone&, y: f64) -> bool { return q.y0 < y - 0.01 && q.y1 > y + 0.01; }
+// Do the items of a grid come one below the other, in order?
+fn column_single_rows(es: const Es&, b: i64) -> bool {
+    var c = es.boxes[b].first;
+    var y = -1.0e18;
+    while c >= 0 {
+        let q = es.boxes[c];
+        if q.out == 0 { if q.y <= y { return false; } y = q.y; }
+        c = q.next;
+    }
+    return true;
+}
+// What the boxes broken at y repeat after and before the break. Boxes
+// beside each other share the room, so only the deepest nesting counts.
+fn clone_edges(es: Es&, um: i64, y: f64) -> f64, f64 {
+    var from = es.cut_clones.len;
+    while from > 0 && es.cut_clones[from - 1].unit >= um { from -= 1; }
+    var before = 0.0;
+    var after = 0.0;
+    for i in from..es.cut_clones.len {
+        let q = es.cut_clones[i];
+        var b = if q.up >= from { es.cut_clones[q.up].sum_before } else { 0.0 };
+        var a = if q.up >= from { es.cut_clones[q.up].sum_after } else { 0.0 };
+        if clone_open(q, y) { b += q.before; a += q.after; }
+        es.cut_clones[i].sum_before = b;
+        es.cut_clones[i].sum_after = a;
+        before = max(before, b);
+        after = max(after, a);
+    }
+    return before, after;
+}
+// The same for the boxes that the one being moved is in.
+fn outer_clones(es: const Es&, y: f64) -> f64, f64 {
+    var before = 0.0;
+    var after = 0.0;
+    for i in es.clone_base..es.clone_path.len {
+        let q = es.clone_path[i];
+        if clone_open(q, y) { before += q.before; after += q.after; }
+    }
+    return before, after;
 }
 fn cut_unit(es: Es&, y0: f64, y1: f64, soft: bool) {
     es.cut_units.push(ColUnit { y0: y0, y1: y1, forced: es.cut_next, soft: soft });
@@ -326,8 +383,33 @@ fn column_row_trailing_margin(es: Es&, b: i64, edge: f64) -> bool {
     return false;
 }
 // What of c, whose parent is at oy, has to be kept whole.
-recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
+// The height of a border box takes in the borders that it repeats. So less
+// of it is left for contents, and what follows moves up.
+fn clone_border_box(es: Es&, c: i64, top: f64) {
     let x = es.boxes[c];
+    if es.lane_h <= 0.0 || x.out != 0 || s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_BOX_SIZING) != W_BORDER_BOX ||
+        x.ext >= 0 && es.b_ext[x.ext].clone_h == x.h { return; }
+    let edges = lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x);
+    let room = es.lane_h - (top - floor(top / es.lane_h) * es.lane_h);
+    if x.h <= room + 0.01 || edges >= es.lane_h || x.first >= 0 && x.h <= es.lane_h { return; }
+    let less = min(ceil((x.h - room) / es.lane_h - 0.001) * edges, x.h - edges);
+    if less <= 0.0 { return; }
+    es.boxes[c].h -= less;
+    let ext = bx_ext_at(es, c);
+    es.b_ext[ext].clone_h = es.boxes[c].h;
+    var b = c;
+    while es.boxes[b].parent >= 0 {
+        var after = es.boxes[b].next;
+        let parent = es.boxes[b].parent;
+        if es.boxes[parent].kind != BX_BLOCK { break; }
+        while after >= 0 { if es.boxes[after].out == 0 { es.boxes[after].y -= less; } after = es.boxes[after].next; }
+        if in_columns(es, parent) || !es.boxes[parent].anon && !s_auto(es, es.boxes[parent].st, X_HEIGHT) { break; }
+        es.boxes[parent].h -= less;
+        b = parent;
+    }
+}
+recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
+    var x = es.boxes[c];
     if x.kind == BX_INLINE {
         // Inline line boxes account for the text, but a float nested
         // inside the inline still contributes its own break constraints.
@@ -350,6 +432,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         cut_unit(es, top, top + x.h, false);
         es.cut_units[m].whole = column_monolith(es, c);
         es.cut_units[m].monolith = es.cut_units[m].whole;
+        if !es.cut_units[m].whole && x.h > 0.0 && (x.first < 0 || lb_cr_n(es, x) == 0) && clones_edges(es, c) {
+            es.cut_clones.push(ColClone { unit: m, up: es.clone_up, y0: top, y1: top + x.h,
+                before: lb_pt(es, x) + lb_bt(es, x), after: lb_pb(es, x) + lb_bb(es, x) });
+        }
         if x.out != 0 {
             es.cut_units[m].y0 -= lb_mt(es, x);
             es.cut_units[m].y1 += lb_mb(es, x);
@@ -399,7 +485,17 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
         }
     }
     else {
+        let clones = clones_edges(es, c);
+        let clone = es.cut_clones.len;
+        if clones { clone_border_box(es, c, top); x = es.boxes[c]; }
+        let outer_clone = es.clone_up;
+        if clones {
+            es.cut_clones.push(ColClone { unit: m, up: outer_clone, y0: top, y1: top + x.h,
+                before: lb_pt(es, x) + lb_bt(es, x), after: lb_pb(es, x) + lb_bb(es, x) });
+            es.clone_up = clone;
+        }
         cut_inside(es, c, top, fixed);
+        es.clone_up = outer_clone;
         if es.cut_units.len == m { if x.h > 0.0 { cut_unit(es, top, top + x.h, true); } }
         else {
             let leading = es.cut_units[m].y0 > top + lb_pt(es, x) + lb_bt(es, x) + 0.01;
@@ -829,7 +925,7 @@ fn flex_stack_cuts(es: Es&, b: i64, height: f64, inset: f64) -> f64 {
             es.flex_stacks[i].count = count as i32;
         }
         total = max(total, ((count - 1) as f64) * height + end - es.cuts[cm + count - 1].start - (if count > 1 { inset } else { 0.0 }));
-        es.cut_units.resize(um);
+        drop_units(es, um);
     }
     es.cut_next = forced;
     return total;
@@ -904,9 +1000,32 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
         // Items in one track must move together, regardless of their
         // individual baselines, margins and alignment within the row.
         if g.row_pos >= 0 {
+            // With one item in each row, a row breaks where its item does.
+            var item = if column_grid_rows(es, b) && column_single_rows(es, b) { x.first } else { -1 };
             for i in g.nr {
                 let at = g.row_pos + i * 3;
                 let y = top + es.gsz[at];
+                while item >= 0 && es.boxes[item].out != 0 { item = es.boxes[item].next; }
+                if item >= 0 && es.gsz[at + 1] > 0.0 && (es.gsz[at + 2] as! i64) & ROW_MONOLITH == 0 &&
+                    es.boxes[item].y >= es.gsz[at] - 0.01 && es.boxes[item].y < es.gsz[at] + es.gsz[at + 1] && may_cut(es, item) {
+                    let first = es.cut_units.len;
+                    cut_unit(es, y, y + es.gsz[at + 1], true);
+                    cut_box(es, item, top, fixed);
+                    let last = es.cut_units.len - 1;
+                    let flags = es.gsz[at + 2] as! i64;
+                    // A forced break at either end of the item is the row's.
+                    let _avoid0, force_start = column_edge_break(es, item, true, true);
+                    let _avoid1, force_end = column_edge_break(es, item, false, true);
+                    if force_start {
+                        es.cut_units[first].forced = true;
+                        for k in first + 1..es.cut_units.len { if es.cut_units[k].forced { es.cut_units[k].forced = false; break; } }
+                    }
+                    if force_end { es.cut_next = true; }
+                    if flags & ROW_AVOID_BEFORE != 0 { es.cut_units[first].avoid_before = true; }
+                    if flags & ROW_AVOID_AFTER != 0 { es.cut_units[last].avoid_after = true; }
+                    item = es.boxes[item].next;
+                    continue;
+                }
                 // A vertical stack taller than a column can make
                 // progress without moving every lane to the next one.
                 let split = g.fill_y && fixed && es.lane_h > 0.0 && es.gsz[at + 1] > es.lane_h;
@@ -1036,6 +1155,26 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
         let current = es.cuts.len - 1;
         let h = if current - base < lead { first } else { height };
         var brk = s + h - es.cuts[current].head;
+        var foot = 0.0;
+        if es.cut_clones.len > 0 && !(limit_at >= 0 && es.cuts.len >= limit_at) {
+            let full = brk;
+            for _i in es.cut_clones.len + 1 {
+                let _before, after = clone_edges(es, um, brk);
+                if full - after >= brk - 0.001 { break; }
+                var to = full - after;
+                // One that has no room for its first borders starts in the
+                // next column, and what is before it keeps the room.
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && clone_open(q, brk) && q.y0 > s + eps { if to <= q.y0 + q.before { to = max(to, q.y0); } }
+                }
+                if to >= brk - 0.001 { break; }
+                foot = full - to;
+                brk = to;
+            }
+            // There is always room for some of the contents.
+            if brk < s + 1.0 { brk = min(full, s + 1.0); if full < s + 1.0 { brk = s + 1.0; } }
+        }
         var forced = false;
         var row_start = false;
         var tables = es.cut_units.len;
@@ -1094,7 +1233,7 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
             table_top = top;
             table_end = end;
             band = candidate;
-            let limit = s + h - es.cuts[current].head - band.after;
+            let limit = s + h - es.cuts[current].head - foot - band.after;
             if brk > limit { brk = limit; forced = false; }
             // A whole first item taller than the available body area
             // overflows below this column. Pushing it past the header
@@ -1133,6 +1272,15 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
             if brk >= s1 - eps { break; }
             var moved = true;
             for i in um..es.cut_units.len { let u = es.cut_units[i]; if u.y1 > brk + eps { short = min(short, u.y1 - brk); } }
+            if foot > 0.0 {
+                // A column that reaches the end of a box needs no room for
+                // its repeated borders.
+                let full = s + h - es.cuts[current].head;
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && clone_open(q, brk) && q.y1 > full + eps { short = min(short, q.y1 - full); }
+                }
+            }
             while moved {
                 moved = false;
                 for i in um..es.cut_units.len {
@@ -1155,6 +1303,11 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
                         }
                     }
                     if target < brk - eps { brk = target; moved = true; }
+                }
+                // A repeated border isn't broken, and stays with some contents.
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && q.y0 > s + eps && brk > q.y0 + eps && brk <= q.y0 + q.before + eps { brk = q.y0; moved = true; }
                 }
             }
         }
@@ -1196,7 +1349,14 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
             } else { band.after };
             head = band.before;
         }
-        es.cuts.push(ColCut { at: next, start: s, trim: trim, head: head, forced: forced });
+        var clone_head = 0.0;
+        if es.cut_clones.len > 0 {
+            let before, after = clone_edges(es, um, next);
+            clone_head = before;
+            es.cuts[current].clone_foot = after;
+            es.cuts[current].foot += after;
+        }
+        es.cuts.push(ColCut { at: next, start: s, trim: trim, head: head + clone_head, clone_head: clone_head, forced: forced });
         if limit_at >= 0 && es.cuts.len >= limit_at { break; }
     }
     return short;
@@ -1354,6 +1514,8 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
         let old_top = es.cut_top;
         let start_x = ox - nx + column_x(es, cut_column(es, oy));
         es.cut_top = if lb_sl_n(es, x) > 1 { 0.0 } else { -es.cuts[es.flex_stacks[es.stack_base].cut].head };
+        let old_base = es.clone_base;
+        es.clone_base = es.clone_path.len;
         for i in es.stack_base..es.flex_stacks.len {
             let item = es.flex_stacks[i];
             es.cut_m = item.cut;
@@ -1361,6 +1523,7 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
             cut_move(es, item.box, start_x, 0.0, 0.0, 0.0, false, item.forced);
         }
         es.cut_top = old_top;
+        es.clone_base = old_base;
         es.cut_m = old_m;
         es.cut_n = old_n;
         var abs = x.first;
@@ -1379,8 +1542,10 @@ recursive fn cut_shift(es: Es&, b: i64, ox: f64, oy: f64, nx: f64, ny: f64) {
     if !x.ifc && lb_sl_n(es, x) > 0 { column_baselines(es, b); }
 }
 fn column_clone(es: Es&, st: i64) -> bool {
-    let split = style_kept_value(es, st, atom(es, "box-decoration-break"));
-    return split.k == CV_STR && str_eq_ascii(es, split.s, "clone");
+    if !es.has_deco_clone { return false; }
+    let split, _at = style_kept(es, es.cvars[..], es.styles[..], st,
+        [atom(es, "box-decoration-break"), atom(es, "-webkit-box-decoration-break")], false, false);
+    return split >= 0 && es.cvars[split].val >= 0 && str_eq_ascii(es, es.cvars[split].val, "clone");
 }
 // A row advances by its longest flow. A child taller than a column
 // occupies one column in its own cell, not extra space in the next
@@ -2249,7 +2414,7 @@ fn nested_lines(es: Es&, b: i64) {
         // advance by a whole line. Splitting at a fractional line
         // would create extra, empty overflow columns.
         if limited && at + 1 < end && es.col_lines[at + 1].y1 - from > available_room {
-            es.cut_units.resize(um);
+            drop_units(es, um);
             unit = um;
             es.cut_next = false;
             for k in at..end {
@@ -2309,7 +2474,7 @@ fn nested_lines(es: Es&, b: i64) {
     }
     if top >= 0.0 { bx_set_b0(es, b, top); bx_set_b1(es, b, low); }
     es.cuts.resize(cm);
-    es.cut_units.resize(um);
+    drop_units(es, um);
 }
 // The same section subtree appears at several physical offsets. Share
 // one list across its boxes, preserving node identity and relative offsets.
@@ -2577,11 +2742,15 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         var x0 = mx;
         var x1 = mx;
         var y0 = my;
+        // Repeated borders make the pieces add up to more than the box.
+        var grown = 0.0;
+        let clone = !x.anon && !x.vertical_stack && !es.paginating && x.kind != BX_TABLE && column_clone(es, x.st);
         for j in k + 1..z + 1 {
             let a = fx + column_x(es, j);
             x0 = min(x0, a);
             x1 = max(x1, a);
-            y0 = min(y0, column_y(es, j));
+            let before, _after = outer_clones(es, es.cuts[es.cut_m + j].at);
+            y0 = min(y0, column_y(es, j) - max(0.0, es.cuts[es.cut_m + j].clone_head - before));
         }
         bx_set_sl(es, c, es.slices.len);
         bx_set_sl_n(es, c, z - k + 1);
@@ -2595,13 +2764,25 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
             if j == k { ya = my; from = fy; }
             let point = es.cuts[es.cut_m + j];
             var tall = column_y(es, j) + column_tall(es, j) - point.head - point.foot - ya;
+            // Boxes inside this one that are broken here repeat their
+            // edges in its piece, and so does the box itself.
+            var own_head = 0.0;
+            var own_foot = 0.0;
+            if j > k && point.clone_head > 0.0 {
+                let before, _after = outer_clones(es, point.at);
+                own_head = max(0.0, point.clone_head - before);
+            }
+            if j < z && point.clone_foot > 0.0 {
+                let _before, after = outer_clones(es, es.cuts[es.cut_m + j + 1].at);
+                own_foot = max(0.0, point.clone_foot - after);
+            }
             if j > last { tall = 0.0; }
             else if j == last {
                 let remaining = fy + x.h - from;
                 let spacing = x.kind == BX_TABLE && remaining - tall <= table_rowspacing(es, c) + 0.01;
                 tall = if clips_content(es, c) || spacing { min(tall, remaining) } else { remaining };
             }
-            if x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && point.whole_end <= from {
+            if x.kind == BX_FLEX && !clone && !s_auto(es, x.st, X_HEIGHT) && point.whole_end <= from {
                 tall = min(tall, x.h + my - column_y(es, k) - ((j - k) as f64) * es.cut_h);
             }
             // A parent paints behind its overflowing child up to the
@@ -2610,10 +2791,17 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
                 tall = max(tall, min(point.whole_end, fy + x.h) - from);
             }
             if x.kind == BX_TABLE || clips_content(es, c) {
-                if j > k { ya -= point.head; tall += point.head; }
-                if j < z { tall += point.foot; }
+                if j > k { ya -= point.head - point.clone_head; tall += point.head - point.clone_head; }
+                if j < z { tall += point.foot - point.clone_foot; }
             }
             tall = max(tall, 0.0);
+            let grown_before = grown;
+            if j <= last && (own_head > 0.0 || own_foot > 0.0) {
+                let more = own_head + (if j < last { own_foot } else { 0.0 });
+                ya -= own_head;
+                tall += more;
+                grown += more;
+            }
             if x.kind == BX_TABLE && j < z {
                 let edge = es.cuts[es.cut_m + j + 1].at;
                 let natural = edge - from + (if j > k { point.head } else { 0.0 });
@@ -2651,9 +2839,10 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
                 used += excluded;
                 from += excluded;
             }
-            es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy - used, all: extent - skip, before_clip: point.before_clip });
+            es.slices.push(Slice { x: fx + column_x(es, j) - x0, y: ya - y0, w: x.w, h: tall, off: from - fy - used + grown_before, all: extent - skip, before_clip: point.before_clip, whole: clone && j <= last });
             deep = max(deep, ya + tall - y0);
         }
+        if grown > 0.0 { for i in es.slices.len - (z - k + 1)..es.slices.len { es.slices[i].all += grown; } }
         mx = x0;
         my = y0;
         es.boxes[c].w = x.w + x1 - x0;
@@ -2679,7 +2868,13 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         nested_lines(es, c);
     } else if cut || z > k {
         if z > k && lb_cr_n(es, x) == 1 && nested_block(es, c) { return; }
+        let depth = es.clone_path.len;
+        if cut && clones_edges(es, c) {
+            es.clone_path.push(ColClone { unit: 0, up: -1, y0: fy, y1: fy + x.h,
+                before: lb_pt(es, x) + lb_bt(es, x), after: lb_pb(es, x) + lb_bb(es, x) });
+        }
         cut_shift(es, c, fx, fy, mx, my);
+        es.clone_path.resize(depth);
     }
     if z > k && x.kind == BX_TABLE {
         let header = cut_column(es, fy + lb_cap_t(es, x) + lb_bt(es, x));
@@ -2834,7 +3029,7 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     es.boxes[c].x += dx;
     es.boxes[c].y += dy;
     es.cuts.resize(cm);
-    es.cut_units.resize(um);
+    drop_units(es, um);
 }
 // For one uninterrupted stack of indivisible lane items, give the
 // balancer whole runs in place of synthetic grid rows. On success
@@ -3272,6 +3467,10 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) ->
                         }
                         if !overflow { break; }
                     }
+                    if es.cut_clones.len > 0 && es.cuts.len > last_m + n {
+                        // Each column gains the same share of what is left.
+                        short = min(short, max(1.0 / 64.0, (s1 - es.cuts[last_m + n].start) / (n as f64)));
+                    }
                     if short > 1.0e17 { break; }
                     if room >= 0.0 && h + short > room { break; }
                     h += short;
@@ -3382,7 +3581,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) ->
                 empty = es.boxes[empty].next;
             }
         }
-        es.cut_units.resize(um);
+        drop_units(es, um);
         if c < 0 { break; }
         // and that itself
         box_edges(es, c, cw);

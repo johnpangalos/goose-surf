@@ -11,6 +11,7 @@ import es_math;
 
 const KEEP_FONT_FEATURE: i64 = 8;
 const KEEP_MOTION: i64 = 13;
+const KEEP_CLONE: i64 = 20;
 const KEEP_MATH: i64 = 14;
 
 // Value kinds CV_* are defined in es_core.goose.
@@ -200,6 +201,7 @@ fn css_init(es: Es&) {
     W_FONT_PROP = atom(es, "font");
     for w in [W_TRANSLATE, W_ROTATE, W_SCALE] { es.keep_bits.insert(w, 1); }
     for w in [W_MATH_STYLE, W_MATH_DEPTH, W_MATH_SHIFT] { es.keep_bits.insert(w, KEEP_MATH); }
+    for w in ["box-decoration-break", "-webkit-box-decoration-break"] { es.keep_bits.insert(atom(es, w), KEEP_CLONE); }
     for w in [W_OFFSET, W_OFFSET_PATH] { es.keep_bits.insert(w, KEEP_MOTION); }
     for w in [W_PERSPECTIVE, atom(es, "transform-style"), atom(es, "backface-visibility"), W_WEBKIT_PERSPECTIVE, atom(es, "-webkit-transform-style"), atom(es, "-webkit-backface-visibility")] { es.keep_bits.insert(w, 4); }
     for w in [atom(es, "columns"), atom(es, "column-width"), atom(es, "-webkit-columns"), atom(es, "-webkit-column-width"), atom(es, "-webkit-column-count")] { es.keep_bits.insert(w, 2); }
@@ -9390,6 +9392,10 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
         }
         if bits == 12 {
             if text >= 0 && !str_eq_ascii(es, text, "auto") { es.styles[st].cols = true; }
+            return;
+        }
+        if bits == KEEP_CLONE {
+            if text >= 0 && !str_eq_ascii(es, text, "slice") { es.has_deco_clone = true; }
             return;
         }
         if bits == KEEP_MOTION {

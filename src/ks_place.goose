@@ -871,8 +871,8 @@ fn clip_margins(es: Es&, b: i64) -> f64[4] {
 fn fragment_clip(es: const Es&, b: i64, j: i64, m: const f64[:]) -> Rect {
     let q = es.boxes[b]; let piece = es.slices[j];
     let l = lb_bl(es, q) - m[3]; let r = lb_br(es, q) - m[1];
-    let t = if piece.off == 0.0 { lb_bt(es, q) - m[0] } else { 0.0 };
-    let bottom = if piece.off + piece.h >= piece.all { lb_bb(es, q) - m[2] } else { 0.0 };
+    let t = if piece.off == 0.0 || piece.whole { lb_bt(es, q) - m[0] } else { 0.0 };
+    let bottom = if piece.whole || piece.off + piece.h >= piece.all { lb_bb(es, q) - m[2] } else { 0.0 };
     return Rect { x: q.ax + piece.x + l, y: q.ay + piece.y + t,
         w: max(0.0, piece.w - l - r), h: max(0.0, piece.h - t - bottom) };
 }
@@ -977,12 +977,15 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
                 var from_right = false;
                 var from_bottom = false;
                 if c >= 0 {
-                    bw = max(0.0, es.boxes[c].w - hedge(es, c));
+                    // Percentages of a box in columns refer to one piece of it.
+                    let split = !es.boxes[c].vertical_stack && lb_sl_n(es, es.boxes[c]) > 1;
+                    let piece = if split { es.slices[lb_sl(es, es.boxes[c])] } else { Slice { x: 0.0, y: 0.0, w: es.boxes[c].w, h: 0.0, off: 0.0, all: es.boxes[c].h } };
+                    bw = max(0.0, piece.w - hedge(es, c));
                     let axis = writing_axis(s_kw(es, es.boxes[c].st, X_WRITING_MODE));
                     let rtl = s_kw(es, es.boxes[c].st, X_DIRECTION) == W_RTL;
                     from_right = if axis == 0 { rtl } else { axis < 0 };
                     from_bottom = axis != 0 && rtl != (axis == 2);
-                    if definite_height(es, c) { bh = max(0.0, es.boxes[c].h - vedge(es, c)); }
+                    if definite_height(es, c) { bh = max(0.0, piece.all - vedge(es, c)); }
                 }
                 let area = lb_garea(es, es.boxes[b]);
                 if area >= 0 && es.gabs[area].box == c {
