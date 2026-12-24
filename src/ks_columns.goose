@@ -36,7 +36,7 @@ fn columns_said(es: Es&, st: i64) -> i64, f64 {
             let t = es.vt[i];
             if t.t == VT_CHAR && t.s == '/' { break; }
             if t.t == VT_NUM && t.a > 0.0 && n == 0 && k == 1 { n = t.a as! i64; }
-            else if (t.t == VT_DIM || t.t == VT_FUNC) && w < 0.0 && k == 0 { w = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
+            else if (t.t == VT_DIM || t.t == VT_FUNC || t.t == VT_NUM && t.a == 0.0) && w < 0.0 && k == 0 { w = max(0.0, css_calc_tok(es, t, fs, 0.0)); }
         }
         es.vt.resize(mark);
     }

@@ -1218,6 +1218,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
+            if css_whole(id) && css_has_point(es, es.vt[mark]) { es.vt.resize(mark); return; }
             let first = es.decls.len;
             es.quirks_color_prop = es.doc_quirks && css_quirky_color_prop(id);
             if id == X_TEXT_ALIGN && !str_eq_ascii(es, name, "text-align-all") {
@@ -1243,7 +1244,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
             es.quirks_color_prop = es.doc_quirks && code == SH_BCOLOR;
             if code > 0 { css_shorthand(es, code, mark, n, lo, hi, imp); }
             es.quirks_color_prop = false;
-            if code <= 0 && !scrollbar_decl(es, name, mark, n) { es.vt.resize(mark); return; }
+            if code <= 0 && (!scrollbar_decl(es, name, mark, n) || !columns_decl(es, name, mark, n)) { es.vt.resize(mark); return; }
             if nm.len == 21 && str_starts_ascii(es, name, "background-position-") &&
                 !background_axis_ok(es, name, mark, n) { es.vt.resize(mark); return; }
             // what layout knows nothing of is kept for getComputedStyle
@@ -1282,6 +1283,47 @@ fn background_axis_ok(es: Es&, name: i64, m: i64, n: i64) -> bool {
         if dim >= 0 && dim != CQ_LENGTH && dim != CQ_PERCENT { return false; }
     }
     return true;
+}
+// Is t a number that is written with a decimal point? No integer is.
+fn css_has_point(es: const Es&, t: VTok) -> bool {
+    if t.t != VT_NUM { return false; }
+    for i in t.lo..t.hi { if es.units[i] as i64 == '.' { return true; } }
+    return false;
+}
+fn column_length(es: const Es&, t: VTok) -> bool {
+    return t.t == VT_NUM && t.a == 0.0 || t.t == VT_DIM && css_len_unit(t.s) && t.a >= 0.0 || t.t == VT_FUNC && css_is_math(es, t.s);
+}
+// Whether a declaration about columns that is kept as text means anything.
+// A single width, style and colour make a column rule. Lists of them are
+// left to the code that reads them.
+fn columns_decl(es: Es&, name: i64, mark: i64, n: i64) -> bool {
+    let nm = es.strs[name];
+    let at = nm.start + (if str_starts_ascii(es, name, "-webkit-column") { 8 } else { 0 });
+    if !str_starts_ascii(es, name, "column-") && at == nm.start { return true; }
+    let u = es.units[at..nm.start + nm.len];
+    let width = units_are(u, "column-width");
+    let rule = units_are(u, "column-rule");
+    if !width && !rule || n == 1 && css_wide(es, es.vt[mark]) { return true; }
+    if width { return n == 1 && (es.vt[mark].t == VT_IDENT && es.vt[mark].s == W_AUTO || column_length(es, es.vt[mark])); }
+    var seen: i64[3] = [0; 3];
+    for i in mark..mark + n {
+        let t = es.vt[i];
+        if t.t == VT_CHAR || t.t == VT_FUNC && str_eq_ascii(es, t.s, "repeat") { return true; }
+        if column_length(es, t) || t.t == VT_IDENT && (t.s == W_THIN || t.s == W_THICK || str_eq_ascii(es, t.s, "medium")) { seen[0] += 1; }
+        else if t.t == VT_IDENT && rule_style(es, t.s) { seen[1] += 1; }
+        else if css_value(es, t, 'c').k != CV_NONE { seen[2] += 1; }
+        else { return false; }
+    }
+    return seen[0] < 2 && seen[1] < 2 && seen[2] < 2;
+}
+fn units_are(u: const u16[:], t: const u8[:]) -> bool {
+    if u.len != t.len { return false; }
+    for j in t.len { if u[j] as i64 != (t[j] as i64) { return false; } }
+    return true;
+}
+fn rule_style(es: const Es&, w: i64) -> bool {
+    return w == W_NONE || w == W_HIDDEN || w == W_SOLID || w == W_DASHED || w == W_DOTTED || w == W_DOUBLE || w == W_INSET || w == W_OUTSET ||
+        str_eq_ascii(es, w, "ridge") || str_eq_ascii(es, w, "groove");
 }
 // These properties stay in the cascade's text store. Reject invalid
 // declarations before they can hide an earlier valid gutter.
@@ -9362,7 +9404,7 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
 // The last of the declarations named in `names` (a list) that were kept for
 // style st, or, if `up`, for what it inherits from: the place in es.cvars, or
 // -1; and the style that has it.
-fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
+recursive fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, names: const i64[:], up: bool, plain: bool) -> i64, i64 {
     // Pass zero appends all custom properties, then pass four appends
     // ordinary declarations on top. Once we reach that boundary a query
     // for ordinary names can move straight to the parent style.
@@ -9399,7 +9441,14 @@ fn style_kept(es: const Es&, vs: const CssVar[:], ss: const Style[:], st0: i64, 
             for x in names {
                 if vs[v].name != x { continue; }
                 let w = css_var_back(es, vs, v, stop, names);
-                if w >= 0 { return w, st; }
+                if w >= 0 {
+                    // The parent's own value, or what that inherits.
+                    if vs[w].val >= 0 && str_eq_ascii(es, vs[w].val, "inherit") {
+                        if parent < 0 { return -1, -1; }
+                        return style_kept(es, vs, ss, parent, names, up, false);
+                    }
+                    return w, st;
+                }
                 reverted = true;
                 break;
             }

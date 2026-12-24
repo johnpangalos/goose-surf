@@ -2809,8 +2809,16 @@ recursive fn intrinsic_content_in(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         box_relink(es, b, legend, at);
         return max(lo, a + m), max(hi, z + m);
     }
+    es.span_lo = 0.0;
+    es.span_hi = 0.0;
     let lo, hi = intrinsic_inner(es, b, cbh);
-    if in_columns(es, b) { return columns_intrinsic(es, b, lo, hi); }
+    if in_columns(es, b) {
+        // What goes across all columns isn't in any of them.
+        let sa = es.span_lo;
+        let sz = es.span_hi;
+        let a, z = columns_intrinsic(es, b, lo, hi);
+        return max(a, sa), max(z, sz);
+    }
     return lo, hi;
 }
 // Distinguish the first line of the block, a forced break and a soft
@@ -2958,6 +2966,9 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     var n: i64 = 0;
     var fl_lo = 0.0;
     var fl_hi = 0.0;
+    let across = in_columns(es, b);
+    var span_lo = 0.0;
+    var span_hi = 0.0;
     var c = es.boxes[b].first;
     while c >= 0 {
         let out_ = es.boxes[c].out;
@@ -3042,6 +3053,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 hi = past + wide;
             }
             else if out_ > 0 { fl_lo = max(fl_lo, a + m); if clears(es, c) { hi = max(hi, fl_hi); fl_hi = 0.0; } fl_hi += z + m; }
+            else if across && spans_columns(es, c) { span_lo = max(span_lo, a + m); span_hi = max(span_hi, z + m); }
             else { lo = max(lo, a + m); hi = max(hi, z + m); }
         }
         c = es.boxes[c].next;
@@ -3064,6 +3076,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         es.fx.resize(fmark);
         hi = max(lo, total);
     }
+    es.span_lo = span_lo;
+    es.span_hi = span_hi;
     return max(lo, fl_lo), max(hi, fl_hi);
 }
 

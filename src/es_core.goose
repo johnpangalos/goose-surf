@@ -1468,7 +1468,7 @@ root struct Es {
     motion_values: MotionValue[>..] = [],
     motion_inherits: bool[>..] = [], track_inheritance: bool = false,
     cvals: CVal[>..] = [],
-    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, axis_lr: bool = false, axis_sideways: bool = false,
+    axis_styles: AxisStyles[>..] = [], axis_box: i64 = -1, horizontal_root: i64 = -1, span_lo: f64 = 0.0, span_hi: f64 = 0.0, axis_lr: bool = false, axis_sideways: bool = false,
     shared_at: dictionary<i64, i64> = dictionary<i64, i64> {},
     shared_styles: SharedStyle[>..] = [],
     shared_rules: i64[>..] = [],
