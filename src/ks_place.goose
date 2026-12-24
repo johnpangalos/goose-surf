@@ -2337,6 +2337,20 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     } else if split >= 0 && columns.count > 1 && es.boxes[split].kind == BX_GRID {
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
+    } else if split >= 0 && !es.paginating && !es.boxes[split].vertical_stack && es.boxes[split].kind == BX_BLOCK && es.boxes[c].kind == BX_BLOCK &&
+        !column_monolith(es, c) && !visible_axis(es, cb, X_OVERFLOW_X) && positioned_column_root(es, cb) >= 0 {
+        // Continue from the first column of the containing block.
+        let first = es.slices[lb_sl(es, es.boxes[split])];
+        nx += first.x; ny += first.y;
+        if es.boxes[cb].kind == BX_INLINE {
+            let ext = bx_ext_at(es, cb);
+            es.b_ext[ext].col_first = (columns.first - columns.slice) as i32;
+        }
+        let dx, dy, steps = earlier_column(es, cb, ny);
+        nx += dx; ny += dy;
+        positioned_columns(es, c, cb, ny, steps);
+        nx += es.boxes[c].x; ny += es.boxes[c].y;
+        es.boxes[c].x = 0.0; es.boxes[c].y = 0.0;
     } else if split >= 0 {
         let q = es.boxes[split];
         let back = q.vertical_stack && writing_axis(s_kw(es, q.st, X_WRITING_MODE)) < 0;
