@@ -1770,6 +1770,11 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
         return;
     }
     // "safe center", "unsafe end", "underline dotted" and friends: last keyword wins
+    if id == X_FLEX_WRAP && n == 2 {
+        let how = flex_balance(es.vt[m], es.vt[m + 1]);
+        if how >= 0 { css_push(es, id, cv_kw(how), imp); }
+        return;
+    }
     if css_aligns(id) {
         let v, used = css_align(es, id, m, m + n);
         if used == n { css_push(es, id, v, imp); }
@@ -1892,6 +1897,13 @@ fn text_alignment(es: const Es&, st: i64) -> i64 {
     if v == W_WEBKIT_CENTER { return W_CENTER; }
     if v == W_WEBKIT_RIGHT { return W_RIGHT; }
     return v;
+}
+// `wrap` or `wrap-reverse` with `balance`, in either order, or -1.
+fn flex_balance(a: VTok, b: VTok) -> i64 {
+    if a.t != VT_IDENT || b.t != VT_IDENT { return -1; }
+    let other = if a.s == W_BALANCE { b.s } else if b.s == W_BALANCE { a.s } else { -1 };
+    if other == W_WRAP { return W_BALANCE; }
+    return if other == W_WRAP_REVERSE { W_REVERSE_BALANCE } else { -1 };
 }
 fn css_aligns(id: i64) -> bool { return id == X_JUSTIFY_CONTENT || id == X_ALIGN_CONTENT || id == X_ALIGN_ITEMS || id == X_ALIGN_SELF || id == X_JUSTIFY_ITEMS || id == X_JUSTIFY_SELF; }
 // An alignment property's value from the tokens m..end, and how many it takes
@@ -2578,6 +2590,10 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
     if code == SH_FLOW {
         for i in m..(m + n) {
             let t = es.vt[i];
+            var pair: i64 = -1;
+            if i + 1 < m + n { pair = flex_balance(t, es.vt[i + 1]); }
+            if pair < 0 && i > m { if flex_balance(es.vt[i - 1], t) >= 0 { continue; } }
+            if pair >= 0 { css_push(es, X_FLEX_WRAP, cv_kw(pair), imp); continue; }
             if t.s == W_ROW || t.s == W_COLUMN || t.s == W_ROW_REVERSE || t.s == W_COLUMN_REVERSE { css_push(es, X_FLEX_DIRECTION, cv_kw(t.s), imp); }
             else { css_push(es, X_FLEX_WRAP, cv_kw(t.s), imp); }
         }

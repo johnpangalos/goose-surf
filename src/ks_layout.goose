@@ -1868,6 +1868,13 @@ recursive fn intrinsic_free(es: Es&, b: i64) -> f64, f64 {
     es.free_box = was;
     return lo, hi;
 }
+// What an intrinsic keyword makes of min-width or max-width.
+recursive fn width_limit(es: Es&, b: i64, k: i64, cbw: f64) -> f64 {
+    let lo, hi = intrinsic_free(es, b);
+    if k == W_MIN_CONTENT { return lo; }
+    if k == W_FIT_CONTENT && cbw >= 0.0 { return min(hi, max(lo, cbw - bx_ml(es, b) - bx_mr(es, b))); }
+    return hi;
+}
 recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     if es.boxes[b].anon || (layout_flags(es, es.boxes[b].st) & LF_NO_CLAMP_W) != 0 { return max(w0, hedge(es, b)); }
     var w = w0;
@@ -1876,7 +1883,7 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     else {
         let k = s_kw(es, es.boxes[b].st, X_MAX_WIDTH);
         if fills_up(k) && cbw >= 0.0 { w = min(w, cbw - bx_ml(es, b) - bx_mr(es, b)); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { let lo, hi = intrinsic_free(es, b); if k == W_MIN_CONTENT { w = min(w, lo); } else { w = min(w, hi); } }
+        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { w = min(w, width_limit(es, b, k, cbw)); }
     }
     let mn = width_prop(es, b, X_MIN_WIDTH, cbw);
     if mn >= 0.0 { w = max(w, mn); }
@@ -1886,10 +1893,7 @@ recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
         if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT {
             let by = ratio_width(es, b, es.ih);
             if by >= 0.0 { w = max(w, by); }
-            else {
-                let lo, hi = intrinsic_free(es, b);
-                w = max(w, if k == W_MIN_CONTENT { lo } else { hi });
-            }
+            else { w = max(w, width_limit(es, b, k, cbw)); }
         }
     }
     return max(w, hedge(es, b));
@@ -2935,7 +2939,16 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     if k == BX_GRID { return grid_intrinsic(es, b, cbh); }
     let wrap = k == BX_FLEX && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) != W_NOWRAP;
     // as many columns as it takes
-    let cols = wrap && !row_flex && es.ih >= 0.0;
+    var col_h = es.ih;
+    if wrap && !row_flex && col_h < 0.0 {
+        let most = height_prop(es, b, X_MAX_HEIGHT, cbh);
+        if most >= 0.0 { col_h = max(0.0, most - vedge(es, b)); }
+    }
+    // A balanced container measures its items first, then shares them out.
+    var least: i64 = 0;
+    if wrap && flex_balances(es, es.boxes[b].st) { least = flex_line_count(es, es.boxes[b].st); }
+    let fmark = es.fx.len;
+    let cols = wrap && !row_flex && (col_h >= 0.0 || least > 1);
     var align_left: f64[2] = [0.0, 0.0];
     var align_right: f64[2] = [0.0, 0.0];
     let rgap = s_len(es, es.boxes[b].st, X_ROW_GAP, max(es.ih, 0.0));
@@ -2950,14 +2963,33 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         let out_ = es.boxes[c].out;
         if out_ < 3 {
             box_edges(es, c, 0.0);
-            let a, z = intrinsic(es, c);
+            var a, z = intrinsic(es, c);
             let m = bx_ml(es, c) + bx_mr(es, c);
+            if row_flex && !es.boxes[c].anon {
+                // An item that cannot leave its flex basis contributes that.
+                let ist = es.boxes[c].st;
+                let base = width_prop(es, c, X_FLEX_BASIS, -1.0);
+                if base >= 0.0 {
+                    if s_num(es, ist, X_FLEX_GROW, 0.0) == 0.0 { a = min(a, base); z = min(z, base); }
+                    if s_num(es, ist, X_FLEX_SHRINK, 1.0) == 0.0 { a = max(a, base); z = max(z, base); }
+                    var least = width_prop(es, c, X_MIN_WIDTH, -1.0);
+                    let most = width_prop(es, c, X_MAX_WIDTH, -1.0);
+                    if s_kw(es, ist, X_MIN_WIDTH) == W_AUTO && !scrolls(es, c, X_OVERFLOW_X) {
+                        let own, _own = intrinsic_free(es, c);
+                        let spec = width_prop(es, c, X_WIDTH, -1.0);
+                        least = if spec >= 0.0 { min(own, spec) } else { own };
+                    }
+                    if most >= 0.0 { a = min(a, most); z = min(z, most); }
+                    if least >= 0.0 { a = max(a, least); z = max(z, least); }
+                }
+            }
             if row_flex {
                 if s_kw(es, es.boxes[c].st, X_VISIBILITY) == W_COLLAPSE { c = es.boxes[c].next; continue; }
                 if wrap { lo = max(lo, a + m); } else { lo += a + m; }
                 hi += z + m;
                 if n > 0 { hi += gap; if !wrap { lo += gap; } }
                 n += 1;
+                if least > 1 { es.fx.push(FlexI { box: c, base: z, main: 0.0, cross: 0.0, lo: 0.0, hi: 1.0e9, grow: 0.0, shrink: 0.0, frozen: false, mm: m, line: 0, order: 0.0 }); }
             }
             else if wrap {
                 if cols {
@@ -2966,7 +2998,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                     if h < 0.0 { h = height_prop(es, c, X_HEIGHT, es.ih); }
                     if h < 0.0 { let ih = es.ih; lay(es, c, z, -1.0, ih); es.ih = ih; h = es.boxes[c].h; }
                     h += bx_mt(es, c) + bx_mb(es, c);
-                    if n > 0 && tall + rgap + h > es.ih + 0.01 {
+                    if least > 0 { es.fx.push(FlexI { box: c, base: h, main: 0.0, cross: z + m, lo: 0.0, hi: 1.0e9, grow: 0.0, shrink: 0.0, frozen: false, mm: 0.0, line: 0, order: 0.0 }); }
+                    else if n > 0 && tall + rgap + h > col_h + 0.01 {
                         past += wide + gap; wide = 0.0; tall = 0.0; n = 0;
                         align_left = [0.0, 0.0];
                         align_right = [0.0, 0.0];
@@ -2994,6 +3027,24 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
             else { lo = max(lo, a + m); hi = max(hi, z + m); }
         }
         c = es.boxes[c].next;
+    }
+    if es.fx.len > fmark {
+        let end = es.fx.len;
+        let lines = balance_flex_lines(es, fmark, end, if row_flex { -1.0 } else { col_h }, if row_flex { gap } else { rgap }, least);
+        var total = if row_flex { 0.0 } else { gap * ((lines - 1) as f64) };
+        for l in lines {
+            var size = 0.0;
+            var some = false;
+            for k in fmark..end {
+                let f = es.fx[k];
+                if f.line != l { continue; }
+                if row_flex { size += (if some { gap } else { 0.0 }) + f.base + f.mm; } else { size = max(size, f.cross); }
+                some = true;
+            }
+            total = if row_flex { max(total, size) } else { total + size };
+        }
+        es.fx.resize(fmark);
+        hi = max(lo, total);
     }
     return max(lo, fl_lo), max(hi, fl_hi);
 }
@@ -7080,6 +7131,94 @@ fn inline_frag(es: Es&, b: i64, xa0: f64, xb0: f64, base: f64, lo: bool, ro: boo
 }
 
 // -------------------------------------------------------------------- flex
+fn flex_wraps_back(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_FLEX_WRAP); return w == W_WRAP_REVERSE || w == W_REVERSE_BALANCE; }
+fn flex_balances(es: const Es&, st: i64) -> bool { let w = s_kw(es, st, X_FLEX_WRAP); return w == W_BALANCE || w == W_REVERSE_BALANCE; }
+// The fewest lines that a balanced container asks for.
+fn flex_line_count(es: Es&, st: i64) -> i64 {
+    let s, _k = kept_of(es, st, "flex-line-count", "flex-line-count", "flex-line-count", false);
+    if s < 0 { return 1; }
+    let x = es.strs[s];
+    let mark = es.vt.len;
+    css_tokens(es, x.start, x.start + x.len);
+    var n = 1.0;
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t == VT_NUM { n = t.a; } else if t.t == VT_FUNC { n = css_calc_tok(es, t, 1.0, 0.0); }
+    }
+    es.vt.resize(mark);
+    return if n >= 1.0 { min(round(n), 1.0e9) as! i64 } else { 1 };
+}
+// Give the items from mark their lines so that these are of similar length:
+// no more lines than are needed, or `least`, with the smallest sum of the
+// squares of their lengths. Of equal choices, earlier lines get more items.
+fn balance_flex_lines(es: Es&, mark: i64, end: i64, avail: f64, gap: f64, least: i64) -> i64 {
+    let n = end - mark;
+    if n <= 0 { return 1; }
+    var at: f64[>..] = [0.0]; // where each item starts, had they one line
+    var fits: i64[>..] = [];  // the end of the longest line from each item
+    for k in mark..end {
+        let f = es.fx[k];
+        at.push(at[k - mark] + gap + max(0.0, min(max(f.base, f.lo), f.hi) + f.mm));
+    }
+    var j: i64 = 0;
+    for i in n {
+        if j < i + 1 { j = i + 1; }
+        while j < n && (avail < 0.0 || at[j + 1] - at[i] - gap <= avail + 0.01) { j += 1; }
+        fits.push(j);
+    }
+    var lines: i64 = 0;
+    var i: i64 = 0;
+    while i < n { i = fits[i]; lines += 1; }
+    lines = max(lines, min(least, n));
+    // cost[i]: the least sum for the items from i on in the lines left
+    var cost: f64[>..] = [];
+    var pick: i32[>..] = [];
+    let endless = 1.0e300;
+    // Too much work for a huge container: its lines are filled in turn.
+    var longest: i64 = 0;
+    for k in n { longest = max(longest, fits[k] - k); }
+    if lines == 1 || lines == n || lines * n * longest > 20000000 {
+        i = 0;
+        for l in lines {
+            let to = if l == lines - 1 { n } else { min(fits[i], n - (lines - 1 - l)) };
+            for k in i..to { es.fx[mark + k].line = l; }
+            i = to;
+        }
+        return lines;
+    }
+    for i in n + 1 { cost.push(if i == n { 0.0 } else { endless }); }
+    for left in lines {
+        var next: f64[>..] = [];
+        for i in n + 1 {
+            var best = endless;
+            var to: i64 = -1;
+            if i < n {
+                // From the longest line down. A shorter one costs more once
+                // the rest alone costs more than the best so far.
+                var e = fits[i];
+                while e > i {
+                    let rest = cost[e];
+                    if rest < endless {
+                        if rest >= best { break; }
+                        let len = at[e] - at[i] - gap;
+                        if len * len + rest < best - 0.0001 { best = len * len + rest; to = e; }
+                    }
+                    e -= 1;
+                }
+            }
+            next.push(best);
+            pick.push(to as i32);
+        }
+        for i in n + 1 { cost[i] = next[i]; }
+    }
+    i = 0;
+    for l in lines {
+        let to = pick[(lines - 1 - l) * (n + 1) + i] as i64;
+        for k in i..to { es.fx[mark + k].line = l; }
+        i = to;
+    }
+    return lines;
+}
 fn flex_is_row(es: const Es&, b: i64) -> bool { let d = s_kw(es, es.boxes[b].st, X_FLEX_DIRECTION); return d == W_ROW || d == W_ROW_REVERSE; }
 fn item_align(es: const Es&, b: i64, c: i64) -> i64 {
     var a = W_AUTO;
@@ -7127,7 +7266,8 @@ recursive fn measure_flex_lines(es: Es&, b: i64, mark: i64, cw: f64, ch: f64, cb
         n_on += 1;
         es.fx[k].line = line;
     }
-    let lines = line + 1;
+    var lines = line + 1;
+    if wraps && flex_balances(es, st) { lines = balance_flex_lines(es, mark, end, avail, mgap, flex_line_count(es, st)); }
     // only the lines are as long as it may get
     if !row && ch < 0.0 && lines == 1 { avail = -1.0; }
     // A column with an intrinsic basis breaks lines while its height is
@@ -7200,13 +7340,21 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     let py = bx_bt(es, b) + bx_pt(es, b);
     let mark = es.fx.len;
     var has_collapse = false;
+    var lane = -1.0;
+    if !row && cw >= 0.0 && wraps && flex_balances(es, st) {
+        var items: i64 = 0;
+        var o = es.boxes[b].first;
+        while o >= 0 { if es.boxes[o].out < 3 { items += 1; } o = es.boxes[o].next; }
+        let k = max(1, min(items, flex_line_count(es, st))) as f64;
+        lane = max(0.0, (cw - xgap * (k - 1.0)) / k);
+    }
     var c = es.boxes[b].first;
     while c >= 0 {
         if es.boxes[c].out >= 3 { bx_set_sux(es, c, px); bx_set_suy(es, c, py); c = es.boxes[c].next; continue; }
         box_edges(es, c, cw);
         es.boxes[c].cut = false;
         if s_kw(es, es.boxes[c].st, X_VISIBILITY) == W_COLLAPSE { has_collapse = true; }
-        flex_item(es, b, c, cw, ch, row);
+        flex_item(es, b, c, cw, ch, row, lane);
         c = es.boxes[c].next;
     }
     // stable sort by order
@@ -7256,7 +7404,7 @@ recursive fn lay_flex(es: Es&, b: i64, cw: f64, ch: f64, cbh: f64) -> f64 {
     var extra = 0.0;
     var stretch_lines = false;
     var ac = s_kw(es, st, X_ALIGN_CONTENT);
-    let wrap_rev = s_kw(es, st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let wrap_rev = flex_wraps_back(es, st);
     if wrap_rev { if ac == W_START { ac = W_END; } else if ac == W_END { ac = W_START; } }
     var cpos = 0.0;
     var cstep = 0.0;
@@ -7405,7 +7553,8 @@ fn min_content_height(es: Es&, b: i64, cbh: f64 = -1.0) -> f64 {
     if h < 0.0 { return 0.0; }
     return max(0.0, h - vedge(es, b));
 }
-recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
+// `lane` is the width of one of several balanced columns, if that is known.
+recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lane: f64 = -1.0) {
     let x = es.boxes[c];
     let st = x.st;
     var grow = 0.0;
@@ -7428,7 +7577,8 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         let sb = es.stretch_box;
         let sh = es.stretch_h;
         es.stretch_box = -1;
-        if ch >= 0.0 && !x.anon && x.kind != BX_REPL && s_auto(es, st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM) {
+        let stretches = ch >= 0.0 && !x.anon && s_auto(es, st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
+        if stretches && x.kind != BX_REPL {
             es.stretch_box = c;
             es.stretch_h = ch - lb_mt(es, x) - lb_mb(es, x);
         }
@@ -7478,21 +7628,34 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
         }
         es.stretch_box = sb;
         es.stretch_h = sh;
+        // A picture stretched to a definite height takes its width from that.
+        var stretch_min = -1.0;
+        if stretches && x.kind == BX_REPL && spec < 0.0 && base < 0.0 {
+            let r, border = preferred_ratio(es, c);
+            if r > 0.0 {
+                base = ratio_inline(es, c, clamp_h(es, c, ch - lb_mt(es, x) - lb_mb(es, x), ch), r, border);
+                stretch_min = base;
+            }
+        }
         if base < 0.0 && x.kind == BX_REPL { base = replaced_width(es, c, cw); }
         if base < 0.0 { base = hi; }
         f.base = base;
-        let mn = width_prop(es, c, X_MIN_WIDTH, cw);
+        var mn = width_prop(es, c, X_MIN_WIDTH, cw);
+        if mn < 0.0 && !x.anon { let k = s_kw(es, st, X_MIN_WIDTH); if size_intrinsic(k) { mn = width_limit(es, c, k, cw); } }
         if mn >= 0.0 { f.lo = mn; }
+        else if stretch_min >= 0.0 && !scrolls(es, c, X_OVERFLOW_X) { f.lo = stretch_min; }
         else if ratio_min >= 0.0 && !scrolls(es, c, X_OVERFLOW_X) { f.lo = ratio_min; }
         else if !scrolls(es, c, X_OVERFLOW_X) { f.lo = lo; if spec >= 0.0 { f.lo = spec; if x.kind == BX_REPL { f.lo = min(spec, replaced_least(es, c, ch)); } else { let cm, cx = intrinsic_content(es, c); let _x = cx; f.lo = min(cm + hedge(es, c), spec); } } }
         else { f.lo = hedge(es, c); }
-        let mx = width_prop(es, c, X_MAX_WIDTH, cw);
+        var mx = width_prop(es, c, X_MAX_WIDTH, cw);
+        if mx < 0.0 && !x.anon { let k = s_kw(es, st, X_MAX_WIDTH); if size_intrinsic(k) { mx = width_limit(es, c, k, cw); } }
         if mx >= 0.0 { f.hi = max(mx, 0.0); if mn < 0.0 { f.lo = min(f.lo, mx); } }
     } else {
         f.mm = lb_mt(es, x) + lb_mb(es, x);
         let a = item_align(es, b, c);
+        let room = if lane >= 0.0 { lane } else { cw };
         var w = width_prop(es, c, X_WIDTH, cw);
-        if w < 0.0 { w = width_keyword(es, c, cw - lb_ml(es, x) - lb_mr(es, x)); }
+        if w < 0.0 { w = width_keyword(es, c, room - lb_ml(es, x) - lb_mr(es, x)); }
         if w < 0.0 && x.kind == BX_REPL && a != W_STRETCH { w = replaced_width(es, c, cw); }
         if w < 0.0 {
             if a == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT) { w = cw - lb_ml(es, x) - lb_mr(es, x); }
@@ -7500,9 +7663,9 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
                 // In the content flex basis calculation the main-axis
                 // minimum must not feed back into the fit-content width.
                 let lo, hi = intrinsic_content(es, c);
-                w = min(hi + hedge(es, c), max(lo + hedge(es, c), cw - lb_ml(es, x) - lb_mr(es, x)));
+                w = min(hi + hedge(es, c), max(lo + hedge(es, c), room - lb_ml(es, x) - lb_mr(es, x)));
             }
-            else { let lo, hi = intrinsic(es, c); w = min(hi, max(lo, cw - lb_ml(es, x) - lb_mr(es, x))); }
+            else { let lo, hi = intrinsic(es, c); w = min(hi, max(lo, room - lb_ml(es, x) - lb_mr(es, x))); }
         }
         w = clamp_w(es, c, w, cw);
         f.cross = w;
@@ -7550,6 +7713,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool) {
             if spec >= 0.0 { minimum = min(minimum, spec); }
             f.lo = sized_box(es, c, sv(es, st, X_MIN_HEIGHT), minimum, vedge(es, c), ch);
         } else if mn >= 0.0 { f.lo = mn; }
+        else if !x.anon && s_pct(es, st, X_MIN_HEIGHT) { f.lo = vedge(es, c); }
         else if visible {
             // The preferred height caps the automatic content minimum
             // independently of whether the flex basis is definite.
@@ -7599,19 +7763,23 @@ fn flex_resolve(es: Es&, mark: i64, end: i64, l: i64, avail: f64, gap: f64) -> f
         es.fx[k].frozen = fr;
     }
     var rounds: i64 = 0;
+    var first_free = 0.0;
     while avail >= 0.0 && rounds < 50 {
         rounds += 1;
         var free = avail - gaps;
         var factor = 0.0;
+        var factors = 0.0;
         var live: i64 = 0;
         for k in mark..end {
             if es.fx[k].line != l { continue; }
             let f = es.fx[k];
             if f.frozen { free -= f.main + f.mm; }
-            else { free -= f.base + f.mm; live += 1; if growing { factor += f.grow; } else { factor += f.shrink * f.base; } }
+            else { free -= f.base + f.mm; live += 1; if growing { factor += f.grow; factors += f.grow; } else { factor += f.shrink * f.base; factors += f.shrink; } }
         }
         if live == 0 { break; }
-        if growing && factor < 1.0 && factor > 0.0 { free = free * factor; }
+        if rounds == 1 { first_free = free; }
+        // Factors that add up to less than 1 share out only that much of it.
+        if factors < 1.0 && factors > 0.0 && abs_f(first_free * factors) < abs_f(free) { free = first_free * factors; }
         var viol = 0.0;
         for k in mark..end {
             if es.fx[k].line != l || es.fx[k].frozen { continue; }

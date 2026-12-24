@@ -304,7 +304,8 @@ flex-basis ~ content | auto | <lp0> | <plain-size> ~ auto
 flex-direction ~ row | row-reverse | column | column-reverse ~ row
 flex-grow ~ <number [0,∞]> ~ 0
 flex-shrink ~ <number [0,∞]> ~ 1
-flex-wrap ~ nowrap | wrap | wrap-reverse ~ nowrap
+flex-wrap ~ nowrap | [ wrap | wrap-reverse ] || balance ~ nowrap
+flex-line-count ~ <integer [1,∞]> ~ 1
 float ~ none | left | right | inline-start | inline-end ~ none
 flood-color ~ <color> ~ black
 flood-opacity ~ <alpha> ~ 1
@@ -995,6 +996,7 @@ SERIAL.easing = ps => { const s = texts(ps)[0]; if (s === 'step-start') return [
 SERIAL['linear()'] = ps => { const out = []; let n = 0; const stops = []; let cur = []; for (const s of texts(ps)) if (s === ',') { stops.push(cur); cur = []; } else cur.push(s); stops.push(cur); if (stops.length < 1) return null; stops.forEach(st => { const v = st.find(x => !x.endsWith('%')), pc = st.filter(x => x.endsWith('%')); if (n++) out.push(','); out.push(v, ...pc); }); return out; };
 SERIAL['baseline-position'] = ps => { const s = texts(ps); return s.includes('last') ? ['last baseline'] : ['baseline']; };
 SERIAL["'justify-items"] = ps => { const s = texts(ps); return s; };
+SERIAL["'flex-wrap"] = ps => { const s = texts(ps); return s.length === 2 && s[0] === 'wrap' ? ['balance'] : s; };
 SERIAL["'grid-auto-flow"] = ps => { const s = texts(ps); return s.length === 2 && s[0] === 'row' ? ['dense'] : s; };
 SERIAL["'contain"] = ps => { const s = texts(ps).join(' '); return [!CSSV.computed() ? s : s === 'size layout style paint' ? 'strict' : s === 'layout style paint' ? 'content' : s]; };
 SERIAL["'scroll-snap-type"] = ps => { const s = texts(ps); return s[1] === 'proximity' ? [s[0]] : s; };

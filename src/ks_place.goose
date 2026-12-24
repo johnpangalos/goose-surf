@@ -1357,7 +1357,7 @@ fn static_side(es: Es&, c: i64, col: bool) -> f64, f64, f64 {
         return at, size, align_share(W_START, back != rev, own);
     }
     let al = item_align(es, b, c);
-    let flip = s_kw(es, p.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let flip = flex_wraps_back(es, p.st);
     if flip && (al == W_FLEX_END || al == W_FLEX_START || al == W_STRETCH) { return at, size, align_share(al, !back, own); }
     return at, size, align_share(al, back, own);
 }
@@ -3930,7 +3930,7 @@ fn scrolls_back(es: Es&, b: i64, scroller: bool) -> i64 {
     let row = flex_is_row(es, b);
     let dir = s_kw(es, x.st, X_FLEX_DIRECTION);
     let rev = dir == W_ROW_REVERSE || dir == W_COLUMN_REVERSE;
-    let flip = s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP_REVERSE;
+    let flip = flex_wraps_back(es, x.st);
     let across = if row { rev } else { flip };
     let down = if row { flip } else { rev };
     return (if across != rtl { 1 } else { 0 }) | (if down { 2 } else { 0 });

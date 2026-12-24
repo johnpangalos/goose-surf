@@ -966,7 +966,7 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
     var c = x.first;
     // Search for an earlier break in physical row order. A reversed
     // wrap puts the preceding row later in the box tree.
-    if fixed && x.kind == BX_FLEX && flex_is_row(es, b) && s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP_REVERSE {
+    if fixed && x.kind == BX_FLEX && flex_is_row(es, b) && flex_wraps_back(es, x.st) {
         let mark = es.gstack.len;
         while c >= 0 { es.gstack.push(c); c = es.boxes[c].next; }
         var i = es.gstack.len;
@@ -2519,7 +2519,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     // continuous flow offset. Add only the slices with real children
     // past that border, using col_end below.
     if cut && x.kind == BX_FLEX && !s_auto(es, x.st, X_HEIGHT) && flex_is_row(es, c) && es.cut_h > 0.0 &&
-            s_kw(es, x.st, X_FLEX_WRAP) == W_WRAP {
+            s_kw(es, x.st, X_FLEX_WRAP) != W_NOWRAP && !flex_wraps_back(es, x.st) {
         while z > k && x.h + my - column_y(es, k) <= ((z - k) as f64) * es.cut_h { z -= 1; }
     }
     let last = z;
