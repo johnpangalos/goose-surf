@@ -382,7 +382,20 @@ fn column_row_trailing_margin(es: Es&, b: i64, edge: f64) -> bool {
     }
     return false;
 }
-// What of c, whose parent is at oy, has to be kept whole.
+// How much of a column there is for what is at top, and how much of that is
+// left there. Borders repeated before it took up room as well.
+fn column_room(es: const Es&, top: f64) -> f64, f64 {
+    let y = top + es.clone_extra;
+    if es.clone_edge <= 0.0 { return es.lane_h, es.lane_h - (y - floor(y / es.lane_h) * es.lane_h); }
+    // The boxes around it have borders at both ends of every column.
+    let start = es.clone_from;
+    let lane = max(1.0, es.lane_h - es.clone_edge);
+    let first = es.lane_h - (start - floor(start / es.lane_h) * es.lane_h) - es.clone_foot;
+    let used = y - start;
+    if used < first { return lane, first - used; }
+    let past = used - first;
+    return lane, lane - (past - floor(past / lane) * lane);
+}
 // The height of a border box takes in the borders that it repeats. So less
 // of it is left for contents, and what follows moves up.
 fn clone_border_box(es: Es&, c: i64, top: f64) {
@@ -390,9 +403,9 @@ fn clone_border_box(es: Es&, c: i64, top: f64) {
     if es.lane_h <= 0.0 || x.out != 0 || s_auto(es, x.st, X_HEIGHT) || s_kw(es, x.st, X_BOX_SIZING) != W_BORDER_BOX ||
         x.ext >= 0 && es.b_ext[x.ext].clone_h == x.h { return; }
     let edges = lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x);
-    let room = es.lane_h - (top - floor(top / es.lane_h) * es.lane_h);
-    if x.h <= room + 0.01 || edges >= es.lane_h || x.first >= 0 && x.h <= es.lane_h { return; }
-    let less = min(ceil((x.h - room) / es.lane_h - 0.001) * edges, x.h - edges);
+    let lane, room = column_room(es, top);
+    if x.h <= room + 0.01 || edges >= lane { return; }
+    let less = min(ceil((x.h - room) / lane - 0.001) * edges, x.h - edges);
     if less <= 0.0 { return; }
     es.boxes[c].h -= less;
     let ext = bx_ext_at(es, c);
@@ -408,6 +421,7 @@ fn clone_border_box(es: Es&, c: i64, top: f64) {
         b = parent;
     }
 }
+// What of c, whose parent is at oy, has to be kept whole.
 recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = false) {
     var x = es.boxes[c];
     if x.kind == BX_INLINE {
@@ -487,6 +501,13 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
     else {
         let clones = clones_edges(es, c);
         let clone = es.cut_clones.len;
+        let counts = clones && es.lane_h > 0.0;
+        if counts {
+            // A box without room for its first line starts in the next column.
+            let lane, room = column_room(es, top);
+            let first = if x.ifc && lb_ln_n(es, x) > 0 { es.col_lines[lb_ln(es, x)].y1 } else { lb_pt(es, x) + lb_bt(es, x) };
+            if room < lane && first + lb_pb(es, x) + lb_bb(es, x) > room + 0.01 { es.clone_extra += room; }
+        }
         if clones { clone_border_box(es, c, top); x = es.boxes[c]; }
         let outer_clone = es.clone_up;
         if clones {
@@ -494,8 +515,27 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                 before: lb_pt(es, x) + lb_bt(es, x), after: lb_pb(es, x) + lb_bb(es, x) });
             es.clone_up = clone;
         }
+        var lane = 0.0;
+        var room = 0.0;
+        if counts { let whole, left = column_room(es, top); lane = whole; room = left; }
+        let edge = es.clone_edge;
+        let foot = es.clone_foot;
+        if counts {
+            if edge <= 0.0 { es.clone_from = top + es.clone_extra; }
+            es.clone_foot += lb_pb(es, x) + lb_bb(es, x);
+            es.clone_edge += lb_pt(es, x) + lb_bt(es, x) + lb_pb(es, x) + lb_bb(es, x);
+        }
         cut_inside(es, c, top, fixed);
         es.clone_up = outer_clone;
+        // The boxes in it can have become shorter, and it with them.
+        if clones { es.cut_clones[clone].y1 = top + es.boxes[c].h; }
+        if counts {
+            let edges = es.clone_edge - edge;
+            es.clone_edge = edge;
+            es.clone_foot = foot;
+            let over = es.boxes[c].h - room;
+            if over > 0.01 && edges < lane { es.clone_extra += ceil(over / (lane - edges) - 0.001) * edges; }
+        }
         if es.cut_units.len == m { if x.h > 0.0 { cut_unit(es, top, top + x.h, true); } }
         else {
             let leading = es.cut_units[m].y0 > top + lb_pt(es, x) + lb_bt(es, x) + 0.01;
@@ -525,7 +565,10 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
             }
             // The trailing decoration of a cloned fragment cannot be
             // separated from its final child, even for an oversized float.
-            if lb_pb(es, x) + lb_bb(es, x) > 0.0 && (!fixed || !es.cut_units[l].whole ||
+            // Room that a height leaves between them can be.
+            let spare = !x.anon && !s_auto(es, x.st, X_HEIGHT) && x.kind == BX_BLOCK &&
+                es.cut_units[l].y1 < end - lb_pb(es, x) - lb_bb(es, x) - 0.01;
+            if !spare && lb_pb(es, x) + lb_bb(es, x) > 0.0 && (!fixed || !es.cut_units[l].whole ||
                     es.cut_units[l].monolith && !x.anon && column_clone(es, x.st)) {
                 es.cut_units[l].y1 = max(es.cut_units[l].y1, end);
             }
@@ -578,6 +621,13 @@ recursive fn cut_box(es: Es&, c: i64, oy: f64, fixed: bool, positioned: bool = f
                 kept += 1;
             }
             es.cut_units.resize(kept);
+            // Nor do borders past the end of a clipped box repeat.
+            if clipped {
+                for i in clone..es.cut_clones.len {
+                    es.cut_clones[i].y0 = min(es.cut_clones[i].y0, end);
+                    es.cut_clones[i].y1 = min(es.cut_clones[i].y1, end);
+                }
+            }
             // An item starting exactly at the border can still
             // produce a zero-height continuation of its parent.
             if (constrained || continuation >= end) && continuation > top {
@@ -1078,7 +1128,7 @@ recursive fn cut_inside(es: Es&, b: i64, top: f64, fixed: bool) {
             // Relax line-count constraints when the group cannot
             // fit even in an empty column. Keep each line intact.
             if grows && es.lane_h > 0.0 && e > i + 1 &&
-                es.col_lines[lb_ln(es, x) + e - 1].y1 - a.y0 > es.lane_h + 0.01 { e = i + 1; }
+                es.col_lines[lb_ln(es, x) + e - 1].y1 - a.y0 > es.lane_h - es.clone_edge + 0.01 { e = i + 1; }
             let z = es.col_lines[lb_ln(es, x) + e - 1];
             cut_unit(es, top + a.y0, top + z.y1, false);
             let k = es.cut_units.len - 1;
@@ -1172,8 +1222,33 @@ fn cut_at(es: Es&, um: i64, s0: f64, s1: f64, height: f64, limit_at: i64 = -1, i
                 foot = full - to;
                 brk = to;
             }
-            // There is always room for some of the contents.
-            if brk < s + 1.0 { brk = min(full, s + 1.0); if full < s + 1.0 { brk = s + 1.0; } }
+            // There is always room for some of the contents: the first line or
+            // picture of a box that is in this column from its top.
+            var line = 1.0e18;
+            for i in um..es.cut_units.len {
+                let u = es.cut_units[i];
+                if u.whole && u.y0 <= s + eps && u.y1 >= s + 1.0 { line = min(line, u.y1); }
+            }
+            if brk < line - eps && line < 1.0e17 {
+                var held = false;
+                for i in 0..es.cut_clones.len {
+                    let q = es.cut_clones[i];
+                    if q.unit >= um && q.y0 <= s + eps && q.y1 > line - eps { held = true; break; }
+                }
+                if held {
+                    short = min(short, line - brk);
+                    brk = line;
+                    // The ends of boxes without more contents come with it.
+                    var i = es.cut_clones.len;
+                    while i > 0 && es.cut_clones[i - 1].unit >= um {
+                        i -= 1;
+                        let q = es.cut_clones[i];
+                        if clone_open(q, brk) && q.y1 - q.after <= brk + eps { brk = q.y1; }
+                    }
+                    es.cuts[current].whole_end = brk;
+                }
+            }
+            if brk < s + 1.0 { brk = s + 1.0; }
         }
         var forced = false;
         var row_start = false;
@@ -3330,6 +3405,9 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) ->
         // up to what goes across all of them
         let um = es.cut_units.len;
         es.cut_next = false;
+        es.clone_extra = 0.0;
+        es.clone_edge = 0.0;
+        es.clone_foot = 0.0;
         let from = c;
         var prev: i64 = -1; // the last box before that
         if from == es.boxes[b].first && es.boxes[b].ifc { cut_inside(es, b, 0.0, full && ch >= 0.0); while c >= 0 { c = es.boxes[c].next; } }
