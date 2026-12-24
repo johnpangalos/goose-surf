@@ -1558,7 +1558,6 @@ recursive fn wrap_table(es: Es&, b: i64, k: i64) {
             run = -1;
             box_append(es, b, c);
         }
-        else if es.boxes[c].out != 0 && run < 0 { box_append(es, b, c); }
         else {
             if run < 0 {
                 var kind = BX_ROW;
@@ -1729,7 +1728,7 @@ recursive fn sized_width(es: Es&, b: i64, p: i64, v: CVal, cbw: f64) -> f64 {
     if cbw < 0.0 { return -1.0; }
     let avail = cbw - bx_ml(es, b) - bx_mr(es, b);
     var size = -1.0;
-    if k == W_STRETCH { size = max(edge, avail); }
+    if k == W_STRETCH { size = max(edge, fill_width(es, b, cbw)); }
     if k == W_AUTO {
         let in_row = x.parent >= 0 && es.boxes[x.parent].kind == BX_FLEX && flex_is_row(es, x.parent);
         let ratio = (layout_flags(es, x.st) & LF_NO_ASPECT) == 0;
@@ -1785,6 +1784,43 @@ recursive fn width_prop(es: Es&, b: i64, p: i64, cbw: f64) -> f64 {
     return max(w, 0.0) + e;
 }
 fn fills_up(k: i64) -> bool { return k == W_STRETCH || k == W_FILL_AVAILABLE; }
+// Whether the size p of a style, X_WIDTH or X_HEIGHT, or its limits are as
+// large as the space there is.
+fn fills_axis(es: const Es&, st: i64, p: i64) -> bool {
+    for i in 3 {
+        let v = sv(es, st, p + i * 2);
+        if v.k == CV_SIZE && v.b as i64 == W_STRETCH || v.k == CV_KW && fills_up(v.s) { return true; }
+    }
+    return false;
+}
+// The border-box size with which b fills the space it is given. An
+// absolutely positioned box fills what its insets leave.
+fn fill_width(es: const Es&, b: i64, cbw: f64) -> f64 {
+    if es.fill_box == b { return max(es.fill_w, hedge(es, b)); }
+    return max(cbw - bx_ml(es, b) - bx_mr(es, b), hedge(es, b));
+}
+// A margin that may collapse through the containing block's edge takes no
+// space inside it, whether or not anything there keeps it from collapsing.
+fn fill_height(es: const Es&, b: i64, cbh: f64) -> f64 {
+    let e = sizing_vedge(es, b);
+    if es.fill_box == b && es.fill_h >= 0.0 { return max(es.fill_h, e); }
+    var above = bx_mt(es, b);
+    var below = bx_mb(es, b);
+    if es.boxes[b].out == 0 && !es.boxes[b].inl {
+        var p = es.boxes[b].parent;
+        while p >= 0 && es.boxes[p].kind == BX_BLOCK && !es.boxes[p].inl &&
+                (es.boxes[p].anon && !is_bfc(es, p, true) || !es.boxes[p].anon && s_kw(es, es.boxes[p].st, X_DISPLAY) == W_INLINE) { p = es.boxes[p].parent; }
+        if p >= 0 && !is_bfc(es, p, true) {
+            // A box laid out on its own axes can run against its parent.
+            let against = es.axis_box >= 0 && es.boxes[p].st >= 0 && (writing_axis(aligned_mode(es, p)) > 0) != es.axis_lr;
+            let open_t = bx_bt(es, p) + bx_pt(es, p) == 0.0;
+            let open_b = bx_bb(es, p) + bx_pb(es, p) == 0.0;
+            if if against { open_b } else { open_t } { above = 0.0; }
+            if if against { open_t } else { open_b } { below = 0.0; }
+        }
+    }
+    return max(cbh - above - below, e);
+}
 // A legend displaces the content origin, but is not part of the
 // authored border. Its space comes out of a definite content height.
 fn sizing_vedge(es: const Es&, b: i64) -> f64 {
@@ -1822,7 +1858,7 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         var basis = 0.0;
         if k == W_STRETCH {
             if cbh < 0.0 { es.pct_miss += 1; return -1.0; }
-            basis = max(e, cbh - bx_mt(es, b) - bx_mb(es, b));
+            basis = fill_height(es, b, cbh);
         } else if k == W_AUTO || size_intrinsic(k) {
             if es.boxes[b].kind != BX_REPL { return -1.0; }
             let _nw, nh = natural_size(es, b);
@@ -1852,8 +1888,8 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         if p >= X_HEIGHT && fills_up(s_kw(es, st, p)) && (p == X_HEIGHT || p == X_MIN_HEIGHT || p == X_MAX_HEIGHT) {
             var pb = es.boxes[b].parent;
             while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
-            if cbh < 0.0 || pb >= 0 && es.boxes[pb].quirk_h { es.pct_miss += 1; return -1.0; }
-            return max(cbh - bx_mt(es, b) - bx_mb(es, b), sizing_vedge(es, b));
+            if cbh < 0.0 || pb >= 0 && es.boxes[pb].quirk_h && !quirk_body(es, pb) { es.pct_miss += 1; return -1.0; }
+            return fill_height(es, b, cbh);
         }
         return -1.0;
     }
@@ -1862,6 +1898,11 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         while pb >= 0 && es.boxes[pb].anon { pb = es.boxes[pb].parent; }
         let vp = sv(es, st, p);
         let pure_pct = vp.k == CV_LEN && vp.a == 0.0;
+        // Without a height to be a share of, a minimum keeps its fixed part.
+        if cbh < 0.0 && p == X_MIN_HEIGHT && vp.k == CV_LEN && vp.a > 0.0 && es.boxes[b].kind != BX_REPL {
+            es.pct_miss += 1;
+            return if border_sized(es, b) { max(vp.a, sizing_vedge(es, b)) } else { vp.a + sizing_vedge(es, b) };
+        }
         if cbh < 0.0 || (es.boxes[b].out == 0 && !pure_pct && pb >= 0 && es.boxes[pb].quirk_h) { es.pct_miss += 1; return -1.0; }
     }
     var h = s_len(es, st, p, cbh);
@@ -1877,6 +1918,14 @@ recursive fn intrinsic_free(es: Es&, b: i64) -> f64, f64 {
     es.free_box = was;
     return lo, hi;
 }
+// What a width of min-content and one of max-content are: with a ratio, both
+// come from the height.
+recursive fn content_widths(es: Es&, b: i64, ih: f64) -> f64, f64 {
+    let by = if es.boxes[b].kind == BX_REPL { -1.0 } else { ratio_width(es, b, ih) };
+    if by >= 0.0 { return by, by; }
+    let lo, hi = intrinsic_free(es, b);
+    return lo, hi;
+}
 // What an intrinsic keyword makes of min-width or max-width.
 recursive fn width_limit(es: Es&, b: i64, k: i64, cbw: f64) -> f64 {
     let lo, hi = intrinsic_free(es, b);
@@ -1884,25 +1933,41 @@ recursive fn width_limit(es: Es&, b: i64, k: i64, cbw: f64) -> f64 {
     if k == W_FIT_CONTENT && cbw >= 0.0 { return min(hi, max(lo, cbw - bx_ml(es, b) - bx_mr(es, b))); }
     return hi;
 }
+// The same for a picture, or -1 for one that is only a ratio and so has no
+// content size to be limited by. Its height goes through the ratio.
+recursive fn picture_limit(es: Es&, b: i64, k: i64, cbw: f64) -> f64 {
+    let ratio, border = preferred_ratio(es, b);
+    if ratio > 0.0 {
+        let h = height_prop(es, b, X_HEIGHT, es.ih);
+        if h >= 0.0 { return ratio_inline(es, b, h, ratio, border); }
+        if ratio_only(es, b) { return -1.0; }
+    }
+    return width_limit(es, b, k, cbw);
+}
 recursive fn clamp_w(es: Es&, b: i64, w0: f64, cbw: f64) -> f64 {
     if es.boxes[b].anon || (layout_flags(es, es.boxes[b].st) & LF_NO_CLAMP_W) != 0 { return max(w0, hedge(es, b)); }
     var w = w0;
+    let picture = es.boxes[b].kind == BX_REPL;
     let mx = width_prop(es, b, X_MAX_WIDTH, cbw);
     if mx >= 0.0 { w = min(w, mx); }
     else {
         let k = s_kw(es, es.boxes[b].st, X_MAX_WIDTH);
-        if fills_up(k) && cbw >= 0.0 { w = min(w, cbw - bx_ml(es, b) - bx_mr(es, b)); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT { w = min(w, width_limit(es, b, k, cbw)); }
+        if fills_up(k) && cbw >= 0.0 { w = min(w, fill_width(es, b, cbw)); }
+        if size_intrinsic(k) {
+            let by = if picture { picture_limit(es, b, k, cbw) } else { ratio_width(es, b, es.ih) };
+            if by >= 0.0 { w = min(w, by); }
+            else if !picture { w = min(w, width_limit(es, b, k, cbw)); }
+        }
     }
     let mn = width_prop(es, b, X_MIN_WIDTH, cbw);
     if mn >= 0.0 { w = max(w, mn); }
     else {
         let k = s_kw(es, es.boxes[b].st, X_MIN_WIDTH);
-        if fills_up(k) && cbw >= 0.0 { w = max(w, cbw - bx_ml(es, b) - bx_mr(es, b)); }
-        if k == W_MAX_CONTENT || k == W_FIT_CONTENT || k == W_MIN_CONTENT {
-            let by = ratio_width(es, b, es.ih);
+        if fills_up(k) && cbw >= 0.0 { w = max(w, fill_width(es, b, cbw)); }
+        if size_intrinsic(k) {
+            let by = if picture { picture_limit(es, b, k, cbw) } else { ratio_width(es, b, es.ih) };
             if by >= 0.0 { w = max(w, by); }
-            else { w = max(w, width_limit(es, b, k, cbw)); }
+            else if !picture { w = max(w, width_limit(es, b, k, cbw)); }
         }
     }
     return max(w, hedge(es, b));
@@ -1957,6 +2022,7 @@ recursive fn width_keyword(es: Es&, b: i64, avail: f64, cbw: f64 = -1.0) -> f64 
     let k = s_kw(es, es.boxes[b].st, X_WIDTH);
     if fills_up(k) && avail >= 0.0 { return max(avail, hedge(es, b)); }
     if k != W_MIN_CONTENT && k != W_MAX_CONTENT && k != W_FIT_CONTENT { return -1.0; }
+    if avail >= 0.0 && aspect_of(es, b) > 0.0 && ratio_only(es, b) && height_prop(es, b, X_HEIGHT, es.ih) < 0.0 { return -1.0; }
     let lo, hi = intrinsic_for_width(es, b, cbw);
     if k == W_MIN_CONTENT { return lo; }
     if k == W_MAX_CONTENT { return hi; }
@@ -1979,20 +2045,21 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if kind == BX_BLOCK && node_code(es, es.boxes[b].node) == HT_FRAMESET { return es.vw; }
     let ml = bx_ml(es, b);
     let mr = bx_mr(es, b);
-    if kind == BX_BLOCK && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) != 0 && !is_el(es, es.boxes[b].node, A_BUTTON) { return max(cbw - ml - mr, hedge(es, b)); }
+    if kind == BX_BLOCK && (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) != 0 && !is_el(es, es.boxes[b].node, A_BUTTON) { return fill_width(es, b, cbw); }
+    let avail = if es.fill_box == b { es.fill_w } else { cbw - ml - mr };
     var w = width_prop(es, b, X_WIDTH, cbw);
-    if w < 0.0 { w = width_keyword(es, b, cbw - ml - mr, cbw); }
+    if w < 0.0 { w = width_keyword(es, b, avail, cbw); }
     if w < 0.0 && kind == BX_REPL { w = replaced_width(es, b, cbw); }
     // Block-level buttons and selects still use fit-content for auto width.
     if w < 0.0 && (is_el(es, es.boxes[b].node, A_SELECT) || is_el(es, es.boxes[b].node, A_BUTTON)) {
-        w = fit_width(es, b, cbw, cbw - ml - mr);
+        w = fit_width(es, b, cbw, avail);
     }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
-    if w < 0.0 && kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, cbw - ml - mr)); if endless_table(es, b) { w = max(lo, cbw - ml - mr); } }
+    if w < 0.0 && kind == BX_TABLE { let lo, hi = intrinsic(es, b); w = min(hi, max(lo, avail)); if endless_table(es, b) { w = max(lo, avail); } }
     if w < 0.0 && vertical_context(es, b) { w = vertical_size(es, b, -1.0, -1.0, es.ih); }
     let auto_w = w < 0.0;
     if auto_w {
-        w = cbw - ml - mr;
+        w = avail;
         if kind != BX_REPL && (layout_flags(es, es.boxes[b].st) & LF_NO_ASPECT) == 0 {
             let r, border = preferred_ratio(es, b);
             if r > 0.0 { w = ratio_width_limits(es, b, w, es.ih, r, border); }
@@ -2000,7 +2067,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     }
     w = clamp_w(es, b, w, cbw);
     if kind == BX_TABLE && !vertical_context(es, b) { w = max(w, table_least(es, b)); }
-    if auto_w && w >= cbw - ml - mr - 0.001 { return w; }
+    if auto_w && w >= avail - 0.001 || es.fill_box == b { return w; }
     let st = es.boxes[b].st;
     let la = s_kw(es, st, X_MARGIN_LEFT) == W_AUTO;
     let ra = s_kw(es, st, X_MARGIN_RIGHT) == W_AUTO;
@@ -2065,7 +2132,18 @@ fn ratio_block(es: const Es&, b: i64, w: f64, r: f64, border: bool) -> f64 {
 recursive fn fit_width(es: Es&, b: i64, cbw: f64, avail: f64) -> f64 {
     var w = width_prop(es, b, X_WIDTH, cbw);
     if w < 0.0 { w = width_keyword(es, b, avail, cbw); }
-    if w < 0.0 && es.boxes[b].kind == BX_REPL { w = replaced_width(es, b, cbw); }
+    if w < 0.0 && es.boxes[b].kind == BX_REPL {
+        let box = es.fill_box;
+        let was = es.fill_w;
+        let old_h = es.fill_h;
+        es.fill_box = b;
+        es.fill_w = avail;
+        es.fill_h = -1.0;
+        w = replaced_width(es, b, cbw);
+        es.fill_box = box;
+        es.fill_w = was;
+        es.fill_h = old_h;
+    }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
     if w < 0.0 {
         let lo, hi = intrinsic_for_width(es, b, cbw);
@@ -2623,10 +2701,15 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
         }
         return w0;
     }
-    // with a ratio but no size of its own, an svg takes the width there is
     let shape = image_size(es, b).flags;
-    let svg_no_own = es.boxes[b].ctl == CT_OTHER && es.nodes[es.boxes[b].node].ns == 1 && svg_attr_px(es, b, es.boxes[b].node, A_WIDTH) < 0.0 && svg_attr_px(es, b, es.boxes[b].node, A_HEIGHT) < 0.0;
-    if r > 0.0 && cbw >= 0.0 && ((shape == 0) || svg_no_own) { return max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
+    if r > 0.0 && ratio_only(es, b) && (cbw >= 0.0 || !s_pct(es, es.boxes[b].st, X_WIDTH)) {
+        // It takes the width there is, and asks for none.
+        var room = 0.0;
+        if es.fill_box == b { room = max(0.0, es.fill_w); }
+        else if cbw >= 0.0 { room = max(0.0, cbw - bx_ml(es, b) - bx_mr(es, b)); }
+        else { room = hedge(es, b); }
+        return if h < 0.0 { ratio_width_limits(es, b, room, es.ih, r, border) } else { room };
+    }
     let nw, nh = natural_size(es, b);
     if r > 0.0 && h < 0.0 {
         // CSS Sizing 4: transfer block min/max constraints through the preferred aspect ratio.
@@ -2646,11 +2729,31 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
     }
     return nw + hedge(es, b);
 }
+// Whether a picture has a ratio at most, and no size of its own.
+fn ratio_only(es: Es&, b: i64) -> bool {
+    if es.boxes[b].kind != BX_REPL { return false; }
+    let contained = sizeless(es, b);
+    if contained & 1 != 0 && contained_length(es, b, false) >= 0.0 || contained & 2 != 0 && contained_length(es, b, true) >= 0.0 { return false; }
+    if image_size(es, b).flags == 0 { return true; }
+    let n = es.boxes[b].node;
+    return es.boxes[b].ctl == CT_OTHER && es.nodes[n].ns == 1 && svg_attr_px(es, b, n, A_WIDTH) < 0.0 && svg_attr_px(es, b, n, A_HEIGHT) < 0.0;
+}
+// The width of a replaced box had it none of its own.
+fn replaced_free(es: Es&, b: i64, cbh: f64) -> f64 {
+    let h = height_prop(es, b, X_HEIGHT, cbh);
+    if h < 0.0 {
+        if aspect_of(es, b) > 0.0 && ratio_only(es, b) { return hedge(es, b); }
+        let w, _h = natural_size(es, b);
+        return w + hedge(es, b);
+    }
+    return replaced_least(es, b, cbh);
+}
 // What a replaced box's content asks of its width, whatever the width it's given.
 fn replaced_least(es: Es&, b: i64, cbh: f64) -> f64 {
     let r, border = preferred_ratio(es, b);
     let h = height_prop(es, b, X_HEIGHT, cbh);
     if r > 0.0 && h >= 0.0 { return ratio_inline(es, b, h, r, border); }
+    if r > 0.0 && ratio_only(es, b) { return hedge(es, b); }
     let w, _h = natural_size(es, b);
     return w + hedge(es, b);
 }
@@ -2685,13 +2788,15 @@ fn sized_contributions(es: Es&, b: i64, v: CVal, lo: f64, hi: f64) -> f64, f64 {
     if a == z { return mn, mn; }
     return mn, sized_box(es, b, v, z, edge, 0.0);
 }
+// Only a share of the inline size can shrink away, not one of a block size.
+fn own_vertical(es: const Es&, b: i64) -> bool { return es.axis_box < 0 && writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) != 0; }
 // Min-content and max-content border-box widths.
 recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     let free = es.free_box == b;
     es.free_box = -1;
     if !free && bx_imin(es, b) >= 0.0 && bx_imh(es, b) == es.ih && b != es.stretch_box { return bx_imin(es, b), bx_imax(es, b); }
     let ih = es.ih;
-    if bx_pl(es, b) == 0.0 && bx_pr(es, b) == 0.0 && bx_ml(es, b) == 0.0 { box_edges(es, b, 0.0); }
+    if bx_pl(es, b) == 0.0 && bx_pr(es, b) == 0.0 && bx_ml(es, b) == 0.0 && bx_pt(es, b) == 0.0 && bx_pb(es, b) == 0.0 { box_edges(es, b, 0.0); }
     var lo = 0.0;
     var hi = 0.0;
     let e = hedge(es, b);
@@ -2700,20 +2805,22 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         (!s_pct(es, es.boxes[b].st, X_WIDTH) || size_intrinsic(s_kw(es, es.boxes[b].st, X_MIN_WIDTH))) {
         fixed = ratio_width(es, b, ih);
     }
-    if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) { lo = e; } }
+    if fixed >= 0.0 { lo = fixed; hi = fixed; if es.boxes[b].kind == BX_REPL && s_pct(es, es.boxes[b].st, X_MAX_WIDTH) && !own_vertical(es, b) { lo = e; } }
     else if vertical_context(es, b) {
         lo = vertical_size(es, b, -1.0, -1.0, ih);
         hi = lo;
     }
     else if es.boxes[b].kind == BX_REPL {
-        let w = replaced_width(es, b, -1.0);
+        let w = if free { replaced_free(es, b, ih) } else { replaced_width(es, b, -1.0) };
         lo = w; hi = w;
-        if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) { lo = e; }
+        // A control given a share of the width has no least width of its own.
+        let control = es.boxes[b].ctl != CT_IMG && es.boxes[b].ctl != CT_OTHER;
+        if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) && (!free || control) || !free && s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) && !own_vertical(es, b) { lo = e; }
     }
     else {
         if !es.boxes[b].anon {
             let h = height_prop(es, b, X_HEIGHT, ih);
-            if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else if b == es.stretch_box { es.ih = max(0.0, es.stretch_h - vedge(es, b)); } else { es.ih = -1.0; }
+            if h >= 0.0 { es.ih = max(0.0, clamp_h(es, b, h, ih) - vedge(es, b)); } else if b == es.stretch_box { es.ih = max(0.0, es.stretch_h - vedge(es, b)); } else if !quirk_height(es, b) || es.boxes[b].parent < 0 || !es.boxes[b].inl && es.boxes[es.boxes[b].parent].kind != BX_BLOCK { es.ih = -1.0; }
         }
         var a = 0.0;
         var z = 0.0;
@@ -2775,22 +2882,23 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
         // What the contents alone make of a width has no limits.
         let mx = if free { -1.0 } else { width_prop(es, b, X_MAX_WIDTH, -1.0) };
         if mx >= 0.0 { lo = min(lo, mx); hi = min(hi, mx); }
-        else if !free && vmax.k == CV_KW && (vmax.s == W_MIN_CONTENT || vmax.s == W_MAX_CONTENT) {
-            let a, z = intrinsic_free(es, b);
-            let lim = if vmax.s == W_MIN_CONTENT { a } else { z };
-            lo = min(lo, lim); hi = min(hi, lim);
+        else if !free && vmax.k == CV_KW && size_intrinsic(vmax.s) {
+            let a, z = content_widths(es, b, ih);
+            lo = min(lo, if vmax.s == W_MAX_CONTENT { z } else { a });
+            hi = min(hi, if vmax.s == W_MIN_CONTENT { a } else { z });
         }
         else if !free && vmax.k == CV_SIZE && vmax.b >= 0.0 {
             let a, z = intrinsic_free(es, b);
             let l1, h1 = sized_contributions(es, b, vmax, a, z);
             lo = min(lo, l1); hi = min(hi, h1);
         }
-        let mn = if free { -1.0 } else { width_prop(es, b, X_MIN_WIDTH, -1.0) };
+        // A percentage of a width that isn't known yet counts for nothing.
+        let mn = if free { -1.0 } else { width_prop(es, b, X_MIN_WIDTH, if s_pct(es, st, X_MIN_WIDTH) { 0.0 } else { -1.0 }) };
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
-        else if !free && vmin.k == CV_KW && (vmin.s == W_MIN_CONTENT || vmin.s == W_MAX_CONTENT) {
-            let a, z = intrinsic_free(es, b);
-            let lim = if vmin.s == W_MIN_CONTENT { a } else { z };
-            lo = max(lo, lim); hi = max(hi, lim);
+        else if !free && vmin.k == CV_KW && size_intrinsic(vmin.s) {
+            let a, z = content_widths(es, b, ih);
+            lo = max(lo, if vmin.s == W_MAX_CONTENT { z } else { a });
+            hi = max(hi, if vmin.s == W_MIN_CONTENT { a } else { z });
         }
         else if !free && vmin.k == CV_SIZE && vmin.b >= 0.0 {
             let a, z = intrinsic_free(es, b);
@@ -2798,7 +2906,15 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             lo = max(lo, l1); hi = max(hi, h1);
         }
     }
-    if free { return lo, max(lo, hi); }
+    if free {
+        // A least height goes through the ratio of a picture.
+        if es.boxes[b].kind == BX_REPL {
+            let ratio, border = preferred_ratio(es, b);
+            let least = if ratio > 0.0 { height_prop(es, b, X_MIN_HEIGHT, ih) } else { -1.0 };
+            if least >= 0.0 { hi = max(hi, ratio_inline(es, b, least, ratio, border)); lo = max(lo, ratio_inline(es, b, least, ratio, border)); }
+        }
+        return lo, max(lo, hi);
+    }
     bx_set_imh(es, b, ih);
     bx_set_imin(es, b, lo);
     bx_set_imax(es, b, max(lo, hi));
@@ -2880,17 +2996,18 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         var at_start = true;
         var hang = 0.0;     // the spaces each ends with so far
         var tail = 0.0;
+        var shut = -1.0;    // what the segment before a break came to, when nothing follows yet
         let qcell = es.quirks && is_cell(es, b) && s_auto(es, es.boxes[b].st, X_WIDTH);
         for i in mark..es.items.len {
             let it = es.items[i];
             if it.k == IT_BR { lo = max(lo, seg - tail); hi = max(hi, line - hang); seg = hard; line = hard; at_start = true; hang = 0.0; tail = 0.0; continue; }
-            if it.k == IT_WBR { if it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; } continue; }
+            if it.k == IT_WBR { if it.wrap { lo = max(lo, seg - tail); shut = seg - tail; seg = soft; tail = 0.0; } continue; }
             if it.k == IT_FLOAT { lo = max(lo, it.m); if clears(es, it.box) { hi = max(hi, line - hang); line = 0.0; hang = 0.0; } line += it.w; continue; }
             if it.k == IT_ABS { continue; }
             if it.k == IT_SPACE {
                 line += it.w;
                 hang += it.w;
-                if it.wrap { lo = max(lo, seg - tail); seg = soft; tail = 0.0; } else { seg += it.w; tail += it.w; }
+                if it.wrap { lo = max(lo, seg - tail); if seg > soft { shut = seg - tail; } seg = soft; tail = 0.0; } else { seg += it.w; tail += it.w; }
                 continue;
             }
             if hanging_separator(es, b, it) {
@@ -2900,6 +3017,14 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 else { seg += it.w; tail += it.w; }
                 continue;
             }
+            // An edge that closes after a break stays with what is before it.
+            if it.k == IT_CLOSE && shut >= 0.0 {
+                shut = up64(shut) + it.w;
+                lo = max(lo, shut);
+                line = up64(line) + it.w;
+                continue;
+            }
+            shut = -1.0;
             if (it.k == IT_ATOM && follows_text(es, i, mark)) ||
                 (it.k == IT_OPEN || it.k == IT_CLOSE) &&
                     (lb_mst(es, es.boxes[it.box]) >= 0 || font_size_boundary(es, it.box) ||
@@ -2918,7 +3043,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 at_start = false;
                 tail = 0.0;
                 seg += it.m;
-                if it.wrap && stuck & 2 == 0 { lo = max(lo, seg); seg = soft; }
+                if it.wrap && stuck & 2 == 0 { lo = max(lo, seg); shut = seg; seg = soft; }
                 line += it.w; continue; }
             // Breaking after initial preserved whitespace would leave
             // a ruby annotation above an empty first line.
@@ -2945,7 +3070,7 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 seg += it.w;
                 line += it.w;
             }
-            if it.brk && it.wrap { lo = max(lo, seg + it.m); seg = soft; }
+            if it.brk && it.wrap { lo = max(lo, seg + it.m); shut = seg + it.m; seg = soft; }
         }
         lo = max(lo, seg - tail);
         hi = max(lo, max(hi, line - hang));
@@ -2975,7 +3100,8 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     var past = 0.0;
     var n: i64 = 0;
     var fl_lo = 0.0;
-    var fl_hi = 0.0;
+    var fl_left = 0.0;
+    var fl_right = 0.0;
     let across = in_columns(es, b);
     var span_lo = 0.0;
     var span_hi = 0.0;
@@ -3062,8 +3188,15 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
                 lo = max(lo, a + m);
                 hi = past + wide;
             }
-            else if out_ > 0 { fl_lo = max(fl_lo, a + m); if clears(es, c) { hi = max(hi, fl_hi); fl_hi = 0.0; } fl_hi += z + m; }
+            else if out_ > 0 { fl_lo = max(fl_lo, a + m); if clears(es, c) { hi = max(hi, fl_left + fl_right); fl_left = 0.0; fl_right = 0.0; } if out_ == 1 { fl_left += max(0.0, z + m); } else { fl_right += max(0.0, z + m); } hi = max(hi, fl_left + fl_right); }
             else if across && spans_columns(es, c) { span_lo = max(span_lo, a + m); span_hi = max(span_hi, z + m); }
+            else if (fl_left > 0.0 || fl_right > 0.0) && (is_bfc(es, c) || es.boxes[c].anon && es.boxes[c].ifc && !holds_break(es, c)) {
+                // It goes beside the floats.
+                lo = max(lo, a + m);
+                hi = max(hi, fl_left + fl_right + z + m);
+                fl_left = 0.0;
+                fl_right = 0.0;
+            }
             else { lo = max(lo, a + m); hi = max(hi, z + m); }
         }
         c = es.boxes[c].next;
@@ -3088,11 +3221,17 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
     }
     es.span_lo = span_lo;
     es.span_hi = span_hi;
-    return max(lo, fl_lo), max(hi, fl_hi);
+    return max(lo, fl_lo), hi;
+}
+
+fn holds_break(es: const Es&, b: i64) -> bool {
+    var c = es.boxes[b].first;
+    while c >= 0 { if es.boxes[c].kind == BX_BR || es.boxes[c].kind == BX_INLINE { return true; } c = es.boxes[c].next; }
+    return false;
 }
 
 // ------------------------------------------------------------------ layout
-fn is_bfc(es: const Es&, b: i64) -> bool {
+fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     if es.boxes[b].kind != BX_BLOCK { return true; }
     let parent = es.boxes[b].parent;
     // Anonymous table cells contain their children's margins just
@@ -3105,7 +3244,8 @@ fn is_bfc(es: const Es&, b: i64) -> bool {
     if node >= 0 && (control_container(es, b) || is_legend(es, b)) { return true; }
     let pk = es.boxes[parent].kind;
     if pk == BX_FLEX || pk == BX_GRID || pk == BX_ROW { return true; }
-    if es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
+    // Seen from a box inside it, the axes may be the ones of that box.
+    if !inside && es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
@@ -3126,6 +3266,10 @@ fn margin_join(a: f64, b: f64) -> f64 {
 }
 fn top_collapses(es: const Es&, b: i64) -> bool {
     return es.boxes[b].kind == BX_BLOCK && bx_pt(es, b) == 0.0 && bx_bt(es, b) == 0.0 && !is_bfc(es, b);
+}
+// In quirks mode percentage heights look past blocks without a height.
+fn quirk_height(es: const Es&, b: i64) -> bool {
+    return es.quirks && es.boxes[b].kind == BX_BLOCK && es.boxes[b].out < 3 && !is_cell(es, b);
 }
 fn quirk_body(es: const Es&, b: i64) -> bool {
     let n = es.boxes[b].node;
@@ -3212,11 +3356,70 @@ fn clears(es: const Es&, b: i64) -> bool {
     return s_kw(es, st, X_CLEAR) != W_NONE;
 }
 
+// Is the height of b limited by that of its contents?
+fn content_limited(es: const Es&, b: i64) -> bool {
+    let x = es.boxes[b];
+    if x.anon || (layout_flags(es, x.st) & LF_NO_CLAMP_H) != 0 || is_cell(es, b) { return false; }
+    if x.kind != BX_BLOCK && x.kind != BX_FLEX && x.kind != BX_GRID || vertical_context(es, b) { return false; }
+    return size_intrinsic(s_kw(es, x.st, X_MAX_HEIGHT)) || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT));
+}
+const NATURAL_TURN: u8 = 128;     // marks a LayMemo that holds only a natural height
+// How high the contents make b, which is h high itself. In a block they can
+// be shares of h.
+recursive fn natural_height(es: Es&, b: i64, bw: f64, h: f64, cbh: f64) -> f64 {
+    let x = es.boxes[b];
+    let flows = x.kind == BX_BLOCK && !vertical_context(es, b) && content_limited(es, b);
+    // Asked again for each layout of the box around it, which would double
+    // the work with every level of nesting.
+    let keep = flows && x.first >= 0 && es.floats.len == es.fl_mark &&
+        !es.paginating && !es.flow_reuse && es.subs.len == 0 && es.pad_shim_box < 0;
+    let turn = if es.axis_box < 0 { NATURAL_TURN } else { NATURAL_TURN + (if es.axis_lr { 2 } else { 1 }) + (if es.axis_sideways { 2 } else { 0 }) };
+    if keep {
+        while es.lay_last.len <= b { es.lay_last.push(-1); es.lay_debt.push(-1); }
+        var at = es.lay_last[b] as i64;
+        for _i in 16 {
+            if at < 0 { break; }
+            let m = es.lay_memos[at];
+            if m.turn == turn && m.bw == bw && m.bh == h && m.ih == es.ih { return m.h; }
+            at = m.prev as i64;
+        }
+    }
+    if flows {
+        lay(es, b, bw, h, cbh);
+        let natural = lb_cont(es, es.boxes[b]) + vedge(es, b);
+        if keep {
+            es.lay_memos.push(LayMemo { prev: es.lay_last[b], turn: turn, bw: bw, bh: h, ih: es.ih, h: natural });
+            es.lay_last[b] = es.lay_memos.len as i32 - 1;
+        }
+        return natural;
+    }
+    lay(es, b, bw, MEASURE_CONTENT, cbh);
+    return es.boxes[b].h;
+}
+// The height h within its limits, for contents that are `natural` high.
+fn content_clamp(es: Es&, b: i64, h: f64, natural: f64, cbh: f64) -> f64 {
+    let st = es.boxes[b].st;
+    var most = height_prop(es, b, X_MAX_HEIGHT, cbh);
+    if size_intrinsic(s_kw(es, st, X_MAX_HEIGHT)) { most = natural; }
+    var least = height_prop(es, b, X_MIN_HEIGHT, cbh);
+    if size_intrinsic(s_kw(es, st, X_MIN_HEIGHT)) { least = natural; }
+    var size = h;
+    if most >= 0.0 { size = min(size, most); }
+    return max(max(size, least), vedge(es, b));
+}
 // A content-based column flex basis ignores the preferred height.
 const MEASURE_CONTENT: f64 = -2.0;
 // Lay out b with border-box width bw. bh >= 0 forces the border-box height;
 // cbh is the containing block's height, or -1 when indefinite.
 recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
+    if bh == -1.0 && content_limited(es, b) {
+        let h = height_prop(es, b, X_HEIGHT, cbh);
+        if h >= 0.0 {
+            let natural = natural_height(es, b, bw, h, cbh);
+            lay(es, b, bw, content_clamp(es, b, h, natural, cbh), cbh);
+            return;
+        }
+    }
     let bfc = is_bfc(es, b);
     let li = es.boxes[b].lay;
     if li >= 0 {
@@ -3273,7 +3476,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     es.lay_depth -= 1;
     if kept && es.lay_paying != b {
         memo.h = es.boxes[b].h; memo.b0 = bx_b0(es, b); memo.b1 = bx_b1(es, b);
-        memo.mbo = bx_mbo(es, b); memo.cdy = bx_cdy(es, b); memo.pct = es.boxes[b].pct;
+        memo.mbo = bx_mbo(es, b); memo.cdy = bx_cdy(es, b); memo.cont = lb_cont(es, es.boxes[b]); memo.pct = es.boxes[b].pct;
         memo.prev = es.lay_last[b];
         es.lay_last[b] = es.lay_memos.len as i32;
         es.lay_memos.push(memo);
@@ -3299,7 +3502,7 @@ fn lay_known(es: Es&, b: i64, want: const LayMemo&) -> bool {
         let m = es.lay_memos[at];
         if m.bw == want.bw && m.bh == want.bh && m.cbh == want.cbh && m.ih == want.ih && m.known == want.known && m.turn == want.turn && same_edges(m.edges, want.edges) {
             es.boxes[b].w = m.bw; es.boxes[b].h = m.h;
-            bx_set_b0(es, b, m.b0); bx_set_b1(es, b, m.b1); bx_set_mbo(es, b, m.mbo); bx_set_cdy(es, b, m.cdy);
+            bx_set_b0(es, b, m.b0); bx_set_b1(es, b, m.b1); bx_set_mbo(es, b, m.mbo); bx_set_cdy(es, b, m.cdy); bx_set_cont(es, b, m.cont);
             bx_set_lw(es, b, m.bw); bx_set_lh(es, b, m.bh); bx_set_lc(es, b, m.cbh);
             es.boxes[b].pct = m.pct;
             if m.pct { es.pct_miss += 1; }
@@ -3522,11 +3725,11 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     es.boxes[b].quirk_h = false;
     if h >= 0.0 && es.boxes[b].known != 2 { ch = max(0.0, h - ve); }
     else if kind == BX_BLOCK && (anon || s_kw(es, st, X_DISPLAY) == W_INLINE) { ch = cbh; }
-    else if es.quirks && kind == BX_BLOCK && out_ == 0 && !inl {
+    else if quirk_height(es, b) {
         // percentage heights look past auto-height blocks, up to the viewport
         es.boxes[b].quirk_h = true;
         if parent < 0 { ch = max(0.0, es.icb.h - bx_mt(es, b) - bx_mb(es, b) - ve); }
-        else if es.boxes[parent].kind == BX_BLOCK {
+        else if es.boxes[parent].kind == BX_BLOCK || inl {
             ch = cbh;
             if quirk_body(es, b) { ch = max(0.0, ch - bx_mt(es, b) - bx_mb(es, b) - ve); }
             else if node >= 0 && !anon && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY { ch = es.icb.h; }
@@ -3601,7 +3804,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
     }
     es.ruby_clearance = room;
     let cpar = es.boxes[b].parent;
-    if cpar >= 0 && es.boxes[cpar].kind == BX_ROW { bx_set_cont(es, b, content); }
+    if cpar >= 0 && es.boxes[cpar].kind == BX_ROW || content_limited(es, b) { bx_set_cont(es, b, content); }
     if !anon && bh < 0.0 && bh != MEASURE_CONTENT {
         let vh = sv(es, st, X_HEIGHT);
         if h < 0.0 && vh.k == CV_SIZE && vh.b >= 0.0 {
@@ -3870,46 +4073,21 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             let fb = floats_bottom(es, float_side(es, c, X_CLEAR));
             if fb > cy { cleared = true; clear_y = fb; cy = fb; at_top = false; }
         }
-        var bw = block_width(es, c, available);
-        var cx = bx_ml(es, c);
-        // A fixed-width formatting context can be laid out before
-        // choosing its position. Test the full height against floats.
-        var avoid_floats = false;
-        if is_bfc(es, c) && es.floats.len > es.fl_mark {
-            let item = es.boxes[c];
-            let kw = s_kw(es, item.st, X_WIDTH);
-            avoid_floats = !item.anon && item.kind == BX_BLOCK && !margin_auto(es, c, X_MARGIN_LEFT) &&
-                !margin_auto(es, c, X_MARGIN_RIGHT) && (!s_auto(es, item.st, X_WIDTH) ||
-                kw == W_MIN_CONTENT || kw == W_MAX_CONTENT || kw == W_FIT_CONTENT && sizeless(es, c) & 1 != 0);
-            if !avoid_floats {
-                // sits beside the floats
-                var l, r = float_band(es, cy, 1.0, available);
-                // A narrower band also changes the height of a ratio
-                // box. Check its full extent before accepting this band.
-                if !item.anon && item.kind == BX_BLOCK && kw == W_AUTO && (layout_flags(es, item.st) & LF_NO_ASPECT) == 0 &&
-                    s_kw(es, item.st, X_HEIGHT) == W_AUTO {
-                    let ratio, border = preferred_ratio(es, c);
-                    while ratio > 0.0 {
-                        let width = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available);
-                        let height = clamp_h(es, c, ratio_block(es, c, width, ratio, border), ch);
-                        let start, end = float_band(es, cy, max(1.0, height), available);
-                        if start <= l && end >= r { break; }
-                        let next = next_float_edge(es, cy);
-                        if next <= cy { break; }
-                        cy = next;
-                        let a, z = float_band(es, cy, 1.0, available);
-                        l = a;
-                        r = z;
-                    }
-                }
-                if l > 0.0 || r < available {
-                    if es.boxes[c].anon || s_auto(es, es.boxes[c].st, X_WIDTH) && es.boxes[c].kind != BX_TABLE { bw = clamp_w(es, c, r - l - bx_ml(es, c) - bx_mr(es, c), available); }
-                    if bw <= r - l + 0.01 { cx = l + bx_ml(es, c); }
-                    else { let fb = floats_bottom(es, W_BOTH); cy = max(cy, fb); bw = block_width(es, c, available); }
-                }
-            }
+        var bw = 0.0;
+        var cx = 0.0;
+        // An independent context sits beside floats, over all its height.
+        let banded = es.floats.len > es.fl_mark && is_bfc(es, c);
+        var base = 1.0;
+        var tall = 1.0;
+        if banded {
+            let h = height_prop(es, c, X_HEIGHT, ch);
+            if h >= 0.0 { base = max(1.0, clamp_h(es, c, h, ch)); }
+            bw, cx, cy, tall = float_spot(es, c, cy, base, base, available, rtl);
+        } else {
+            bw = block_width(es, c, available);
+            cx = bx_ml(es, c);
+            if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = available - bw - bx_mr(es, c); }
         }
-        else if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { cx = available - bw - bx_mr(es, c); }
         let sx = es.bfc_x;
         let sy = es.bfc_y;
         es.bfc_x = sx + cx + bx_bl(es, c) + bx_pl(es, c);
@@ -3959,13 +4137,19 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         es.bfc_y = sy;
         es.clamp.bottom = before.bottom;
         es.clamp.tail = before.tail;
-        if avoid_floats {
-            while true {
-                let left, right = float_band(es, cy, max(1.0, es.boxes[c].h), available);
-                if bw <= right - left + 0.01 { cx = left + bx_ml(es, c); break; }
-                let next = next_float_edge(es, cy);
-                if next <= cy { break; }
-                cy = next;
+        if banded {
+            // Taller than the room beside the first floats, it may have to
+            // be narrower or lower, which can change its height again.
+            var tries: i64 = 0;
+            while es.boxes[c].h > tall + 0.001 && tries < 50 {
+                let was = bw;
+                bw, cx, cy, tall = float_spot(es, c, cy, es.boxes[c].h, base, available, rtl);
+                if bw == was { continue; }
+                if es.band_deep >= 6 || before.root >= 0 { bw = was; break; }
+                es.band_deep += 1;
+                lay(es, c, bw, -1.0, ch);
+                es.band_deep -= 1;
+                tries += 1;
             }
         }
         let through = es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c);
@@ -4033,7 +4217,7 @@ fn float_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
     var r = cw;
     for i in es.fl_mark..es.floats.len {
         let f = es.floats[i];
-        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h { continue; }
+        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h || f.x1 <= f.x0 { continue; }
         if f.left { l = max(l, f.x1 - es.bfc_x); } else { r = min(r, f.x0 - es.bfc_x); }
     }
     return l, r;
@@ -4192,6 +4376,15 @@ fn justify_gaps(es: Es&, start: i64, end: i64, add: f64, ruby: bool) -> i64 {
         }
     }
     return count;
+}
+// Place the floats of a line that it had no room for, now that its bottom
+// is known.
+fn place_late_floats(es: Es&, b: i64, p: i64, e: i64, y: f64, cw: f64) {
+    for j in p..e {
+        if es.items[j].k != IT_FLOAT { continue; }
+        es.items[j].k = 0;
+        float_place(es, b, es.items[j].box, y, cw);
+    }
 }
 fn justify_space(es: const Es&, it: LItem) -> bool {
     if it.k == IT_SPACE { return it.w > 0.0; }
@@ -5888,6 +6081,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var x = indent;
         var bp: i64 = -1;
         var fallback_bp: i64 = -1;
+        var before_bp: i64 = -1;    // the break before the content that bp follows
         var separator_tail = false;
         var i = p;
         var content = false;     // something visible on the line
@@ -5898,6 +6092,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         var has_open = false;
         var has_atom = false;
         var has_float = false;
+        var late = false;
         var has_space = false;
         var has_ruby_space = false;
         while i < limit {
@@ -5935,7 +6130,8 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                     fy = band_y;
                 }
                 // Spaces that would end this line don't take room from it.
-                if content && x + fw - trailing_space(es, p, i) > r - l + 0.01 { fy = y + tall; }
+                // One without room, and those after it, go below this line.
+                if late || content && x + fw - trailing_space(es, p, i) > r - l + 0.01 { late = true; i += 1; continue; }
                 float_place(es, b, it.box, fy, cw);
                 es.items[i].k = 0;
                 let nl, nr = line_band(es, band_y, tall, cw);
@@ -6063,17 +6259,22 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
                 content = true;
             }
             i += 1;
-            if it.k == IT_SPACE && it.wrap { bp = i; }
+            if it.k == IT_SPACE && it.wrap { bp = i; before_bp = -1; }
             // Keep closing edges with the content before a soft break.
             if it.k == IT_CLOSE {
+                // Without room for an edge, the word before it goes to the
+                // next line. After a space, the edge sticks out instead.
+                let back = if bp < i - 1 { bp } else { before_bp };
+                if it.w > 0.0 && content && x > r - l + 0.02 && (i >= end || es.items[i].k != IT_CLOSE) &&
+                    back > p { i = back; wrapped = true; break; }
                 if bp == i - 1 { bp = i; }
                 if fallback_bp == i - 1 { fallback_bp = i; }
             }
-            if it.k == IT_ATOM && !leading_annotation && it.wrap && it.stuck & 2 == 0 { bp = i; }
+            if it.k == IT_ATOM && !leading_annotation && it.wrap && it.stuck & 2 == 0 { before_bp = bp; bp = i; }
             // Prefer a previous break if the extra hyphen would overflow.
             if it.k == IT_WORD && it.brk && it.wrap && (!it.hyphen ||
                     (hyphen_lines as f64) < hyphen_limit && (bp <= p || x + it.m <= r - l + 0.02)) {
-                if it.fallback_break { fallback_bp = i; } else { bp = i; }
+                if it.fallback_break { fallback_bp = i; } else { before_bp = bp; bp = i; }
             }
         }
         if cut < cuts.len {
@@ -6659,6 +6860,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             }
             es.line_blank = false;
             y += a + d;
+            if late { place_late_floats(es, b, p, e, y, cw); }
             p = e;
             continue;
         }
@@ -6714,6 +6916,7 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
         if measure && has_open { swap_line_inlines(es, p, e); }
         let line_top = y;
         y += a + d;
+        if late { place_late_floats(es, b, p, e, y, cw); }
         // A clearing line break moves the next line past the relevant
         // float margin, without changing this line's text baseline.
         if forced && es.floats.len > es.fl_mark && es.items[next_line - 1].k == IT_BR {
@@ -7200,6 +7403,77 @@ fn next_float_edge(es: const Es&, y: f64) -> f64 {
     var found = false;
     for i in es.fl_mark..es.floats.len { let e = es.floats[i].y1 - es.bfc_y; if e > y + 0.001 && (!found || e < ny) { ny = e; found = true; } }
     return ny;
+}
+fn meets_float(es: const Es&, x0: f64, x1: f64, y: f64, h: f64) -> bool {
+    for i in es.fl_mark..es.floats.len {
+        let f = es.floats[i];
+        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h { continue; }
+        if f.x1 > f.x0 && f.x0 - es.bfc_x < x1 - 0.01 && f.x1 - es.bfc_x > x0 + 0.01 { return true; }
+    }
+    return false;
+}
+// Where block-level box c, an independent formatting context, fits beside
+// the floats if it is `tall` high, from y down: its width, its place and
+// the height that was made sure of. Further down that is `base` again.
+// A margin next to a float is only as wide as it sticks out from it.
+recursive fn float_spot(es: Es&, c: i64, y0: f64, tall0: f64, base: f64, available: f64, rtl: bool) -> f64, f64, f64, f64 {
+    box_edges(es, c, available);
+    let ml = bx_ml(es, c);
+    let mr = bx_mr(es, c);
+    var auto_l = margin_auto(es, c, X_MARGIN_LEFT);
+    var auto_r = margin_auto(es, c, X_MARGIN_RIGHT);
+    let parent = es.boxes[c].parent;
+    if !auto_l && !auto_r && parent >= 0 && es.boxes[parent].st >= 0 {
+        let align = s_kw(es, es.boxes[parent].st, X_TEXT_ALIGN);
+        if align == W_WEBKIT_CENTER { auto_l = true; auto_r = true; }
+        else if align == W_WEBKIT_RIGHT { auto_l = true; }
+    }
+    var y = y0;
+    var tall = tall0;
+    while true {
+        let l, r = float_band(es, y, tall, available);
+        if l <= 0.0 && r >= available {
+            // Wider than its container, it can still run into a float.
+            bx_set_ml(es, c, ml);
+            bx_set_mr(es, c, mr);
+            let bw = block_width(es, c, available);
+            var x = bx_ml(es, c);
+            if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { x = available - bw - bx_mr(es, c); }
+            let next = next_float_edge(es, y);
+            if next <= y || x >= 0.0 && x + bw <= available || !meets_float(es, x, x + bw, y, tall) { return bw, x, y, tall; }
+            y = next;
+            tall = base;
+            continue;
+        }
+        let left = max(l, ml);
+        let right = min(r, available - mr);
+        let box = es.fill_box;
+        let was = es.fill_w;
+        let old_h = es.fill_h;
+        es.fill_box = c;
+        es.fill_w = right - left;
+        es.fill_h = -1.0;
+        let bw = block_width(es, c, available);
+        es.fill_box = box;
+        es.fill_w = was;
+        es.fill_h = old_h;
+        let over = if rtl { l > 0.0 && right - bw < l - 0.01 } else { r < available && left + bw > r + 0.01 };
+        if bw <= r - l + 0.01 && !over {
+            var x = if rtl { right - bw } else { left };
+            if auto_l && auto_r { x = left + max(0.0, right - left - bw) / 2.0; }
+            else if auto_l { x = max(left, right - bw); }
+            else if auto_r { x = left; }
+            return bw, x, y, tall;
+        }
+        let next = next_float_edge(es, y);
+        if next <= y { tall = 1.0e30; break; }
+        y = next;
+        tall = base;
+    }
+    let bw = block_width(es, c, available);
+    var x = bx_ml(es, c);
+    if rtl && !margin_auto(es, c, X_MARGIN_RIGHT) { x = available - bw - bx_mr(es, c); }
+    return bw, x, y, tall;
 }
 // Advance es.opens across items [from, to) without rescanning from mark.
 fn advance_opens(es: Es&, om: i64, from: i64, to: i64) {
@@ -7852,7 +8126,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         let sb = es.stretch_box;
         let sh = es.stretch_h;
         es.stretch_box = -1;
-        let stretches = ch >= 0.0 && !x.anon && s_auto(es, st, X_HEIGHT) && item_align(es, b, c) == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
+        let stretches = ch >= 0.0 && !x.anon && s_auto(es, st, X_HEIGHT) && !size_intrinsic(s_kw(es, st, X_HEIGHT)) && item_align(es, b, c) == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
         if stretches && x.kind != BX_REPL {
             es.stretch_box = c;
             es.stretch_h = ch - lb_mt(es, x) - lb_mb(es, x);
@@ -7869,8 +8143,9 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
                 if k == W_STRETCH { base = max(hedge(es, c), cw - f.mm); }
             }
         }
-        let spec = width_prop(es, c, X_WIDTH, cw);
-        if base < 0.0 && basis_auto && (x.anon || s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; if base < 0.0 { base = width_keyword(es, c, cw); } }
+        var spec = width_prop(es, c, X_WIDTH, cw);
+        if spec < 0.0 && !x.anon && cw >= 0.0 && fills_up(s_kw(es, st, X_WIDTH)) { spec = fill_width(es, c, cw); }
+        if base < 0.0 && basis_auto && (x.anon || s_kw(es, st, X_FLEX_BASIS) == W_AUTO) { base = spec; if base < 0.0 { base = width_keyword(es, c, if cw < 0.0 { cw } else { fill_width(es, c, cw) }); } }
         let lo, hi = intrinsic(es, c);
         // A definite cross size supplies the content flex basis. Keep
         // the intrinsic minimum independent of the preferred width.
@@ -7916,7 +8191,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         if base < 0.0 { base = hi; }
         f.base = base;
         var mn = width_prop(es, c, X_MIN_WIDTH, cw);
-        if mn < 0.0 && !x.anon { let k = s_kw(es, st, X_MIN_WIDTH); if size_intrinsic(k) { mn = width_limit(es, c, k, cw); } }
+        if mn < 0.0 && !x.anon { let k = s_kw(es, st, X_MIN_WIDTH); if size_intrinsic(k) && !(x.kind == BX_REPL && ratio_only(es, c)) { mn = width_limit(es, c, k, cw); } else if fills_up(k) { mn = if cw >= 0.0 { fill_width(es, c, cw) } else { hedge(es, c) }; } }
         if mn >= 0.0 { f.lo = mn; }
         else if stretch_min >= 0.0 && !scrolls(es, c, X_OVERFLOW_X) { f.lo = stretch_min; }
         else if ratio_min >= 0.0 && !scrolls(es, c, X_OVERFLOW_X) { f.lo = ratio_min; }
@@ -7924,7 +8199,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         else { f.lo = hedge(es, c); }
         if mn < 0.0 && s_pct_part(es, x, X_WIDTH) && compressible(es, c) { f.lo = max(hedge(es, c), width_prop(es, c, X_WIDTH, 0.0)); }
         var mx = width_prop(es, c, X_MAX_WIDTH, cw);
-        if mx < 0.0 && !x.anon { let k = s_kw(es, st, X_MAX_WIDTH); if size_intrinsic(k) { mx = width_limit(es, c, k, cw); } }
+        if mx < 0.0 && !x.anon { let k = s_kw(es, st, X_MAX_WIDTH); if size_intrinsic(k) && !(x.kind == BX_REPL && ratio_only(es, c)) { mx = width_limit(es, c, k, cw); } else if fills_up(k) && cw >= 0.0 { mx = fill_width(es, c, cw); } }
         if mx >= 0.0 { f.hi = max(mx, 0.0); if mn < 0.0 { f.lo = min(f.lo, mx); } }
         if x.kind == BX_TABLE && !vertical_context(es, c) { f.lo = max(f.lo, table_least(es, c)); f.hi = max(f.hi, f.lo); }
     } else {
@@ -7933,7 +8208,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         let room = if lane >= 0.0 { lane } else { cw };
         var w = width_prop(es, c, X_WIDTH, cw);
         if w < 0.0 { w = width_keyword(es, c, room - lb_ml(es, x) - lb_mr(es, x)); }
-        if w < 0.0 && x.kind == BX_REPL && a != W_STRETCH { w = replaced_width(es, c, cw); }
+        if w < 0.0 && x.kind == BX_REPL && (a != W_STRETCH || ratio_only(es, c) && (margin_auto(es, c, X_MARGIN_LEFT) || margin_auto(es, c, X_MARGIN_RIGHT))) { w = replaced_width(es, c, cw); }
         if w < 0.0 {
             if a == W_STRETCH && s_kw(es, es.boxes[b].st, X_FLEX_WRAP) == W_NOWRAP && !margin_auto(es, c, X_MARGIN_LEFT) && !margin_auto(es, c, X_MARGIN_RIGHT) { w = cw - lb_ml(es, x) - lb_mr(es, x); }
             else if !x.anon && x.kind != BX_REPL && (layout_flags(es, st) & LF_NO_ASPECT) == 0 && s_kw(es, st, X_HEIGHT) == W_AUTO {
@@ -7997,11 +8272,11 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
             if spec >= 0.0 { minimum = min(minimum, spec); }
             f.lo = sized_box(es, c, sv(es, st, X_MIN_HEIGHT), minimum, vedge(es, c), ch);
         } else if mn >= 0.0 { f.lo = mn; }
-        else if !x.anon && s_pct(es, st, X_MIN_HEIGHT) { f.lo = vedge(es, c); }
+        else if !x.anon && (s_pct(es, st, X_MIN_HEIGHT) || fills_up(min_kw)) { f.lo = vedge(es, c); }
         else if visible {
             // The preferred height caps the automatic content minimum
             // independently of whether the flex basis is definite.
-            f.lo = if spec >= 0.0 { min(natural, spec) } else { natural };
+            f.lo = if spec >= 0.0 { min(natural, spec) } else if x.kind == BX_REPL && aspect_of(es, c) > 0.0 && ratio_only(es, c) { vedge(es, c) } else { natural };
             // The orthogonal inline size is still measured at its
             // specified height, rather than as an intrinsic block.
             if !basis_auto && spec >= 0.0 && vertical_context(es, c) { f.lo = min(f.lo, base); }
@@ -8252,7 +8527,7 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         pos += f.main + f.mm;
         if way.back && ma0 || !way.back && ma1 { pos += each; }
         // across it, from the side its lines start at
-        if row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_auto(es, x.st, X_HEIGHT)) {
+        if row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_auto(es, x.st, X_HEIGHT) && !size_intrinsic(s_kw(es, x.st, X_HEIGHT))) {
             var want = clamp_h(es, c, lc - lb_mt(es, x) - lb_mb(es, x), ch);
             if want > x.h && !x.anon && x.kind != BX_REPL && size_intrinsic(s_kw(es, x.st, X_MAX_HEIGHT)) { want = x.h; }
             if abs_f(want - x.h) > 0.001 || x.pct { lay(es, c, f.main, want, ch); x = es.boxes[c]; }
@@ -8265,6 +8540,31 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         if !row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_kw(es, x.st, X_WIDTH) == W_AUTO) && x.kind != BX_REPL {
             let want = clamp_w(es, c, lc - lb_ml(es, x) - lb_mr(es, x), way.cw);
             if abs_f(want - x.w) > 0.001 { lay(es, c, want, f.main, ch); x = es.boxes[c]; }
+        }
+        if !x.anon && fills_axis(es, x.st, if row { X_HEIGHT } else { X_WIDTH }) {
+            let box = es.fill_box;
+            let fw = es.fill_w;
+            let fh = es.fill_h;
+            es.fill_box = c;
+            es.fill_w = if row { x.w } else { lc - lb_ml(es, x) - lb_mr(es, x) };
+            es.fill_h = if row { lc - lb_mt(es, x) - lb_mb(es, x) } else { x.h };
+            if row {
+                var want = height_prop(es, c, X_HEIGHT, max(0.0, ch));
+                if want < 0.0 { want = x.h; }
+                want = clamp_h(es, c, want, max(0.0, ch));
+                if abs_f(want - x.h) > 0.001 { lay(es, c, f.main, want, ch); }
+                es.boxes[c].known = 1;
+            } else {
+                var want = width_prop(es, c, X_WIDTH, way.cw);
+                if want < 0.0 { want = width_keyword(es, c, es.fill_w); }
+                if want < 0.0 { want = x.w; }
+                want = clamp_w(es, c, want, way.cw);
+                if abs_f(want - x.w) > 0.001 { lay(es, c, want, f.main, ch); }
+            }
+            x = es.boxes[c];
+            es.fill_box = box;
+            es.fill_w = fw;
+            es.fill_h = fh;
         }
         var c0 = lb_mt(es, x);
         var c1 = lb_mb(es, x);

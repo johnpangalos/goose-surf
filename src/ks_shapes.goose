@@ -233,7 +233,7 @@ fn line_band(es: const Es&, y: f64, height: f64, cw: f64) -> f64, f64 {
     var r = cw;
     for i in es.fl_mark..es.floats.len {
         let f = es.floats[i];
-        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h { continue; }
+        if f.y1 - es.bfc_y <= y + 0.001 || f.y0 - es.bfc_y >= y + h || f.x1 <= f.x0 { continue; }
         var x0 = f.x0; var x1 = f.x1;
         if f.from >= 0 {
             let any, a, b = shape_reach(es, f, y + es.bfc_y - f.y0, h);

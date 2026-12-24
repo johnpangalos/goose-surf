@@ -3095,7 +3095,7 @@ recursive fn lay_grid(es: Es&, b: i64, cw: f64, ch: f64) -> f64 {
             let by = transfer_width(es, g.box, want, aspect_of(es, g.box));
             let w = clamp_w(es, g.box, max(by, x.w), aw);
             if apply_row_cbase || abs_f(w - x.w) > 0.001 { lay(es, g.box, w, -1.0, ah); }
-        } else if !x.anon && (s_pct(es, x.st, X_HEIGHT) || s_pct(es, x.st, X_MIN_HEIGHT) || s_pct(es, x.st, X_MAX_HEIGHT)) {
+        } else if !x.anon && (s_pct(es, x.st, X_HEIGHT) || s_pct(es, x.st, X_MIN_HEIGHT) || s_pct(es, x.st, X_MAX_HEIGHT) || fills_axis(es, x.st, X_HEIGHT)) {
             var w = x.w;
             if x.kind == BX_REPL && s_auto(es, x.st, X_HEIGHT) && !grid_fills(es, b, g.box) && s_auto(es, x.st, X_WIDTH) {
                 let ih = es.ih;

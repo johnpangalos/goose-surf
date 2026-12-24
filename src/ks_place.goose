@@ -2565,6 +2565,28 @@ fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f6
     }
     return auto;
 }
+// The room for a box between its static position and the edges of its
+// containing block, without the margins m.
+fn static_room_x(es: Es&, c: i64, ox: f64, x0: f64, cw: f64, m: f64) -> f64 {
+    let x = es.boxes[c];
+    let sx, sw, share = static_side(es, c, true);
+    let at = ox + sx + sw * share;
+    if share == 0.5 { return max(0.0, 2.0 * min(at - x0, x0 + cw - at) - m); }
+    if share == 1.0 && sw > 0.0 { return max(0.0, at - x0 - m); }
+    if bx_top(es, c) > 0 { return max(0.0, cw - m); }
+    if static_rtl(es, c) { return max(0.0, ox + lb_sux(es, x) - x0 - m); }
+    return max(0.0, x0 + cw - ox - lb_sux(es, x) - m);
+}
+fn static_room_y(es: Es&, c: i64, oy: f64, y0: f64, ch: f64) -> f64 {
+    let x = es.boxes[c];
+    let m = lb_mt(es, x) + lb_mb(es, x);
+    let sy, sh, share = static_side(es, c, false);
+    let at = oy + sy + sh * share;
+    if share == 0.5 { return max(0.0, 2.0 * min(at - y0, y0 + ch - at) - m); }
+    // A zero-height static position can still anchor the bottom edge.
+    if share == 1.0 { return max(0.0, at - y0 - m); }
+    return max(0.0, y0 + ch - oy - lb_suy(es, x) - m);
+}
 // Compute one candidate against its own containing block. Only the
 // selected candidate is placed into the display tree.
 recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64, outer: Rect, ox: f64, oy: f64, acol: bool, arow: bool, opt: PositionOption, used_try: bool, measure: bool = false) -> Rect, bool, bool, bool {
@@ -2710,6 +2732,17 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         }
         if row < style_row_cache.len { style_row_cache[row].lgen = style_row_gen - 1; }
     }
+    let old_fill = es.fill_box;
+    let old_fill_w = es.fill_w;
+    let old_fill_h = es.fill_h;
+    if fills_axis(es, st, X_WIDTH) || fills_axis(es, st, X_HEIGHT) {
+        es.fill_w = if la && ra && !acol { static_room_x(es, c, ox, x0, cw, m) }
+                    else { cw - (if la { 0.0 } else { l }) - (if ra { 0.0 } else { r }) - m };
+        es.fill_h = if ta && ba && !arow { static_room_y(es, c, oy, y0, ch) }
+                    else { ch - (if ta { 0.0 } else { t }) - (if ba { 0.0 } else { d }) - lb_mt(es, x) - lb_mb(es, x) };
+        es.fill_h = max(0.0, es.fill_h);
+        es.fill_box = c;
+    }
     let vw_a = sv(es, st, X_WIDTH);
     var w = if vw_a.k == CV_ANCHOR {
         let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_WIDTH, vw_a, cw, x0, y0, cw, ch, rtl);
@@ -2735,13 +2768,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     if center_y && auto_h && vertical_context(es, c) {
         lay_ch = max(0.0, ch - t - d);
     } else if ta && ba && !arow && vertical_context(es, c) {
-        let mv = lb_mt(es, x) + lb_mb(es, x);
-        let sy, sh, share = static_side(es, c, false);
-        let at = oy + sy + sh * share;
-        if share == 0.5 { lay_ch = max(0.0, 2.0 * min(at - y0, y0 + ch - at) - mv); }
-        // A zero-height static position can still anchor the bottom edge.
-        else if share == 1.0 { lay_ch = max(0.0, at - y0 - mv); }
-        else { lay_ch = max(0.0, y0 + ch - oy - lb_suy(es, x) - mv); }
+        lay_ch = static_room_y(es, c, oy, y0, ch);
     }
     if auto_w && !la && !ra && !whole && (x.kind != BX_TABLE || js == W_STRETCH) && j_fills && (!ratio || auto_h || js == W_STRETCH) { w = clamp_w(es, c, cw - l - r - m, cw); }
     else if auto_w && ratio && h >= 0.0 {
@@ -2758,13 +2785,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         if !la { avail -= l; }
         if !ra { avail -= r; }
         es.ih = lay_ch;
-        if la && ra && !acol { avail = max(0.0, x0 + cw - ox - lb_sux(es, x) - m); if static_rtl(es, c) { avail = max(0.0, ox + lb_sux(es, x) - x0 - m); }
-            let sx, sw, share = static_side(es, c, true);
-            let at = ox + sx + sw * share;
-            if share == 0.5 { avail = max(0.0, 2.0 * min(at - x0, x0 + cw - at) - m); }
-            else if share == 1.0 && sw > 0.0 { avail = max(0.0, at - x0 - m); }
-            else if bx_top(es, c) > 0 { avail = max(0.0, cw - m); }
-        }
+        if la && ra && !acol { avail = static_room_x(es, c, ox, x0, cw, m); }
         if x.kind == BX_REPL && h >= 0.0 && auto_w && aspect_of(es, c) > 0.0 { w = clamp_w(es, c, max(0.0, h - vedge(es, c)) * aspect_of(es, c) + hedge(es, c), cw); }
         else if h >= 0.0 && auto_w && vertical_context(es, c) { w = clamp_w(es, c, vertical_size(es, c, -1.0, h, lay_ch), cw); }
         else {
@@ -2797,8 +2818,9 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     let fit_min_h = min_hk == W_FIT_CONTENT || min_hk == W_MIN_CONTENT || min_hk == W_MAX_CONTENT;
     let table_stretch = x.kind == BX_TABLE && auto_h && al == W_STRETCH && vertical_context(es, c);
     if h >= 0.0 && (fit_max_h || fit_min_h || table_stretch) {
-        lay(es, c, w, -1.0, lay_ch);
-        let nat_h = es.boxes[c].h;
+        var nat_h = 0.0;
+        if auto_h { lay(es, c, w, -1.0, lay_ch); nat_h = es.boxes[c].h; }
+        else { nat_h = natural_height(es, c, w, h, lay_ch); }
         if fit_max_h { h = min(h, nat_h); }
         if fit_min_h || table_stretch { h = max(h, nat_h); }
         h = clamp_h(es, c, h, ch);
@@ -2806,6 +2828,9 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         if amin_h >= 0.0 { h = max(h, amin_h); }
     }
     lay(es, c, w, h, lay_ch);
+    es.fill_box = old_fill;
+    es.fill_w = old_fill_w;
+    es.fill_h = old_fill_h;
     h = es.boxes[c].h;
     if amax_h >= 0.0 && h > amax_h { h = amax_h; es.boxes[c].h = h; }
     if amin_h >= 0.0 && h < amin_h { h = amin_h; es.boxes[c].h = h; }
