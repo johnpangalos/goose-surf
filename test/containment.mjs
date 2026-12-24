@@ -53,6 +53,19 @@ try {
   await load('<style>body{background:#0a0}</style>');
   check('a screenshot after scrolling', bottom.equals(await page.screenshot()), true);
 
+  // A frame hears of its own contents, also when the page around it skips some.
+  await load('<style>.s{content-visibility:auto}</style><div style="height:3000px"></div><div class=s>x</div><iframe id=f style="position:fixed;top:0;height:100px" srcdoc="<style>.s{content-visibility:auto}</style><div style=height:3000px></div><div class=s>x</div><script>document.querySelector(\'.s\').addEventListener(\'contentvisibilityautostatechange\',e=>parent.log.push(e.skipped+\' \'+(e instanceof ContentVisibilityAutoStateChangeEvent)))</script>"></iframe>');
+  check('in a frame', await page.evaluate(async () => {
+    const heard = [];
+    for (let i = 0; i < 5; i++) await said();
+    for (const y of [9999, 0]) {
+      f.contentWindow.scrollTo(0, y);
+      for (let i = 0; i < 50 && !log.length; i++) await frames3();
+      heard.push(await said());
+    }
+    return heard;
+  }), ['false true', 'true true']);
+
   // Observers. Scrolling alone is enough, and skipped targets are not in view.
   await load('<div id=a>a</div><div id=b><div id=c>b</div></div><div style="height:3000px"></div><div id=d>c</div>');
   await page.evaluate(() => { const o = window.watcher = new IntersectionObserver(l => { for (const e of l) log.push(e.target.id + (e.isIntersecting ? '+' : '-')); }); for (const e of [a, b, c, d]) o.observe(e); });

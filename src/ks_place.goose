@@ -6420,10 +6420,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             }
         }
         show_realm(es, shown);
-        // What began or stopped to be skipped, each with its state.
+        // What began or stopped to be skipped, each with its state. A frame
+        // asks for its own: only there are the listeners known.
         var told: i64 = -1;
         for i in es.remembered_sizes.len {
-            if !es.remembered_sizes[i].tell { continue; }
+            if !es.remembered_sizes[i].tell || node_realm(es, es.remembered_sizes[i].node) != root { continue; }
             es.remembered_sizes[i].tell = false;
             if told < 0 { told = array_new(es); }
             let node = v_node(es, es.remembered_sizes[i].node);
