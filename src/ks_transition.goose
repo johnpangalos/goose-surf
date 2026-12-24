@@ -412,6 +412,6 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
     if shot.once { es.vt_wanted = true; }
     es.vt_shot_at.insert(n, es.vt_shots.len);
     es.vt_shots.push(shot);
-    touch_shown(es);
+    // The tree that this is for changes too, so there is no need to say it here.
     return v_undef();
 }

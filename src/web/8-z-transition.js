@@ -377,6 +377,11 @@ const vtActivate = s => {
     if (r.parent === r.name) r.parent = null;
     r.children = null;
   }
+  // Ask for the pictures before the tree changes, so that one layout does.
+  for (const r of s.items.values()) if (r.el) {
+    r.newNode = vtMake(s.root, 'new', r.name, null, r.classes);
+    $.vtShot(r.newNode, r.el, true);
+  }
   for (const n of $.kids(s.tree, true)) $.remove(n);
   for (const r of vtSorted(s)) {
     vtBuild(s, r);
@@ -385,9 +390,8 @@ const vtActivate = s => {
       $.insert(r.pair, r.oldNode, null);
     }
     if (r.el) {
-      r.newNode = vtMake(s.root, 'new', r.name, r.pair, r.classes);
+      $.insert(r.pair, r.newNode, null);
       s.nodes.set('new ' + r.name, r.newNode);
-      $.vtShot(r.newNode, r.el, true);
     }
     if (r.old && r.el) {
       vtUa(r.pair, 'isolation:isolate');
@@ -481,6 +485,8 @@ const vtTold = text => $.post('swapped', JSON.stringify({ text }));
 const vtLeave = () => {
   const rule = K.hidden ? null : K.transitionRule();
   if (!rule || rule.navigation !== 'auto' || !document.documentElement) return null;
+  // It is left before it had a frame of its own.
+  if (!K.revealed) reveal();
   const t = vtStart(document.documentElement, { types: rule.types }), s = t[TRANSITION];
   s.leaving = true;
   return t;
