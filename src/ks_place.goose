@@ -6459,7 +6459,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let ip = intern(es, p);
         return v_bool(dict_or(es.css_ids, ip, -1) >= 0 || dict_or(es.css_short, ip, 0) > 0), true;
     }
-    if id == 1651 { return v_bool(es.doc_sx == 0.0 && es.doc_sy == 0.0), true; }
+    if id == 1651 { // atScrollOrigin(), of the asking document, shown or not
+        let r = realm_now(es);
+        if r != es.shown { return v_bool(es.realms[r].sx == 0.0 && es.realms[r].sy == 0.0), true; }
+        return v_bool(es.doc_sx == 0.0 && es.doc_sy == 0.0), true;
+    }
     if id == 1653 {
         if es.style_ver != es.dom_ver { style_update(es); }
         return v_bool(es.has_scroll_snap), true;
