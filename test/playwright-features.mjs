@@ -8846,7 +8846,7 @@ T.frameClock = async ({page}) => {
   assert.deepEqual(values, [true,true,true,true,true,true]);
 };
 
-T.timingAcrossGlobals = fixture => timingAcrossGlobals(fixture, base, real);
+T.timingAcrossGlobals = fixture => timingAcrossGlobals(fixture, base);
 T.resourceTiming = async ({page}) => {
   await page.goto(base+'/two');
   const actual = await page.evaluate(async () => {
