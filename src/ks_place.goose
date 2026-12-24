@@ -871,8 +871,8 @@ fn clip_margins(es: Es&, b: i64) -> f64[4] {
 fn fragment_clip(es: const Es&, b: i64, j: i64, m: const f64[:]) -> Rect {
     let q = es.boxes[b]; let piece = es.slices[j];
     let l = lb_bl(es, q) - m[3]; let r = lb_br(es, q) - m[1];
-    let t = if piece.off == 0.0 { lb_bt(es, q) - m[0] } else { 0.0 };
-    let bottom = if piece.off + piece.h >= piece.all { lb_bb(es, q) - m[2] } else { 0.0 };
+    let t = if piece.off == 0.0 || piece.whole { lb_bt(es, q) - m[0] } else { 0.0 };
+    let bottom = if piece.whole || piece.off + piece.h >= piece.all { lb_bb(es, q) - m[2] } else { 0.0 };
     return Rect { x: q.ax + piece.x + l, y: q.ay + piece.y + t,
         w: max(0.0, piece.w - l - r), h: max(0.0, piece.h - t - bottom) };
 }
