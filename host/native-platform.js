@@ -95,7 +95,7 @@ async function answer(network, frame, o) {
       const [alg, bytes] = o.args;
       const match = /^sha-(1|256|384|512)$/i.exec(typeof alg === 'string' ? alg : alg.name);
       if (!match) return {error:'NotSupportedError', message:'Unrecognized digest algorithm'};
-      return {value:{b:atob(bridge(24, Number(match[1]), btoa(bytes.b)))}};
+      return {value:{b:atob(bridge(24, Number(match[1]), bytes.z))}};
     }
     case 'encoding': return encodingOf(o.label);
     case 'declared': return inMeta(o.text);
