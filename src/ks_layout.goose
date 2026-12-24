@@ -6261,8 +6261,15 @@ recursive fn break_lines(es: Es&, b: i64, cw: f64, mark: i64) -> f64 {
             a = max(a, fa);
             d = max(d, fd);
         }
-        if tall > a + d { d = tall - a; }
-        if bottom_extent > a + d { a = bottom_extent - d; }
+        // Those at the top of the line grow it downwards, those at its bottom
+        // upwards. In vertical-lr its top is where the rows end.
+        if under_first(es) {
+            if tall > a + d { a = tall - d; }
+            if bottom_extent > a + d { d = bottom_extent - a; }
+        } else {
+            if tall > a + d { d = tall - a; }
+            if bottom_extent > a + d { a = bottom_extent - d; }
+        }
         // what is written above and under it takes room between it and the lines around
         if lay_has_ruby || es.has_emphasis {
             let room = if lined { 0.0 } else { es.ruby_clearance };

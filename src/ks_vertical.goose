@@ -486,6 +486,13 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     return lo, hi;
 }
 
+// Is b in a box whose lines run the same way? A grid measures the items of
+// its subgrids before it has turned to their axes.
+fn same_lines(es: const Es&, b: i64) -> bool {
+    var p = es.boxes[b].parent;
+    while p >= 0 && es.boxes[p].anon { p = es.boxes[p].parent; }
+    return es.axis_box < 0 && p >= 0 && p != es.root_box && vertical_context(es, p);
+}
 // The inline room of a box whose lines run along its container's block axis,
 // when that isn't known: what the container may be at most, or the viewport.
 fn orthogonal_room(es: Es&, b: i64) -> f64 {
@@ -525,7 +532,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let ih = es.ih;
     var h = bh;
     let avail = if cbh >= 0.0 { cbh } else { orthogonal_room(es, b) };
-    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, if is_cell(es, b) { cbh } else { avail }); }
+    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, if is_cell(es, b) || same_lines(es, b) { cbh } else { avail }); }
     if h < 0.0 && b == es.stretch_box { h = es.stretch_h; }
     let ratio, border = preferred_ratio(es, b);
     if ratio > 0.0 && bw >= 0.0 && (h < 0.0 || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT))) {
