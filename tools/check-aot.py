@@ -46,7 +46,7 @@ def profile():
     fields = source.split('root struct Es {', 1)[1].split('\n}', 1)[0]
     fields = re.sub(r'//.*', '', fields)
     owners = re.findall(r'(\w+):\s*(?:dictionary<|\w+\[>\.\.)', fields)
-    # Extra shares within 16 GiB. Keep collector scratch space proportional
+    # Extra shares within 64 GiB. Keep collector scratch space proportional
     # to the tables it compacts, including gc_index for every entry in els.
     weights = {
         'objs': 10, 'props': 4, 'pmap_slots': 3, 'els': 4, 'gc_index': 4,
@@ -58,7 +58,7 @@ def profile():
         # The same rows once more, to see changes by.
         'css_prev': 16, 'css_base': 8, 'css_base_was': 8,
         # All decoded pictures and layers, four bytes a pixel. A share holds
-        # six million pixels, which is less than one photo.
+        # some twenty million pixels, which is less than two photos.
         'ipix': 64, 'fb': 8, 'la': 2, 'itmp': 8, 'idat': 8, 'vpix': 4, 'jcoef': 8,
         # Every step of an SVG filter keeps four doubles a pixel.
         'fpx': 12,
@@ -104,7 +104,7 @@ def wasm(fixed):
     functions.extend(number(definitions) for _ in range(number(definitions)))
     count, flags, initial, maximum = (number(memory) for _ in range(4))
     # Static tables decide the initial pages. The maximum is the build's flag.
-    require((count, flags, maximum) == (1, 5, 262144) and initial <= 64, 'memory64 limits')
+    require((count, flags, maximum) == (1, 5, 1048576) and initial <= 64, 'memory64 limits')
     remaining = {b'memory': (2, 0), b'_start': (0, b'>'), b'goose.reserve': (0, b'II>I')}
     for _ in range(number(exports)):
         name, kind, index = field(exports), exports.read(1)[0], number(exports)
