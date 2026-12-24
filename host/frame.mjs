@@ -1021,8 +1021,9 @@ export class Frame {
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
-    // Another origin's document doesn't learn how big the last one was.
-    if (this.sized && this.origin !== before) {
+    // Another origin's document doesn't learn how big the last one was. Two
+    // opaque origins are never the same, though both read 'null'.
+    if (this.sized && (this.origin !== before || this.origin === 'null')) {
       this.sized = false;
       this.size = this.plainSize;
       this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:null});

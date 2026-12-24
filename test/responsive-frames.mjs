@@ -69,16 +69,17 @@ try {
   const [line] = await once(host.stdout, 'data');
   browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(line))[0]);
   const page = await browser.newPage({viewport:{width:800, height:600}});
-  const open = async (style, url) => {
+  const open = async (style, url, sandbox) => {
     await page.goto(near + '/top');
-    await page.evaluate(([style, url]) => new Promise(done => {
+    await page.evaluate(([style, url, sandbox]) => new Promise(done => {
       window.said = [];
       onmessage = e => said.push(e.data);
       const f = document.createElement('iframe');
+      if (sandbox) f.setAttribute('sandbox', sandbox);
       f.style.cssText = style; f.src = url;
       f.onload = done;
       document.body.append(f);
-    }), [style, url]);
+    }), [style, url, sandbox]);
   };
   const becomes = want => page.waitForFunction(([size, want]) => (0, eval)(`(${size})()`) === want, [String(size), want], {timeout:3000}).catch(() => {});
   for (const [style, name, other, want] of cases) {
@@ -105,6 +106,14 @@ try {
     await page.evaluate(url => { document.querySelector('iframe').src = url; }, at + '/plain');
     await becomes('300x150');
     check('navigated to a plain page' + label, await page.evaluate(size), '300x150');
+  }
+  // Without allow-same-origin, no two pages in a frame share an origin.
+  for (const other of [false, true]) {
+    await open(height, near + '/sized', 'allow-scripts');
+    await becomes('300x400');
+    await page.evaluate(url => { document.querySelector('iframe').src = url; }, (other ? far : near) + '/seen');
+    await becomes('300x250');
+    check('height a sandboxed page saw', String(await page.evaluate(() => said[0])), '150');
   }
   // One that isn't shown is measured too, and has its size when it is.
   await open(height + ';display:none', near + '/sized');
