@@ -17,6 +17,7 @@ Download the archive for your system and its matching `.sha256` file. Choose **u
 
 ### Fixed
 
+- **Crash:** a page that had made a lot of text could crash its tab when it added its first frame (#302).
 - **Selects** keep the same option selected as Chromium when scripts add, disable or mark options (#296, #300).
 - **Animations** in an otherwise quiet page could report their end late (#301).
 - **Frames:** `scrollTo(0, 0)` could do nothing in a frame (#298).
