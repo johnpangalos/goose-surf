@@ -62,7 +62,7 @@ try {
   await page.evaluate(() => { window.go = null; window.log = []; const t = window.t = document.startViewTransition(() => new Promise(done => {
     log.push('update'); box.style.background = 'blue'; box.style.marginLeft = '200px'; go = done; }));
     t.updateCallbackDone.then(() => log.push('updated')); t.ready.then(() => log.push('ready')); t.finished.then(() => log.push('finished')); });
-  await page.waitForFunction(() => window.go);
+  await page.waitForFunction(() => window.go, null, {polling:20});
   check('held', await pixel([50, 50], [250, 50]), `${RED} ${WHITE}`);
   await page.evaluate(() => { go(); return t.ready; });
   check('old picture', await pixel([50, 50], [250, 50]), `${RED} ${WHITE}`);
@@ -117,7 +117,7 @@ try {
   // read in parts and then breaks off. They must not reach the next page.
   await page.goto(site + '/old');
   await page.evaluate(() => { onpageswap = () => { window.told = true; }; location.href = 'torn'; });
-  await page.waitForFunction(() => window.told);
+  await page.waitForFunction(() => window.told, null, {polling:20});
   await new Promise(done => setTimeout(done, 400));
   await page.goto(other + '/next');
   await frames();
