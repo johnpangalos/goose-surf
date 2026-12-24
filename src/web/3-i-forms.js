@@ -231,7 +231,7 @@ const flawsOf = n => {
   return s;
 };
 // The option that only says what to choose from.
-const placeholderOf = s => { if (s.multiple || (leadingInt($.attr(s, 'size')) || 1) > 1) return null; const o = optionsOf(s)[0]; return o && $.parent(o) === s && o.value === '' ? o : null; };
+const placeholderOf = s => { if (s.multiple || (leadingInt($.attr(s, 'size')) || 1) > 1) return null; const o = optionsOf(s)[0]; return o && !grouped(o) && o.value === '' ? o : null; };
 const isValid = n => { const s = flawsOf(n); return !FLAWS.some(f => s[f]); };
 // Share constraint results with native selectors without calling page
 // JavaScript in the middle of a style pass. User interaction survives
@@ -521,31 +521,110 @@ for (const c of ['HTMLInputElement', 'HTMLButtonElement']) {
 }
 
 // --------------------------------------------------------- select, option
-const selectOf = o => { let p = $.parent(o); for (; p && $.kind(p) === 1; p = $.parent(p)) { const n = $.name(p); if (n === 'select' && $.ns(p) === 0) return p; if (n === 'option' || n === 'datalist') return null; } return null; };
+// The select an option belongs to. One inside another option, a rule, a
+// datalist or a group within a group belongs to none.
+const selectOf = o => $.selectOf(o);
+const grouped = o => { for (let p = $.parent(o); p && $.name(p) !== 'select'; p = $.parent(p)) if ($.name(p) === 'optgroup') return true; return false; };
 const optionText = n => { let s = ''; for (const c of $.kids(n, false)) { if ($.kind(c) === 3 || $.kind(c) === 4) s += $.data(c); else if ($.kind(c) === 1 && !($.name(c) === 'script' && ($.ns(c) === 0 || $.ns(c) === 1))) s += optionText(c); } return s; };
 el('HTMLOptionElement', 'option', 'disabled:b', {
   get value() { const v = $.attr(this, 'value'); return v !== null ? v : this.text; }, set value(v) { this.setAttribute('value', v); },
   get text() { return optionText(this).replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, ''); }, set text(v) { this.textContent = v; },
   get label() { const l = $.attr(this, 'label'); return l !== null ? l : this.text; }, set label(v) { this.setAttribute('label', v); },
-  get selected() { const s = selectOf(this); return s ? selectedOptions(s).includes(this) : !!($.state(this) & 4); },
-  set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) for (const o of optionsOf(s)) if (o !== this) $.setState(o, ($.state(o) & ~4) | 8); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) { hide(s, CLEARED, false); syncControl(s); } },
+  get selected() { const s = selectOf(this); return s && !s.multiple && !($.state(this) & 4) ? choiceNow(s) === this : !!($.state(this) & 4); },
+  set selected(v) { const s = selectOf(this); if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this) | 8; $.setState(this, v ? st | 4 : st & ~4); if (s) { unclear(s); syncControl(s); choiceChanged(s); } },
   get defaultSelected() { return $.attr(this, 'selected') !== null; }, set defaultSelected(v) { this.toggleAttribute('selected', !!v); },
   get index() { const s = selectOf(this); return s ? optionsOf(s).indexOf(this) : 0; }, get form() { const s = selectOf(this); return s ? s.form : null; },
 });
 el('HTMLOptGroupElement', 'optgroup', 'label disabled:b');
 const selectedOptions = s => {
-  const opts = optionsOf(s);
-  if (s.multiple) return opts.filter(o => $.state(o) & 4);
-  let r = null;
-  for (const o of opts) if ($.state(o) & 4) r = o;
-  if (r) return [r];
-  if ((leadingInt($.attr(s, 'size')) || 1) > 1 || s[CLEARED]) return [];
-  r = opts.find(o => !$.disabled(o));
-  return r ? [r] : [];
+  if (s.multiple) return optionsOf(s).filter(o => $.state(o) & 4);
+  const o = choiceNow(s);
+  return o ? [o] : [];
 };
-const CLEARED = $.symbol('selection cleared');
+// The one option selected in a select that takes one, or null.
+const choiceNow = s => (s.multiple ? null : $.choice(s, false, (leadingInt($.attr(s, 'size')) || 1) > 1 || $.state(s) & CLEARED));
+// On a select: a script took the choice away, so nothing is shown.
+const CLEARED = 4;
+const unclear = s => { const st = $.state(s); if (st & CLEARED) $.setState(s, st & ~CLEARED); };
+// An option that was selected for want of another stays so when it moves.
+const keepChoice = o => { const s = !($.state(o) & 4) && selectOf(o); if (s && !s.multiple && choiceNow(s) === o) $.setState(o, $.state(o) | 4); };
+// Options came or went. What came last and says that it is selected wins.
+K.optionsChanged = (parent, added) => {
+  const s = $.name(parent) === 'select' ? parent : selectOf(parent);
+  if (!s || $.ns(s) !== 0) return;
+  unclear(s);
+  if (added && !s.multiple) {
+    let won = null;
+    for (const c of added) if ($.kind(c) === 1) for (const o of [c, ...($.first(c) ? $.query(c, 'option', true) : [])])
+      if ($.name(o) === 'option' && $.state(o) & 4 && selectOf(o) === s) won = o;
+    if (won) onlySelected(s, won);
+  }
+  if ($.attr(s, 'required') !== null) syncControl(s);
+  if (!added) queueChoice(s);
+};
+const onlySelected = (s, o) => $.choose(s, o, false);
+K.optionMarked = o => { const s = selectOf(o); if (s) { unclear(s); if ($.state(o) & 4 && !s.multiple) onlySelected(s, o); choiceChanged(s); } };
+K.optionEnabled = o => { const s = selectOf(o); if (s) choiceChanged(s); };
+K.selectChanged = (s, was) => { if (was && !s.multiple) { const o = optionsOf(s).find(x => $.state(x) & 4); if (o) onlySelected(s, o); } if (isList(s)) closeSelect(s, false); if (was) showChoice(s); else if (!s.multiple) choiceChanged(s); };
+// ---------------------------------------------------------- selectedcontent
+// Every <selectedcontent> of a select holds a copy of what is in the selected
+// option. It is made when the choice changes, not when the option does.
+const shownChoice = new WeakMap(), choiceQueue = new Set(); // select => the option last copied, and when
+const choices = { made: 0 };
+const lastChoice = s => shownChoice.get(s)?.option || null;
+const NOT_COPIED = 'script,frame,iframe,embed,object';
+const dropUncopied = root => {
+  for (const n of $.query(root, NOT_COPIED, true)) if ($.parent(n)) $.remove(n);
+  if (K.shadows) for (const n of $.query(root, '*', true)) { const s = $.shadow(n, false); if (s) dropUncopied(s); }
+};
+const showChoice = s => {
+  const list = $.contents(s);
+  if (!list) return;
+  choiceQueue.delete(s);
+  const o = choiceNow(s);
+  shownChoice.set(s, { option: o, at: ++choices.made });
+  for (const c of list) {
+    if (!$.contains(s, c)) continue;
+    const copy = $.create(11);
+    if (o) for (const k of $.kids(o, false)) rawInsert(copy, cloneNode(k, true, docOf(c)), null);
+    dropUncopied(copy);
+    replaceAll(c, $.first(copy) ? copy : null);
+  }
+};
+const choiceChanged = s => { if ($.contents() && (choiceQueue.has(s) || lastChoice(s) !== choiceNow(s))) showChoice(s); };
+const queueChoice = (s, force) => {
+  if (!$.contents() || choiceQueue.has(s) || !force && lastChoice(s) === choiceNow(s)) return;
+  choiceQueue.add(s);
+  queueMicrotask(() => { if (choiceQueue.delete(s) && !s.multiple) showChoice(s); });
+};
+const contentOwner = c => { for (let p = $.parent(c); p; p = $.parent(p)) if ($.name(p) === 'select' && $.ns(p) === 0) { const l = $.contents(p); return l && l.includes(c) ? p : null; } return null; };
+// Can an option that is new in a select, or complete now, have changed the choice?
+const choiceKept = (s, n) => {
+  const last = lastChoice(s);
+  if (!last || choiceQueue.has(s) || $.state(n) & 4 || selectOf(last) !== s || s.multiple) return false;
+  return !!($.state(last) & 4) || !($.state(s) & CLEARED) && $.choice(s, true, false) === last;
+};
+// `since`: how many copies had been made when what `n` is part of went in.
+K.choiceInserted = (n, moving, since, list) => {
+  const content = $.name(n) === 'selectedcontent', s = content ? contentOwner(n) : selectOf(n);
+  if (!s) return;
+  if (moving) queueChoice(s, content && !list.some(r => $.contains(r, s)));
+  else if (content) { if (!s.multiple && !(shownChoice.get(s)?.at > since)) showChoice(s); }
+  else if (!choiceKept(s, n)) choiceChanged(s);
+};
+// What a string was parsed into can have choices to show already.
+K.showChoices = root => { if ($.contents()) for (const s of $.query(root, 'select', true)) if ($.contents(s)?.length) showChoice(s); };
+// The parser starts an option, and comes back once all of it is there.
+K.choiceParsed = n => {
+  if ($.name(n) === 'selectedcontent') { K.choiceInserted(n, false, choices.made); return; }
+  const s = selectOf(n);
+  if (!s || lastChoice(s) !== n && choiceKept(s, n)) return;
+  if ($.first(n) && (s.multiple || choiceNow(s) === n)) showChoice(s);
+  else choiceChanged(s);
+};
+el('HTMLSelectedContentElement', 'selectedcontent', '');
 const WITH_READONLY = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']);
-// No picker shows here, but a page can tell when it may ask for one.
+// The pickers of inputs aren't shown, but a page can tell when it may ask for one.
 const checkPicker = (n, sameOrigin, readonly) => {
   const no = (name, why) => fail(name, `Failed to execute 'showPicker' on '${n.constructor.name}': ${why}`);
   if ($.disabled(n) || readonly) no('InvalidStateError', 'The control is not mutable.');
@@ -554,8 +633,8 @@ const checkPicker = (n, sameOrigin, readonly) => {
   if (!G.navigator.userActivation.isActive) no('NotAllowedError', 'It needs a user gesture.');
   K.consumeActivation();
 };
-const optionsOf = s => $.query(s, 'option', true).filter(o => $.ns(o) === 0);
-const setOptionCount = (s, n) => { const o = optionsOf(s); n = toULong(n); for (let i = o.length - 1; i >= n; i--) removeNode(o[i]); if (n > o.length && n <= 100000) for (let i = o.length; i < n; i++) insertNode(s, htmlIn(s, 'option'), null); };
+const optionsOf = s => $.options(s);
+const setOptionCount = (s, n) => { const o = optionsOf(s); n = toULong(n); for (let i = o.length - 1; i >= n; i--) removeNode(o[i]); if (n > o.length && n <= 100000) { const all = $.create(11); for (let i = o.length; i < n; i++) $.insert(all, htmlIn(s, 'option'), null); insertNode(s, all, null); } };
 const setOption = (s, i, v) => { const o = optionsOf(s); if (v === null || v === undefined) { if (o[i]) removeNode(o[i]); return; } if (!(v instanceof G.HTMLOptionElement)) throw new TypeError("Failed to set an indexed property on 'HTMLOptionsCollection': parameter 2 is not of type 'HTMLOptionElement'."); if (i < o.length) replaceNode($.parent(o[i]), v, o[i]); else { setOptionCount(s, i); insertNode(s, v, null); } };
 const addOption = (s, o, before) => {
   if (!(o instanceof G.HTMLOptionElement || o instanceof G.HTMLOptGroupElement)) throw new TypeError("Failed to execute 'add' on 'HTMLSelectElement': The provided value is not of type '(HTMLOptionElement or HTMLOptGroupElement)'.");
@@ -573,7 +652,7 @@ class HTMLOptionsCollection extends HTMLCollection {
   set selectedIndex(v) { this[ELEMENT].selectedIndex = v; }
 }
 tag(HTMLOptionsCollection, 'HTMLOptionsCollection');
-const pickOption = (s, o) => { for (const x of optionsOf(s)) { const st = $.state(x) | 8; $.setState(x, x === o ? st | 4 : st & ~4); } hide(s, CLEARED, !o); syncControl(s); };
+const pickOption = (s, o) => { $.choose(s, o || null, true); $.setState(s, o ? $.state(s) & ~CLEARED : $.state(s) | CLEARED); syncControl(s); showChoice(s); };
 el('HTMLSelectElement', 'select', 'multiple:b required:b autocomplete', {
   get type() { return this.multiple ? 'select-multiple' : 'select-one'; },
   get options() { return cached(this, 'options', () => { const s = this, items = () => optionsOf(s); const l = liveList(HTMLOptionsCollection.prototype, items, { get: k => byName(items(), k), all: () => namesIn(items()), set: (i, v) => { setOption(s, +i, v); return true; } }); Reflect.defineProperty(l, ELEMENT, { value: s, configurable: true }); return l; }); },
@@ -584,7 +663,7 @@ el('HTMLSelectElement', 'select', 'multiple:b required:b autocomplete', {
   get value() { const s = selectedOptions(this)[0]; return s ? s.value : ''; },
   set value(v) { v = str(v); pickOption(this, optionsOf(this).find(x => x.value === v)); },
   get size() { const n = leadingInt($.attr(this, 'size')); return n === null || n < 0 ? 0 : n; }, set size(v) { this.setAttribute('size', toULong(v)); },
-  showPicker() { checkPicker(this, true, false); if (!$.rects(this).length) fail('NotSupportedError', "Failed to execute 'showPicker' on 'HTMLSelectElement': The element is not rendered."); },
+  showPicker() { checkPicker(this, true, false); if (!seenBox(this)) fail('NotSupportedError', "Failed to execute 'showPicker' on 'HTMLSelectElement': The element is not rendered."); openSelect(this); },
   add(o, before = null) { need(1, arguments, "'add' on 'HTMLSelectElement'"); addOption(this, o, before); }, remove(i) { if (!arguments.length) removeNode(this); else { const o = optionsOf(this)[toLong(i)]; if (o) removeNode(o); } }, item(i) { return this.options[toULong(i)] || null; }, namedItem(n) { return this.options.namedItem(n); },
   [Symbol.iterator]() { return this.options[Symbol.iterator](); },
 });
@@ -613,7 +692,7 @@ el('HTMLProgressElement', 'progress', '', {
   get position() { return $.attr(this, 'value') === null ? -1 : this.value / this.max; },
   get labels() { return labelsOf(this); },
 });
-el('HTMLDataListElement', 'datalist', '', { get options() { return liveOf(this, 'options', () => optionsOf(this)); } });
+el('HTMLDataListElement', 'datalist', '', { get options() { return liveOf(this, 'options', () => $.query(this, 'option', true).filter(o => $.ns(o) === 0)); } });
 for (const c of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFieldSetElement', 'HTMLOutputElement', 'HTMLObjectElement']) {
   for (const [k,d] of Object.entries(Object.getOwnPropertyDescriptors(Control))) {
     if (k === 'labels' && (c === 'HTMLFieldSetElement' || c === 'HTMLObjectElement')) continue;
@@ -655,7 +734,7 @@ const resetControl = c => {
       $.setState(c, $.attr(c, 'checked') !== null ? 1 : 0);
     }
   }
-  else if (n === 'select') { hide(c, CLEARED, false); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); }
+  else if (n === 'select') { unclear(c); for (const o of optionsOf(c)) $.setState(o, $.attr(o, 'selected') !== null ? 4 : 0); showChoice(c); }
   else if (n === 'output') { const d = c[OUTV]; if (d !== undefined && d !== null) { hide(c, OUTV, null); c.textContent = d; } }
   if (n === 'input' && c.type === 'radio' && c.checked) c.checked = true, $.setState(c, 1);
   if (n === 'input' || n === 'textarea' || n === 'select') {

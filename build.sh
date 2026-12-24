@@ -234,6 +234,13 @@ cp host/encoding-indexes.bin host/ENCODING-LICENSE host/UNICODE-LICENSE out/asse
 # The standalone engine uses the same cache operations as the host.
 sed 's/^export //' host/cache-store.mjs > out/assets/web.js
 cat src/web/*.js >> out/assets/web.js
+# These files share one scope. The engine lets a second const of the same name
+# take the place of the first, so look for one here.
+if command -v node >/dev/null; then
+  cp out/assets/web.js out/web.cjs
+  node --check out/web.cjs
+  rm out/web.cjs
+fi
 lld_flags=()
 if [[ $(uname -s) == Linux ]] && command -v ld.lld >/dev/null; then
   lld_flags=(-fuse-ld=lld -Wl,--icf=safe,-z,keep-text-section-prefix)

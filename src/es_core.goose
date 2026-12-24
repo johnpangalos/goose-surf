@@ -361,7 +361,8 @@ const OC_NODE: i64 = 40;     // a = DOM node id
 // id. Negative keys distinguish pseudo-elements on one node
 // without inventing DOM nodes or exposing the private key to page script.
 const MOTION_BACKDROP: i64 = 5;
-const MOTION_PARTS: i64 = 6;
+const MOTION_GLYPH: i64 = 6; // an option's ::checkmark or a select's ::picker-icon
+const MOTION_PARTS: i64 = 7;
 fn motion_key(n: i64, part: i64) -> i64 {
     if part == 0 { return n; }
     return -(n * 8 + part);
@@ -391,6 +392,7 @@ struct DNodeExt {
     backend: u32 = 0, // CDP id within the process, never a reusable node index
     content: i32 = -1,   // template content fragment (or free-list link when freed)
     shadow: i32 = -1,    // attached shadow root fragment
+    picker: i32 = -1,    // for a select: its ::picker(select)
     host: i32 = -1,      // for a shadow root fragment: its host element
     slot_node: i32 = -1, // for a slottable child: manual <slot> element it is assigned to
     slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
@@ -447,7 +449,7 @@ struct Hs {
     root: i64 = -1,
     pos: i64 = 0, end: i64 = 0,   // the source left, in es.units
     final: bool = false,          // no more source follows
-    frag: bool = false, srcdoc: bool = false, saw_p: bool = false,
+    frag: bool = false, whole: bool = false, srcdoc: bool = false, saw_p: bool = false,
     ctx: i64 = -1, ctx_ns: i64 = 0, ctx_point: bool = false, ctx_math: bool = false, // a fragment's context element
     mode: i64 = 0, omode: i64 = 0,
     head: i64 = -1, form: i64 = -1,
@@ -519,7 +521,7 @@ struct Realm {
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},
-    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
+    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_options: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
 }
 
 // CSS value kinds.
@@ -579,7 +581,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, glyph: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1, leaving: bool = false }
 // Bits of Style.math_flags: math-style: compact, and math-shift: compact.
 const MATH_COMPACT: i64 = 1;
 const MATH_LOW: i64 = 2;
@@ -980,6 +982,9 @@ struct VtSize { across: f64, down: f64 }
 struct VtShot { node: i32, src: i32 = -1, doc: i64, img: i64 = -1, w: f64, h: f64, ink: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, empty: bool = false, once: bool = false, whole: bool = false }
 // The namespace of the elements that stand for those pseudo-elements.
 const NS_VT: i32 = -7;
+// The ::picker(select) of a select is a node of its own with this namespace.
+// Its parent is the select, which doesn't list it among its children.
+const NS_PICKER: i32 = -8;
 // Items up to f belong to an element that a transition captured.
 const DL_CAPTURED: u8 = 7;
 struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
@@ -1295,6 +1300,10 @@ root struct Es {
     focus: i64 = -1,
     focus_seen: bool = false, // is it :focus-visible?
     hover: i64 = -1,
+    hover_end: i64 = -1,    // a select around what's hovered that isn't: that is in its picker
+    pressed: i64 = -1,      // what a pointer is held down on, and the same for it
+    pressed_end: i64 = -1,
+    uses_active: bool = false,
     protos: dictionary<i64, i64> = dictionary<i64, i64> {},
     sel: i32[>..] = [],
     sel_cache: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1306,6 +1315,8 @@ root struct Es {
     hp_fmt_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, // their start tags' attributes, once a script may have changed them
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
+    hp_options: i64[>..] = [],      // open <option>s, while a <selectedcontent> can show one
+    any_content: bool = false,      // is there a <selectedcontent>?
     // Only the exceptional non-ancestor associations from full HTML parses.
     parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
     parser_form_pairs: ParserForm[>..] = [],
@@ -1608,6 +1619,7 @@ root struct Es {
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
     has_vt_rule: bool = false,
+    w_base_select: i64 = -1, // the word `base-select`
     vt_rules_read: i64 = 0,
     framed_sizes: bool = false,     // does a document size the frame it is in?
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -4514,6 +4526,7 @@ fn nd_trace_epoch(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x 
 fn nd_backend(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].backend as i64; }
 fn nd_content(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].content; }
 fn nd_shadow(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].shadow; }
+fn nd_picker(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].picker; }
 fn nd_host(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].host; }
 fn nd_slot_node(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return -1; } return es.node_ext[x].slot_node; }
 fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_start; }
@@ -4556,6 +4569,7 @@ fn st_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x 
 fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].after; }
 fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
 fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].first_line; }
+fn st_glyph(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].glyph; }
 fn st_backdrop(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].backdrop; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }

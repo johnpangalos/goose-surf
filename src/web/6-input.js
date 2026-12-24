@@ -115,6 +115,7 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
 };
 // Explicit scrolling and anchor adjustments share a single pending event.
 const scrollNotice = ev => {
+  if (isPicker(ev)) return;
   K.scrollTimelineChanged?.();
   if (ev === document) scrollDirty = true;
   if (scrollPending.has(ev)) return;
@@ -248,8 +249,10 @@ K.reveal = (n, o, area) => {
   const behavior = o.behavior ?? (o.ifNeeded ? 'instant' : 'auto');
   let shiftX = 0, shiftY = 0;
   const pending = [];
-  let p = area || n === document.scrollingElement ? n : $.parent(n);
-  for (; p; p = $.kind(p) === 11 ? $.hostOf(p) : $.parent(p)) {
+  // A picker is around the options that it shows, and in front of the page.
+  const up = openPickers.size ? c => (isPicker(c) ? null : flatUp(c)) : c => ($.kind(c) === 11 ? $.hostOf(c) : $.parent(c));
+  let p = area || n === document.scrollingElement ? n : up(n);
+  for (; p; p = up(p)) {
     const isRoot = p === document.documentElement;
     if ($.kind(p) !== 1) continue;
     if (!isRoot && !(area && p === n && isEditable(p)) && (p === document.body || !/auto|scroll|hidden/.test($.style(p, 'overflow-y') + $.style(p, 'overflow-x')))) continue;
@@ -346,7 +349,10 @@ K.naturallyFocusable = n => {
   if (t === 'input') return lc($.attr(n, 'type') || '') !== 'hidden';
   if (t === 'a' || t === 'area') return $.attr(n, 'href') !== null;
   if (t === 'summary') return isFirstSummary(n);
-  return isPermissionTag(t) || ['button', 'select', 'textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
+  if (t === 'option') { const s = selectOf(n); return !!s && looksBase(s); }
+  if (t === 'select') return !(isList(n) && looksBase(n));
+  if (t === 'button') { const s = $.parent(n); return !(s && $.name(s) === 'select' && $.disabled(s) && ownButton(s) === n); }
+  return isPermissionTag(t) || ['textarea', 'iframe'].includes(t) || ($.attr(n, 'contenteditable') !== null && $.attr(n, 'contenteditable') !== 'false');
 };
 // Does it have a box, or, if its display is contents, does what it's in?
 const focusShown = n => {
@@ -465,7 +471,7 @@ K.focus = (n, o) => {
 };
 hide(Document.prototype, K.FOCUS_IN, (n, o) => K.focus(n, o));
 hide(Document.prototype, K.BLUR_IN, n => { if ($.focus() === n) K.focus(null); });
-const isTabStop = n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
+const isTabStop = n => ($.name(n) !== 'option' || listStop(n)) && focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
 const orderedTabStops = stops => {
   const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };
   return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
@@ -502,6 +508,10 @@ const scopedTabStops = (nodes, tree) => {
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
+  listStops.clear();
+  // Of a list that a page styles only one option is in the order.
+  const list = current && $.name(current) === 'option' && selectOf(current);
+  if (list && isList(list)) current = listStop(current, true) || current;
   const tree = K.shadows ? [] : $.query(document, '*', true);
   let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
   const available = new Set(order), groupTarget = new Map();
@@ -687,7 +697,7 @@ K.click = (target, ev, trusted) => {
       if (!c || c === target || $.contains(c, target)) return true;
       for (let n = target; n && n !== a; n = $.parent(n)) if (isInteractive(n)) return true;
       if ($.disabled(c)) return true;
-      if (trusted) K.focus(c);
+      if (trusted) { K.focus(c); if ($.name(c) === 'select' && !isList(c)) { openSelect(c); return true; } }
       K.click(c, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, detail: ev.detail, ...FORWARDED.reduce((o, k) => ({ ...o, [k]: ev[k] }), {}) }), trusted);
       return true;
     }
@@ -1984,13 +1994,15 @@ K.key = p => {
   if (keyHeld) return;
   if (p.key === ' ' && $.focus() === on) spaced = on;
   if (activateAccessKey(p)) { keyHeld = true; return; }
+  if (selectKey(p)) { keyHeld = true; return; }
   if (p.text && !(p.modifiers & 6 && p.text !== '\r')) charKey(p, p.text);
   else defaultKey(p);
   for (const c of p.commands || []) if (lc(c).replace(':', '') === 'selectall') selectAll($.focus());
 };
 
 // ------------------------------------------------------------------ mouse
-let over = null, overChain = [], downAt = null, dragging = null;
+const HIT_PICKER = $.symbol('hit picker');
+let over = null, overPicker = false, overChain = [], downAt = null, dragging = null;
 K.mx = 0; K.my = 0;
 const chain = n => { const out = []; while (n) { if ($.kind(n) === 1) out.push(n); n = $.kind(n) === 11 ? $.hostOf(n) : $.parent(n); } return out; };
 const mouseInit = (p, o) => ({ [HIT_PSEUDO]:p[HIT_PSEUDO], bubbles: true, cancelable: true, composed: true, view: G, clientX: Math.floor(p.x), clientY: Math.floor(p.y), screenX: Math.floor(p.x), screenY: Math.floor(p.y), button: { none: 0, left: 0, middle: 1, right: 2, back: 3, forward: 4 }[p.button] || 0, buttons: p.buttons || 0, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), movementX: p.x - K.mx, movementY: p.y - K.my, ...o });
@@ -2030,6 +2042,9 @@ const applyCapture = (id,p,end = false) => {
   return next;
 };
 const hover = (t, p) => {
+  const inPicker = !!p?.[HIT_PICKER];
+  if (over === t && overPicker !== inPicker) $.hover(t, inPicker);
+  overPicker = inPicker;
   // A removed target can be reinserted before the next layout. Keep the
   // old entry only if it still belongs to the last surviving ancestor.
   if (over === t && (!over || $.parent(over) === overChain[1])) return;
@@ -2039,7 +2054,7 @@ const hover = (t, p) => {
   p = {...p, button:'none'};
   const a = overChain.filter(n => (old || n !== over) && $.connected(n)), b = chain(t);
   over = t; overChain = b.slice();
-  $.hover(t);
+  $.hover(t, inPicker);
   if (old) { fire(old, pointer('pointerout', p, { relatedTarget: t })); fire(old, new MouseEvent('mouseout', mouseInit(p, { relatedTarget: t }))); }
   for (const n of a) if (!b.includes(n)) { fire(n, pointer('pointerleave', p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t })); fire(n, new MouseEvent('mouseleave', mouseInit(p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t }))); }
   if (t) { fire(t, pointer('pointerover', p, { relatedTarget: old })); fire(t, new MouseEvent('mouseover', mouseInit(p, { relatedTarget: old }))); }
@@ -2196,11 +2211,12 @@ const wordAt = (n, o) => {
 };
 // A list of options or a slider being worked with the mouse.
 let working = null;
-const isList = n => $.name(n) === 'select' && $.ns(n) === 0 && (n.multiple || n.size > 1);
+const isList = n => $.name(n) === 'select' && $.ns(n) === 0 && (n.size > 1 || (n.multiple && n.size !== 1));
 const chosen = n => optionsOf(n).map(o => (selectedOptions(n).includes(o) ? 1 : 0)).join('');
 const grabList = (n, t, p) => {
   const o = $.closest($.kind(t) === 1 ? t : $.parent(t), 'option');
   if (!o || $.disabled(o)) return;
+  if (p.touched && n.multiple) { working = { list: n, was: chosen(n), still: true }; o.selected = !o.selected; return; }
   const l = optionsOf(n), i = l.indexOf(o), from = n[LAST] === undefined ? i : n[LAST];
   working = { list: n, was: chosen(n), at: i, keep: l.map(x => x.selected), only: !(n.multiple && p.modifiers & 6) };
   if (n.multiple && p.modifiers & 8) { working.at = from; }
@@ -2211,10 +2227,11 @@ const grabList = (n, t, p) => {
   dragList(t);
 };
 const dragList = t => {
+  if (working.still) return;
   const n = working.list, o = $.closest($.kind(t) === 1 ? t : $.parent(t), 'option');
   if (!o || selectOf(o) !== n || $.disabled(o)) return;
   const l = optionsOf(n), i = l.indexOf(o);
-  if (!n.multiple) { if (!o.selected) o.selected = true; return; }
+  if (!n.multiple) { if (!($.state(o) & 4)) pickOption(n, o); else $.setState(o, $.state(o) | 8); return; }
   const a = Math.min(i, working.at), z = Math.max(i, working.at);
   l.forEach((x, k) => { const on = $.disabled(x) ? x.selected : k >= a && k <= z ? working.only || working.put : working.only ? false : working.keep[k]; if (x.selected !== on) x.selected = on; });
 };
@@ -2253,7 +2270,7 @@ const letGo = () => {
   else if (chosen(w.list) !== w.was) toggleInput(w.list);
 };
 const press = (t, f, p, n) => {
-  if (f && !$.disabled(f) && isList(f)) { grabList(f, t, p); return; }
+  if (f && !$.disabled(f) && isList(f) && !looksBase(f)) { grabList(f, t, p); return; }
   if (f && !$.disabled(f) && $.name(f) === 'input' && f.type === 'range') { grabSlider(f, p); return; }
   selecting = null;
   if (n > 1 && dragged) n = 1;
@@ -2313,7 +2330,7 @@ const dragSelect = (t, p) => {
 // Scrolls what is around an element that can still go that way: a box, the
 // document, or what is around the frame it is in.
 const scrollFrom = (t, dx, dy, gesture) => {
-  for (const n of chain(t)) {
+  for (const n of openPickers.size ? pickerChain(t) : chain(t)) {
     const root = n === document.documentElement, m = $.metrics(n);
     if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
     if (root && visual.scale > 1) {
@@ -2356,14 +2373,19 @@ K.frameHover = (target,p) => {
 };
 K.rehit = () => {
   const p = K.lastMouse;
-  if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) hover(K.hitTest(p.x,p.y), p);
+  if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) {
+    const hit = K.hitTest(p.x,p.y,true), t = Array.isArray(hit) ? hit[0] : hit;
+    p[HIT_PICKER] = hit !== t && hit[1] === 4;
+    hover(t, p);
+  }
 };
 K.mouse = (p, hosted = false) => {
   if (p.type !== 'mouseWheel') K.lastMouse = p;
   const captured = p.type !== 'mouseWheel' && applyCapture(1,p);
   const hit = captured || (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
   const t = Array.isArray(hit) ? hit[0] : hit;
-  if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
+  if (hit !== t && hit[1] === 4) p[HIT_PICKER] = true;
+  else if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
     if (wheelTxn && (p.x !== wheelTxn.x || p.y !== wheelTxn.y)) clearWheelTxn();
     if (dragging) {
@@ -2397,11 +2419,12 @@ K.mouse = (p, hosted = false) => {
     downAt = { t, x: p.x, y: p.y };
     K.keyed = false; K.moused = true;
     pointers.set(1,{current:null,next:null,info:{cancelable:false}});
+    $.press(t, !!p[HIT_PICKER]);
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
     if (!ok) downAt.tried = true;
-    if (ok) {
+    if (ok && !(mouseInit(p).button === 0 && selectDown(t, p))) {
       let f = t;
       while (f && !($.kind(f) === 1 && focusable(f))) f = $.kind(f) === 11 ? $.hostOf(f) : $.parent(f);
       const lab = !f && $.closest(t, 'label');
@@ -2422,7 +2445,12 @@ K.mouse = (p, hosted = false) => {
     const n = p.clickCount === undefined ? 1 : p.clickCount;
     selecting = null;
     hover(t, p);
-    fire(t, pointer('pointerup', p)); lightUp(t, p); if (!quiet) fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })));
+    $.press(null);
+    fire(t, pointer('pointerup', p)); lightUp(t, p);
+    // What a page did to the press may have taken the ::before or ::after away.
+    const part = p[HIT_PSEUDO]?.type;
+    if ((part === '::before' || part === '::after') && /^(none|normal)$/.test(G.getComputedStyle(t, part).content)) p[HIT_PSEUDO] = null;
+    if ((quiet || fire(t, new MouseEvent('mouseup', mouseInit(p, { detail: n })))) && mouseInit(p).button === 0) selectUp(t, p);
     applyCapture(1,p,true);
     letGo();
     quiet = false;
@@ -2608,7 +2636,7 @@ K.touch = p => {
       if (q.primary) lightUp(q.t,q);
       const ok = touchEvent(g,'touchend',q.t,[q.contact]);
       if (ok && q.allowed && !g.multi && !q.moved) {
-        const b = { x:q.x, y:q.y, button:'left', clickCount:1 };
+        const b = { x:q.x, y:q.y, button:'left', clickCount:1, touched:true };
         K.mouse({...b,type:'mousePressed',buttons:1});
         K.mouse({...b,type:'mouseReleased',buttons:0});
       }

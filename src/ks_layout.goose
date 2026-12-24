@@ -715,6 +715,9 @@ fn text_piece(es: Es&, parent: i64, node: i64, st: i64, text: i64) -> i64 {
 // Children of n in the flat tree.
 recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
     let bef = st_before(es, st);
+    // What a control draws comes first in an option and last in a select.
+    let glyph = if es.nodes[n].ns == 0 && (es.nodes[n].name == A_OPTION || es.nodes[n].name == A_SELECT) { st_glyph(es, st) } else { -1 };
+    if glyph >= 0 && es.nodes[n].name == A_OPTION { build_pseudo(es, n, pb, glyph); }
     if bef >= 0 { build_pseudo(es, n, pb, bef, 1); }
     var root = n;
     let sh = nd_shadow(es, n);
@@ -724,12 +727,41 @@ recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
     }
     var c: i64 = es.nodes[root].first;
     if pb >= 0 && is_el(es, n, A_DETAILS) && root == n { build_details(es, n, pb, st); c = -1; }
+    if is_el(es, n, A_SELECT) || es.nodes[n].ns == NS_PICKER {
+        let sel = if es.nodes[n].ns == NS_PICKER { es.nodes[n].parent as i64 } else { n };
+        let pick = picker_of(es, sel);
+        let button = select_button(es, sel);
+        if pick >= 0 && n == sel {
+            // The button, its sign and the picker, which goes to the top layer.
+            if button >= 0 { build_node(es, button, pb, st); }
+            else {
+                // Its own box, which takes part in a flex row even when empty.
+                let o = select_shown(es, sel);
+                let text = if o >= 0 { option_text(es, o) } else { -1 };
+                let alone = pb >= 0 && (text < 0 || es.strs[text].len == 0) && (es.boxes[pb].kind == BX_FLEX || es.boxes[pb].kind == BX_GRID);
+                if alone {
+                    let row = box_new(es, pb, -1, st, BX_BLOCK);
+                    es.boxes[row].anon = true;
+                    es.boxes[row].ifc = true;
+                } else if text >= 0 { text_box(es, pb, -1, st, text); }
+            }
+            build_node(es, pick, pb, st);
+            c = -1;
+        } else if n == pick {
+            c = es.nodes[sel].first;
+            while c >= 0 {
+                if c != button { build_node(es, c, pb, st); }
+                c = es.nodes[c].next;
+            }
+        }
+    }
     while c >= 0 {
         build_node(es, c, pb, st);
         c = es.nodes[c].next;
     }
     let aft = st_after(es, st);
     if aft >= 0 { build_pseudo(es, n, pb, aft, 2); }
+    if glyph >= 0 && es.nodes[n].name == A_SELECT { build_pseudo(es, n, pb, glyph); }
 }
 recursive fn build_slot(es: Es&, n: i64, pb: i64) -> bool {
     let root = node_root(es, n);
@@ -889,7 +921,7 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let d = es.nodes[c];
     if is_text(d.kind) {
         // List boxes render their options, not the intervening text.
-        if pb >= 0 && !is_el(es, d.parent, A_SELECT) && !(is_el(es, d.parent, A_OPTGROUP) && in_select(es, d.parent)) {
+        if pb >= 0 && (!is_el(es, d.parent, A_SELECT) && !(is_el(es, d.parent, A_OPTGROUP) && in_select(es, d.parent)) || base_control(es, c)) {
             text_box(es, pb, c, pst, d.data);
         }
         return;
@@ -931,6 +963,19 @@ fn group_caption_style(es: Es&, n: i64, base: i64) -> i64 {
     let at = es.styles[st].values;
     let z = st_zoom(es, st);
     es.cvals[at + X_DISPLAY] = cv_kw(W_BLOCK);
+    if base_control(es, n) {
+        style_building = true;
+        style_set(es, st, X_FONT_WEIGHT, cv_kw(atom(es, "bolder")));
+        style_building = false;
+        let side = cv_px(0.5 * s_fs(es, st));
+        es.cvals[at + X_PADDING_LEFT] = side;
+        es.cvals[at + X_PADDING_RIGHT] = side;
+        let tall = line_height(es, st);
+        es.cvals[at + X_MIN_HEIGHT] = cv_px(tall);
+        style_fix(es, st, n);
+        es.group_caption_styles.insert(base, st);
+        return st;
+    }
     es.cvals[at + X_LINE_HEIGHT] = es.css_init[X_LINE_HEIGHT];
     es.cvals[at + X_MIN_HEIGHT] = cv_px(s_fs(es, st) * 1.2);
     es.cvals[at + X_PADDING_LEFT] = cv_px(2.0 * z);
@@ -942,6 +987,8 @@ fn group_caption_style(es: Es&, n: i64, base: i64) -> i64 {
 }
 fn group_caption(es: Es&, n: i64, parent: i64, base: i64) {
     let st = group_caption_style(es, n, base);
+    // In the base look, a legend that comes first is the caption.
+    if base_control(es, n) && is_el(es, next_el(es, es.nodes[n].first), A_LEGEND) { return; }
     let row = box_new(es, parent, -1, st, BX_BLOCK);
     let label = attr_get(es, n, A_LABEL);
     if label >= 0 { text_box(es, row, -1, st, label); }
@@ -1082,6 +1129,8 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     } else if is_el(es, c, A_OPTION) && in_select(es, c) {
         let label = attr_get(es, c, A_LABEL);
         if label >= 0 && es.strs[label].len > 0 {
+            let sign = st_glyph(es, st);
+            if sign >= 0 { build_pseudo(es, c, b, sign); }
             text_box(es, b, -1, st, label);
             box_fixup(es, b);
             return;
@@ -1158,7 +1207,7 @@ fn control_kind(es: Es&, n: i64) -> i64 {
         return CT_TEXT;
     }
     if d.name == A_TEXTAREA { return CT_AREA; }
-    if d.name == A_SELECT { if list_rows(es, n) > 0 { return 0; } return CT_SELECT; }
+    if d.name == A_SELECT { if list_rows(es, n) > 0 || base_control(es, n) { return 0; } return CT_SELECT; }
     if d.name == A_CANVAS || d.name == A_VIDEO || d.name == A_IFRAME || d.name == A_FRAME { return CT_OTHER; }
     if d.name == A_PROGRESS || d.name == A_METER { return CT_PROGRESS; }
     if d.name == A_EMBED { return CT_OTHER; }
@@ -1439,7 +1488,7 @@ fn box_fixup(es: Es&, b: i64) {
         wrap_parts(es, b);
         if es.any_letter { first_letter(es, b); }
         let fl_pe = atom(es, "first-line");
-        if dict_or(es.rule_pes, fl_pe, 0) != 0 && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 &&
+        if (pe_line >= 0 || dict_or(es.rule_pes, fl_pe, 0) != 0) && !es.boxes[b].anon && es.boxes[b].node >= 0 && es.boxes[b].st >= 0 &&
                 es.nodes[es.boxes[b].node].style == es.boxes[b].st && math_token(es, b) == MG_ROW {
             let fst = st_first_line(es, es.boxes[b].st);
             if fst >= 0 {
@@ -1906,9 +1955,13 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
     if s_auto(es, st, p) {
         // The size attribute sets a list box's natural height. It is
         // not an authored height overriding a contained content size.
+        if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && base_control(es, es.boxes[b].node) && es.nodes[es.boxes[b].node].style == st && list_rows(es, es.boxes[b].node) > 0 {
+            // Rows as tall as an option is at least.
+            return max(24.0 * st_zoom(es, st), line_height(es, st)) * (list_rows(es, es.boxes[b].node) as f64) + vedge(es, b);
+        }
         if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL && writing_axis(s_kw(es, st, X_WRITING_MODE)) == 0 {
             let rows = list_rows(es, es.boxes[b].node);
-            if rows > 0 {
+            if rows > 0 && !base_control(es, es.boxes[b].node) {
                 let contained = sizeless(es, b) & 2 != 0;
                 if contained && contained_length(es, b, true) >= 0.0 { return -1.0; }
                 var row = if contained { -1.0 } else { list_row_height(es, b) };
@@ -2088,7 +2141,7 @@ recursive fn block_width(es: Es&, b: i64, cbw: f64) -> f64 {
     if w < 0.0 { w = width_keyword(es, b, avail, cbw); }
     if w < 0.0 && kind == BX_REPL { w = replaced_width(es, b, cbw); }
     // Block-level buttons and selects still use fit-content for auto width.
-    if w < 0.0 && (is_el(es, es.boxes[b].node, A_SELECT) || is_el(es, es.boxes[b].node, A_BUTTON)) {
+    if w < 0.0 && (is_el(es, es.boxes[b].node, A_SELECT) && !base_control(es, es.boxes[b].node) || is_el(es, es.boxes[b].node, A_BUTTON)) {
         w = fit_width(es, b, cbw, avail);
     }
     if w < 0.0 { w = ratio_width(es, b, es.ih); }
@@ -2602,18 +2655,20 @@ fn button_measure(es: Es&, st: i64, t: i64) -> f64, i64 {
 }
 // The option a select shows, or -1.
 fn select_shown(es: Es&, n: i64) -> i64 {
+    // A script can take the choice away.
+    if (es.nodes[n].state & (NS_SELECTED as u16)) != 0 { return -1; }
     var first: i64 = -1;
     var sel: i64 = -1;
     var c = node_next(es, n, n);
     while c >= 0 {
-        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == A_OPTION {
+        if is_option_of(es, c, n) {
             if first < 0 && !node_disabled(es, c) { first = c; }
             if (es.nodes[c].state & NS_SELECTED) != 0 || ((es.nodes[c].state & NS_SEL_DIRTY) == 0 && attr_has(es, c, A_SELECTED)) { sel = c; }
         }
         c = node_next(es, c, n);
     }
     if sel >= 0 { return sel; }
-    return first;
+    return if attr_has(es, n, A_MULTIPLE) { -1 } else { first };
 }
 fn option_text(es: Es&, o: i64) -> i64 {
     let l = attr_get(es, o, A_LABEL);
@@ -2631,18 +2686,27 @@ fn select_width(es: Es&, n: i64, st: i64) -> f64 {
     var w = 0.0;
     var c = node_next(es, n, n);
     while c >= 0 {
-        if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].name == A_OPTION { w = max(w, text_advance(es, st, option_text(es, c))); }
+        if is_option_of(es, c, n) { w = max(w, text_advance(es, st, option_text(es, c), s_kw(es, st, X_TEXT_TRANSFORM))); }
         c = node_next(es, c, n);
     }
     return ceil_f(w);
 }
 fn ceil_f(x: f64) -> f64 { return -floor(-x); }
-// Advance of a whole string in a style's font.
-fn text_advance(es: Es&, st: i64, s: i64) -> f64 {
-    let lo = es.ltext.len;
+// Put the text of a control in es.ltext, as text-transform changes it.
+fn push_label(es: Es&, s: i64, transform: i64) -> i64 {
     let x = es.strs[s];
-    for i in x.len { es.ltext.push(es.units[x.start + i]); }
-    let w = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, x.len);
+    for i in x.len {
+        let u = es.units[x.start + i];
+        let upper = transform == W_UPPERCASE || transform == W_CAPITALIZE && (i == 0 || is_text_space(es.units[x.start + i - 1] as i64));
+        es.ltext.push(if upper { upper_unit(u as i64) as u16 } else if transform == W_LOWERCASE { lower_unit(u as i64) as u16 } else { u });
+    }
+    return x.len;
+}
+// Advance of a whole string in a style's font.
+fn text_advance(es: Es&, st: i64, s: i64, transform: i64 = -1) -> f64 {
+    let lo = es.ltext.len;
+    let len = push_label(es, s, transform);
+    let w = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), lo, len);
     es.ltext.resize(lo);
     return w;
 }
@@ -7646,8 +7710,8 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
     let b1 = bx_b1(es, b);
     var up = full;
     // A ruby column borrows its parent's style, not its overflow clip.
-    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE &&
-        !(is_el(es, es.boxes[b].node, A_BUTTON) && es.nodes[es.boxes[b].node].style == st);
+    let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE && s_kw(es, st, X_OVERFLOW_Y) != W_CLIP &&
+        kind != BX_FLEX && kind != BX_GRID && kind != BX_TABLE && !(is_el(es, es.boxes[b].node, A_BUTTON) && es.nodes[es.boxes[b].node].style == st);
     if b1 >= 0.0 && (!scrolls || kind == BX_REPL) { up = mt + b1; if kind == BX_FLEX || kind == BX_TABLE || kind == BX_GRID { up = mt + bx_b0(es, b); } }
     if es.axis_box >= 0 {
         // A sideways line uses the alphabetic baseline. Without one,

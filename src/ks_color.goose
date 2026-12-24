@@ -608,6 +608,22 @@ fn col_resolve_str(es: Es&, st: i64, s: i64, cur: i64, single: bool) -> i64 {
     for k in last..(q.start + q.len) { es.units.push(es.units[k]); }
     return str_from_tail(es, out_lo);
 }
+// A color function with the inherited color in the place of `currentcolor`, or
+// -1 for anything else.
+fn color_told(es: Es&, s: i64, cur: i64) -> i64 {
+    let q = es.strs[s];
+    let word: const u8[:] = "currentcolor";
+    if q.len == 0 || es.units[q.start + q.len - 1] as i64 != ')' { return -1; }
+    let u0 = es.units.len;
+    var i: i64 = 0;
+    while i < q.len {
+        var same = i + word.len <= q.len;
+        if same { for c, k in word { if ascii_lower(es.units[q.start + i + k] as i64) != c as i64 { same = false; break; } } }
+        if same { css_units_color(es, cur); i += word.len; }
+        else { es.units.push(es.units[q.start + i]); i += 1; }
+    }
+    return intern(es, str_from_tail(es, u0));
+}
 // What colours with light-dark() and the like are on this element; what
 // inherits them gets that.
 fn style_colors(es: Es&, st: i64) {
@@ -628,6 +644,11 @@ fn style_colors(es: Es&, st: i64) {
             var cur: i64 = 255;
             let parent = es.styles[st].parent;
             if p != X_COLOR { cur = s_color_own(es, st); } else if parent >= 0 { cur = s_color_own(es, parent); }
+            if p == X_COLOR && !has_word(es, v.s, "light-dark") && !has_word(es, v.s, "LIGHT-DARK") {
+                // A script is told the color space that a mix was made in.
+                let named = color_told(es, v.s, cur);
+                if named >= 0 { es.cvals[es.styles[st].values + p].s = named as i32; continue; }
+            }
             let c = col_text(es, v.s, cur, st);
             es.cvals[es.styles[st].values + p] = CVal { k: CV_COLOR as u8, s: c as! i32 };
             continue;

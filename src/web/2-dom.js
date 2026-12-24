@@ -125,6 +125,7 @@ const inEdit = node => $.contains(treeState.editLog.host, node) ||
 const simpleTree = () => !treeState.editLog && !observers.length && !K.shadows && !K.docs && !K.realms && !K.scoped &&
   !ranges.length && !iterators.length && !customs.size;
 const simpleAppend = (parent, node) => simpleTree() && $.name(node) !== 'audio' && $.name(node) !== 'video' && $.tryAppend(parent, node);
+const OPTION_PLACES = new Set(['select', 'optgroup', 'option']);
 const insertNode = (parent, node, before) => {
   if (before === null && simpleAppend(parent, node)) return node;
   mayInsert(parent, node, before, false);
@@ -143,7 +144,7 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
     if (ranges.length || iterators.length) for (const c of list) rangesRemove(c, node);
     if (observers.length) record('childList', node, { removed: nodeList(list) });
     if (batch && $.connected(node)) for (const c of list) disconnectCustom(c, batch, false);
-  } else if ($.parent(node)) removeNode(node, false, batch, moving);
+  } else if ($.parent(node)) { if ($.name(node) === 'option') keepChoice(node); removeNode(node, false, batch, moving); }
   if (ranges.length && before) rangesInsert(parent, indexOf(before), list.length);
   const prev = observers.length && !quiet ? (before ? $.prev(before) : $.last(parent)) : null;
   if (treeState.editLog) {
@@ -172,6 +173,7 @@ const insertInto = (parent, node, before, quiet, moving = false) => {
       else if (cn === 'source') for (let s = $.next(c); s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
     }
   }
+  if (OPTION_PLACES.has(name) || list.some(c => OPTION_PLACES.has($.name(c)))) K.optionsChanged(parent, list);
   if (name === 'script' && $.connected(parent)) K.script(parent);
   else if (name === 'style' && $.connected(parent)) K.style(parent);
   if ($.connected(parent)) inserted(list,batch,moving);
@@ -205,6 +207,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
     if (nk === 1 && $.name(node) === 'img') K.image(node, true);
     else if (nextPic) for (let s = nextPic; s; s = $.next(s)) if ($.kind(s) === 1 && $.name(s) === 'img') K.image(s, true);
   }
+  if (OPTION_PLACES.has(pn) || OPTION_PLACES.has($.name(node))) K.optionsChanged(parent, null);
   if (pn === 'textarea' && $.ns(parent) === 0) K.textareaChildrenChanged(parent);
   if (was && K.xmlDocs) markXML(node,was);
   if (was && (was !== G.document || node[OWNER] || (K.realms && !(node instanceof Node)))) hide(node, OWNER, was);
@@ -214,7 +217,7 @@ const removeNode = (node, quiet, batch, moving = false) => {
     const movingRoot = moving ? node : null;
     if (was && was !== document) was[FRAMES_GONE]?.(movingRoot);
     else K.framesGone(movingRoot);
-    K.topGone();
+    if (!moving) K.topGone();
   }
   if (observers.length) { if (!quiet) record('childList', parent, { removed: nodeList([node]), prev, next }); watchRemoved(node, parent); }
   if (K.shadows) slotsAfterRemove(parent, node, slot);
@@ -234,15 +237,16 @@ const guarded = f => { try { f(); } catch (e) { report(e); } };
 // Post-connection steps for an element subtree.
 const inserted = (list,batch,moving) => {
   let last = null;
+  const contents = $.contents(), since = choices.made;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
-    const all = batch || K.shadows ? customTree(node) :
+    const all = batch || K.shadows || contents ? customTree(node) :
         $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
-      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
+      if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el)) || contents && (n === 'option' || n === 'selectedcontent')) (last ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) {
@@ -260,6 +264,7 @@ const inserted = (list,batch,moving) => {
   }
   if (last) for (const el of last) if ($.connected(el)) {
     if ($.name(el) === 'script') K.script(el);
+    else if ($.name(el) === 'option' || $.name(el) === 'selectedcontent') K.choiceInserted(el, moving, since, list);
     // A live iframe retained by moveBefore already has its document.
     else if (!moving || $.name(el) !== 'iframe' || !K.frameKey(el)) K.frameChanged(el);
   }
@@ -837,6 +842,7 @@ const fragmentFrom = (ctxEl, html) => {
     const info = docInfo(d);
     const scripts = !(name === 'template' && ns === 0) && !info && K.may('scripts');
     $.parse(f, name, html, ns, scripts, info ? !!info.quirks : undefined);
+    K.showChoices(f);
   }
   if (ctxEl && K.scoped) {
     const registry = registryFor(ctxEl);
@@ -1274,7 +1280,9 @@ const attrChanged = (el, n, old, v, ns) => {
     if (t === 'input' && n === 'type') K.typeChanged(el, old, v);
     else if (t === 'input' && n === 'multiple') K.multipleChanged(el);
     else if (t === 'input' && n === 'checked') { const s = $.state(el); if (!(s & 2)) $.setState(el, v === null ? s & ~1 : s | 1); }
-    else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) $.setState(el, v === null ? s & ~4 : s | 4); }
+    else if (t === 'option' && n === 'selected') { const s = $.state(el); if (!(s & 8)) { $.setState(el, v === null ? s & ~4 : s | 4); K.optionMarked(el); } }
+    else if ((t === 'option' || t === 'optgroup') && n === 'disabled') K.optionEnabled(el);
+    else if (t === 'select' && (n === 'multiple' || n === 'size')) K.selectChanged(el, n === 'multiple' && v === null);
     else if (t === 'img' && (n === 'src' || n === 'srcset' || n === 'sizes' || n === 'crossorigin' || n === 'loading' || n === 'referrerpolicy' || n === 'width' || n === 'height')) {
       const coState = x => x === null ? 0 : lc(x) === 'use-credentials' ? 2 : 1;
       const rpState = x => x !== null && /^(no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url)$/i.test(x) ? lc(x) : '';

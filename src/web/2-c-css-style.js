@@ -1125,6 +1125,11 @@ const intrinsicAutoRepeat = raw => raw.includes('(') && CSSV.tokenize(raw).some(
   return t.a.slice(2).some(track => track.t !== '[' && !CSSV.matchAll(fixed, [track]));
 });
 const get = (el, name, pe, plain) => {
+  // A select's picker is a node of its own while it has the base look.
+  if (pe && pe.startsWith('picker(select)') && $.name(el) === 'select' && $.ns(el) === 0) {
+    const picker = $.picker(el);
+    if (picker) return get(picker, name, pe.slice(16), plain);
+  }
   if (name === 'view-transition-scope' && !pe && K.transitionsNow.has(el)) return 'all';
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);

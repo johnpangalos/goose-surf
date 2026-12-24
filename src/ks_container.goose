@@ -65,7 +65,28 @@ fn sizeless(es: Es&, b: i64) -> i64 {
 fn flat_up(es: Es&, n: i64) -> i64 {
     let p = style_parent(es, n);
     if p >= 0 && nd_shadow(es, p) >= 0 && es.nodes[n].parent == p { let s = slot_of(es, n); if s >= 0 { return s; } }
+    // What a select offers is in its picker.
+    if p >= 0 && es.nodes[p].name == A_SELECT && es.nodes[n].ns != NS_PICKER {
+        let pick = picker_of(es, p);
+        if pick >= 0 && es.nodes[pick].style >= 0 && select_button(es, p) != n { return pick; }
+    }
     return p;
+}
+// The picker of a select that isn't a list, or -1.
+fn picker_of(es: const Es&, n: i64) -> i64 {
+    let pick = nd_picker(es, n);
+    return if pick >= 0 && !is_list(es, n) { pick } else { -1 };
+}
+fn picker_make(es: Es&, n: i64) -> i64 {
+    let had = nd_picker(es, n);
+    if had >= 0 { return had; }
+    let pick = node_new(es, NK_ELEMENT, atom(es, "picker"));
+    es.nodes[pick].ns = NS_PICKER;
+    es.nodes[pick].parent = n as i32;
+    let x = nd_ext_at(es, n);
+    es.node_ext[x].picker = pick as i32;
+    es.uses_active = true;
+    return pick;
 }
 // One hundredth of the container's width or height, for units such as cqw.
 fn cq_unit(es: Es&, down: bool) -> f64 {
