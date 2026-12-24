@@ -1319,6 +1319,7 @@ jobs:
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-clones.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-sizes.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-animated-sums.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-inline-continuations.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
