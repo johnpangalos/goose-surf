@@ -221,8 +221,8 @@ const vtInner = (el, root) => {
 const VT_ATOMS = new Set(['img', 'video', 'audio', 'canvas', 'iframe', 'embed', 'object', 'svg', 'math', 'input', 'textarea', 'select', 'button', 'meter', 'progress']);
 const vtGood = s => {
   if (!s.root.isConnected || s.root.ownerDocument !== document || s.whole !== (s.root === document.documentElement)) return false;
+  if (s.whole) return true;
   const d = $.style(s.root, 'display');
-  if (s.whole) return d !== 'none';
   return !/^(none|contents|table-(row|column|header|footer).*|ruby.*)$/.test(d) && (d !== 'inline' || VT_ATOMS.has($.name(s.root))) && $.vtBox(s.root, s.root) !== null;
 };
 const vtHold = (s, el) => { if (!s.held.has(el)) { s.held.add(el); $.vtHold(el, true); } };

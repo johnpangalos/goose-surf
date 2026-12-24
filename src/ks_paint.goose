@@ -7825,6 +7825,12 @@ fn paint_regions(es: Es&, bg: i64) {
     }
 }
 fn paint(es: Es&, x: f64, y: f64, scale: f64, w: i64, h: i64) {
+    if es.vt_wanted {
+        // A capture runs frames itself, and then comes before the timers.
+        let shown = es.shown;
+        vt_take(es);
+        if es.shown != shown { show_realm(es, shown); }
+    }
     display_list(es);
     let moving = es.vts.len > 0 || es.vt_caps.count > 0 || es.realms[es.shown].vt_page >= 0;
     if es.vt_shots.len > 0 { vt_refresh(es, scale, false); }

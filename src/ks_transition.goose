@@ -307,7 +307,8 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         var m = TForm { parent: -1, clip: 0, a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0, g: 0.0, h: 0.0, w: 1.0 };
         let sb = if scope >= 0 && scope != doc_element(es) { es.nodes[scope].box as i64 } else { -1 };
         if n != doc_element(es) && n != scope {
-            var ox = es.doc_sx; var oy = es.doc_sy;
+            // From where fixed boxes start, inside any space kept for scrollbars.
+            var ox = es.doc_sx + es.icb.x; var oy = es.doc_sy + es.icb.y;
             var stop: i64 = -1;
             if sb >= 0 {
                 let q = es.boxes[sb];
@@ -324,7 +325,7 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         } else if sb >= 0 {
             let q = es.boxes[sb];
             m.e = -lb_bl(es, q); m.f = -lb_bt(es, q);
-        }
+        } else { m.e = -es.icb.x; m.f = -es.icb.y; }
         for v in [m.a, m.b, m.g, m.c, m.d, m.h, m.e, m.f, m.w] { el_push(es, o, v_num(v)); }
         return v_obj(o);
     }
