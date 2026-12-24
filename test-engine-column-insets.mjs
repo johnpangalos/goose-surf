@@ -108,6 +108,9 @@ for (const [name, body] of Object.entries({
   'in an inline box': `<header></header><p><span>${strip}${strip}<div style="top:-30px;width:30px;height:160px;background:green"></div></span></p>`,
   'after lines in an inline box': `<p><span>${strip.repeat(9)}<div style="width:30px;height:160px;background:green"></div></span></p>`,
   'held outside the columns': `<header></header><div style="${tall}"><div style="top:120px;width:50%;height:60px;background:orange"></div></div>`,
+  'held by the columns themselves': `<style>main{position:relative}</style><header></header><div style="${tall}"><div style="top:120px;width:50%;height:60px;background:orange"></div></div>`,
+  'static in a box the columns hold': `<style>main{position:relative}</style><header></header><div style="width:50%">${strip}<div style="width:30px;height:60px;background:orange"></div></div>`,
+  'under a box that spans the columns': `<header></header><section style="column-span:all;height:40px"><div style="top:20px;${tall}"></div></section>`,
   'in a box that hides overflow': `<div style="position:static;overflow:hidden;height:60px"><section style="height:30px"><div style="top:10px;${tall}"></div></section></div>`,
 })) {
   for (const direction of ['ltr', 'rtl']) {

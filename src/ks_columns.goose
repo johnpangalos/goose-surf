@@ -2701,10 +2701,11 @@ fn positioned_column_root(es: Es&, cb: i64) -> i64 {
     // or in one that can't be broken.
     var at = cb;
     while at != b {
-        if column_monolith(es, at) { return -1; }
-        let holder = if es.boxes[at].out >= 3 { positioned_holder(es, at) } else { es.boxes[at].parent };
+        if column_monolith(es, at) || es.boxes[at].parent == b && spans_columns(es, at) { return -1; }
+        let apart = es.boxes[at].out >= 3;
+        let holder = if apart { positioned_holder(es, at) } else { es.boxes[at].parent };
         while at != b && at != holder { at = es.boxes[at].parent; }
-        if at == b && holder != b { return -1; }
+        if at == b && (apart || holder != b) { return -1; }
     }
     return b;
 }
