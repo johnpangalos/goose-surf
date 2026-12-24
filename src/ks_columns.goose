@@ -2736,7 +2736,7 @@ fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
 // the resolved position, and later columns get the full available height.
 recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64) {
     let x = es.boxes[c];
-    if x.kind != BX_BLOCK || x.ifc && x.first >= 0 || column_monolith(es, c) || column_monolith(es, cb) { return; }
+    if x.kind != BX_BLOCK || column_monolith(es, c) || column_monolith(es, cb) { return; }
     let nested = lb_cr_n(es, x) > 0;
     if nested {
         // Only a continuous inner flow can be redistributed by nested_block.
@@ -2753,12 +2753,17 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     let holder = es.boxes[cb];
     // An inset past the column boundary starts in a later column, even if
     // the containing block ended before and has no continuation itself.
-    if run.h > 0.0 && inset >= run.h && !visible_axis(es, cb, X_OVERFLOW_X) {
-        let skip = floor(inset / run.h);
+    // A box of no height at the boundary stays at the end of its column.
+    var skip = 0.0;
+    if run.h > 0.0 && inset >= run.h && !visible_axis(es, cb, X_OVERFLOW_X) && (x.h > 0.0 || inset > run.h + 0.01) {
+        skip = floor(inset / run.h);
         dx = skip * run.pitch;
         dy = -skip * run.h;
         inset += dy;
     }
+    // Boxes that c positions can start in columns before its own.
+    let column = (if holder.ext >= 0 { es.b_ext[holder.ext].col_first as i64 } else { 0 }) - previous + (skip as! i64);
+    if column != 0 || x.ext >= 0 { let ext = bx_ext_at(es, c); es.b_ext[ext].col_first = column as i32; }
     // A negative inset into the first column adds to the room
     // available before its first break. cut_at accounts for this head.
     if run.h <= 0.0 || inset >= run.h { return; }
