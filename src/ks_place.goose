@@ -2345,7 +2345,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     } else if columns.count > 1 && (if columns.vertical { paired_x } else { paired_y }) {
         let px, py = slice_positioned(es, c, columns, nx, ny);
         nx = px; ny = py;
-    } else if cb >= 0 && !es.paginating && es.col_runs.len > 0 && es.boxes[cb].kind != BX_INLINE {
+    } else if cb >= 0 && !es.paginating && es.col_runs.len > 0 {
         var previous: i64 = 0;
         if !s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM) {
             // What c is in may have started in another column.
