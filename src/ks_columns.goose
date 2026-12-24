@@ -2740,10 +2740,9 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     var dx = 0.0;
     var dy = 0.0;
     let holder = es.boxes[cb];
-    // An inset at the column boundary starts a new fragment even if
-    // the containing item ended there and has no continuation itself.
-    if run.h > 0.0 && inset >= run.h && x.first < 0 && holder.parent >= 0 &&
-        es.boxes[holder.parent].kind == BX_FLEX {
+    // An inset past the column boundary starts in a later column, even if
+    // the containing block ended before and has no continuation itself.
+    if run.h > 0.0 && inset >= run.h && !visible_axis(es, cb, X_OVERFLOW_X) {
         let skip = floor(inset / run.h);
         dx = skip * run.pitch;
         dy = -skip * run.h;
