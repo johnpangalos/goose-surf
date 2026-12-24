@@ -2963,7 +2963,25 @@ recursive fn intrinsic_inner(es: Es&, b: i64, cbh: f64) -> f64, f64 {
         let out_ = es.boxes[c].out;
         if out_ < 3 {
             box_edges(es, c, 0.0);
+            // The definite height of a row stretches its items, and a ratio
+            // turns that into width.
+            let tall_row = row_flex && es.ih >= 0.0 && !es.boxes[c].anon && !wrap && s_auto(es, es.boxes[c].st, X_HEIGHT) &&
+                item_align(es, b, c) == W_STRETCH && !margin_auto(es, c, X_MARGIN_TOP) && !margin_auto(es, c, X_MARGIN_BOTTOM);
+            let sb = es.stretch_box;
+            let sh = es.stretch_h;
+            if tall_row { es.stretch_box = c; es.stretch_h = max(0.0, es.ih - bx_mt(es, c) - bx_mb(es, c)); }
             var a, z = intrinsic(es, c);
+            if tall_row {
+                if s_auto(es, es.boxes[c].st, X_WIDTH) {
+                    let r, border = preferred_ratio(es, c);
+                    if r > 0.0 {
+                        let w = ratio_inline(es, c, clamp_h(es, c, es.stretch_h, es.ih), r, border);
+                        if es.boxes[c].kind == BX_REPL { a = w; z = w; } else { a = ratio_min_width(es, c, w); z = a; }
+                    }
+                }
+                es.stretch_box = sb;
+                es.stretch_h = sh;
+            }
             let m = bx_ml(es, c) + bx_mr(es, c);
             if row_flex && !es.boxes[c].anon {
                 // An item that cannot leave its flex basis contributes that.
@@ -3120,16 +3138,17 @@ fn trailing_margin(es: const Es&, b: i64, c: i64) -> f64 {
     return 0.0;
 }
 // The top margin of b once its first children's margins collapse into it.
-recursive fn collapsed_top(es: Es&, b: i64, cbw: f64) -> f64 {
+// `past` also takes in children that ask for clearance, as if there were none.
+recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64 {
     var m = bx_mt(es, b);
     if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
     if es.boxes[b].ifc || !top_collapses(es, b) || trims_margin(es, b, true) { return m; }
     var c = es.boxes[b].first;
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
-    if clears(es, c) { return m; }
+    if !past && clears(es, c) { return m; }
     box_edges(es, c, cbw);
-    var under = collapsed_top(es, c, cbw);
+    var under = collapsed_top(es, c, cbw, past);
     // Both margins of an empty first child meet the parent's top edge.
     let x = es.boxes[c];
     if !x.anon && x.first < 0 && top_collapses(es, c) && vedge(es, c) == 0.0 &&
@@ -3598,6 +3617,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     var y = 0.0;
     var previous: i64 = -1;
     var pm = 0.0;          // pending bottom margin
+    var held = false;      // it includes that of an empty box moved by clearance
     // A block interrupting an inline is a sibling of the line boxes.
     // Its wrapper borrows the inline style for positioning, but the
     // surrounding block determines which side receives unused space.
@@ -3679,6 +3699,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             previous = c;
             y = cy + es.boxes[c].h;
             pm = bx_mbo(es, c);
+            held = false;
             any = true;
             c = es.boxes[c].next;
             continue;
@@ -3699,9 +3720,11 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         var gap = margin_join(pm, mt);
         if at_top { gap = 0.0; }
         var cy = y + gap;
+        var cleared = false;
+        var clear_y = 0.0;
         if clears(es, c) {
             let fb = floats_bottom(es, float_side(es, c, X_CLEAR));
-            if fb > cy { cy = fb; at_top = false; }
+            if fb > cy { cleared = true; clear_y = fb; cy = fb; at_top = false; }
         }
         var bw = block_width(es, c, available);
         var cx = bx_ml(es, c);
@@ -3822,12 +3845,22 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         let mb = bx_mbo(es, c);
         if through {
             // margins collapse through an empty box
-            if !at_top { pm = margin_join(gap, mb); }
+            // A margin that takes it past the floats leaves nothing to clear.
+            if cleared && y + margin_join(pm, collapsed_top(es, c, available, true)) >= clear_y { cleared = false; }
+            if cleared {
+                // Clearance moved it: what follows starts from there, with
+                // the box's own margins still to join its own.
+                y = cy - mt;
+                pm = margin_join(mt, mb);
+                held = true;
+            }
+            else if !at_top { pm = margin_join(gap, mb); }
         } else {
             previous = c;
             y = cy + es.boxes[c].h;
             pm = mb;
             at_top = false;
+            held = false;
         }
         if bx_line_fit(es, c) < 0.0 || es.boxes[c].pct { all_fit = false; }
         any = true;
@@ -3837,7 +3870,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
     else if flow_fit_box == b { flow_fit_box = -1; }
     if trims_margin(es, b, false) { pm = 0.0; }
     // the last bottom margin escapes through an open bottom edge
-    if auto_h && es.boxes[b].kind == BX_BLOCK && bx_pb(es, b) == 0.0 && bx_bb(es, b) == 0.0 && !is_bfc(es, b) {
+    if auto_h && es.boxes[b].kind == BX_BLOCK && bx_pb(es, b) == 0.0 && bx_bb(es, b) == 0.0 && !held && !is_bfc(es, b) {
         if any { bx_set_mbo(es, b, margin_join(bx_mb(es, b), pm)); }
         return y;
     }
@@ -7650,6 +7683,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
         var mx = width_prop(es, c, X_MAX_WIDTH, cw);
         if mx < 0.0 && !x.anon { let k = s_kw(es, st, X_MAX_WIDTH); if size_intrinsic(k) { mx = width_limit(es, c, k, cw); } }
         if mx >= 0.0 { f.hi = max(mx, 0.0); if mn < 0.0 { f.lo = min(f.lo, mx); } }
+        if x.kind == BX_TABLE && !vertical_context(es, c) { f.lo = max(f.lo, table_least(es, c)); f.hi = max(f.hi, f.lo); }
     } else {
         f.mm = lb_mt(es, x) + lb_mb(es, x);
         let a = item_align(es, b, c);
@@ -7668,6 +7702,7 @@ recursive fn flex_item(es: Es&, b: i64, c: i64, cw: f64, ch: f64, row: bool, lan
             else { let lo, hi = intrinsic(es, c); w = min(hi, max(lo, room - lb_ml(es, x) - lb_mr(es, x))); }
         }
         w = clamp_w(es, c, w, cw);
+        if x.kind == BX_TABLE && !vertical_context(es, c) { w = max(w, table_least(es, c)); }
         f.cross = w;
         var base = -1.0;
         if !basis_auto { base = height_prop(es, c, X_FLEX_BASIS, ch); }
