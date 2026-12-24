@@ -41,8 +41,8 @@ KS_ENGINE_BACKEND=aot KS_BUILD_TIMINGS=1 bash build.sh --browser
 python3 -B tools/engine_layout.py out aot
 ```
 
-This builds `src/ks_engine.goose` with Goosew v2026.6-20, wtime-aot
-v0.18.41 and the fixed typed adapter from that release. The build pins
+This builds `src/ks_engine.goose` with Goosew v2026.6-24, wtime-aot
+v0.18.48 and the fixed typed adapter from that release. The build pins
 the CPU target to x86-64-v3 even on machines with AVX-512. The region
 profile assigns extra space to growing tables within the existing
 16 GiB Wasm limit. The build checks the archive, compiler and adapter
