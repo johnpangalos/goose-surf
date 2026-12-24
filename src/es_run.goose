@@ -177,6 +177,7 @@ recursive fn run_event_loop(es: Es&, budget_ms: i64) {
         if loop_guard > 100000 { break; }
         if tm.fn_v.k != VK_OBJ { continue; }
         es.realm = tm.realm;
+        es.realms[tm.realm].calm = -1;
         let base = es.sp;
         push(es, tm.fn_v);
         push(es, v_undef());

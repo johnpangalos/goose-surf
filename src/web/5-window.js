@@ -1088,7 +1088,7 @@ class History {
   set scrollRestoration(v) {
     if (v === 'auto' || v === 'manual') {
       hist[histAt].restoration = v;
-      scrollDirty = true;
+      scrollDirty = true; $.stir();
     }
   }
   pushState(s, t, u) { const url = historyURL(u, 'pushState'); sameDoc(url, s === null ? null : wire(serialize(s, [], 'History', true)), true); }

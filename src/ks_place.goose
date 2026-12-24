@@ -6434,6 +6434,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         }
         return if told >= 0 { v_obj(told) } else { v_undef() }, true;
     }
+    if id == 1676 { es.realms[realm_now(es)].calm = -1; return v_undef(), true; } // stir()
     if id == 1675 { return v_bool(es.has_intrinsic_sizes), true; } // skips()
     if id == 1609 {
         layout_update(es);

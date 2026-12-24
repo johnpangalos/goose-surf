@@ -54,7 +54,7 @@ const permissionControls = new Set();
     if ($.ns(element) !== 0) return;
     const data = state(element, $.name(element));
     data.checked = false;
-    permissionControls.add(element);
+    permissionControls.add(element); $.stir();
     scheduleFrame();
   };
   K.checkPermissionControls = () => {

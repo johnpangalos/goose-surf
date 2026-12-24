@@ -102,6 +102,7 @@ fn hook_fn(es: Es&, name: const u8[:]) -> Val { return hook_at(es, es.realm, nam
 fn hook_at(es: Es&, r: i64, name: const u8[:]) -> Val {
     let o = es.realms[r].hooks;
     if o < 0 { return v_undef(); }
+    es.realms[r].calm = -1;
     let p = own_prop(es, o, atom(es, name));
     if p < 0 { return v_undef(); }
     return val_unpack(es.props[p].v);
@@ -2782,7 +2783,14 @@ recursive fn set_media(es: Es&, p: Val) {
     es.forced_colors = forced_colors;
     es.reduced_transparency = reduced_transparency;
     es.inverted_colors = inverted_colors;
+    // A document that comes in says it all again. The others only change
+    // when something is different for them.
+    var others = false;
     for i in es.realms.len {
+        let was = es.realms[i];
+        if i != es.shown && !was.gone && (was.media_type != media_type || was.print != print || was.dark != dark || was.reduced != reduced ||
+            was.contrast != contrast || was.forced_colors != forced_colors || was.reduced_transparency != reduced_transparency ||
+            was.inverted_colors != inverted_colors) { others = true; }
         es.realms[i].media_type = media_type;
         es.realms[i].print = print;
         es.realms[i].dark = dark;
@@ -2792,7 +2800,7 @@ recursive fn set_media(es: Es&, p: Val) {
         es.realms[i].reduced_transparency = reduced_transparency;
         es.realms[i].inverted_colors = inverted_colors;
     }
-    dom_touch(es);
+    if others { dom_touch(es); } else { touch_shown(es); es.layout_struct_dirty = true; }
 }
 fn cdp_layout_metrics(es: Es&, id: i64) {
     layout_update(es);

@@ -91,6 +91,7 @@ const resumeTarget = target => {
   st.heldTarget = null;
   st.lastClock = NaN;
   st.dirty = true;
+  $.stir();
   if (st.declaration) painted.set(target, st.declaration);
   st.declaration = null;
   pendingEffects.add(a);
@@ -123,6 +124,7 @@ const activate = a => {
   dirtyEffects.add(a);
   soonDirty = true;
   if (!pendingEffects.has(a)) {
+    $.stir();
     if (st.replaceState !== 'removed') live.add(a);
     pendingEffects.add(a);
     composition = null;
@@ -199,7 +201,7 @@ const painted = new Map();    // element -> the declarations laid over it
 let animationSeq = 0;
 // The time stands still while a script runs.
 let motionAt = null;
-const motionNow = () => { if (motionAt === null) motionAt = K.now(); return motionAt; };
+const motionNow = () => { if (motionAt === null) { motionAt = K.now(); $.stir(); } return motionAt; };
 
 // -- easing
 const bezier = (x1, y1, x2, y2) => {
@@ -3197,7 +3199,7 @@ class Animation extends EventTarget {
   persist() {
     const st = this[MOTION], restore = st.replaceState === 'removed';
     st.replaceState = 'persisted';
-    if (restore) { live.add(this); composition = null; animChanged(this, st); }
+    if (restore) { $.stir(); live.add(this); composition = null; animChanged(this, st); }
   }
   commitStyles() {
     if (!this[MOTION]) illegal();
@@ -3403,6 +3405,7 @@ const queueMotion = (a, type, elapsed, delay = 0) => {
   // A cancellation has no scheduled timeline time. A pending play
   // can still resolve its start time before this batch is dispatched.
   const time = cancel ? -Infinity : st.start === null ? null : st.start + offset;
+  $.stir();
   fireSoon.push({a, type, elapsed, offset, time});
 };
 const dispatchMotion = () => {

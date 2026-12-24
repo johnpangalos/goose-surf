@@ -486,6 +486,8 @@ struct SeedEntry { key: u64, v: u64 }
 const INTRINSICS: i64 = 44;
 struct Realm {
     embedded: bool = false,
+    calm: i64 = -1,                // the version at which it had no more to do or tell, by `settled`
+    calm_alone: bool = false,      // that version is its own, whatever other documents do
     frame_owner: i64 = -1, frame_ver: i64 = -1,
     trace_nodes: i32 = 0,
     dom_inspect: bool = false,

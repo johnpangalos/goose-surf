@@ -723,6 +723,7 @@ const forHost = {
   frameSight(data) { K.setFrameSight?.(data); },
   watchFrameSight({ key, on }) {
     const had = sightWanted.size > 0;
+    $.stir();
     if (on) sightWanted.add(key); else sightWanted.delete(key);
     if ((sightWanted.size > 0) !== had) K.syncSightDemand?.();
     if (on && K.frameSightFor && !K.awaitingParentSight?.()) {

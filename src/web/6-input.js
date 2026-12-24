@@ -42,7 +42,7 @@ const applyScroll = (t,x,y,gesture) => {
   if (t === document) K.navigationScroll?.();
   if (gesture) gesture.scrolled.add(t);
   scrollNotice(t);
-  K.anchoring = true;
+  K.anchoring = true; $.stir();
   return true;
 };
 const finishScroll = (t,interrupted) => {
@@ -117,7 +117,7 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
 const scrollNotice = ev => {
   if (isPicker(ev)) return;
   K.scrollTimelineChanged?.();
-  if (ev === document) scrollDirty = true;
+  if (ev === document) { scrollDirty = true; $.stir(); }
   if (scrollPending.has(ev)) return;
   scrollPending.add(ev);
   setTimeout(() => {
@@ -198,7 +198,7 @@ const snapPosition = (el, root, x, y, css, resnap = false) => {
   }
   if (strictness === 'mandatory') {
     snapTargets.set(el,targets);
-    K.hasSnap = true;
+    K.hasSnap = true; $.stir();
   }
   return result;
 };
@@ -225,7 +225,7 @@ K.snapCheck = () => {
         if (hadSnap) snapTargets.delete(el);
         continue;
       }
-      K.hasSnap = true;
+      K.hasSnap = true; $.stir();
       if (scrollMotions.has(t) || K.touching?.scrolled.has(t)) continue;
       const m = $.metrics(el, 'scrollport');
       const cx = isRoot ? G.scrollX : m[7], cy = isRoot ? G.scrollY : m[6];
@@ -2371,7 +2371,7 @@ let wheelTxn = null;
 K.wheelActive = false;
 const clearWheelTxn = () => { if (wheelTxn) { clearTimeout(wheelTxn.timer); wheelTxn = null; K.wheelActive = false; } };
 K.frameHover = (target,p) => {
-  K.lastMouse = target ? p : null;
+  K.lastMouse = target ? p : null; $.stir();
   hover(target,p);
 };
 K.rehit = () => {
@@ -2383,7 +2383,7 @@ K.rehit = () => {
   }
 };
 K.mouse = (p, hosted = false) => {
-  if (p.type !== 'mouseWheel') K.lastMouse = p;
+  if (p.type !== 'mouseWheel') { K.lastMouse = p; $.stir(); }
   const captured = p.type !== 'mouseWheel' && applyCapture(1,p);
   const hit = captured || (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
   const t = Array.isArray(hit) ? hit[0] : hit;
