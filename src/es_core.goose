@@ -1594,6 +1594,7 @@ root struct Es {
     gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
+    framed_sizes: bool = false,     // does a document size the frame it is in?
     keep_bits: dictionary<i64, i64> = dictionary<i64, i64> {},
     ltext: u16[>..] = [],
     // The last long wrapped textarea. No references into the JS heap.

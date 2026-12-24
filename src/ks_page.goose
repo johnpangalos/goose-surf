@@ -321,6 +321,7 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             if a1.k == VK_NULL {
                 if truthy(es, a2) { es.img_size.insert(n, ImageSize { w: 0.0, h: 0.0, failed: true }); }
                 else { es.img_size.remove(n); }
+                es.layout_struct_dirty = true;
                 let _light = touch_node(es, n);
                 return v_undef(), true;
             }
@@ -347,7 +348,9 @@ recursive fn native_page(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 size.ratio = arg(es, ab, argc, 3).n;
                 size.flags = arg(es, ab, argc, 4).n as! i64;
             }
+            if es.nodes[n].name == A_IFRAME { es.framed_sizes = true; }
             es.img_size.insert(n, size);
+            es.layout_struct_dirty = true;
             let _light = touch_node(es, n);
             if size.flags < 0 { return v_undef(), true; }
             let arr = array_new(es);

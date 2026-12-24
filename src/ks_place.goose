@@ -6342,6 +6342,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, v_num(vw)); el_push(es, o, v_num(vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
         return v_obj(o), true;
     }
+    if id == 1656 { // framedSize(): the width and height a frame can take from this document
+        let o = array_new(es);
+        el_push(es, o, v_num(framed_size(es, false))); el_push(es, o, v_num(framed_size(es, true)));
+        return v_obj(o), true;
+    }
     if id == 1567 {
         // caretAt(x, y, root): the text node in the root, or the control that it is, nearest to a place; and where in that
         let r = node_of(es, a2);

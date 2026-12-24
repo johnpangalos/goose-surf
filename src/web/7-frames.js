@@ -504,7 +504,7 @@ K.frameChanged = n => {
 const discardFrame = f => {
   const key = K.frameKey(f.el);
   if (!key) return;
-  if (f.svgSize) $.natural(f.el, null);
+  if (f.svgSize || f.natural) $.natural(f.el, null);
   if (focusOwner.current?.frameParent === K && focusOwner.current.remoteKey === key) focusOwner.current = K;
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
@@ -654,8 +654,9 @@ K.settled = () => {
   K.syncFrameSights();
   for (const [key, f] of frames) {
     const size = frameSize(f.el, f.size), [width, height, zoom, hidden] = size;
-    if (!f.size || width !== f.size[0] || height !== f.size[1] || zoom !== f.size[2] || hidden !== f.size[3]) {
+    if (!f.size || f.untold || width !== f.size[0] || height !== f.size[1] || zoom !== f.size[2] || hidden !== f.size[3]) {
       f.size = size;
+      f.untold = false;
       $.post('frameSize', JSON.stringify({ key, width, height, zoom, hidden }));
     }
   }
@@ -777,8 +778,51 @@ K.sendIntrinsic = () => {
   lastIntrinsic = size;
   $.post('frameIntrinsic', JSON.stringify({size}));
 };
+// A document can let some origins size the frame it is in by its contents.
+// What says so has to be there before the body.
+const SIZING = 'responsive-embedded-sizing';
+let sizedFor = null, sizedFrame = false;
+K.sizingMeta = (n, parsed) => {
+  if ($.attr(n, 'name') !== SIZING || !document.documentElement) return;
+  const body = document.body;
+  if (body && (!parsed || $.contains(body, n))) return;
+  const m = /^allow-origins=(.*)$/s.exec(($.attr(n, 'content') || '').trim());
+  sizedFor = m ? m[1].split(/[ \t\n\f\r]+/).filter(Boolean) : [];
+};
+const maySize = () => {
+  if (!sizedFor || !K.inFrame) return false;
+  if (sizedFor.includes('*')) return true;
+  if (!/^https?:/.test(K.embedderOrigin || '')) return false;
+  const u = new URL(K.embedderOrigin);
+  return sizedFor.some(s => s !== "'none'" && K.sourceAllows(s, u));
+};
+// A frame's document tells its size when it is parsed, when it has loaded
+// and when a script asks for it. One that may not clears that of the last.
+K.sizeFrame = ended => {
+  if (!K.inFrame || K.svgObject) return;
+  const size = maySize() ? $.framedSize() : null;
+  if (!size && !(ended && sizedFrame)) return;
+  sizedFrame = !!size;
+  const direct = !!K.frameParent && !K.frameParent.left;
+  $.post('frameIntrinsic', JSON.stringify({ size, direct }));
+  if (direct) K.frameParent.frameIntrinsic(K.frameParent.frameKey(K.frameParent.elementAt(K.framePlace)), size);
+};
+expose('requestResize', function requestResize() {
+  checkGlobal(this);
+  if (!K.inFrame || !sizedFor) fail('NotAllowedError', "Failed to execute 'requestResize' on 'Window': The document is not in a frame that it sizes.");
+  K.sizeFrame();
+});
 K.frameIntrinsic = (key, size) => {
   const f = frames.get(key), n = f?.el;
+  if (n && $.name(n) === 'iframe') {
+    if (size ? f.natural && size[0] === f.natural[0] && size[1] === f.natural[1] : !f.natural) return;
+    f.natural = size;
+    if (size) $.natural(n, size[0], size[1]);
+    else { $.natural(n, null); f.untold = true; }
+    // Nothing else may be about to happen that looks at sizes.
+    K.frameSoon();
+    return;
+  }
   if (n && ($.name(n) === 'object' || $.name(n) === 'embed')) {
     f.svgSize = !!size;
     if (size) $.natural(n, size[0], size[1], size[2], size[3]);
@@ -791,6 +835,8 @@ K.enterFrame = f => {
   K.inFrame = true;
   K.remoteParent = !!f.remoteParent;
   K.svgObject = f.object;
+  K.embedderOrigin = f.parentOrigin;
+  sizedFrame = !!f.sized;
   K.frameParentIsTop = !!f.parentIsTop;
   K.topHasOpener = !!f.topHasOpener;
   if (embedder && !K.remoteParent) {

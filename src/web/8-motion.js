@@ -261,7 +261,8 @@ const mixColor = (a, b, p, clipAlpha = false, add = false) => {
   // those bytes through premultiplication and round at output precision.
   const x = Math.round(a[3] * 255), y = Math.round(b[3] * 255);
   const rawAlpha = add ? x + y : x + (y - x) * p;
-  const alpha = clipAlpha ? Math.min(255, rawAlpha) : rawAlpha;
+  // Only a sum has more than all of the alpha there is.
+  const alpha = clipAlpha || x > 255 || y > 255 ? Math.min(255, rawAlpha) : rawAlpha;
   if (alpha <= 0) return 'rgba(0, 0, 0, 0)';
   const c = [0, 1, 2].map(i => {
     const sample = (a[i] * x + (add ? b[i] * y : (b[i] * y - a[i] * x) * p)) / alpha;
@@ -271,6 +272,15 @@ const mixColor = (a, b, p, clipAlpha = false, add = false) => {
   if (byte >= 255) return `rgb(${c.join(', ')})`;
   const value = round(byte / 255, 2);
   return `rgba(${c.join(', ')}, ${Math.round(value * 255) === byte ? value : round(byte / 255, 3)})`;
+};
+// The sum of two colours, which may go beyond what a colour can be: what is
+// between two sums still can be one. Equal alphas stay as they are.
+const addColor = (a, b) => {
+  // Alphas are bytes, as in mixColor.
+  const x = Math.round(a[3] * 255) / 255, y = Math.round(b[3] * 255) / 255;
+  const alpha = x === y ? x : x + y;
+  const c = [0, 1, 2].map(i => x === y ? a[i] + b[i] : (a[i] * x + b[i] * y) / alpha);
+  return `rgba(${c.join(', ')}, ${alpha})`;
 };
 // Compile a transform segment once per keyframe pair. Compatible operations
 // retain full turns and percentage lengths. Only a mismatched suffix needs
@@ -593,7 +603,9 @@ const filterList = t => {
         else cols.push(tok);
       }
       let colStr = 'rgb(0, 0, 0)';
-      if (cols.length) {
+      // Sums of colours go beyond what parsing one keeps.
+      if (cols.length === 1 && rgba(cols[0])?.every(Number.isFinite)) colStr = cols[0];
+      else if (cols.length) {
         const ts = CSSV.tokenize(cols.join(' '));
         const parsed = ts.length === 1 ? CSSV.computing({ color: () => ({ sp: 'srgb', c: [0, 0, 0], a: 1, old: true }), unit: () => undefined }, () => CSSV.colorText(ts[0])) : null;
         colStr = parsed || cols.join(' ');
@@ -617,12 +629,16 @@ const mixFilter = (a, b, p, accumulate = false) => {
       const mcu = /rgba?\([^)]*\)/.exec(u), mcv = /rgba?\([^)]*\)/.exec(v);
       if (!mcu || !mcv) return null;
       const cu = mcu[0], cv = mcv[0], nu = u.replace(cu, '').match(NUMBER), nv = v.replace(cv, '').match(NUMBER);
-      t = mixColor(rgba(cu), rgba(cv), p, true) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
+      t = accumulate ? addColor(rgba(cu), rgba(cv)) + ' ' + nu.map((q, j) => round(+q + +nv[j], 6) + 'px').join(' ')
+        : mixColor(rgba(cu), rgba(cv), p, true) + ' ' + nu.map((q, j) => round(Math.max(j === 2 ? 0 : -Infinity, +q + (nv[j] - q) * p), 6) + 'px').join(' ');
     } else {
-      let q = accumulate ? parseFloat(u) + parseFloat(v) - parseFloat(FILTER_REST[f])
+      // More than all of these is all of them, though not in a sum.
+      const part = accumulate && /^(?:opacity|grayscale|sepia|invert)$/.test(f) ? x => Math.min(1, parseFloat(x)) : parseFloat;
+      let q = accumulate ? part(u) + part(v) - parseFloat(FILTER_REST[f])
         : parseFloat(u) + (parseFloat(v) - parseFloat(u)) * p;
-      if (f !== 'hue-rotate') q = Math.max(0, q);
-      if (/^(?:opacity|grayscale|sepia|invert)$/.test(f)) q = Math.min(1, q);
+      // A sum is only clamped once something between two of them is taken.
+      if (f !== 'hue-rotate' && !accumulate) q = Math.max(0, q);
+      if (!accumulate && /^(?:opacity|grayscale|sepia|invert)$/.test(f)) q = Math.min(1, q);
       t = round(q, 6) + (f === 'hue-rotate' ? 'deg' : f === 'blur' ? 'px' : '');
     }
     out.push(`${f}(${t})`);
@@ -644,7 +660,8 @@ const underlyingValue = (s, prop) => {
   if (!COMPUTED.native(prop) && !prop.startsWith('--')) return COMPUTED.underlying(target, prop, pe);
   const base = $.computed(target, prop, pe ? pseudoPart(pe) : true);
   if (base !== undefined) return computedPaint(target, pe, prop, base);
-  return sizingProperty.test(prop) || prop === 'transform' ? $.computed(target, prop, pe) : computedPaint(target, pe, prop, COMPUTED.underlying(target, prop, pe));
+  // The length that was asked for, not the one that layout made of it.
+  return sizingProperty.test(prop) || prop === 'transform' || /^(?:padding-|margin-|(?:top|right|bottom|left|line-height)$)/.test(prop) ? $.computed(target, prop, pe) : computedPaint(target, pe, prop, COMPUTED.underlying(target, prop, pe));
 };
 const sizeOperand = value => {
   if (sizeWord.test(value)) return { basis: value, term: 'size' };
@@ -999,7 +1016,7 @@ const geometryPlan = (prop, a, b) => {
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
 const computedPaint = (el, pe, prop, text) => {
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
-  if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
+  if (originProperty(prop) || prop === 'mask-position' || prop === 'object-position' && /[a-z]{3}/.test(text) || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
       (prop === 'accent-color' || /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text)))
@@ -1079,20 +1096,22 @@ const box4Expand = parts => {
   const [a, b = a, c = a, d = b] = parts;
   return [a, b, c, d];
 };
-const mixUnitToken = (a, b, p, nonneg = false) => {
-  if (a === b) return a;
+// How far to go from a to b, or their sum.
+const mixUnitToken = (a, b, p, nonneg = false, add = false) => {
+  if (a === b && !add) return a;
+  const join = add ? (x, y) => x + y : (x, y) => x + (y - x) * p;
   const rx = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const ma = rx.exec(a), mb = rx.exec(b);
   if (ma && mb) {
     if (ma[2] === mb[2]) {
-      let v = +ma[1] + (+mb[1] - +ma[1]) * p;
+      let v = join(+ma[1], +mb[1]);
       if (nonneg && v < 0) v = 0;
       return round(v, 6) + ma[2];
     }
     if ((ma[2] === 'px' || ma[2] === '%') && (mb[2] === 'px' || mb[2] === '%')) {
       const la = lengthParts(a), lb = lengthParts(b);
       if (la && lb) {
-        const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+        const px = round(join(la[0], lb[0]), 6), pc = round(join(la[1], lb[1]), 6);
         if (px === 0 && pc !== 0) return `${pc}%`;
         return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
       }
@@ -1101,14 +1120,15 @@ const mixUnitToken = (a, b, p, nonneg = false) => {
   }
   const la = lengthParts(a), lb = lengthParts(b);
   if (la && lb) {
-    const px = round(la[0] + (lb[0] - la[0]) * p, 4), pc = round(la[1] + (lb[1] - la[1]) * p, 4);
+    const px = round(join(la[0], lb[0]), 6), pc = round(join(la[1], lb[1]), 6);
     if (px === 0 && pc !== 0) return `${pc}%`;
     return `calc(${pc}% ${px < 0 ? '- ' + (-px) : '+ ' + px}px)`;
   }
   return null;
 };
+const repeatedList = /^(?:background|mask)-(?:position(?:-[xy])?|size)$/;
 const gcdInt = (a, b) => (b ? gcdInt(b, a % b) : a);
-const mixRepeatableList = (prop, a, b, p, nonneg = false) => {
+const mixRepeatableList = (prop, a, b, p, nonneg = false, add = false) => {
   const la = CSSP.splitList(a), lb = CSSP.splitList(b);
   const n = (la.length * lb.length) / gcdInt(la.length, lb.length);
   const out = [];
@@ -1117,7 +1137,7 @@ const mixRepeatableList = (prop, a, b, p, nonneg = false) => {
     if (ta.length !== tb.length) return null;
     const item = [];
     for (let j = 0; j < ta.length; j++) {
-      const m = mixUnitToken(ta[j], tb[j], p, nonneg);
+      const m = mixUnitToken(ta[j], tb[j], p, nonneg, add);
       if (m === null) return null;
       item.push(m);
     }
@@ -1179,6 +1199,103 @@ const mixRule = (prop, a, b, p, add = false) => {
   if (!auto || tail === null) return null;
   return [head, `repeat(auto, ${auto})`, tail].filter(Boolean).join(', ');
 };
+// Track lists of the same form pair up. In a sum, what doesn't add up is
+// the second list's.
+const mixTracks = (a, b, p, add = false) => {
+  const early = !add && p < 0.5;
+  const splitTracks = s => {
+    const toks = CSSP.splitTop(s);
+    const tracks = [];
+    let lead = '';
+    for (const t of toks) {
+      if (t.startsWith('[')) { lead = lead ? lead + ' ' + t : t; continue; }
+      tracks.push([lead, t]);
+      lead = '';
+    }
+    return { tracks, tail: lead };
+  };
+  const mixTrackVal = (x, y) => {
+    if (x === y && !add) return [x, false];
+    const fx = /^(-?[\d.eE+-]+)fr$/.exec(x), fy = /^(-?[\d.eE+-]+)fr$/.exec(y);
+    if (fx && fy) return [Math.max(0, round(add ? +fx[1] + +fy[1] : lerp(+fx[1], +fy[1], p), 6)) + 'fr', true];
+    const mmx = /^minmax\((.+)\)$/.exec(x), mmy = /^minmax\((.+)\)$/.exec(y);
+    if (mmx && mmy) {
+      const ax = CSSP.splitList(mmx[1]), ay = CSSP.splitList(mmy[1]);
+      if (ax.length !== 2 || ay.length !== 2) return null;
+      const r0 = mixTrackVal(ax[0].trim(), ay[0].trim()), r1 = mixTrackVal(ax[1].trim(), ay[1].trim());
+      if (!r0 && !r1) return null;
+      const v0 = r0 ? r0[0] : (early ? ax[0].trim() : ay[0].trim());
+      const v1 = r1 ? r1[0] : (early ? ax[1].trim() : ay[1].trim());
+      return [`minmax(${v0}, ${v1})`, (r0 && r0[1]) || (r1 && r1[1])];
+    }
+    const fcx = /^fit-content\((.+)\)$/.exec(x), fcy = /^fit-content\((.+)\)$/.exec(y);
+    if (fcx && fcy) {
+      const r0 = mixTrackVal(fcx[1].trim(), fcy[1].trim());
+      return r0 ? [`fit-content(${r0[0]})`, r0[1]] : null;
+    }
+    const rpx = /^repeat\(([^,]+),\s*(.+)\)$/.exec(x), rpy = /^repeat\(([^,]+),\s*(.+)\)$/.exec(y);
+    if (rpx || rpy) {
+      if (!rpx || !rpy || rpx[1].trim() !== rpy[1].trim() || !/^\d+$/.test(rpx[1].trim())) return false;
+      const inner = mixTrackList(rpx[2].trim(), rpy[2].trim());
+      return inner !== null ? [`repeat(${rpx[1].trim()}, ${inner})`, true] : false;
+    }
+    const u = mixUnitToken(x, y, p, true, add);
+    return u !== null ? [u, true] : null;
+  };
+  const mixTrackList = (sa, sb) => {
+    if (sa === 'none' || sb === 'none' || sa.startsWith('subgrid') || sb.startsWith('subgrid')) return null;
+    const pa = splitTracks(sa), pb = splitTracks(sb);
+    if (pa.tracks.length !== pb.tracks.length || !pa.tracks.length) return null;
+    const out = [];
+    for (let i = 0; i < pa.tracks.length; i++) {
+      const ln = early ? pa.tracks[i][0] : pb.tracks[i][0];
+      const r = mixTrackVal(pa.tracks[i][1], pb.tracks[i][1]);
+      if (r === false) return null;
+      const mv = r ? r[0] : (early ? pa.tracks[i][1] : pb.tracks[i][1]);
+      if (ln) out.push(ln);
+      out.push(mv);
+    }
+    const tail = early ? pa.tail : pb.tail;
+    if (tail) out.push(tail);
+    return out.join(' ');
+  };
+  return mixTrackList(a, b);
+};
+const mixVariations = (a, b, join) => {
+  const read = text => {
+    if (text === 'normal') return null;
+    const m = new Map();
+    for (const item of CSSP.splitList(text)) {
+      const x = /^"([^"]{4})"\s+(-?(?:\d+\.?\d*|\.\d+))$/.exec(item.trim());
+      if (!x) return null;
+      m.set(x[1], +x[2]);
+    }
+    return m;
+  };
+  const x = read(a), y = read(b);
+  if (!x || !y || x.size !== y.size) return null;
+  const out = [];
+  for (const k of [...x.keys()].sort()) {
+    if (!y.has(k)) return null;
+    out.push(`"${k}" ${round(join(x.get(k), y.get(k)), 6)}`);
+  }
+  return out.join(', ');
+};
+// A corner's two radii, which are the same when only one is said.
+const cornerProperty = /^border-(?:top|bottom|start|end)-(?:left|right|start|end)-radius$/;
+const mixCorner = (a, b, p, nonneg, add) => {
+  const x = CSSP.splitTop(a), y = CSSP.splitTop(b);
+  const u = mixUnitToken(x[0], y[0], p, nonneg, add), v = mixUnitToken(x[1] || x[0], y[1] || y[0], p, nonneg, add);
+  return u === null || v === null ? null : u === v ? u : u + ' ' + v;
+};
+// An indent keeps its words when both ends have the same ones.
+const mixIndent = (a, b, p, add) => {
+  const split = text => { const t = CSSP.splitTop(text); return [t[0], t.slice(1).join(' ')]; };
+  const x = split(a), y = split(b);
+  if (x[1] !== y[1]) return null;
+  const length = mixUnitToken(x[0], y[0], p, false, add);
+  return length === null ? null : length + (x[1] && ' ' + x[1]);
+};
 const mix = (prop, a, b, p) => {
   if (offsetPosition(prop)) {
     const plan = positionPlan(a, b, false);
@@ -1188,6 +1305,12 @@ const mix = (prop, a, b, p) => {
     const plan = coordinatePlan(a, b, false, false);
     return plan ? plan(p) : null;
   }
+  if (prop === 'object-position') {
+    const plan = positionPlan(a, b, false);
+    if (plan) return plan(p);
+  }
+  if (cornerProperty.test(prop)) return mixCorner(a, b, p, true);
+  if (prop === 'text-indent') return mixIndent(a, b, p);
   if (ruleProperty.test(prop)) return mixRule(prop, a, b, p);
   if (shadowProperty(prop)) {
     const plan = shadowPlan(prop,a,b);
@@ -1195,19 +1318,17 @@ const mix = (prop, a, b, p) => {
   }
   const shape = geometryPlan(prop, a, b);
   if (shape !== undefined) return shape && shape(p);
+  // Weights are kept in quarters.
+  if (prop === 'font-weight' && +a && +b) return str(Math.min(1000, Math.max(1, Math.floor(Math.fround(+a * (1 - p) + b * p) * 4) / 4)));
   const t = mixed(prop, a, b, p);
   // An overshooting easing can move a non-negative length or number below zero.
   // Clamp sampled plain components (not calc() terms) before declaration parsing.
-  if (prop === 'font-weight' && t !== null) {
-    const n = parseFloat(t);
-    if (Number.isFinite(n)) return String(Math.min(1000, Math.max(1, n)));
-  }
   if (t && NONNEG_PROP.test(prop) && t.includes('-') && !t.includes('calc(')) return above0(t);
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
 const mixed = (prop, a, b, p) => {
-  if (a === b) {
+  if (a === b && !a.startsWith('rgb')) {
     if (a === 'Infinitypx') return '3.35544e+07px';
     if (a === '-Infinitypx') return '-3.35544e+07px';
     return a;
@@ -1232,86 +1353,13 @@ const mixed = (prop, a, b, p) => {
     return p1 === 50 && p2 === 50 ? `palette-mix(in oklab, ${a}, ${b})` : `palette-mix(in oklab, ${a} ${p1}%, ${b} ${p2}%)`;
   }
   if (prop === 'font-variation-settings') {
-    const parseFvs = s => {
-      if (s === 'normal') return null;
-      const m = new Map();
-      for (const item of CSSP.splitList(s)) {
-        const x = /^"([^"]{4})"\s+(-?(?:\d+\.?\d*|\.\d+))$/.exec(item.trim());
-        if (!x) return null;
-        m.set(x[1], +x[2]);
-      }
-      return m;
-    };
-    const ma = parseFvs(a), mb = parseFvs(b);
-    if (!ma || !mb || ma.size !== mb.size) return null;
-    const out = [];
-    for (const k of [...ma.keys()].sort()) {
-      if (!mb.has(k)) return null;
-      out.push(`"${k}" ${round(ma.get(k) + (mb.get(k) - ma.get(k)) * p, 6)}`);
-    }
-    return out.join(', ');
+    return mixVariations(a, b, (x, y) => x + (y - x) * p);
   }
   if (prop.startsWith('--')) { const s = $.registered(prop); if (s === null || s === '*') return null; }
   if (prop === 'list-style-image') return p < 0.5 ? a : b;
   if (/^counter-|^math-depth$|^font-(?:feature|variant)|^quotes$|^content$|^overflow-clip-margin$|^mask-border-source$|^border-image-source$|^background-image$|^mask-image$/.test(prop)) return null;
   if (prop === 'grid-template-columns' || prop === 'grid-template-rows') {
-    const splitTracks = s => {
-      const toks = CSSP.splitTop(s);
-      const tracks = [];
-      let lead = '';
-      for (const t of toks) {
-        if (t.startsWith('[')) { lead = lead ? lead + ' ' + t : t; continue; }
-        tracks.push([lead, t]);
-        lead = '';
-      }
-      return { tracks, tail: lead };
-    };
-    const mixTrackVal = (x, y) => {
-      if (x === y) return [x, false];
-      const fx = /^(-?[\d.eE+-]+)fr$/.exec(x), fy = /^(-?[\d.eE+-]+)fr$/.exec(y);
-      if (fx && fy) return [Math.max(0, round(lerp(+fx[1], +fy[1], p), 6)) + 'fr', true];
-      const mmx = /^minmax\((.+)\)$/.exec(x), mmy = /^minmax\((.+)\)$/.exec(y);
-      if (mmx && mmy) {
-        const ax = CSSP.splitList(mmx[1]), ay = CSSP.splitList(mmy[1]);
-        if (ax.length !== 2 || ay.length !== 2) return null;
-        const r0 = mixTrackVal(ax[0].trim(), ay[0].trim()), r1 = mixTrackVal(ax[1].trim(), ay[1].trim());
-        if (!r0 && !r1) return null;
-        const v0 = r0 ? r0[0] : (p < 0.5 ? ax[0].trim() : ay[0].trim());
-        const v1 = r1 ? r1[0] : (p < 0.5 ? ax[1].trim() : ay[1].trim());
-        return [`minmax(${v0}, ${v1})`, (r0 && r0[1]) || (r1 && r1[1])];
-      }
-      const fcx = /^fit-content\((.+)\)$/.exec(x), fcy = /^fit-content\((.+)\)$/.exec(y);
-      if (fcx && fcy) {
-        const r0 = mixTrackVal(fcx[1].trim(), fcy[1].trim());
-        return r0 ? [`fit-content(${r0[0]})`, r0[1]] : null;
-      }
-      const rpx = /^repeat\(([^,]+),\s*(.+)\)$/.exec(x), rpy = /^repeat\(([^,]+),\s*(.+)\)$/.exec(y);
-      if (rpx || rpy) {
-        if (!rpx || !rpy || rpx[1].trim() !== rpy[1].trim() || !/^\d+$/.test(rpx[1].trim())) return false;
-        const inner = mixTrackList(rpx[2].trim(), rpy[2].trim());
-        return inner !== null ? [`repeat(${rpx[1].trim()}, ${inner})`, true] : false;
-      }
-      const u = mixUnitToken(x, y, p, true);
-      return u !== null ? [u, true] : null;
-    };
-    const mixTrackList = (sa, sb) => {
-      if (sa === 'none' || sb === 'none' || sa.startsWith('subgrid') || sb.startsWith('subgrid')) return null;
-      const pa = splitTracks(sa), pb = splitTracks(sb);
-      if (pa.tracks.length !== pb.tracks.length || !pa.tracks.length) return null;
-      const out = [];
-      for (let i = 0; i < pa.tracks.length; i++) {
-        const ln = p < 0.5 ? pa.tracks[i][0] : pb.tracks[i][0];
-        const r = mixTrackVal(pa.tracks[i][1], pb.tracks[i][1]);
-        if (r === false) return null;
-        const mv = r ? r[0] : (p < 0.5 ? pa.tracks[i][1] : pb.tracks[i][1]);
-        if (ln) out.push(ln);
-        out.push(mv);
-      }
-      const tail = p < 0.5 ? pa.tail : pb.tail;
-      if (tail) out.push(tail);
-      return out.join(' ');
-    };
-    return mixTrackList(a, b);
+    return mixTracks(a, b, p);
   }
   if (prop === 'aspect-ratio') {
     const parseR = s => {
@@ -1349,7 +1397,7 @@ const mixed = (prop, a, b, p) => {
     }
     return `rect(${out.join(', ')})`;
   }
-  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position') {
+  if (repeatedList.test(prop)) {
     return mixRepeatableList(prop, a, b, p, prop.endsWith('-size'));
   }
   if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(prop)) {
@@ -1415,7 +1463,7 @@ const mixed = (prop, a, b, p) => {
   if (sa !== shape(b)) {
     const la = lengthParts(a), lb = lengthParts(b);
     if (!la || !lb) return null;
-    return `calc(${round(la[1] + (lb[1] - la[1]) * p, 4)}% + ${round(la[0] + (lb[0] - la[0]) * p, 4)}px)`;
+    return `calc(${round(la[1] + (lb[1] - la[1]) * p, 6)}% + ${round(la[0] + (lb[0] - la[0]) * p, 6)}px)`;
   }
   if (!sa.includes('#')) return null;
   if (prop === 'z-index' || prop === 'order') return str(Math.round(round(lerp(+a, +b, p), 10)));
@@ -1992,7 +2040,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     if (base === 'none') return extra;
     if (extra === 'none') return base;
     if (op === 'accumulate' && k === 'transform') return accumulateTransforms(base,extra,target);
-    if (op === 'accumulate' && k !== 'transform' && !base.includes('drop-shadow(') && !extra.includes('drop-shadow(')) {
+    if (op === 'accumulate') {
       return mixFilter(base, extra, 1, true) || extra;
     }
     return base + ' ' + extra;
@@ -2009,6 +2057,18 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     const ra = parseR(base), rb = parseR(extra);
     if (ra && rb && ra.auto === rb.auto) return (ra.auto ? 'auto ' : '') + round(ra.r * rb.r, 6) + ' / 1';
     return extra;
+  }
+  const c0 = rgba(base), c1 = rgba(extra);
+  if (c0 && c1 && !k.startsWith('--')) return addColor(c0, c1);
+  if (k === 'stroke-dasharray') return extra;
+  if (k === 'font-variation-settings') return mixVariations(base, extra, (x, y) => x + y) ?? extra;
+  if (k === 'grid-template-columns' || k === 'grid-template-rows') return mixTracks(base, extra, 1, true) ?? extra;
+  if (repeatedList.test(k)) return mixRepeatableList(k, base, extra, 1, k.endsWith('-size'), true) ?? extra;
+  if (cornerProperty.test(k)) return mixCorner(base, extra, 1, true, true) ?? extra;
+  if (k === 'text-indent') return mixIndent(base, extra, 1, true) ?? extra;
+  if (k === 'font-size-adjust' && base.includes(' ')) {
+    const x = base.split(' '), y = extra.split(' ');
+    return x[0] === y[0] && y.length === 2 ? x[0] + ' ' + round(+x[1] + +y[1], 6) : extra;
   }
   const numbers = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const x = numbers.exec(base), y = numbers.exec(extra);
@@ -2227,8 +2287,9 @@ const tracksOf = s => {
         value = addShape(k, shapeProperty(k) ? shapeEndpoint(s.target, k, base) : base, value);
       }
       if (composite !== 'replace' && sizingProperty.test(k)) {
-        const add = sizePlan(s.target, underlyingValue(s, k), value, true);
-        if (add) value = add();
+        const base = underlyingValue(s, k);
+        const add = coordinatePlan(base, value, false, true) || sizePlan(s.target, base, value, true);
+        if (add) value = add(1);
       }
       if (!tracks.has(k)) tracks.set(k, []);
       const part = { at: f.at, value, ease: easing(f.easing) };

@@ -251,6 +251,7 @@ color-scheme ~ normal | [ light | dark | <custom-ident^only,normal> ]+ && only? 
 column-count ~ auto | <integer [1,∞]> ~ auto
 column-fill ~ auto | balance | balance-all ~ balance
 column-gap ~ normal | <lp0> ~ normal
+frame-sizing ~ auto | content-width | content-height | content-inline-size | content-block-size ~ auto
 column-height ~ auto | <length [0,∞]> ~ auto
 column-rule-inset-cap-start ~ <length-percentage> | overlap-join ~ 0px
 column-rule-inset-cap-end ~ <length-percentage> | overlap-join ~ 0px

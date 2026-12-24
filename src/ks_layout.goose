@@ -2388,11 +2388,67 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
             return natural_image(es, n, x.st, size);
         }
     }
+    if es.framed_sizes && es.nodes[n].ns == 0 && es.nodes[n].name == A_IFRAME { return framed_natural(es, b); }
     if content_is_image(es, es.boxes[b].st) {
         let pic = content_picture(es, es.boxes[b].st);
         if (pic.k == 1 || pic.k == 2) && pic.w > 0.0 && pic.h > 0.0 { return pic.w, pic.h; }
     }
     return 300.0, 150.0;
+}
+// The size of a frame that takes one of its axes from the document in it.
+fn framed_natural(es: Es&, b: i64) -> f64, f64 {
+    let st = es.boxes[b].st;
+    let hit = es.img_size.get(es.boxes[b].node);
+    if !hit { return 300.0, 150.0; }
+    let size: ImageSize = hit;
+    let said, _which = kept_of(es, st, "frame-sizing", "frame-sizing", "frame-sizing", false);
+    if said < 0 { return 300.0, 150.0; }
+    let mode = writing_mode_of(es, st);
+    let across = str_eq_ascii(es, said, "content-width") ||
+        str_eq_ascii(es, said, if mode { "content-block-size" } else { "content-inline-size" });
+    let down = str_eq_ascii(es, said, "content-height") ||
+        str_eq_ascii(es, said, if mode { "content-inline-size" } else { "content-block-size" });
+    return if across { size.w } else { 300.0 }, if down { size.h } else { 150.0 };
+}
+// Is a style's own writing mode vertical, also where the axes are turned?
+fn writing_mode_of(es: const Es&, st: i64) -> bool {
+    let wm = sv(es, st, X_WRITING_MODE);
+    let mode = if wm.a > 0.0 { es.axis_styles[(wm.a as! i64) - 1].mode.s } else { wm.s };
+    return writing_axis(mode) != 0;
+}
+// How big the document shown would be in a frame of the initial size. Only
+// the axis asked for has that size, the other is as it is now.
+fn framed_size(es: Es&, down: bool) -> f64 {
+    let vw = es.vw; let vh = es.vh; let sx = es.doc_sx; let sy = es.doc_sy;
+    let hidden = es.realms[es.shown].frame_hidden;
+    let w = if hidden || !down { 300.0 } else { vw };
+    let h = if hidden || down { 150.0 } else { vh };
+    let other = hidden || w != vw || h != vh;
+    if other {
+        es.vw = w; es.vh = h; es.realms[es.shown].frame_hidden = false;
+        touch_shown(es);
+        es.layout_struct_dirty = true;
+    }
+    layout_update(es);
+    var size = 0.0;
+    let r = es.root_box;
+    if r >= 0 {
+        // What sticks out of the root makes the document bigger too.
+        let x = es.boxes[r];
+        let right, bottom = content_extent(es, r, false);
+        if down { size = max(x.h + bx_mt(es, r) + bx_mb(es, r), bottom); }
+        else {
+            size = x.w;
+            if s_kw(es, x.st, X_WIDTH) == W_AUTO && !writing_mode_of(es, x.st) { let _least, most = intrinsic(es, r); size = most; }
+            size = max(size + bx_ml(es, r) + bx_mr(es, r), if writing_mode_of(es, x.st) || s_kw(es, x.st, X_DIRECTION) == W_RTL || s_kw(es, x.st, X_WIDTH) == W_AUTO { 0.0 } else { right });
+        }
+    }
+    if other {
+        es.vw = vw; es.vh = vh; es.doc_sx = sx; es.doc_sy = sy; es.realms[es.shown].frame_hidden = hidden;
+        touch_shown(es);
+        es.layout_struct_dirty = true;
+    }
+    return max(0.0, size);
 }
 fn svg_attr_px(es: Es&, b: i64, n: i64, attr: i64) -> f64 {
     let a = attr_get(es, n, attr);

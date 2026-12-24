@@ -1319,6 +1319,7 @@ jobs:
           timeout 100s node test-engine-column-insets.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-column-clones.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-sizes.mjs examples/node_modules/playwright-core "$CHROMIUM"
+          timeout 100s node test-engine-animated-sums.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test/emphasis.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-inline-continuations.mjs examples/node_modules/playwright-core "$CHROMIUM"
           timeout 100s node test-engine-layout-restyles.mjs examples/node_modules/playwright-core "$CHROMIUM"
@@ -1900,6 +1901,8 @@ jobs:
           CHROMIUM: /opt/goose-surf-ci-chromium/chrome-headless-shell
         run: |
           timeout 180s node test/playwright-frames.mjs
+          timeout 60s node test/responsive-frames.mjs
+          KS_HOST=out/ks-serve timeout 60s node test/responsive-frames.mjs
           timeout 150s node test/playwright-refusal.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
