@@ -531,7 +531,7 @@ el('HTMLOptionElement', 'option', 'disabled:b', {
   get text() { return optionText(this).replace(/[ \t\n\f\r]+/g, ' ').replace(/^ | $/g, ''); }, set text(v) { this.textContent = v; },
   get label() { const l = $.attr(this, 'label'); return l !== null ? l : this.text; }, set label(v) { this.setAttribute('label', v); },
   get selected() { const s = selectOf(this); return s && !s.multiple ? choiceNow(s) === this : !!($.state(this) & 4); },
-  set selected(v) { v = !!v; if (this.selected === v) { if (v) $.setState(this, $.state(this) | 12); return; } const s = selectOf(this); if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this); $.setState(this, v ? st | 12 : st & ~4 | 8); if (s) { unclear(s); if (!v && !s.multiple && choiceNow(s) === this) $.setState(this, (st | 4) & ~8); syncControl(s); choiceChanged(s); } },
+  set selected(v) { v = !!v; const s = selectOf(this); if (this.selected === v) { if (v || !s) $.setState(this, $.state(this) | (v ? 12 : 8)); return; } if (v && s && !s.multiple) $.choose(s, this, true); const st = $.state(this); $.setState(this, v ? st | 12 : st & ~4 | 8); if (s) { unclear(s); if (!v && !s.multiple && choiceNow(s) === this) $.setState(this, (st | 4) & ~8); syncControl(s); choiceChanged(s); } },
   get defaultSelected() { return $.attr(this, 'selected') !== null; }, set defaultSelected(v) { this.toggleAttribute('selected', !!v); },
   get index() { const s = selectOf(this); return s ? optionsOf(s).indexOf(this) : 0; }, get form() { const s = selectOf(this); return s ? s.form : null; },
 });
