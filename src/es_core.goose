@@ -660,6 +660,15 @@ struct BoxEdges {
     pt: f64 = 0.0, pr: f64 = 0.0, pb: f64 = 0.0, pl: f64 = 0.0,
     bt: f64 = 0.0, br: f64 = 0.0, bb: f64 = 0.0, bl: f64 = 0.0,
 }
+// What laying out a box whose lines cross those of its container came to,
+// and all that it depended on. Each such box is measured before it is laid
+// out, so without this the work would double with every level of nesting.
+struct TurnMemo {
+    prev: i32 = -1, known: u8 = 0, cross: bool = false, back: bool = false, up: bool = false, sideways: bool = false,
+    bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, room: f64 = 0.0, ih: f64 = 0.0, edges: BoxEdges = BoxEdges {},
+    natural: f64 = 0.0, first: f64 = 0.0, last: f64 = 0.0,
+    w: f64 = 0.0, h: f64 = 0.0, sw: f64 = 0.0, sh: f64 = 0.0, gutters: Gutters = Gutters {}, stack: bool = false,
+}
 struct BoxLay {
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
@@ -1547,7 +1556,7 @@ root struct Es {
     rough_rects: Rect[>..] = [], rough_order: i64[>..] = [],
     boxes: LBox[>..] = [],
     b_edges: BoxEdges[>..] = [],
-    b_lay: BoxLay[>..] = [],
+    b_lay: BoxLay[>..] = [], turn_memos: TurnMemo[>..] = [], turn_last: i32[>..] = [],
     b_ext: BoxExt[>..] = [],
     frags: Frag[>..] = [],
     ruby_lines: RubyLine[>..] = [],

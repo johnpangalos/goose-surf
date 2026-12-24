@@ -388,6 +388,8 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.overflow_cuts.clear();
         es.ltext.clear();
     }
+    es.turn_memos.clear();
+    es.turn_last.clear();
     es.col_lines.clear();
     es.tinfo.clear();
     es.subs.clear();
@@ -3226,7 +3228,7 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     let cl = es.clamp;
     if bfc { es.clamp = LineClamp {}; }
     let vc = !es.boxes[b].anon && (layout_flags(es, es.boxes[b].st) & LF_NON_BFC_STYLE) == 0 && vertical_context(es, b);
-    if vc { let _w = vertical_size(es, b, bw, bh, cbh); }
+    if vc { let _w, _f, _l = orthogonal_metrics(es, b, bw, bh, cbh); }
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
     else {
         lay_new(es, b, bw, bh, cbh, bfc);

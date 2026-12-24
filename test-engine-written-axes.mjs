@@ -83,6 +83,12 @@ for (const columns of ['columns:3', 'column-width:40px', 'columns:2 40px', 'colu
       '<main><p></p><p></p><p></p><h1></h1><p></p><p></p></main>');
   }
 }
+// The work must not double with every level that turns the lines.
+const nest = (n, open, close) => Array.from({length: n}, (_, i) => open(i)).join('') + '<u></u>' + close.repeat(n);
+const turning = ['vertical-rl', 'horizontal-tb', 'sideways-lr', 'horizontal-tb', 'vertical-lr'];
+add('nested blocks', 'div{padding:1px}u{display:block;width:9px;height:7px;background:#edc}', nest(40, i => `<div style="writing-mode:${turning[i % 5]}">`, '</div>'));
+add('nested cells', 'table{border-spacing:0}td{padding:1px}u{display:block;width:9px;height:7px;background:#edc}',
+  nest(20, i => `<table style="writing-mode:${turning[i % 5]}"><tr><td style="writing-mode:${turning[(i + 1) % 5]}">`, '</table>'));
 
 const geometry = `Array.from(document.querySelectorAll('body *'), el => {
   const r = el.getBoundingClientRect();

@@ -3256,6 +3256,18 @@ fn draw_lines(es: Es&, fi: i64, x: f64, through: bool, turn: i64 = 0, shadow: i6
         draw_origin_line(es, local, fi, last, x, wide, through, turn, shadow, bit, tints[..]);
     }
 }
+// Is there a block between two siblings whose lines run another way? Its
+// text can come before that of both, if it was laid out while measuring.
+fn crossed_between(es: const Es&, from: i64, to: i64, writing: i64) -> bool {
+    if from < 0 || to < 0 || es.boxes[from].parent != es.boxes[to].parent { return false; }
+    var c = es.boxes[from].next as i64;
+    while c >= 0 && c != to {
+        let x = es.boxes[c];
+        if !x.anon && x.out == 0 && s_kw(es, x.st, X_WRITING_MODE) != writing { return true; }
+        c = x.next;
+    }
+    return false;
+}
 // An underline belongs to its decorating ancestor. Adjacent runs can
 // have different fonts, baselines and bidi levels. Only the two outside
 // edges take insets, even when those edges land on different lines.
@@ -3274,7 +3286,8 @@ fn deco_neighbour(es: const Es&, start: i64, step: i64, owner: i64) -> i64 {
                 if root >= 0 && (i < es.boxes[root].f0 || i >= es.boxes[root].f0 + es.boxes[root].fn_) { return -1; }
                 // A propagated decoration restarts in an orthogonal
                 // formatting context, even when it shares an owner.
-                if root != source_root && s_kw(es, es.boxes[f.box].st, X_WRITING_MODE) != writing { return -1; }
+                if root != source_root && (s_kw(es, es.boxes[f.box].st, X_WRITING_MODE) != writing ||
+                    crossed_between(es, if step > 0 { source_root } else { root }, if step > 0 { root } else { source_root }, writing)) { return -1; }
             }
             var b: i64 = f.box;
             while b >= 0 {

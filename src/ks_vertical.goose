@@ -474,7 +474,7 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
     bx_set_imax(es, b, -1.0);
 }
 recursive fn vertical_size(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64 {
-    let natural, _first, _last = orthogonal_metrics(es, b, bw, bh, cbh);
+    let natural, _first, _last = orthogonal_metrics(es, b, bw, bh, cbh, true);
     return natural;
 }
 
@@ -577,7 +577,8 @@ fn turn_edges(es: Es&, b: i64, e: BoxEdges, back: bool, up: bool, cross: bool) {
 }
 // The box's own line baselines are perpendicular to the lines of the
 // containing flow. A grid can use them to align items within a column.
-recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64, f64, f64 {
+// With `size_only` the box itself need not be laid out afterwards.
+recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, size_only: bool = false) -> f64, f64, f64 {
     let x = es.boxes[b];
     let xsux = lb_sux(es, x); let xsuy = lb_suy(es, x);
     let xmt = lb_mt(es, x); let xmr = lb_mr(es, x); let xmb = lb_mb(es, x); let xml = lb_ml(es, x);
@@ -589,6 +590,24 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let ih = es.ih;
     var h = bh;
     let avail = if cbh >= 0.0 { cbh } else { orthogonal_room(es, b) };
+    let sideways = axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL;
+    var memo = TurnMemo { known: x.known, cross: cross, back: back, up: up, sideways: sideways, bw: bw, bh: bh, cbh: cbh, room: avail, ih: ih, edges: edges };
+    let kept = turn_kept(es, b);
+    if kept {
+        var at = es.turn_last[b] as i64;
+        let newest = at;
+        var tries: i64 = 0;
+        while at >= 0 && tries < 8 {
+            let m = es.turn_memos[at];
+            if same_turn(m, memo) && (size_only || at == newest) {
+                if x.pct { es.pct_miss += 1; }
+                if !size_only { turn_restore(es, b, m); }
+                return m.natural, m.first, m.last;
+            }
+            at = m.prev as i64;
+            tries += 1;
+        }
+    }
     if h < 0.0 { h = height_prop(es, b, X_HEIGHT, if is_cell(es, b) || same_lines(es, b) { cbh } else { avail }); }
     if h < 0.0 && b == es.stretch_box { h = es.stretch_h; }
     let ratio, border = preferred_ratio(es, b);
@@ -600,7 +619,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     if cross { es.horizontal_root = b; }
     let was_lr = es.axis_lr;
     let was_sideways = es.axis_sideways;
-    es.axis_sideways = !cross && (axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL);
+    es.axis_sideways = !cross && sideways;
     es.axis_box = if cross { -1 } else { b };
     es.axis_lr = !cross && !back;
     let mark = es.axis_styles.len;
@@ -667,7 +686,44 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     // parent's height constraint. The parent measures the other axis.
     bx_set_imin(es, b, -1.0);
     bx_set_lw(es, b, bw); bx_set_lh(es, b, bh); bx_set_lc(es, b, cbh);
+    if kept {
+        let y = es.boxes[b];
+        memo.natural = natural; memo.first = first; memo.last = last;
+        memo.w = y.w; memo.h = y.h; memo.sw = lb_sw(es, y); memo.sh = lb_sh(es, y);
+        memo.stack = y.vertical_stack;
+        if y.ext >= 0 { memo.gutters = es.b_ext[y.ext].gutters; }
+        memo.prev = es.turn_last[b];
+        es.turn_last[b] = es.turn_memos.len as i32;
+        es.turn_memos.push(memo);
+    }
     return natural, first, last;
+}
+// Can what a layout of b comes to be used again? Not where more than its
+// container's lengths have a say in it.
+fn turn_kept(es: Es&, b: i64) -> bool {
+    if es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 { return false; }
+    if es.stretch_box == b || es.pad_shim_box >= 0 || es.free_box == b { return false; }
+    while es.turn_last.len <= b { es.turn_last.push(-1); }
+    return true;
+}
+fn same_edges(a: BoxEdges, b: BoxEdges) -> bool {
+    return a.mt == b.mt && a.mr == b.mr && a.mb == b.mb && a.ml == b.ml && a.pt == b.pt && a.pr == b.pr && a.pb == b.pb && a.pl == b.pl &&
+        a.bt == b.bt && a.br == b.br && a.bb == b.bb && a.bl == b.bl;
+}
+fn same_turn(a: const TurnMemo&, b: const TurnMemo&) -> bool {
+    return a.known == b.known && a.cross == b.cross && a.back == b.back && a.up == b.up && a.sideways == b.sideways && a.bw == b.bw && a.bh == b.bh &&
+        a.cbh == b.cbh && a.room == b.room && a.ih == b.ih && same_edges(a.edges, b.edges);
+}
+// The last layout of b still stands, but its container may have turned its
+// outer size since.
+fn turn_restore(es: Es&, b: i64, m: TurnMemo) {
+    es.boxes[b].w = m.w; es.boxes[b].h = m.h;
+    es.boxes[b].vertical_stack = m.stack;
+    bx_set_sw(es, b, m.sw); bx_set_sh(es, b, m.sh);
+    if es.boxes[b].ext >= 0 { es.b_ext[es.boxes[b].ext].gutters = m.gutters; }
+    bx_set_mbo(es, b, bx_mb(es, b));
+    bx_set_b0(es, b, -1.0); bx_set_b1(es, b, -1.0);
+    bx_set_lw(es, b, m.bw); bx_set_lh(es, b, m.bh); bx_set_lc(es, b, m.cbh);
 }
 
 // Overflow on a reversed physical axis extends toward decreasing offsets.
