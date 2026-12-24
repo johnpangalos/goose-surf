@@ -486,6 +486,18 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     return lo, hi;
 }
 
+// The inline room of a box whose lines run along its container's block axis,
+// when that isn't known: what the container may be at most, or the viewport.
+fn orthogonal_room(es: Es&, b: i64) -> f64 {
+    let all = if es.axis_box >= 0 { es.vw } else { es.vh };
+    var p = es.boxes[b].parent;
+    while p >= 0 && es.boxes[p].anon { p = es.boxes[p].parent; }
+    if p < 0 || es.boxes[p].kind != BX_BLOCK { return all; }
+    var most = height_prop(es, p, X_MAX_HEIGHT, -1.0);
+    if most < 0.0 { return all; }
+    most = max(most, height_prop(es, p, X_MIN_HEIGHT, -1.0));
+    return min(all, max(0.0, most - vedge(es, p)));
+}
 fn shift_inside(es: Es&, b: i64, dy: f64) {
     let x = es.boxes[b];
     for i in x.f0..x.f0 + x.fn_ { es.frags[i].y += dy; es.frags[i].base += dy; }
@@ -509,17 +521,16 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let cross = es.axis_box >= 0;
     let back = if cross { !es.axis_lr } else { axis < 0 };
     let up = if cross { es.axis_lr && es.axis_sideways } else { axis == 2 };
-    let had = x.edges >= 0;
-    let edges = if had { es.b_edges[x.edges] } else { BoxEdges {} };
+    let edges = if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} };
     let ih = es.ih;
     var h = bh;
-    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, cbh); }
+    let avail = if cbh >= 0.0 { cbh } else { orthogonal_room(es, b) };
+    if h < 0.0 { h = height_prop(es, b, X_HEIGHT, if is_cell(es, b) { cbh } else { avail }); }
     if h < 0.0 && b == es.stretch_box { h = es.stretch_h; }
     let ratio, border = preferred_ratio(es, b);
     if ratio > 0.0 && bw >= 0.0 && (h < 0.0 || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT))) {
         h = max(h, ratio_block(es, b, bw, ratio, border));
     }
-    let avail = if cbh >= 0.0 { cbh } else if cross { es.vw } else { es.vh };
     let outer = es.axis_box;
     let previous_root = es.horizontal_root;
     if cross { es.horizontal_root = b; }
@@ -533,7 +544,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     box_edges(es, b, avail);
     // Percentages in margins and padding are shares of the parent's inline
     // size, which the parent has already resolved. Turn those to this axis.
-    if had && es.boxes[b].edges >= 0 && pct_edges(es, x.st) {
+    if es.boxes[b].edges >= 0 && pct_edges(es, x.st) {
         let e = es.boxes[b].edges;
         if cross {
             es.b_edges[e].pt = if up { edges.pr } else { edges.pl };
