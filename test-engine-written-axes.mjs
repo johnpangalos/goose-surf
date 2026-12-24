@@ -89,6 +89,17 @@ const turning = ['vertical-rl', 'horizontal-tb', 'sideways-lr', 'horizontal-tb',
 add('nested blocks', 'div{padding:1px}u{display:block;width:9px;height:7px;background:#edc}', nest(40, i => `<div style="writing-mode:${turning[i % 5]}">`, '</div>'));
 add('nested cells', 'table{border-spacing:0}td{padding:1px}u{display:block;width:9px;height:7px;background:#edc}',
   nest(20, i => `<table style="writing-mode:${turning[i % 5]}"><tr><td style="writing-mode:${turning[(i + 1) % 5]}">`, '</table>'));
+add('nested grids', 'div{display:grid;grid-template-columns:auto 1fr;padding:1px}u{display:block;width:9px;height:7px;background:#edc}',
+  nest(20, i => `<div style="writing-mode:${turning[i % 5]}">`, '</div>'));
+// A container that asks how wide a table is leaves the borders its cells share where they are.
+for (const [outer, inner] of [['vertical-rl', 'horizontal-tb'], ['vertical-lr', 'horizontal-tb'], ['horizontal-tb', 'vertical-rl'], ['horizontal-tb', 'vertical-lr']]) {
+  for (const [name, open, close] of [['cell', '<table><tr><td>', '</table>'], ['grid', '<main style="display:grid;place-items:start">', '</main>'],
+    ['flex', '<main style="display:inline-flex">', '</main>'], ['block', '<main>', '</main>']]) {
+    add(`shared borders ${name} ${inner} in ${outer}`, `body{writing-mode:${outer}}table table,main table{writing-mode:${inner};border-collapse:collapse}
+      table{border-spacing:0}td{padding:0}u{display:block;width:30px;height:12px;background:#cde}`,
+      `${open}<table><tr><td style="border:2px solid"><u></u><td style="border:6px solid #a33"><u></u><tr><td style="border-left:10px solid #3a3"><u></u></table>${close}`);
+  }
+}
 
 const geometry = `Array.from(document.querySelectorAll('body *'), el => {
   const r = el.getBoundingClientRect();

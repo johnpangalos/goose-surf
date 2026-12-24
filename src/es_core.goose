@@ -665,7 +665,7 @@ struct BoxEdges {
 // out, so without this the work would double with every level of nesting.
 struct TurnMemo {
     prev: i32 = -1, known: u8 = 0, cross: bool = false, back: bool = false, up: bool = false, sideways: bool = false,
-    bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, room: f64 = 0.0, ih: f64 = 0.0, edges: BoxEdges = BoxEdges {},
+    bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, room: f64 = 0.0, ih: f64 = 0.0, stretch: f64 = -1e9, edges: BoxEdges = BoxEdges {},
     natural: f64 = 0.0, first: f64 = 0.0, last: f64 = 0.0,
     w: f64 = 0.0, h: f64 = 0.0, sw: f64 = 0.0, sh: f64 = 0.0, gutters: Gutters = Gutters {}, stack: bool = false,
 }

@@ -195,8 +195,13 @@ fn table_edges(es: Es&, b: i64, id: i64) {
 }
 // The borders a table with shared ones has of its own.
 fn table_box_edges(es: Es&, b: i64) {
+    let had = bx_tbl(es, b);
+    let laid = if had >= 0 { es.tinfo[had] } else { TInfo {} };
     let id = table_info(es, b);
     let t = es.tinfo[id];
+    // A container with other axes only asks how wide they are. They stay as
+    // the table was laid out with them.
+    if had >= 0 { es.tinfo[had] = laid; }
     bx_set_bt(es, b, t.bt); bx_set_br(es, b, t.br); bx_set_bb(es, b, t.bb); bx_set_bl(es, b, t.bl);
     bx_set_pt(es, b, 0.0); bx_set_pr(es, b, 0.0); bx_set_pb(es, b, 0.0); bx_set_pl(es, b, 0.0);
     es.boxes[b].bare = true;

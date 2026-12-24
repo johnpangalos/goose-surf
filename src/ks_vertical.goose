@@ -592,12 +592,13 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
     let avail = if cbh >= 0.0 { cbh } else { orthogonal_room(es, b) };
     let sideways = axis == 2 || s_kw(es, x.st, X_WRITING_MODE) == W_SIDEWAYS_RL;
     var memo = TurnMemo { known: x.known, cross: cross, back: back, up: up, sideways: sideways, bw: bw, bh: bh, cbh: cbh, room: avail, ih: ih, edges: edges };
+    if es.stretch_box == b { memo.stretch = es.stretch_h; }
     let kept = turn_kept(es, b);
     if kept {
         var at = es.turn_last[b] as i64;
         let newest = at;
         var tries: i64 = 0;
-        while at >= 0 && tries < 8 {
+        while at >= 0 && tries < 32 {
             let m = es.turn_memos[at];
             if same_turn(m, memo) && (size_only || at == newest) {
                 if x.pct { es.pct_miss += 1; }
@@ -695,6 +696,11 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
         memo.prev = es.turn_last[b];
         es.turn_last[b] = es.turn_memos.len as i32;
         es.turn_memos.push(memo);
+    } else if b < es.turn_last.len && es.turn_last[b] >= 0 {
+        // What is in b now is of no layout kept, though their sizes still hold.
+        let prev = es.turn_last[b];
+        es.turn_last[b] = es.turn_memos.len as i32;
+        es.turn_memos.push(TurnMemo { prev: prev, known: 255 });
     }
     return natural, first, last;
 }
@@ -702,7 +708,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
 // container's lengths have a say in it.
 fn turn_kept(es: Es&, b: i64) -> bool {
     if es.paginating || es.flow_reuse || es.col_deep > 0 || es.subs.len > 0 { return false; }
-    if es.stretch_box == b || es.pad_shim_box >= 0 || es.free_box == b { return false; }
+    if es.pad_shim_box >= 0 || es.free_box == b { return false; }
     while es.turn_last.len <= b { es.turn_last.push(-1); }
     return true;
 }
@@ -712,7 +718,7 @@ fn same_edges(a: BoxEdges, b: BoxEdges) -> bool {
 }
 fn same_turn(a: const TurnMemo&, b: const TurnMemo&) -> bool {
     return a.known == b.known && a.cross == b.cross && a.back == b.back && a.up == b.up && a.sideways == b.sideways && a.bw == b.bw && a.bh == b.bh &&
-        a.cbh == b.cbh && a.room == b.room && a.ih == b.ih && same_edges(a.edges, b.edges);
+        a.cbh == b.cbh && a.room == b.room && a.ih == b.ih && a.stretch == b.stretch && same_edges(a.edges, b.edges);
 }
 // The last layout of b still stands, but its container may have turned its
 // outer size since.
