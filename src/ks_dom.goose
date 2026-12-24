@@ -17,7 +17,7 @@ var A_TBODY: i64 = -1; var A_TR: i64 = -1; var A_TD: i64 = -1; var A_TH: i64 = -
 var A_DATALIST: i64 = -1; var A_HIDDEN: i64 = -1; var A_DISABLED: i64 = -1; var A_CHECKED: i64 = -1; var A_SELECTED: i64 = -1;
 var A_DIV: i64 = -1; var A_SPAN: i64 = -1; var A_FORM: i64 = -1; var A_LABEL: i64 = -1;
 var A_FIELDSET: i64 = -1; var A_LEGEND: i64 = -1; var A_OPTGROUP: i64 = -1; var A_SELECTEDCONTENT: i64 = -1; var A_DETAILS: i64 = -1;
-var A_SUMMARY: i64 = -1; var A_OPEN: i64 = -1; var A_READONLY: i64 = -1; var A_REQUIRED: i64 = -1;
+var A_SUMMARY: i64 = -1; var A_OPEN: i64 = -1; var A_READONLY: i64 = -1; var A_REQUIRED: i64 = -1; var A_TABINDEX: i64 = -1; var A_EDITABLE: i64 = -1;
 var A_PLACEHOLDER: i64 = -1; var A_SLOT: i64 = -1; var A_IFRAME: i64 = -1; var A_CANVAS: i64 = -1;
 var A_META: i64 = -1; var A_BASE: i64 = -1; var A_FRAME: i64 = -1;
 var A_WIDTH: i64 = -1; var A_HEIGHT: i64 = -1; var A_LINK: i64 = -1; var A_REL: i64 = -1;
@@ -58,7 +58,7 @@ fn dom_init(es: Es&) {
     A_HIDDEN = atom(es, "hidden"); A_DISABLED = atom(es, "disabled"); A_CHECKED = atom(es, "checked"); A_SELECTED = atom(es, "selected");
     A_DIV = atom(es, "div"); A_SPAN = atom(es, "span"); A_FORM = atom(es, "form"); A_LABEL = atom(es, "label");
     A_FIELDSET = atom(es, "fieldset"); A_LEGEND = atom(es, "legend"); A_OPTGROUP = atom(es, "optgroup"); A_SELECTEDCONTENT = atom(es, "selectedcontent"); A_DETAILS = atom(es, "details");
-    A_SUMMARY = atom(es, "summary"); A_OPEN = atom(es, "open"); A_READONLY = atom(es, "readonly"); A_REQUIRED = atom(es, "required");
+    A_SUMMARY = atom(es, "summary"); A_TABINDEX = atom(es, "tabindex"); A_EDITABLE = atom(es, "contenteditable"); A_OPEN = atom(es, "open"); A_READONLY = atom(es, "readonly"); A_REQUIRED = atom(es, "required");
     A_PLACEHOLDER = atom(es, "placeholder"); A_SLOT = atom(es, "slot"); A_IFRAME = atom(es, "iframe"); A_CANVAS = atom(es, "canvas");
     A_META = atom(es, "meta"); A_BASE = atom(es, "base"); A_FRAME = atom(es, "frame");
     A_WIDTH = atom(es, "width"); A_HEIGHT = atom(es, "height"); A_LINK = atom(es, "link"); A_REL = atom(es, "rel");
@@ -629,6 +629,7 @@ fn touch_tree(es: Es&, parent: i64, n: i64, gone: bool) {
         if seen { has_invalidate(es, parent); if es.sd_full { return; } }
     }
     if es.nodes[parent].kind != NK_ELEMENT || nd_shadow(es, parent) >= 0 || styles_doc(es, n) || es.nodes[parent].name == A_STYLE || es.nodes[parent].name == A_TEXTAREA || es.nodes[parent].name == A_HTML { es.sd_full = true; return; }
+    if es.nodes[n].name == A_SUMMARY && is_details(es, parent) { style_mark(es, parent); }
     if !gone { style_mark(es, n); }
     if es.nodes[n].kind != NK_ELEMENT {
         if is_text(es.nodes[n].kind) && es.strs[es.nodes[n].data].len > 0 { touch_empty(es, parent); }

@@ -150,7 +150,54 @@ fn flat_up(es: Es&, n: i64) -> i64 {
         let pick = picker_of(es, p);
         if pick >= 0 && es.nodes[pick].style >= 0 && select_button(es, p) != n { return pick; }
     }
+    // And what a details element opens is in its ::details-content.
+    if p >= 0 && es.nodes[p].name == A_DETAILS && es.nodes[p].ns == 0 && es.nodes[n].ns > NS_DETAILS {
+        let inside = nd_picker(es, p);
+        if inside >= 0 && es.nodes[inside].style >= 0 && !(is_el(es, n, A_SUMMARY) && details_summary(es, p) == n) { return inside; }
+    }
     return p;
+}
+fn is_details(es: const Es&, n: i64) -> bool { return es.nodes[n].name == A_DETAILS && es.nodes[n].ns == 0; }
+// The summary child that a details element shows, or -1.
+fn details_summary(es: const Es&, n: i64) -> i64 {
+    var c = es.nodes[n].first as i64;
+    while c >= 0 && !is_el(es, c, A_SUMMARY) { c = es.nodes[c].next; }
+    return c;
+}
+fn details_make(es: Es&, n: i64) {
+    if nd_picker(es, n) >= 0 { return; }
+    es.any_details = true;
+    let inside = own_node(es, n, atom(es, "details-content"), NS_DETAILS);
+    let label = own_node(es, n, A_SUMMARY, NS_LABEL);
+    let x = nd_ext_at(es, inside);
+    es.node_ext[x].picker = label as i32;
+    let y = nd_ext_at(es, n);
+    es.node_ext[y].picker = inside as i32;
+}
+fn own_node(es: Es&, n: i64, name: i64, ns: i32) -> i64 {
+    let made = node_new(es, NK_ELEMENT, name);
+    es.nodes[made].ns = ns;
+    es.nodes[made].parent = n as i32;
+    return made;
+}
+// Is it the summary that a details element shows by itself that has the
+// focus? Pages see the focus on the details element.
+fn label_focused(es: const Es&, n: i64) -> bool {
+    return n >= 0 && es.focus == n && is_details(es, n) && attr_get(es, n, A_TABINDEX) < 0 && attr_get(es, n, A_EDITABLE) < 0 && details_summary(es, n) < 0;
+}
+// What is in a closed details element gets no boxes until a page asks where
+// it is: most never do. Then all that is closed in this document gets them.
+fn details_shut(es: Es&, inside: i64) -> bool { return es.realms[es.shown].details_asked != es.doc && hides_inside(es, inside, false); }
+fn peek_inside(es: Es&, n: i64) {
+    if n < 0 || es.realms[es.shown].details_asked == es.doc || es.realms[es.shown].layout_off { return; }
+    layout_update(es);
+    if es.nodes[n].box >= 0 { return; }
+    var p = flat_up(es, n);
+    while p >= 0 && !(es.nodes[p].ns == NS_DETAILS && hides_inside(es, p, false)) { p = flat_up(es, p); }
+    if p < 0 { return; }
+    es.realms[es.shown].details_asked = es.doc;
+    es.layout_struct_dirty = true;
+    es.layout_ver = -1;
 }
 // The picker of a select that isn't a list, or -1.
 fn picker_of(es: const Es&, n: i64) -> i64 {

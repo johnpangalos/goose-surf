@@ -576,7 +576,7 @@ struct JitCtx {
     int32_t dom_a_video, dom_a_audio, dom_a_script, dom_a_style, dom_a_textarea;
     int32_t dom_a_geo, dom_a_umedia, dom_a_install, dom_a_link, dom_a_img;
     int32_t dom_a_iframe, dom_a_frame, dom_a_object, dom_a_meta;
-    int32_t dom_a_option, dom_a_optgroup;
+    int32_t dom_a_option, dom_a_optgroup, dom_a_details, dom_a_summary;
     int64_t dom_tag_proto_ver;
     int64_t dom_tag_proto_cnt;
     struct {
@@ -1676,7 +1676,8 @@ static inline int jit_dom_can_append_c(const JitCtx *ctx, int32_t parent, int32_
                 if (tag == ctx->dom_a_geo || tag == ctx->dom_a_umedia || tag == ctx->dom_a_install ||
                     tag == ctx->dom_a_script || tag == ctx->dom_a_style || tag == ctx->dom_a_link ||
                     tag == ctx->dom_a_img || tag == ctx->dom_a_iframe || tag == ctx->dom_a_frame ||
-                    tag == ctx->dom_a_object || tag == ctx->dom_a_meta) return 0;
+                    tag == ctx->dom_a_object || tag == ctx->dom_a_meta ||
+                    tag == ctx->dom_a_details || tag == ctx->dom_a_summary) return 0;
                 if (af >= 0) {
                     int32_t a = nodes[n].attr;
                     while (a >= 0) {
@@ -17574,6 +17575,8 @@ void es_jit_set_meta(SliceI64 meta, SliceI64 lens) {
                 g_jit.dom_a_meta = (int32_t)m[58];
                 g_jit.dom_a_option = (int32_t)m[72];
                 g_jit.dom_a_optgroup = (int32_t)m[73];
+                g_jit.dom_a_details = (int32_t)m[74];
+                g_jit.dom_a_summary = (int32_t)m[75];
             }
             g_jit.dom_doc_ver = m[59];
             g_jit.dom_map_size_ver = m[60];

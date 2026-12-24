@@ -1130,6 +1130,11 @@ const get = (el, name, pe, plain) => {
     const picker = $.picker(el);
     if (picker) return get(picker, name, pe.slice(16), plain);
   }
+  // So is what a details element opens.
+  if (pe && pe.startsWith('details-content') && $.name(el) === 'details' && $.ns(el) === 0) {
+    const inside = $.picker(el);
+    if (inside) return get(inside, name, pe.slice(17), plain);
+  }
   if (name === 'view-transition-scope' && !pe && K.transitionsNow.has(el)) return 'all';
   if (name.startsWith('--')) return $.style(el, name, pe);
   let p = CSSP.resolveName(name);

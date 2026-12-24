@@ -7,6 +7,7 @@ const pickers = { count: 0, list: null, down: null, typed: '', typedAt: 0, typed
 const SELECT_OPEN = 2;
 const isPicker = n => pickers.count > 0 && $.ns(n) === PICKER_NS;
 const PICKER_NS = -8;
+const DETAILS_NS = -9; // of what a details element opens
 const looksBase = s => $.style(s, 'appearance') === 'base-select';
 const selectOpen = s => ($.state(s) & SELECT_OPEN) !== 0;
 const markOpen = (s, on) => { const st = $.state(s); $.setState(s, on ? st | SELECT_OPEN : st & ~SELECT_OPEN); };
@@ -24,7 +25,7 @@ const pickerAround = (n, s) => { if (isPicker(n)) return null; const p = shownPi
 const pickerChain = n => { const out = []; for (let c = n; c; c = isPicker(c) ? null : flatUp(c)) if ($.kind(c) === 1) out.push(c); return out; };
 // A picker goes when a page no longer styles it, once that would show.
 const checkPickers = () => { for (const s of [...openPickers.keys()]) if (!$.picker(s)) closeSelect(s); };
-const seenBox = n => { if (!$.rects(n).length) return false; for (let p = flatUp(n); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'hidden') return false; return true; };
+const seenBox = n => { if ($.locked(n, false) || !$.rects(n).length) return false; for (let p = flatUp(n); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'hidden') return false; return true; };
 
 const openSelect = s => {
   if (selectOpen(s) || isList(s) || $.disabled(s) || !$.connected(s)) return;
@@ -95,7 +96,7 @@ const chooseOption = (s, o) => {
 // A press with the main button. True when nothing else should come of it.
 const selectDown = (t, p) => {
   pickers.down = null;
-  const inPicker = !!p[HIT_PICKER];
+  const inPicker = p[HIT_PICKER] === true;
   if (pickers.list && pickers.list !== t) closeSelect(pickers.list);
   const e = $.kind(t) === 1 ? t : $.parent(t);
   if (e && $.name(e) === 'select' && $.ns(e) === 0 && !isList(e)) {

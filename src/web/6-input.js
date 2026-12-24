@@ -337,6 +337,16 @@ const isFirstSummary = n => {
   for (let c = $.first(p); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && $.name(c) === 'summary') return c === n;
   return false;
 };
+// A details element without a summary shows one of its own. Pages can't reach
+// it: what happens to it happens to the details element, and `HIT_LABEL` says
+// that it was there. It takes the focus unless the details element does.
+const HIT_LABEL = $.symbol('hit label');
+const ownSummary = n => {
+  if ($.kind(n) !== 1 || $.name(n) !== 'details' || $.ns(n) !== 0) return false;
+  for (let c = $.first(n); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && $.name(c) === 'summary') return false;
+  return true;
+};
+const labelStop = n => ownSummary(n) && $.attr(n, 'tabindex') === null && $.attr(n, 'contenteditable') === null;
 K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
   if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;
@@ -368,7 +378,7 @@ const focusShown = n => {
 const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
    (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
-const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && !$.locked(n, false) && (K.naturallyFocusable(n) || (isDialog(n) && (opened(n) || popShows(n))) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && !$.locked(n, false) && (K.naturallyFocusable(n) || labelStop(n) || (isDialog(n) && (opened(n) || popShows(n))) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -581,8 +591,13 @@ K.setControlValue = (n, value) => {
   try { current = str(n.value ?? ''); } catch {}
   return {changed:change === true, value:current, error:typeof change === 'string' ? change : undefined};
 };
-K.click = (target, ev, trusted) => {
+K.click = (target, ev, trusted, onLabel = false) => {
   const send = () => (trusted ? fire(target, ev) : dispatch(target, ev));
+  if (onLabel) {
+    if (!send()) return false;
+    if (ownSummary(target)) target.open = !target.open;
+    return true;
+  }
   const a = activationTarget(target, ev.bubbles);
   if (!a) return send();
   if (trusted && ['input', 'button', 'select', 'textarea'].includes($.name(a)) && $.disabled(a) && a === target) return true;
@@ -1782,14 +1797,14 @@ const charKey = (p, text) => {
   if (text === '\r' || text === '\n') {
     if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); }
     else if (isEditable(n)) { commitChange(n); implicitSubmit(n); }
-    else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
+    else if (['input', 'button', 'a', 'summary'].includes($.name(n)) || labelStop(n)) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
-      else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
+      else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true, labelStop(n));
     } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
-  if (text === ' ' && !isEditable(n) && !richHost(n)) { if (!['button', 'summary', 'select', 'input'].includes($.name(n))) defaultKey(p); return; }
+  if (text === ' ' && !isEditable(n) && !richHost(n)) { if (!['button', 'summary', 'select', 'input'].includes($.name(n)) && !labelStop(n)) defaultKey(p); return; }
   K.insertText(text);
 };
 const defaultKey = p => {
@@ -1938,7 +1953,7 @@ K.key = p => {
     const t = keyTarget();
     const ok = fire(t, new KeyboardEvent('keyup', init));
     const n = $.focus();
-    if (ok && p.key === ' ' && n && spaced === n && ($.name(n) === 'button' || $.name(n) === 'summary' || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
+    if (ok && p.key === ' ' && n && spaced === n && ($.name(n) === 'button' || $.name(n) === 'summary' || labelStop(n) || ($.name(n) === 'input' && !TYPED.includes(n.type) && n.type !== 'range'))) K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true, labelStop(n));
     return;
   }
   const on = $.focus();
@@ -1949,12 +1964,16 @@ K.key = p => {
   if (activateAccessKey(p)) { keyHeld = true; return; }
   if (selectKey(p)) { keyHeld = true; return; }
   if (p.text && !(p.modifiers & 6 && p.text !== '\r')) charKey(p, p.text);
-  else defaultKey(p);
+  // A space without its text does nothing yet: a "char" brings that.
+  else if (p.key !== ' ' || p.modifiers & 6) defaultKey(p);
   for (const c of p.commands || []) if (lc(c).replace(':', '') === 'selectall') selectAll($.focus());
 };
 
 // ------------------------------------------------------------------ mouse
 const HIT_PICKER = $.symbol('hit picker');
+// In a select's picker, or in what a details element opens but not in one of
+// the elements there: a number.
+const partHit = part => part === 4 || part === 6 && 6;
 let over = null, overPicker = false, overChain = [], downAt = null, dragging = null;
 K.mx = 0; K.my = 0;
 const chain = n => { const out = []; while (n) { if ($.kind(n) === 1) out.push(n); n = $.kind(n) === 11 ? $.hostOf(n) : $.parent(n); } return out; };
@@ -1995,7 +2014,7 @@ const applyCapture = (id,p,end = false) => {
   return next;
 };
 const hover = (t, p) => {
-  const inPicker = !!p?.[HIT_PICKER];
+  const inPicker = p?.[HIT_PICKER] || false;
   if (over === t && overPicker !== inPicker) $.hover(t, inPicker);
   overPicker = inPicker;
   // A removed target can be reinserted before the next layout. Keep the
@@ -2009,9 +2028,19 @@ const hover = (t, p) => {
   over = t; overChain = b.slice();
   $.hover(t, inPicker);
   if (old) { fire(old, pointer('pointerout', p, { relatedTarget: t })); fire(old, new MouseEvent('mouseout', mouseInit(p, { relatedTarget: t }))); }
-  for (const n of a) if (!b.includes(n)) { fire(n, pointer('pointerleave', p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t })); fire(n, new MouseEvent('mouseleave', mouseInit(p, { bubbles: false, cancelable: false, composed: false, relatedTarget: t }))); }
+  // Many elements can be left and entered at once, and few pages listen.
+  const crossed = (kind, list, but, relatedTarget) => {
+    const heard = ['pointer' + kind, 'mouse' + kind].map(hearing);
+    const init = { bubbles: false, cancelable: false, composed: false, relatedTarget }, same = new Set(but);
+    for (const n of list) if (!same.has(n)) for (const [i, hears] of heard.entries()) {
+      if (!hears(n)) continue;
+      fire(n, i ? new MouseEvent('mouse' + kind, mouseInit(p, init)) : pointer('pointer' + kind, p, init));
+      for (const h of heard) h.reset();
+    }
+  };
+  crossed('leave', a, b, t);
   if (t) { fire(t, pointer('pointerover', p, { relatedTarget: old })); fire(t, new MouseEvent('mouseover', mouseInit(p, { relatedTarget: old }))); }
-  for (const n of b.reverse()) if (!a.includes(n)) { fire(n, pointer('pointerenter', p, { bubbles: false, cancelable: false, composed: false, relatedTarget: old })); fire(n, new MouseEvent('mouseenter', mouseInit(p, { bubbles: false, cancelable: false, composed: false, relatedTarget: old }))); }
+  crossed('enter', b.reverse(), a, old);
 };
 class DataTransferItem { constructor(kind, type, v) { hide(this, 'kind', kind); hide(this, 'type', type); hide(this, '_v', v); } getAsString(f) { if (this.kind === 'string') setTimeout(() => f(this._v), 0); } getAsFile() { return this.kind === 'file' ? this._v : null; } webkitGetAsEntry() { return null; } }
 tag(DataTransferItem, 'DataTransferItem');
@@ -2329,7 +2358,7 @@ K.rehit = () => {
   const p = K.lastMouse;
   if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) {
     const hit = K.hitTest(p.x,p.y,true), t = Array.isArray(hit) ? hit[0] : hit;
-    p[HIT_PICKER] = hit !== t && hit[1] === 4;
+    p[HIT_PICKER] = hit !== t && partHit(hit[1]);
     hover(t, p);
   }
 };
@@ -2338,7 +2367,8 @@ K.mouse = (p, hosted = false) => {
   const captured = p.type !== 'mouseWheel' && applyCapture(1,p);
   const hit = captured || (working && working.slider && p.type !== 'mousePressed' && $.connected(working.slider) && working.slider) || K.hitTest(p.x, p.y, true) || document.documentElement;
   const t = Array.isArray(hit) ? hit[0] : hit;
-  if (hit !== t && hit[1] === 4) p[HIT_PICKER] = true;
+  if (hit !== t && (hit[1] === 4 || hit[1] === 6)) p[HIT_PICKER] = partHit(hit[1]);
+  else if (hit !== t && hit[1] === 5) p[HIT_LABEL] = true;
   else if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
   if (p.type === 'mouseMoved') {
     if (wheelTxn && (p.x !== wheelTxn.x || p.y !== wheelTxn.y)) clearWheelTxn();
@@ -2370,17 +2400,17 @@ K.mouse = (p, hosted = false) => {
     K.recordActivation();
     hover(t, p);
     const n = p.clickCount || 1;
-    downAt = { t, x: p.x, y: p.y };
+    downAt = { t, x: p.x, y: p.y, label: !!p[HIT_LABEL] };
     K.keyed = false; K.moused = true;
     pointers.set(1,{current:null,next:null,info:{cancelable:false}});
-    $.press(t, !!p[HIT_PICKER]);
+    $.press(t, p[HIT_PICKER] || false);
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
     if (!ok) downAt.tried = true;
     if (ok && !(mouseInit(p).button === 0 && selectDown(t, p))) {
       let f = t;
-      while (f && !($.kind(f) === 1 && takesClick(f))) f = flatUp(f);
+      while (f && !($.kind(f) === 1 && takesClick(f) && !(labelStop(f) && !(f === t && p[HIT_LABEL])))) f = flatUp(f);
       const lab = !f && $.closest(t, 'label');
       if (!lab) K.focus(f || null, { mouse: true });
       tabStartsAt(t);
@@ -2415,7 +2445,7 @@ K.mouse = (p, hosted = false) => {
       const ds = chain(d.t), c = chain(t).find(x => ds.includes(x));
       if (c) {
         if (p.button === 'left' || p.button === undefined) {
-          K.click(c, pointer('click', p, { detail: n, pressure: 0 }), true);
+          K.click(c, pointer('click', p, { detail: n, pressure: 0 }), true, d.label && !!p[HIT_LABEL] && c === t && c === d.t);
           if (n === 2 && $.connected(c)) fire(c, new MouseEvent('dblclick', mouseInit(p, { detail: n })));
         } else fire(c, pointer('auxclick', p, { detail: n }));
       }

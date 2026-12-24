@@ -396,7 +396,8 @@ struct DNodeExt {
     backend: u32 = 0, // CDP id within the process, never a reusable node index
     content: i32 = -1,   // template content fragment (or free-list link when freed)
     shadow: i32 = -1,    // attached shadow root fragment
-    picker: i32 = -1,    // for a select: its ::picker(select)
+    picker: i32 = -1,    // for a select: its ::picker(select), for a details: what it opens,
+                         // and for that the summary it shows when it has none
     host: i32 = -1,      // for a shadow root fragment: its host element
     slot_node: i32 = -1, // for a slottable child: manual <slot> element it is assigned to
     slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
@@ -520,6 +521,7 @@ struct Realm {
     // the state of the document while another is shown
     doc: i64 = -1,
     focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
+    details_asked: i64 = -1, // the document, once a page asks for boxes in a closed details
     quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false, framed: bool = false,
     // The picture of the view that is shown for now: -1 none, -2 to be taken.
@@ -995,6 +997,10 @@ const NS_VT: i32 = -7;
 // The ::picker(select) of a select is a node of its own with this namespace.
 // Its parent is the select, which doesn't list it among its children.
 const NS_PICKER: i32 = -8;
+// The nodes a details element has of its own: what it opens, which is its
+// ::details-content, and the summary it shows when it has none.
+const NS_DETAILS: i32 = -9;
+const NS_LABEL: i32 = -10;
 // Items up to f belong to an element that a transition captured.
 const DL_CAPTURED: u8 = 7;
 struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
@@ -1332,6 +1338,8 @@ root struct Es {
     any_content: bool = false,      // is there a <selectedcontent>?
     // Only the exceptional non-ancestor associations from full HTML parses.
     parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
+    parser_opened: i64[>..] = [], // the open details elements that the parser made since a page last heard
+    any_details: bool = false,
     parser_radios: dictionary<i64, i64> = dictionary<i64, i64> {}, // the checked button of each group
     parser_form_pairs: ParserForm[>..] = [],
     hp_observe: bool = false,

@@ -3734,6 +3734,8 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
         return if up >= 0 { up } else { doc_element(es) }, 0;
     }
     if node >= 0 && es.nodes[node].ns == NS_PICKER { return es.nodes[node].parent as i64, 4; }
+    if node >= 0 && es.nodes[node].ns == NS_DETAILS { return es.nodes[node].parent as i64, 6; }
+    if node >= 0 && es.nodes[node].ns == NS_LABEL { return es.nodes[node].parent as i64, 5; }
     if node >= 0 && es.uses_active {
         // The button in a select is there for its looks.
         var c = node;
@@ -4697,28 +4699,40 @@ fn caret_at(es: Es&, vx: f64, vy: f64, root: i64) -> i64, i64 {
     var best_x = 1.0e9;
     var best: i64 = -1;
     var into = 0.0;
-    for b in es.boxes.len {
-        let q = es.boxes[b];
-        if q.kind != BX_TEXT || q.node < 0 { continue; }
-        var p: i64 = q.node;
-        while p >= 0 && p != root { let up = es.nodes[p].parent; if up < 0 { p = nd_host(es, p); } else { p = up; } }
-        if p < 0 { continue; }
-        let r = ifc_root(es, b);
-        if r < 0 { continue; }
-        let x, y, ok = tf_in(es, lb_tf(es, q), vx + es.doc_sx, vy + es.doc_sy);
-        if !ok { continue; }
-        let z = es.boxes[r];
-        for i in z.f0..z.f0 + z.fn_ {
+    var best_box: i64 = -1;
+    for r in es.boxes.len {
+        let first = es.boxes[r].f0;
+        // The pieces of a text box follow each other: look at it once.
+        var b: i64 = -1;
+        var usable = false;
+        var x = 0.0; var y = 0.0;
+        for i in first..first + es.boxes[r].fn_ {
             let f = es.frags[i];
-            if f.box != b || f.k != 1 { continue; }
+            if f.k != 1 || f.box < 0 { continue; }
+            if f.box != b {
+                b = f.box;
+                let q = es.boxes[b];
+                usable = q.kind == BX_TEXT && q.node >= 0 && ifc_root(es, b) == r;
+                if usable {
+                    var p: i64 = q.node;
+                    while p >= 0 && p != root { let up = es.nodes[p].parent; if up < 0 { p = nd_host(es, p); } else { p = up; } }
+                    usable = p >= 0;
+                }
+                if usable {
+                    let tx, ty, ok = tf_in(es, lb_tf(es, q), vx + es.doc_sx, vy + es.doc_sy);
+                    x = tx; y = ty; usable = ok;
+                }
+            }
+            if !usable { continue; }
+            let q = es.boxes[b];
             let x0 = q.ax + f.x;
             let y0 = q.ay + f.y;
             let dy = max(0.0, max(y0 - y, y - (y0 + f.h)));
             let dx = max(0.0, max(x0 - x, x - (x0 + f.w)));
             let line = if q.vertical_stack { dx } else { dy };
             let along = if q.vertical_stack { dy } else { dx };
-            if line < best_y || line == best_y && along < best_x {
-                best_y = line; best_x = along; best = i;
+            if line < best_y || line == best_y && (along < best_x || along == best_x && b < best_box) {
+                best_y = line; best_x = along; best = i; best_box = b;
                 into = if q.vertical_stack { y - y0 } else { x - x0 };
             }
         }
@@ -5405,7 +5419,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         else if d.name == A_OPTION { t.in_select = 0; }
     }
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = false; }
-    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && !attr_has(es, n, A_OPEN) {
+    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && nd_picker(es, n) >= 0 && hides_inside(es, nd_picker(es, n), false) {
         var c: i64 = d.first;
         while c >= 0 {
             if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY {
@@ -5450,7 +5464,9 @@ fn inner_text(es: Es&, n: i64) -> i64 {
         else if es.nodes[n].name == A_OPTGROUP && es.nodes[n].parent >= 0 && is_el(es, es.nodes[n].parent, A_SELECT) { t.in_select = 2; }
     }
     var c = es.nodes[n].first;
+    let shut = is_details(es, n) && hides_inside(es, nd_picker(es, n), false);
     while c >= 0 {
+        if shut && c != details_summary(es, n) { c = es.nodes[c].next; continue; }
         inner_walk(es, c, st, t);
         c = es.nodes[c].next;
     }
@@ -5885,6 +5901,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
             if pick >= 0 { return es.nodes[pick].style; }
             return if is_list(es, n) { -1 } else { cached_pseudo_style(es, st, n, atom(es, "picker")) };
         }
+        if is_details(es, n) && has_ascii_end(es, pe, "details-content") { return es.nodes[nd_picker(es, n)].style; }
         if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") {
             var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") }
                 else if str_eq_ascii(es, pe, "search-text") { atom(es, "search-text") }
@@ -6396,7 +6413,7 @@ fn tab_stops(es: Es&, n: i64, whole: bool) -> Val, bool {
         let d = es.nodes[c];
         if d.kind == NK_ELEMENT {
             var may = d.name == A_INPUT_TAG || d.name == A_BUTTON || d.name == A_SELECT || d.name == A_TEXTAREA || d.name == A_OPTION ||
-                d.name == summary || d.name == iframe || whole && (d.name == slot || nd_shadow(es, c) >= 0) || d.name == A_GEOLOCATION || d.name == A_USERMEDIA || d.name == A_INSTALL;
+                d.name == summary || d.name == iframe || whole && (d.name == slot || nd_shadow(es, c) >= 0) || d.name == A_GEOLOCATION || d.name == A_USERMEDIA || d.name == A_INSTALL || d.name == A_DETAILS;
             var a = d.attr;
             while a >= 0 {
                 let name = es.attrs[a].name;
@@ -6487,7 +6504,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return if told >= 0 { v_obj(told) } else { v_undef() }, true;
     }
     if id == 1676 { es.realms[realm_now(es)].calm = -1; return v_undef(), true; } // stir()
-    if id == 1675 { return v_bool(es.has_intrinsic_sizes), true; } // skips()
+    if id == 1675 { return v_bool(es.has_intrinsic_sizes || es.any_details), true; } // skips()
     if id == 1609 {
         layout_update(es);
         var events = -1;
@@ -6770,6 +6787,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         return v_obj(result), true;
     }
     if id == 1450 {
+        peek_inside(es, n);
         let stroke = truthy(es, a1);
         let r = node_rect_opt(es, n, stroke);
         let b = es.nodes[n].box;
@@ -6818,7 +6836,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let x, y = node_offset(es, n, node_of(es, a1));
         return rect_array(es, x, y, 0.0, 0.0), true;
     }
-    if id == 1455 { let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
+    if id == 1455 { peek_inside(es, n); let mark = es.rect_out.len; node_rects(es, n); return rects_array(es, mark), true; }
     if id == 1477 {
         // The third argument is a pseudo-element number or SVG samples
         // (geometry, transforms, class and filter values) outside the CSS cascade.
@@ -6898,9 +6916,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         var pe: i64 = -1;
         if a2.k == VK_STR { pe = a2.r; }
         if !in_flat_tree(es, n) { return v_str(A_EMPTY), true; }
+        if pe < 0 && (str_eq_ascii(es, name, "width") || str_eq_ascii(es, name, "height") || str_eq_ascii(es, name, "inline-size") || str_eq_ascii(es, name, "block-size")) { peek_inside(es, n); }
         return v_str(computed(es, n, name, pe)), true;
     }
     if id == 1453 {
+        peek_inside(es, n);
         if a1.k == VK_NUM {
             layout_update(es);
             if a1.n == 1.0 { return resize_sizes(es, n), true; }
@@ -7053,6 +7073,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
     }
     if id == 1458 { return v_str(inner_text(es, n)), true; }
     if id == 1461 {
+        peek_inside(es, n);
         let mark = es.rect_out.len;
         text_rects(es, n, a1.n as! i64, a2.n as! i64);
         return rects_array(es, mark), true;

@@ -233,7 +233,7 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
         return;
     }
     es_jit_set_arenas_b(es.code[..], es.wide_code[..], es.wide_base[..], es.consts[..], es.tmpls[..], es.reductions[..]);
-    var meta: i64[74] = [0; 74];
+    var meta: i64[76] = [0; 76];
     meta[0] = es.proto_ver;
     meta[1] = world;
     meta[2] = realm_global(es, world);
@@ -350,6 +350,8 @@ fn jit_sync_arenas(es: Es&, world: i64, lens: i64[:], init_mask: i64 = 0) {
             meta[58] = atom(es, "meta");
             meta[72] = atom(es, "option");
             meta[73] = atom(es, "optgroup");
+            meta[74] = atom(es, "details");
+            meta[75] = atom(es, "summary");
         } else {
             meta[41] = -1;
         }

@@ -636,7 +636,7 @@ fn words_have(es: const Es&, all: const u8[:], lo: i64, hi: i64) -> bool {
 // Is there such a pseudo-element? Those of other engines may be anything.
 fn sel_pe_known(es: const Es&, n: i64, func: bool) -> bool {
     if func { return str_eq_ascii(es, n, "part") || str_eq_ascii(es, n, "cue") || str_eq_ascii(es, n, "highlight") || str_eq_ascii(es, n, "picker") || str_eq_ascii(es, n, "scroll-button") || str_eq_ascii(es, n, "view-transition-group") || str_eq_ascii(es, n, "view-transition-group-children") || str_eq_ascii(es, n, "view-transition-image-pair") || str_eq_ascii(es, n, "view-transition-old") || str_eq_ascii(es, n, "view-transition-new"); }
-    if is_pseudo_el(es, n) { return true; }
+    if is_pseudo_el(es, n) || es.ua_sheet < 0 && str_eq_ascii(es, n, "-internal-summary") { return true; }
     let s = es.strs[n];
     let t: const u8[:] = "-webkit-";
     if s.len > 8 { var w = true; for c, i in t { if es.units[s.start + i] as i64 != c as i64 { w = false; } } if w { return true; } }
@@ -910,7 +910,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     if pe >= 0 {
                         let ok_pair = ((pe == W_BEFORE || pe == W_AFTER) && (str_eq_ascii(es, nm, "marker") || str_eq_ascii(es, nm, "column"))) ||
                             ((str_eq_ascii(es, pe, "column") || str_eq_ascii(es, pe, "before::column") || str_eq_ascii(es, pe, "after::column")) && str_eq_ascii(es, nm, "scroll-marker")) ||
-                            (str_eq_ascii(es, pe, "details-content") && (nm == W_BEFORE || nm == W_AFTER)) ||
+                            (str_eq_ascii(es, pe, "details-content") && is_pseudo_el(es, nm)) ||
                             (str_eq_ascii(es, pe, "picker") && in_picker_too(es, nm));
                         if !ok_pair { sp.err = true; return -1; }
                         let u0 = es.units.len;
@@ -1024,8 +1024,9 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 else {
                     let pid = pseudo_id(es, nm);
                     if pid < 0 { sp.err = true; return -1; }
-                    let of_picker = pe >= 0 && str_eq_ascii(es, pe, "picker") || pe < 0 && sp.mode & SP_PICKER != 0;
-                    sp_simple(es, if of_picker { SK_PICKER } else { SK_PSEUDO }, pid, 0, 0, 0);
+                    let of_label = pe >= 0 && str_eq_ascii(es, pe, "-internal-summary");
+                    let of_picker = pe >= 0 && (of_label || str_eq_ascii(es, pe, "picker") || str_eq_ascii(es, pe, "details-content")) || pe < 0 && sp.mode & SP_PICKER != 0;
+                    sp_simple(es, if of_picker { SK_PICKER } else { SK_PSEUDO }, pid, if of_label { 1 } else { 0 }, 0, 0);
                     spec += 1000;
                 }
             }
@@ -1559,6 +1560,15 @@ fn base_control(es: const Es&, n: i64) -> bool {
     let s = es.nodes[p].parent as i64;
     return s >= 0 && (es.nodes[p].state & (SELECT_BASE as u16)) != 0 && (es.nodes[s].state & (SELECT_BASE as u16)) != 0;
 }
+// A details element without a summary is not in focus when its own is.
+fn has_focus_itself(es: const Es&, n: i64) -> bool {
+    if es.focus < 0 { return false; }
+    if es.nodes[n].ns == NS_LABEL { return label_focused(es, es.nodes[n].parent); }
+    return es.focus == n && !label_focused(es, n);
+}
+// Instead of such an element: over what a details element opens, not over
+// something in it.
+const IN_DETAILS: i64 = -2;
 // Where what a pointer is on stops counting for the elements around it: at the
 // select whose picker it is in.
 fn pointer_end(es: const Es&, n: i64, in_picker: bool) -> i64 {
@@ -1571,9 +1581,16 @@ fn pointer_end(es: const Es&, n: i64, in_picker: bool) -> i64 {
     }
     return -1;
 }
-fn pointed(es: const Es&, n: i64, at: i64, end: i64) -> bool {
+recursive fn pointed(es: const Es&, n: i64, at: i64, end: i64) -> bool {
     if at < 0 { return false; }
     if es.nodes[n].ns == NS_PICKER { return end >= 0 && es.nodes[n].parent == end; }
+    if es.nodes[n].ns == NS_DETAILS {
+        let owner = es.nodes[n].parent as i64;
+        if at == owner { return end == IN_DETAILS; }
+        if !pointed(es, owner, at, end) { return false; }
+        let sum = details_summary(es, owner);
+        return sum < 0 || !node_contains(es, sum, at);
+    }
     return node_contains(es, n, at) && !(end >= 0 && node_contains(es, n, end));
 }
 // Is a select shown as a list instead of a button with a picker?
@@ -1795,9 +1812,9 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_DISABLED => { return shows_disabled(es, n); },
         PS_ENABLED => { return is_disableable(es, n) && !shows_disabled(es, n); },
         PS_ACTIVE => { return pointed(es, n, es.pressed, es.pressed_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0); },
-        PS_FOCUS => { return es.focus == n || host_has_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
-        PS_FOCUS_VISIBLE => { return (es.focus == n && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
-        PS_FOCUS_WITHIN => { return holds_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_FOCUS => { return has_focus_itself(es, n) || host_has_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
+        PS_FOCUS_VISIBLE => { return (has_focus_itself(es, n) && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
+        PS_FOCUS_WITHIN => { return holds_focus(es, n) || es.nodes[n].ns == NS_LABEL && label_focused(es, es.nodes[n].parent) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
         PS_HOVER => { return pointed(es, n, es.hover, es.hover_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
@@ -2145,7 +2162,11 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
             }
             return sel_pseudo(es, n, a, scope);
         },
-        SK_PICKER => { if es.sh_track_impure { es.sh_impure_hit = true; } let p = nd_picker(es, n); return p >= 0 && sel_pseudo(es, p, a, scope); },
+        SK_PICKER => { if es.sh_track_impure { es.sh_impure_hit = true; } 
+            let p = nd_picker(es, n);
+            if p < 0 || (es.nodes[p].ns == NS_DETAILS) != (es.nodes[n].name == A_DETAILS) { return false; }
+            return sel_pseudo(es, if es.sel[at + 2] == 1 { nd_picker(es, p) } else { p }, a, scope);
+        },
         SK_NOT => { return !sel_list_match(es, n, a, scope); },
         SK_IS => { return sel_list_match(es, n, a, scope); },
         SK_NTH => { if es.sh_track_impure { es.sh_impure_hit = true; } return sel_nth(es, n, a, es.sel[at + 2], es.sel[at + 3], es.sel[at + 4], scope); },
