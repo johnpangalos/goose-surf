@@ -739,7 +739,7 @@ const { PROPS, SHORTS } = CSSP;
 const known = new Map(); // does layout know a property?
 const native = p => { let v = known.get(p); if (v === undefined) { v = $.supports(p); known.set(p, v); } return v; };
 // What layout keeps as it was written, computed here.
-const TEXTUAL = new Set('font-style d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
+const TEXTUAL = new Set('font-style d container-type container-name font-family background-image box-shadow text-shadow filter clip-path cursor transform-origin background-size background-repeat background-clip will-change touch-action fill stroke stroke-width accent-color object-position contain aspect-ratio list-style-image animation-name animation-duration animation-delay animation-timing-function animation-iteration-count animation-direction animation-fill-mode animation-play-state transition-duration transition-property transition-delay transition-timing-function transition-behavior grid-auto-flow grid-column-start grid-column-end grid-row-start grid-row-end grid-auto-rows grid-auto-columns grid-template-areas content font-variant color-scheme mask-image mask-position mask-size mask-repeat mask-origin mask-clip mask-composite mask-mode background-origin background-attachment background-blend-mode corner-top-left-shape corner-top-right-shape corner-bottom-right-shape corner-bottom-left-shape backdrop-filter border-image-source border-image-slice border-image-width border-image-outset border-image-repeat border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius stroke-dasharray stroke-dashoffset counter-reset counter-increment counter-set quotes list-style-type'.split(' '));
 for (const p of [...PROPS.keys(), ...SHORTS.keys(), ...Object.keys(CSSP.ALIAS)]) $.knowProps(p);
 const COLOURED = /color$/, MATHY = /^(?:min|max|clamp|round|mod|rem|abs|sign|hypot|random)\(|^calc\(.*\(/;
 const px = (el, p, pe) => parseFloat($.style(el, p, pe)) || 0;
@@ -955,7 +955,12 @@ const kept = (el, p, pe, plain) => {
   if (p === 'text-combine-upright' && text && /\(/.test(text)) return 'none';
   if (hit && hit[0] === 'all' && /^revert/.test(text)) text = 'unset';
   if (text === 'unset' || text === 'revert' || text === 'revert-layer' || text === 'revert-rule') text = d.inherited ? 'inherit' : 'initial';
-  if (text === 'inherit') { const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe); }
+  if (text === 'inherit') {
+    // A view transition's old and new pictures are in its image pair, which is in its group.
+    const of = pe && /^view-transition-(old|new|image-pair)\(/.exec(pe);
+    if (of) return get(el, p, `view-transition-${of[1] === 'image-pair' ? 'group' : 'image-pair'}${pe.slice(pe.indexOf('('))}`);
+    const up = pe ? el : from.parentElement; return up ? get(up, p, '') : initial(el, p, pe);
+  }
   if (text === null || text === 'initial') return initial(el, p, pe);
   if (plain && lc(text) === 'currentcolor') return 'currentcolor';
   const useExact = !pe && !plain && hit?.[0] === p && (p === 'perspective-origin' || hit[1].includes('.') && dimensional.test(hit[1]));
@@ -1011,6 +1016,17 @@ const imageSets = v => v.replace(/-webkit-image-set\(/g, 'image-set(').replace(/
   const [img, ...w] = CSSP.splitTop(o.trim()), type = w.find(x => x.startsWith('type(')), at = w.find(x => x !== type);
   return [img, at === undefined ? '1dppx' : at[0] === '-' ? '0dppx' : at.replace(/^([\d.]+)x$/, '$1dppx'), ...(type ? [type] : [])].join(' ');
 }).join(', ')})`);
+// A computed SVG stroke length is absolute or a percentage, also when
+// written as a plain number. A dash list is separated by commas.
+const strokeLengths = (p, v) => {
+  if (!v || v === 'none') return v;
+  const items = CSSP.splitList(v).flatMap(x => CSSP.splitTop(x.trim())).map(x => {
+    const calc = /^calc\(([-+]?[\d.]+(?:e[-+]?\d+)?)(?:px)?\)$/i.exec(x);
+    if (calc) return CSSV.numText(p === 'stroke-dashoffset' ? +calc[1] : Math.max(0, +calc[1])) + 'px';
+    return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(x) ? CSSV.numText(+x) + 'px' : x;
+  });
+  return items.join(p === 'stroke-dasharray' ? ', ' : ' ');
+};
 const finish = (el, p, v, pe, keyframe = false) => {
   // Retain command types until mixed shape/path interpolation has
   // paired its points. Only serialize the final computed path here.
@@ -1032,6 +1048,7 @@ const finish = (el, p, v, pe, keyframe = false) => {
   if (v in WIDTHS && p.endsWith('-width') && p !== 'scrollbar-width') return WIDTHS[v];
   if (p.startsWith('corner-') && p.endsWith('-shape')) { const k = { round: 1, scoop: -1, bevel: 0, notch: '-infinity', square: 'infinity', squircle: 2 }[v]; if (k !== undefined) return `superellipse(${k})`; }
   switch (p) {
+    case 'stroke-width': case 'stroke-dashoffset': case 'stroke-dasharray': return strokeLengths(p, v);
     case 'transition-timing-function': case 'animation-timing-function': return v.includes('linear(') ? v.replace(/linear\(([^)]*)\)/g, (m, t) => `linear(${linearStops(t)})`) : v;
     case 'text-justify': return v === 'distribute' ? 'inter-character' : v;
     case 'text-emphasis-style': return v === 'filled' ? 'circle' : v === 'open' ? 'open circle' : v;
@@ -1307,8 +1324,8 @@ const motionProp = (el, p, rawVal) => {
 const OF_FIRST_LINE = /^(--|font|color$|background|text-(decoration|transform|shadow|emphasis|justify|underline)|letter-spacing|word-spacing|line-height|vertical-align|opacity|animation|display$)/;
 const OF_FIRST_LETTER = /^(--|font|color$|background|margin|padding|border|text-(decoration|transform|shadow|emphasis|box)|letter-spacing|word-spacing|line-height|float|vertical-align|alignment-baseline|baseline-|dominant-baseline|box-shadow|box-decoration|opacity|initial-letter|ruby-position|unicode-bidi|direction|display|width|height|quotes|content)/;
 const OF_MARKER = /^(--|font|line-height$|white-space|text-wrap|color$|text-combine-upright$|unicode-bidi$|direction$|content$|quotes$|animation|transition|hyphens$|letter-spacing$|line-break$|overflow-wrap$|tab-size$|text-transform$|word-break$|word-spacing$|text-decoration-skip-ink$|text-emphasis|text-shadow$|cursor$)/;
-const position = (el, pe) => {
-  const raw = $.style(el, 'background-position', pe), c = contextOf(el, pe);
+const position = (el, pe, raw = $.style(el, 'background-position', pe)) => {
+  const c = contextOf(el, pe);
   return CSSP.splitList(raw).map(t => {
     const r = CSSV.computing(c, () => CSSV.matchAll(CSSV.production('bg-position'), CSSV.tokenize(t)));
     return r ? CSSV.join(r) : t;
@@ -1330,7 +1347,7 @@ const shadow = (el, pe, p, text) => {
   const value = computeFor(el, pe, p, text);
   return value ? finish(el, p, value, pe, true) : text;
 };
-return { style, get, customs, contextOf, compute, computeFor, shadow, motionProp, longhands, physical, turned, keyframed, underlying, native, insetsOf };
+return { style, get, customs, contextOf, compute, computeFor, position, shadow, motionProp, longhands, physical, turned, keyframed, underlying, native, insetsOf };
 })();
 
 // Inspect the same declarations and resolved values used by the CSSOM.

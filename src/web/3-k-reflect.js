@@ -48,12 +48,11 @@ const reflects = (name, specs) => {
     else reflect(C, `${prop}:${t}:${attr}`);
   }
 };
-const NONCE = $.symbol('nonce');
 el('HTMLFontElement', 'font'); el('HTMLMarqueeElement', 'marquee', '', { start() {}, stop() {} }); el('HTMLDirectoryElement', 'dir'); el('HTMLFrameSetElement', 'frameset'); el('HTMLParamElement', 'param');
 el('HTMLFrameElement', 'frame', '', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); } });
 for (const [n, s] of Object.entries({
   HTMLElement: 'dir e:dir; inputMode e:mode; enterKeyHint e:key',
-  SVGImageElement: 'crossOrigin e:cors; referrerPolicy e:policy',
+  SVGImageElement: 'crossOrigin e:cors; referrerPolicy e:policy; decoding e:decoding',
   SVGScriptElement: 'crossOrigin e:cors; referrerPolicy e:policy',
   HTMLScriptElement: 'crossOrigin e:cors; event; htmlFor s for; referrerPolicy e:policy; fetchPriority e:priority',
   HTMLMenuElement: 'compact b', HTMLUListElement: 'compact b; type', HTMLOListElement: 'compact b; start l:1', HTMLLIElement: 'value l; type', HTMLDListElement: 'compact b', HTMLDirectoryElement: 'compact b',
@@ -71,6 +70,7 @@ for (const [n, s] of Object.entries({
   HTMLParamElement: 'name; value; type; valueType',
   HTMLMediaElement: 'crossOrigin e:cors; preload e:preload; defaultMuted b muted; loading e:loading',
   HTMLVideoElement: 'width U; height U; playsInline b',
+  HTMLSourceElement: 'width U; height U',
   HTMLTrackElement: 'kind e:kind; default b',
   HTMLTableCaptionElement: 'align', HTMLTableColElement: 'span C:1:1000:1; align; ch s char; chOff s charoff; vAlign; width',
   HTMLTableCellElement: 'colSpan C:1:1000:1; rowSpan C:0:65534:1; scope e:scope',
@@ -84,10 +84,20 @@ for (const [n, s] of Object.entries({
 for (const c of ['Link', 'Script', 'Style']) tokens(G[`HTML${c}Element`], 'blocking', 'blocking', ['render']);
 tokens(G.HTMLMediaElement, 'controlsList', 'controlslist', ['nodownload', 'nofullscreen', 'noremoteplayback']);
 Object.defineProperty(G.HTMLInputElement.prototype, 'size', { configurable: true, enumerable: true, get: Object.getOwnPropertyDescriptor(G.HTMLInputElement.prototype, 'size').get, set(v) { v = toULong(v); if (v === 0) fail('IndexSizeError', "Failed to set the 'size' property on 'HTMLInputElement': The value provided is 0, which is an invalid size."); this.setAttribute('size', v > 2147483647 ? 20 : v); } });
+// [[CryptographicNonce]]: the slot once something has set it, the attribute until then.
+for (const C of [HTMLElement, SVGElement, MathMLElement]) Object.defineProperty(C.prototype, 'nonce', { configurable: true, enumerable: true, get() { return this[NONCE] ?? $.attr(this, 'nonce') ?? ''; }, set(v) { setNonce(this, str(v)); } });
+Object.defineProperty(G.HTMLInputElement.prototype, 'webkitEntries', { configurable: true, enumerable: true, get() {
+  if (!(this instanceof G.HTMLInputElement)) throw new TypeError('Illegal invocation');
+  return cached(this, 'webkitEntries', () => Object.freeze([]));
+} });
+Object.defineProperty(G.HTMLScriptElement, 'supports', { configurable: true, enumerable: true, writable: true, value: { supports(type) {
+  need(1, arguments, "'supports' on 'HTMLScriptElement'");
+  return ['classic', 'module', 'importmap'].includes(str(type));
+} }.supports });
 Object.defineProperties(HTMLElement.prototype, {
   tabIndex: { configurable: true, enumerable: true, get() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }, set(v) { this.setAttribute('tabindex', toLong(v)); } },
   translate: { configurable: true, enumerable: true, get() { for (let e = this; e && $.kind(e) === 1; e = $.parent(e)) { const v = $.ns(e) === 0 ? $.attr(e, 'translate') : null; if (v === null) continue; const l = lc(v); if (l === 'yes' || l === '') return true; if (l === 'no') return false; } return true; }, set(v) { this.setAttribute('translate', v ? 'yes' : 'no'); } },
-  nonce: { configurable: true, enumerable: true, get() { const h = this[NONCE], a = $.attr(this, 'nonce'); return h && h.attr === a ? h.value : a || ''; }, set(v) { hide(this, NONCE, { attr: $.attr(this, 'nonce'), value: str(v) }); } },
+  spellcheck: { configurable: true, enumerable: true, get() { for (let e = this; e && $.kind(e) === 1; e = $.parent(e)) { const v = $.ns(e) === 0 ? $.attr(e, 'spellcheck') : null; if (v === null) continue; const l = lc(v); if (l === 'true' || l === '') return true; if (l === 'false') return false; } return true; }, set(v) { this.setAttribute('spellcheck', v ? 'true' : 'false'); } },
   accessKeyLabel: { configurable: true, enumerable: true, get() { const k = this.accessKey; return [...k].length === 1 ? `Alt+${k.toUpperCase()}` : ''; } },
   outerText: { configurable: true, enumerable: true, get() { return this.innerText; }, set(v) {
     const p = $.parent(this);

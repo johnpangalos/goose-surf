@@ -170,6 +170,25 @@ export class Frame {
     if (this.allowFullscreenAttr) return true;
     return this.originKey === this.parent.originKey;
   }
+  // Unlike the features above, storage-access is allowed for every origin by default.
+  #evalStorageAccessAllowed(policyHeaders = []) {
+    const names = list => list.some(t => t === '*' || t === 'self' || t.replace(/^"|"$/g, '') === this.origin);
+    for (const raw of policyHeaders) for (const item of raw.split(',')) {
+      const m = /^\s*storage-access\s*=\s*(.*)$/i.exec(item);
+      if (m && !names(m[1].trim().replace(/^\(|\)$/g, '').trim().split(/\s+/))) return false;
+    }
+    if (this.main) return true;
+    if (this.parent.storageAccessAllowed === false) return false;
+    return String(this.allowAttr ?? '').split(';').every(dir => {
+      const [feature, ...list] = dir.trim().split(/\s+/);
+      return feature.toLowerCase() !== 'storage-access' || !list.length || list.some(t => {
+        const low = t.toLowerCase();
+        if (low === '*' || low === "'src'") return true;
+        if (low === "'self'") return this.originKey === this.parent.originKey;
+        try { return this.origin !== 'null' && new URL(t).origin === this.origin; } catch { return false; }
+      });
+    });
+  }
   #sharesOrigin() { return !!this.parent.engine && (!this.flags || this.flags.includes('allow-same-origin') || this.parent.opaque && this.flags.join() === this.parent.sandbox.join()) && (/^about:/.test(this.url) || (this.origin !== 'null' && this.origin === this.parent.origin)); }
   // Same-origin seats share their parent’s in-memory Storage maps.
   get storageOwner() {
@@ -215,6 +234,7 @@ export class Frame {
     engine.onexit = () => {
       this.page.context.indexedDB.release(engine);
       this.page.context.cacheStorage.release(engine);
+      this.page.context.opfs.release(engine);
       if (this.#closed || engine !== this.engine) return;
       this.engine = null;
       this.page.crashed(this);
@@ -268,6 +288,7 @@ export class Frame {
       this.page.context.ports.release(this.engine);
       this.page.context.indexedDB.release(this.engine);
       this.page.context.cacheStorage.release(this.engine);
+      this.page.context.opfs.release(this.engine);
       this.page.context.releaseURLs(this.engine);
     }
     this.page.network.cancel(this, except);
@@ -450,7 +471,7 @@ export class Frame {
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
       case 'close': if (page.opener && this.main) this.unloadTree().finally(() => page.browser.closePage(page)); break;
-      case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
+      case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.browser.cookiesChanged(page.context, this); break;
       case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;
       case 'download': this.#download({ url: data.url, name: data.name }); break;
       case 'frame': this.#frame(data); break;
@@ -516,7 +537,8 @@ export class Frame {
       engine?.answerDialog(true, JSON.stringify(value));
       return;
     }
-    const r = await answer(this.page.network, this, o);
+    const r = o.what === 'opfs' ? this.page.context.opfs.ask(engine, this.origin, this.page.context.storageSite(this.page), o)
+      : await answer(this.page.network, this, o);
     if (engine === this.engine) engine?.answerDialog(true, JSON.stringify(r));
   }
   async #ask(data) {
@@ -785,14 +807,18 @@ export class Frame {
       else { this.#stopped(); if (this.parent) this.parent.engine?.fetched(-1, { frameLoaded: this.key }); }
       return { loaderId, errorText };
     };
-    let crossed = false, imageResponse, html = '', rawHtml = null, mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], policy = '', refresh, lastModified, lang = '', permPolicy = [], crossOriginIsolated = false, originAgentCluster;
+    let crossed = false, imageResponse, html = '', rawHtml = null, mime = 'text/html', charset = this.parent?.charset ?? 'UTF-8', final = url, csp = [], cspReport = [], status = 0, policy = '', refresh, lastModified, lang = '', serverTiming = [], permPolicy = [], crossOriginIsolated = false, originAgentCluster;
     const u = new URL(url);
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
+    let timing;
+    // The document's network times, counted from the start of the navigation,
+    // and how long ago that was: its time origin.
+    const navTiming = () => timing && { ...timing, base: Math.max(0, timing.base - start), elapsed: performance.now() - start };
     const begin = streaming => {
       const ready = performance.now();
       this.#pendingNavigation = null;
       committed(loaderId);
-      this.commit({ url: final, html, _rawHtml: rawHtml, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, policy, refresh, lastModified, lang, permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
+      this.commit({ url: final, html, _rawHtml: rawHtml, mime, charset, loaderId, replace, history, referrer: referer ?? source, csp, cspReport, status, policy, refresh, lastModified, lang, serverTiming, navTiming:navTiming(), permPolicy, streaming, crossed, crossOriginIsolated, originAgentCluster });
       this.#navigationStart = start;
       this.navigationPhases = {responseMs:ready - start, commitMs:performance.now() - ready};
     };
@@ -816,10 +842,14 @@ export class Frame {
         final = r.url;
         crossed = r.crossed;
         csp = header('content-security-policy');
+        cspReport = header('content-security-policy-report-only');
+        status = r.status;
         policy = header('referrer-policy').join().split(',').pop().trim();
         refresh = header('refresh')[0];
         lastModified = header('last-modified')[0];
         lang = header('content-language')[0] || '';
+        serverTiming = header('server-timing');
+        timing = r.timing;
         permPolicy = header('permissions-policy');
         const coop = (header('cross-origin-opener-policy').pop() || '').split(';')[0].trim().toLowerCase();
         const coep = (header('cross-origin-embedder-policy').pop() || '').split(';')[0].trim().toLowerCase();
@@ -890,7 +920,8 @@ export class Frame {
           }
         } else {
           const text = decode(bytes, end);
-          if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end});
+          if (end) timing = r.timing;
+          if (text || end) this.engine?.fetched(-1, {documentStream:loaderId, text, end, ...(end ? {navTiming:navTiming()} : {})});
         }
         chunks = [];
       };
@@ -979,7 +1010,7 @@ export class Frame {
     return {type, from, at:this.at - start, entries:this.history.slice(start,end).map(describe)};
   }
   // Replaces the document.
-  commit({ url, html, _rawHtml = null, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], policy = '', keep = false, uncommitted = false, refresh, lastModified, lang = '', permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
+  commit({ url, html, _rawHtml = null, mime, charset = 'UTF-8', loaderId, replace = false, history = null, referrer = null, csp = [], cspReport = [], status = 0, policy = '', keep = false, uncommitted = false, refresh, lastModified, lang = '', serverTiming = [], navTiming, permPolicy = [], streaming = false, crossed = false, crossOriginIsolated = false, originAgentCluster, lazy = false }) {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = csp.flatMap(p => p.split(/[;,]/)).map(d => /^\s*sandbox(?:\s+(.*))?$/is.exec(d)).filter(Boolean).reduce((s, m) => bothAllow(s, sandboxWords(m[1] ?? '')), this.flags);
@@ -1024,6 +1055,7 @@ export class Frame {
     this.#start(lazy);
     this.toolsAllowed = this.#evalToolsAllowed(permPolicy);
     this.fullscreenAllowed = this.#evalFullscreenAllowed(permPolicy);
+    this.storageAccessAllowed = this.#evalStorageAccessAllowed(permPolicy);
     this.#lifecycle = [];
     this.#initialBlank = keep;
     this.#uncommitted = uncommitted;
@@ -1051,15 +1083,18 @@ export class Frame {
         ...(refresh ? { refresh } : {}),
         ...(lastModified ? { lastModified } : {}),
         ...(lang ? { lang } : {}),
+        ...(serverTiming.length ? { serverTiming } : {}),
+        ...(navTiming ? { navTiming } : {}),
         toolsMeta: { frameId: this.id, docId: this.#doc, pageId: page.id, toolsAllowed: this.toolsAllowed },
         ...(streaming ? {documentStream:loaderId} : {}),
         ...(page.context.services ? {service:page.context.services.commit(this)} : {}),
         ...(page.debugMask !== undefined ? { debugMask: page.debugMask } : {}),
         ...(page.asyncDepth ? { asyncDepth: page.asyncDepth } : {}),
         ...(page.violationLimits ? { violationLimits: page.violationLimits } : {}),
-        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed,
+        hidden: page.hidden, tabBlurred: page.tabBlurred, scriptsDisabled: page.scriptsDisabled, cacheDisabled: page.network.cacheDisabled, offline: page.network.offline, crossOriginIsolated: !!this.crossOriginIsolated, fullscreenAllowed: !!this.fullscreenAllowed, storageAccessAllowed: this.storageAccessAllowed,
         type: mime, charset, originAgentCluster, mediaCluster: this.mediaCluster,
-        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
+        referrer: referrer && /^https?:/.test(referrer) ? referrer : '', userAgent: page.userAgent, touch: page.touch, csp, cspReport, status, bypassCSP: page.bypassCSP, opener: this.main && page.openerFrame ? 'about:blank' : null,
+        ...(this.main && page.windowName ? { windowName: page.windowName } : {}),
         initialWindow:!this.main && this.#doc === 1 && !this.object && this.engine instanceof Seat &&
           this.origin !== 'null' && this.origin === this.parent.origin,
         tabHistory:true, histLen:page.tabHistory.steps.length, histIndex:page.tabHistory.at, session,

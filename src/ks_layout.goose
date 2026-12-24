@@ -16,6 +16,7 @@ import ks_pages;
 import ks_table;
 import ks_ruby;
 import ks_letters;
+import ks_textcase;
 import ks_fallback;
 import ks_hyphen;
 import ks_break_tables;
@@ -1168,6 +1169,16 @@ fn list_rows(es: Es&, n: i64) -> i64 {
     if size == 1 { return 1; }
     return 4;
 }
+// The options and group labels a list box has.
+fn list_entries(es: Es&, n: i64) -> i64 {
+    var count: i64 = 0;
+    var c = node_next(es, n, n);
+    while c >= 0 {
+        if es.nodes[c].kind == NK_ELEMENT && (es.nodes[c].name == A_OPTION || es.nodes[c].name == A_OPTGROUP) { count += 1; }
+        c = node_next(es, c, n);
+    }
+    return count;
+}
 // What a details element shows: its summary, or one made up for it, and the
 // rest only when it's open.
 recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
@@ -1187,8 +1198,33 @@ recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
         es.boxes[t].anon = true;
         box_fixup(es, b);
     }
+    let cs = if es.nodes[n].style < 0 { -1 } else { st_details_content(es, es.nodes[n].style) };
+    if cs < 0 {
+        if open { build_details_content(es, n, sum, pb, st); }
+        return;
+    }
+    // The rest is in the box of ::details-content.
+    let d = s_kw(es, cs, X_DISPLAY);
+    if d == W_NONE { return; }
+    if d == W_CONTENTS {
+        if open { build_details_content(es, n, sum, pb, cs); }
+        return;
+    }
+    let b = box_new(es, pb, n, cs, BX_BLOCK);
+    box_kind(es, b, cs, d);
+    es.pseudo_boxes.insert(cs, b);
+    if s_kw(es, cs, X_CONTENT_VISIBILITY) != W_HIDDEN {
+        let bef = st_before(es, cs);
+        if bef >= 0 { build_pseudo(es, n, b, bef, 1); }
+        build_details_content(es, n, sum, b, cs);
+        let aft = st_after(es, cs);
+        if aft >= 0 { build_pseudo(es, n, b, aft, 2); }
+    }
+    box_fixup(es, b);
+}
+recursive fn build_details_content(es: Es&, n: i64, sum: i64, pb: i64, st: i64) {
     var c = es.nodes[n].first;
-    while c >= 0 && open {
+    while c >= 0 {
         if c != sum { build_node(es, c, pb, st); }
         c = es.nodes[c].next;
     }
@@ -1834,7 +1870,9 @@ recursive fn height_prop(es: Es&, b: i64, p: i64, cbh: f64) -> f64 {
         // The size attribute sets a list box's natural height. It is
         // not an authored height overriding a contained content size.
         if p == X_HEIGHT && is_el(es, es.boxes[b].node, A_SELECT) && es.boxes[b].kind != BX_REPL && writing_axis(s_kw(es, st, X_WRITING_MODE)) == 0 {
-            let rows = list_rows(es, es.boxes[b].node);
+            var rows = list_rows(es, es.boxes[b].node);
+            // As big as its content, a list box shows everything in it.
+            if rows > 0 && field_content(es, st) { rows = list_entries(es, es.boxes[b].node); }
             if rows > 0 {
                 let contained = sizeless(es, b) & 2 != 0;
                 if contained && contained_length(es, b, true) >= 0.0 { return -1.0; }
@@ -2184,6 +2222,83 @@ fn natural_image(es: Es&, n: i64, st: i64, size: ImageSize) -> f64, f64 {
     let view = object_view(es, st, w, h);
     return view.w, view.h;
 }
+// Does field-sizing say a control is as big as what's in it?
+fn field_content(es: Es&, st0: i64) -> bool {
+    var st = st0;
+    while st >= 0 {
+        let v, _w = kept_of(es, st, "field-sizing", "field-sizing", "field-sizing", false);
+        if v < 0 { return false; }
+        if !str_eq_ascii(es, v, "inherit") { return str_eq_ascii(es, v, "content"); }
+        st = es.styles[st].parent;
+    }
+    return false;
+}
+// What a text control shows: its value, or else its placeholder.
+fn field_text(es: Es&, n: i64) -> i64, bool {
+    let v = control_value(es, n);
+    if es.strs[v].len > 0 { return v, false; }
+    let p = attr_get(es, n, atom(es, "placeholder"));
+    return if p >= 0 { p } else { v }, p >= 0;
+}
+// The widths of the longest line and the longest word of a textarea's text,
+// and how many lines it takes when wrapped at w (less than 0: not wrapped).
+fn area_measure(es: Es&, b: i64, w: f64) -> f64, f64, i64 {
+    let st = es.boxes[b].st;
+    let v, _hint = field_text(es, es.boxes[b].node);
+    // Line breaks of either kind are one newline.
+    let z = es.strs[v];
+    let lo = es.ltext.len;
+    for i in z.len {
+        let c = es.units[z.start + i];
+        if c == 13 { if i + 1 >= z.len || es.units[z.start + i + 1] != 10 { es.ltext.push(10); } }
+        else { es.ltext.push(c); }
+    }
+    let n = es.ltext.len - lo;
+    let face = style_face(es, st);
+    let fs = s_fs(es, st);
+    let spacing = s_len(es, st, X_LETTER_SPACING, 0.0);
+    var line = 0.0;
+    var word = 0.0;
+    var from: i64 = 0;
+    var from_word: i64 = 0;
+    for i in n + 1 {
+        let c: i64 = if i < n { es.ltext[lo + i] as i64 } else { 10 };
+        if c == 10 || c == 32 || c == 9 {
+            if i > from_word { word = max(word, text_width(es, face, fs, spacing, lo + from_word, i - from_word)); }
+            from_word = i + 1;
+        }
+        if c == 10 {
+            if i > from { line = max(line, text_width(es, face, fs, spacing, lo + from, i - from)); }
+            from = i + 1;
+        }
+    }
+    var rows: i64 = 0;
+    var start: i64 = 0;
+    let wrap = area_wrap(es, es.boxes[b], w);
+    while start <= n {
+        let _end, next = area_line(es, st, lo, start, n, wrap, -1);
+        rows += 1;
+        start = next;
+    }
+    es.ltext.resize(lo);
+    if wrap < 0.0 && area_wrap(es, es.boxes[b], 0.0) < 0.0 { word = line; }
+    // Whole layout units, so that the longest line still fits.
+    return ceil_f(line * 64.0) / 64.0, ceil_f(word * 64.0) / 64.0, rows;
+}
+// The width of an input's text, with room for the caret and its buttons.
+fn input_content_width(es: Es&, n: i64, st: i64) -> f64 {
+    let v, hint = field_text(es, n);
+    let zoom = st_zoom(es, st);
+    var advance = 0.0;
+    let z = es.strs[v];
+    if z.len > 0 {
+        let start = control_text(es, st, v, !hint && input_type_is(es, n, "password"));
+        advance = text_width(es, style_face(es, st), s_fs(es, st), s_len(es, st, X_LETTER_SPACING, 0.0), start, z.len);
+        es.ltext.resize(start);
+    }
+    advance = max(zoom, ceil_f(advance * 64.0) / 64.0);
+    return advance + field_buttons(es, n, st);
+}
 // Natural size of a replaced element or control (content box).
 fn natural_size(es: Es&, b: i64) -> f64, f64 {
     let w, h = physical_size(es, b);
@@ -2261,6 +2376,11 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
         if k == 4 { return 13.0 * em + 37.328, max(fs * 1.5, line_height(es, x.st) + 2.0); }
         return 20.0 * em + 45.328, max(fs * 1.5, line_height(es, x.st) + 2.0);
     }
+    if x.ctl == CT_TEXT && field_content(es, x.st) { return input_content_width(es, n, x.st), line_height(es, x.st); }
+    if x.ctl == CT_AREA && field_content(es, x.st) {
+        let line, _word, rows = area_measure(es, b, -1.0);
+        return max(st_zoom(es, x.st), line), (rows as f64) * line_height(es, x.st);
+    }
     if x.ctl == CT_TEXT {
         let size = attr_int(es, n, A_SIZE, 20) as f64;
         let a = average_char(es, face, fs);
@@ -2282,7 +2402,13 @@ fn natural_own(es: Es&, b: i64) -> f64, f64 {
     }
     if x.ctl == CT_SELECT {
         let tall = face_asc(es, face, fs) + face_desc(es, face, fs);
-        let text = if sizeless(es, b) & 1 != 0 { 0.0 } else { select_width(es, n, x.st) };
+        var text = 0.0;
+        if sizeless(es, b) & 1 == 0 {
+            if field_content(es, x.st) {
+                let o = select_shown(es, n);
+                if o >= 0 { text = ceil_f(text_advance(es, x.st, option_text(es, o)) * 64.0) / 64.0; }
+            } else { text = select_width(es, n, x.st); }
+        }
         if s_kw(es, x.st, X_APPEARANCE) == W_NONE { let o = line_height(es, x.st); return text, if o == lh { tall } else { o }; }
         return text + 20.0, tall + 2.0;
     }
@@ -2644,6 +2770,11 @@ fn replaced_width(es: Es&, b: i64, cbw: f64) -> f64 {
         let fit, _h = svg_auto_size(nw, r);
         return fit + hedge(es, b);
     }
+    // A textarea as big as its text wraps in the room there is.
+    if es.boxes[b].ctl == CT_AREA && cbw >= 0.0 && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+        let _line, word, _rows = area_measure(es, b, -1.0);
+        return min(nw + hedge(es, b), max(word + hedge(es, b), cbw - bx_ml(es, b) - bx_mr(es, b)));
+    }
     return nw + hedge(es, b);
 }
 // What a replaced box's content asks of its width, whatever the width it's given.
@@ -2660,6 +2791,11 @@ fn replaced_height(es: Es&, b: i64, bw: f64, cbh: f64, measure: bool = false) ->
         if h >= 0.0 { return h; }
     }
     let r, border = preferred_ratio(es, b);
+    if r <= 0.0 && es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 2 == 0 &&
+        writing_axis(s_kw(es, es.boxes[b].st, X_WRITING_MODE)) == 0 {
+        let _line, _word, rows = area_measure(es, b, max(0.0, bw - hedge(es, b)));
+        return (rows as f64) * line_height(es, es.boxes[b].st) + vedge(es, b);
+    }
     let nw, nh = natural_size(es, b);
     if !border && r > 0.0 && es.axis_box < 0 && image_size(es, b).ratio == r && s_auto(es, es.boxes[b].st, X_WIDTH) {
         let fit, height = svg_auto_size(nw, r);
@@ -2708,6 +2844,10 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
     else if es.boxes[b].kind == BX_REPL {
         let w = replaced_width(es, b, -1.0);
         lo = w; hi = w;
+        if es.boxes[b].ctl == CT_AREA && es.axis_box < 0 && field_content(es, es.boxes[b].st) && sizeless(es, b) & 1 == 0 {
+            let _line, word, _rows = area_measure(es, b, -1.0);
+            lo = min(w, word + e);
+        }
         if !es.boxes[b].anon && (s_pct(es, es.boxes[b].st, X_WIDTH) || s_pct(es, es.boxes[b].st, X_MAX_WIDTH)) { lo = e; }
     }
     else {
@@ -3786,7 +3926,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             // Place a zero-width item in the line left by preceding floats.
             if es.styles[es.boxes[c].st].was_inline {
                 let st = es.boxes[b].st;
-                let l, r = float_band(es, sy, line_height(es, st), cw);
+                let l, r = line_band(es, sy, line_height(es, st), cw);
                 let align = text_alignment(es, st);
                 if align == W_CENTER { sx = (l + r) / 2.0; }
                 else if align == W_RIGHT || (align == W_END && !rtl) ||
@@ -4513,6 +4653,28 @@ fn text_word_head(es: const Es&, b: i64, pos: i64, start: i64, mark: i64) -> boo
     }
     return true;
 }
+// The last two characters of the line's text so far, for a text box that
+// starts in the middle of a word.
+fn item_text_before(es: Es&, mark: i64) -> i64, i64 {
+    if es.il_ws { return -1, -1; }
+    var j = es.items.len;
+    while j > mark {
+        j -= 1;
+        let prior = es.items[j];
+        if trim_boundary(prior) || prior.k == IT_WBR || prior.hyphen { continue; }
+        if prior.k != IT_WORD || prior.n <= 0 { break; }
+        var p1: i64 = -1;
+        var at = prior.s + prior.n;
+        while at > prior.s {
+            at -= 1;
+            let c = es.ltext[at] as i64;
+            if case_skipped(es, c) { continue; }
+            if p1 < 0 { p1 = c; } else { return p1, c; }
+        }
+        return p1, -1;
+    }
+    return -1, -1;
+}
 // Split a text box into words and spaces.
 fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
     let st = es.boxes[b].st;
@@ -4824,7 +4986,8 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         let st0 = i;
         let at = es.ltext.len;
         let word_head = text_word_head(es, b, i, s.start, mark);
-        var cap = tt == W_CAPITALIZE && word_head;
+        let cased = tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE;
+        let lang = if cased { case_lang(es, es.boxes[b].node) } else { 0 };
         var brk = false;
         var any_arab = false;
         var shy = false;
@@ -4856,15 +5019,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
                     break;
                 }
             }
-            var o = u;
-            if tt == W_UPPERCASE { o = upper_unit(u); } else if tt == W_LOWERCASE { o = lower_unit(u); }
-            if cap { if u < 0x24D0 || u > 0x24E9 { o = upper_unit(u); } cap = false; }
-            if o >= 0x590 {
-                if o >= 0x620 && o < 0x6E0 { any_arab = true; }
-                if unit_is_bidi(o) { il_has_bidi = true; }
+            if cased {
+                var p1: i64 = -1;
+                var p2: i64 = -1;
+                if i > 0 { p1, p2 = case_before(es, s.start, i); }
+                else { p1, p2 = item_text_before(es, mark); }
+                let took = text_case(es, tt, lang, s.start, s.len, i, p1, p2);
+                for k in es.case_out.len {
+                    let o = es.case_out[k] as i64;
+                    if o >= 0x590 {
+                        if o >= 0x620 && o < 0x6E0 { any_arab = true; }
+                        if unit_is_bidi(o) { il_has_bidi = true; }
+                    }
+                    es.ltext.push(o as! u16);
+                }
+                i += took;
+            } else {
+                if u >= 0x590 {
+                    if u >= 0x620 && u < 0x6E0 { any_arab = true; }
+                    if unit_is_bidi(u) { il_has_bidi = true; }
+                }
+                es.ltext.push(u as! u16);
+                i += 1;
             }
-            es.ltext.push(o as u16);
-            i += 1;
             if (u == '-' || u == 0x2010 || u == 0x2013 || u == 0x2014) && i < s.len && i - st0 > 1 && !is_digit_unit(es.units[s.start + i] as i64) { brk = true; break; }
             if u == 0x2007 || u == 0x202F { break; }
             // Tibetan tsheg and Ethiopic wordspace stay on the preceding line.
@@ -4892,23 +5069,29 @@ fn inl_text(es: Es&, b: i64, cw: f64, mark: i64) {
         // word. Keep one DOM offset for each soft hyphen, even if the
         // string shown at the selected break has a different length.
         var start = 0;
+        // Where in the node's text each part starts: a case mapping can
+        // make the shown text longer or shorter than that.
+        var from = st0;
         if shy && wrap && s_kw(es, st, X_HYPHENS) != W_NONE {
             for j in n {
                 if es.ltext[at + j] != 0xAD { continue; }
+                var soft = from;
+                while soft < i - 1 && es.units[s.start + soft] != 0xAD { soft += 1; }
                 if j > start {
-                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: st0 + start, dn: j - start,
+                    let part = LItem { k: IT_WORD, box: b, s: at + start, n: j - start, d0: from, dn: soft - from,
                         w: line_width(es, orient, face, fs, sp, at + start, j - start), emergency: emergency && cw >= 0.0,
                         word_head: word_head && start == 0 };
                     if any_break && (anywhere || wb == W_BREAK_ALL) { split_word(es, part, false); }
                     else { es.items.push(part); }
                 }
-                hyphen_item(es, b, at + j, st0 + j, 1);
+                hyphen_item(es, b, at + j, soft, 1);
                 start = j + 1;
+                from = soft + 1;
             }
         }
         if start < n {
             let len = n - start;
-            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: st0 + start, dn: len,
+            let item = LItem { k: IT_WORD, box: b, s: at + start, n: len, d0: from, dn: i - from,
                 w: line_width(es, orient, face, fs, sp, at + start, len) + (if len == 1 && es.ltext[at + start] == 0xA0 { wsp } else { 0.0 }),
                 brk: anywhere || brk, wrap: wrap, emergency: emergency && cw >= 0.0, word_head: word_head && start == 0 };
             if any_break && (anywhere || wb == W_BREAK_ALL) && len > 1 { split_word(es, item, false); }
@@ -4946,7 +5129,9 @@ fn split_word(es: Es&, it: LItem, fallback: bool) {
         if break_all && k + m < it.n {
             brk = break_all_pair(es, it.box, st, es.ltext[it.s + k] as i64, es.ltext[it.s + k + m] as i64);
         }
-        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + k, dn: m, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
+        let d = min(k, it.dn);
+        let dn = if k + m == it.n { it.dn - d } else { min(m, it.dn - d) };
+        es.items.push(LItem { k: IT_WORD, box: it.box, s: it.s + k, n: m, d0: it.d0 + d, dn: dn, w: w, brk: brk, fallback_break: fallback && (!original || it.fallback_break), word_head: it.word_head && k == 0 });
         k += m;
     }
 }

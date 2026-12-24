@@ -16,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_HEAD (64 * 1024)
@@ -111,12 +112,15 @@ typedef struct Http1Conn {
     int raw_done;
     uint64_t chunk_left;
     uint64_t wire_received;
+    uint64_t payload_received;  /* the same without the chunk framing */
     size_t decoded_received;
 
     /* Optional Content-Encoding decoder from lazy net.so. */
     void *dec;
     int dec_eof_pushed;
     int read_pending;
+
+    int64_t times[6];  /* microseconds, see http1_times_json */
 } Http1Conn;
 
 typedef struct IdleConn {
@@ -261,8 +265,9 @@ static void finish_conn(Http1Conn *c, int ok, const char *err_code) {
         if (ok) park_conn(c);
     }
     if (ok) {
-        char num[32];
-        int n = snprintf(num, sizeof num, "%llu", (unsigned long long)c->wire_received);
+        char num[48];
+        int n = snprintf(num, sizeof num, "%llu %llu", (unsigned long long)c->wire_received,
+                         (unsigned long long)c->payload_received);
         hcb.post(15, c->id, num, (size_t)n);
     } else {
         hcb.post(7, c->id, err_code, err_code ? strlen(err_code) : 0);
@@ -283,7 +288,32 @@ static void finish_conn(Http1Conn *c, int ok, const char *err_code) {
     schedule();
 }
 
+static int64_t monotonic_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+/* "times" of a response head: how many milliseconds ago the lookup started
+   and ended, the connection started, TLS started, the connection was made
+   and the request was sent. null is a phase that didn't happen. */
+static void http1_times_json(Buf *b, const int64_t times[6]) {
+    int64_t now = monotonic_us();
+    buf_puts(b, "\"times\":[");
+    for (int i = 0; i < 6; i++) {
+        char num[40];
+        if (times[i]) snprintf(num, sizeof num, "%.3f", (double)(now - times[i]) / 1000.0);
+        else snprintf(num, sizeof num, "null");
+        if (i) buf_putc(b, ',');
+        buf_puts(b, num);
+    }
+    buf_putc(b, ']');
+}
+
 static int start_connect(Http1Conn *c, int use_v6) {
+    /* Loopback names need no lookup: it starts and ends at once. */
+    c->times[0] = c->times[1] = c->times[2] = monotonic_us();
+    c->times[4] = 0;
     int fam = use_v6 ? AF_INET6 : AF_INET;
     int fd = socket(fam, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
@@ -324,6 +354,10 @@ static const char *errno_to_code(int e, int before_headers) {
 }
 
 static void try_write_request(Http1Conn *c) {
+    if (!c->times[5]) {
+        c->times[5] = monotonic_us();
+        if (c->times[2]) c->times[4] = c->times[5];
+    }
     while (c->req_sent < c->req_buf.len) {
         ssize_t n = send(c->fd, c->req_buf.data + c->req_sent,
                          c->req_buf.len - c->req_sent, MSG_NOSIGNAL);
@@ -624,8 +658,10 @@ static int parse_head(Http1Conn *c, char *head, size_t len, size_t count) {
     buf_append(&resp, headers_json.data, headers_json.len);
     buf_puts(&resp, ",\"requestHeaders\":");
     buf_append(&resp, c->req_headers_json.data, c->req_headers_json.len);
-    n = snprintf(hdr_num, sizeof hdr_num, ",\"headerBytes\":%zu%s}", count, c->empty ? ",\"noBody\":true" : "");
+    n = snprintf(hdr_num, sizeof hdr_num, ",\"headerBytes\":%zu%s,", count, c->empty ? ",\"noBody\":true" : "");
     buf_append(&resp, hdr_num, (size_t)n);
+    http1_times_json(&resp, c->times);
+    buf_putc(&resp, '}');
 
     c->state = ST_BODY_IDLE;
     hcb.post(6, c->id, resp.data, resp.len);
@@ -812,6 +848,7 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
             else if (c->in_off > 32768) compact_in(c);
             if (!c->eof_mode) c->chunk_left -= take;
             c->wire_received += take;
+            c->payload_received += take;
             return (ssize_t)take;
         }
 
@@ -822,6 +859,7 @@ static ssize_t pull_raw_body(Http1Conn *c, uint8_t *out, size_t cap) {
                 c->deadline_ms = monotonic_ms() + REQ_TIMEOUT_MS;
                 if (!c->eof_mode) c->chunk_left -= (uint64_t)got;
                 c->wire_received += (uint64_t)got;
+                c->payload_received += (uint64_t)got;
                 total += (size_t)got;
                 if (!c->eof_mode && c->chunk_left == 0) break;
                 continue;

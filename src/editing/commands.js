@@ -521,7 +521,7 @@ function editCommandMethod(command, range, callback) {
     return ret;
 }
 
-function myExecCommand(command, showUi, value, range, byKey) {
+function myExecCommand(command, showUi, value, range) {
     // "All of these methods must treat their command argument ASCII
     // case-insensitively."
     command = command.toLowerCase();
@@ -555,7 +555,7 @@ function myExecCommand(command, showUi, value, range, byKey) {
 
         // "Take the action for command, passing value to the instructions as an
         // argument."
-        var ret = commands[command].action(value, byKey);
+        var ret = commands[command].action(value);
 
         // Check for bugs
         if (ret !== true && ret !== false) {
@@ -775,7 +775,12 @@ function isEditingHost(node) {
         || node.contentEditable == "plaintext-only"
         || (node.parentNode
         && node.parentNode.nodeType == Node.DOCUMENT_NODE
-        && node.parentNode.designMode == "on"));
+        && node.parentNode.designMode == "on")
+        // The body of a design mode document hosts its text, as in Chromium.
+        || (node.localName == "body" && node.parentNode
+        && node.parentNode.parentNode
+        && node.parentNode.parentNode.nodeType == Node.DOCUMENT_NODE
+        && node.parentNode.parentNode.designMode == "on"));
 }
 
 // "Something is editable if it is a node; it is not an editing host; it does
@@ -822,9 +827,26 @@ function getEditingHostOf(node) {
     }
 }
 
+// The newline that holds open a final empty line goes once text is
+// typed there.
+function dropPlaceholderNewline(node, offset, host) {
+    if (node.nodeType != Node.TEXT_NODE) {
+        node = node.childNodes[offset];
+        offset = 0;
+    }
+    if (!node || node.nodeType != Node.TEXT_NODE || node.data.slice(offset) != "\n") return;
+    var before = node.data.slice(0, offset);
+    for (var n = node; n != host; n = n.parentNode) {
+        for (var s = n.nextSibling; s; s = s.nextSibling) if (s.textContent || s.nodeName == "BR") return;
+        for (var p = n.previousSibling; p && !before; p = p.previousSibling) before = p.textContent;
+    }
+    if (before.slice(-1) != "\n") return;
+    node.deleteData(offset, 1);
+}
+
 function isPlainTextOnlyEditingHost(node) {
     var host = getEditingHostOf(node);
-    if (!host || (host.ownerDocument && host.ownerDocument.designMode == "on")) {
+    if (!host) {
         return false;
     }
     var outer = host;
@@ -6307,6 +6329,97 @@ function listFromBlocks(nodes, tagName) {
     return true;
 }
 
+// Taking items out of a list that is in no other list leaves their content
+// bare between the parts of the split list, as Chromium does, with breaks
+// only where two lines would otherwise run together. Returns false for any
+// other selection, which the general algorithm handles.
+function unlistItems(range, tagName) {
+    function itemAt(node, offset) {
+        if (isHtmlElement(node, ["ol", "ul"])) node = node.childNodes[offset] || node.lastChild;
+        while (node && !isHtmlElement(node, "li")) node = node.parentNode;
+        return node;
+    }
+    var first = itemAt(range.startContainer, range.startOffset);
+    var last = range.collapsed ? first : itemAt(range.endContainer, Math.max(0, range.endOffset - (isHtmlElement(range.endContainer, ["ol", "ul"]) ? 1 : 0)));
+    var list = first && first.parentNode;
+    if (!last || last.parentNode != list || !isHtmlElement(list, tagName || ["ol", "ul"])
+    || !isEditable(list) || !isEditable(first) || !isEditable(last)) return false;
+    var parent = list.parentNode;
+    for (var up = parent; up && isEditable(up); up = up.parentNode) {
+        if (isHtmlElement(up, ["li", "ol", "ul"])) return false;
+    }
+    function blank(node) {
+        return node.nodeType == Node.COMMENT_NODE || (node.nodeType == Node.TEXT_NODE && !/[^ \t\n\f\r]/.test(node.data));
+    }
+    function seen(node, step) {
+        while (node && blank(node)) node = node[step];
+        return node;
+    }
+    var items = [];
+    for (var node = first; node; node = node.nextSibling) {
+        if (isHtmlElement(node, "li")) items.push(node);
+        else if (!blank(node)) return false;
+        if (node == last) break;
+    }
+    if (items[items.length - 1] != last) return false;
+
+    // Earlier items go to a list of their own, so that content only ever
+    // moves forward of what is still in the list and a selection keeps both ends.
+    if (seen(first.previousSibling, "previousSibling")) {
+        var head = list.cloneNode(false);
+        if (seen(last.nextSibling, "nextSibling")) head.removeAttribute("id");
+        parent.insertBefore(head, list);
+        while (first.previousSibling) movePreservingRanges(first.previousSibling, head, 0);
+    }
+    var ref = list;
+    function at() { return getNodeIndex(ref); }
+    function br() { parent.insertBefore(document.createElement("br"), ref); }
+    function isBr(node) { return isHtmlElement(node, "br"); }
+    function endsLine(node) { return isBr(node) || (node && !isInlineNode(node)); }
+
+    var before = seen(list.previousSibling, "previousSibling");
+    if (before && isInlineNode(before) && !isBr(before)) br();
+    var moved = null;
+    items.forEach(function(item) {
+        if (moved && !endsLine(moved)) br();
+        // A block that is all the item holds goes with the item.
+        var only = seen(item.firstChild, "nextSibling");
+        if (isHtmlElement(only, ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6"]) && !seen(only.nextSibling, "nextSibling")) {
+            while (only.firstChild) movePreservingRanges(only.firstChild, item, getNodeIndex(only));
+            item.removeChild(only);
+        }
+        if (isBr(item.lastChild) && isBr(item.lastChild.previousSibling)) item.removeChild(item.lastChild);
+        // Styles of the list and the item stay with the text.
+        var css = [list.getAttribute("style"), item.getAttribute("style")].filter(Boolean).join("; ");
+        if (css && item.firstChild) {
+            var span = document.createElement("span");
+            span.setAttribute("style", css);
+            item.appendChild(span);
+            while (item.firstChild != span) movePreservingRanges(item.firstChild, span, -1);
+        }
+        // A caret after the placeholder break belongs on its line.
+        if (range.collapsed && range.startContainer == item && isBr(item.lastChild)
+        && range.startOffset == item.childNodes.length) range.setStart(item, range.startOffset - 1), range.collapse(true);
+        var start = at();
+        moved = item.lastChild;
+        while (item.firstChild) movePreservingRanges(item.firstChild, parent, at());
+        if (range.startContainer == item) range.setStart(parent, start);
+        if (range.endContainer == item) range.setEnd(parent, start);
+        if (!moved) {
+            br();
+            moved = ref.previousSibling;
+        }
+        list.removeChild(item);
+    });
+    var after = list;
+    if (!seen(list.firstChild, "nextSibling")) {
+        after = seen(list.nextSibling, "nextSibling");
+        parent.removeChild(list);
+    }
+    if (after && !endsLine(moved)) parent.insertBefore(document.createElement("br"), after);
+    return true;
+}
+
 function toggleLists(tagName) {
     // "Let mode be "disable" if the selection's list state is tag name, and
     // "enable" otherwise."
@@ -6497,6 +6610,9 @@ function toggleLists(tagName) {
                 return;
             }
         }
+        var owner = listItemAt(range.startContainer);
+        if (!(owner && isHtmlElement(owner.parentNode.parentNode, ["td", "th"]))
+        && unlistItems(range, tagName.toLowerCase())) return;
         // A cell is a separate line container even if adjacent cells
         // were selected. Restore its inline children in place.
         nodeList = nodeList.filter(function(node) {
@@ -8111,6 +8227,21 @@ commands.indent = {
             }
         }
 
+        // Block extension takes in a whole list when the selection covers
+        // all of its text. It is the items that are indented, not the list.
+        for (var i = 0; i < nodeList.length;) {
+            var list = nodeList[i];
+            if (isHtmlElement(list, ["ol", "ul"]) && (getActiveRange().startContainer == list
+            || isDescendant(getActiveRange().startContainer, list)
+            || isDescendant(getActiveRange().endContainer, list))) {
+                nodeList.splice.apply(nodeList, [i, 1].concat([].filter.call(list.childNodes, function(child) {
+                    return isHtmlElement(child, ["li", "ol", "ul"]) && isEditable(child);
+                })));
+            } else {
+                i++;
+            }
+        }
+
         // "While node list is not empty:"
         while (nodeList.length) {
             // "Let sublist be a list of nodes, initially empty."
@@ -8339,7 +8470,7 @@ commands.inserthtml = {
 
         // "Let frag be the result of calling createContextualFragment(value)
         // on the active range."
-        var frag = getActiveRange().createContextualFragment(value);
+        var frag = contextFragment(fragmentContext(getActiveRange()), value);
 
         // "Let last child be the lastChild of frag."
         var lastChild = frag.lastChild;
@@ -8612,19 +8743,19 @@ commands.insertlinebreak = {
         var container = range.startContainer;
         var styleEl = container.nodeType == Node.ELEMENT_NODE ? container : container.parentNode;
         var host = getEditingHostOf(container);
-        var literal = preservesNewlines(styleEl)
-            && !isHtmlElement(getBlockNodeOf(container), ["pre", "listing", "xmp"]);
+        var plain = isPlainTextOnlyEditingHost(container);
+        var literal = plain || (preservesNewlines(styleEl)
+            && !isHtmlElement(getBlockNodeOf(container), ["pre", "listing", "xmp"]));
         var line = literal ? document.createTextNode("\n") : document.createElement("br");
         range.insertNode(line);
         var next = firstRunAfterBreak(line, host);
         if (literal && !next) {
-            // Reuse a final preserved newline as padding. Plaintext-only
-            // editors keep a br after the linefeed instead.
+            // Reuse a final preserved newline as padding.
             var prev = line.previousSibling;
             if (prev && prev.nodeType == Node.TEXT_NODE && prev.data.endsWith("\n") && isEditable(prev)) {
                 prev.deleteData(prev.length - 1, 1);
             }
-            next = host.contentEditable == "plaintext-only" ? document.createElement("br") : document.createTextNode("\n");
+            next = document.createTextNode("\n");
             line.parentNode.insertBefore(next, line.nextSibling);
         } else if (!literal && isCollapsedLineBreak(line)) {
             next = document.createElement("br");
@@ -8686,43 +8817,72 @@ function placeParagraphCaret(node, offset) {
     getActiveRange().collapse(true);
 }
 
-// Keep the prefix and its separator in the host when splitting a line
-// after a hard break. Wrapping the prefix would remove the original break.
-// Leave collapsed whitespace outside both ends of the run in the host.
-function splitHostLine(host, offset, nodes, tag, byKey) {
+// Split a line that no block holds. Its first half stays bare in the
+// host; only what follows goes into a new paragraph.
+function splitHostLine(host, offset, nodes, tag) {
     var first = getNodeIndex(nodes[0]);
     var end = first + nodes.length;
     if (offset < first || offset > end) return false;
     while (first < offset && isCollapsedWhitespaceNode(host.childNodes[first])) first++;
     var prev = host.childNodes[first - 1];
-    // Enter in a bare text line creates only the new paragraph. The
-    // legacy insertParagraph command wraps both halves of that line.
-    var bare = byKey && !first && end == host.childNodes.length
-        && nodes.every(function(n) { return n.nodeType == Node.TEXT_NODE });
-    if (!bare && !isHtmlElement(prev, "br") && !isCollapsedWhitespaceNode(prev)) return false;
+    var open = !prev || isBlockNode(prev);
+    if (!open && !isHtmlElement(prev, "br") && !isCollapsedWhitespaceNode(prev)) return false;
     while (end > offset && isCollapsedWhitespaceNode(host.childNodes[end - 1])) end--;
     if (end == offset + 1 && isHtmlElement(host.childNodes[offset], "br")) offset++;
 
     var paragraph = document.createElement(tag);
     host.insertBefore(paragraph, host.childNodes[offset] || null);
-    if (bare && !offset) {
+    if (open && offset == first) {
         paragraph.appendChild(document.createElement("br"));
         placeParagraphCaret(paragraph.nextSibling);
         return true;
     }
     if (offset == first) host.insertBefore(document.createElement("br"), paragraph);
     for (var i = offset; i < end; i++) paragraph.appendChild(paragraph.nextSibling);
+    var inner = paragraph;
+    while (inner.firstChild && inner.firstChild.nodeType == Node.ELEMENT_NODE
+    && inner.firstChild.firstChild && isInlineNode(inner.firstChild)) inner = inner.firstChild;
     if (!paragraph.hasChildNodes() || !isEditable(paragraph.firstChild)) {
         paragraph.insertBefore(document.createElement("br"), paragraph.firstChild);
+    } else if (!paragraph.textContent && !paragraph.querySelector("br,img,input,select,textarea,video,iframe,canvas")) {
+        inner = paragraph;
+        while (inner.lastChild && inner.lastChild.nodeType == Node.ELEMENT_NODE) inner = inner.lastChild;
+        inner.appendChild(document.createElement("br"));
+        placeParagraphCaret(inner);
+        return true;
     }
     fixSplitSpace(paragraph, "firstChild");
-    placeParagraphCaret(bare && paragraph.firstChild.nodeType == Node.TEXT_NODE ? paragraph.firstChild : paragraph);
+    if (inner.firstChild && inner.firstChild.nodeType == Node.TEXT_NODE) placeParagraphCaret(inner.firstChild);
+    else placeParagraphCaret(paragraph);
     return true;
+}
+
+// Split the inline wrappers around a caret on a bare line, so that the
+// place to split is between children of the host.
+function splitBareInlines(node, offset, host) {
+    for (var n = node; n != host; n = n.parentNode) {
+        if (!n || n.nodeType != Node.ELEMENT_NODE || !isEditable(n)
+        || !isInlineNode(n) || isAtomicEditChild(n)) return null;
+    }
+    while (node != host) {
+        var parent = node.parentNode;
+        if (!offset) {
+            offset = getNodeIndex(node);
+        } else {
+            var rest = node.cloneNode(false);
+            rest.removeAttribute("id");
+            while (node.childNodes[offset]) rest.appendChild(node.childNodes[offset]);
+            offset = getNodeIndex(node) + 1;
+            if (rest.hasChildNodes() || !node.nextSibling) parent.insertBefore(rest, node.nextSibling);
+        }
+        node = parent;
+    }
+    return offset;
 }
 
 commands.insertparagraph = {
     preservesOverrides: true,
-    action: function(value, byKey) {
+    action: function(value) {
         // "Delete the selection."
         var replacingSelection = !getActiveRange().collapsed;
         // A position inside the break itself requests a split before
@@ -8848,6 +9008,17 @@ commands.insertparagraph = {
             return true;
         }
 
+        if (node != editHost && container.parentNode && isBlockNode(editHost)
+        && !isParagraphContainer(container) && isInlineNode(container)
+        && isAllowedChild(defaultSingleLineContainerName, editHost)) {
+            var split = splitBareInlines(node, offset, editHost);
+            if (split !== null) {
+                node = container = editHost;
+                offset = split;
+                placeParagraphCaret(node, offset);
+            }
+        }
+
         // "If container is not editable or not in the same editing host as
         // node or is not a single-line container:"
         if (!isEditable(container)
@@ -8873,6 +9044,14 @@ commands.insertparagraph = {
                 // node, return true."
                 if (!isAllowedChild(tag, getActiveRange().startContainer)) {
                     return true;
+                }
+
+                // An empty host gets a line for each side of the split.
+                if (getActiveRange().startContainer == editHost && !editHost.hasChildNodes()) {
+                    var before = document.createElement(tag);
+                    before.appendChild(document.createElement("br"));
+                    editHost.appendChild(before);
+                    placeParagraphCaret(editHost, 1);
                 }
 
                 // "Set container to the result of calling createElement(tag)
@@ -8903,7 +9082,7 @@ commands.insertparagraph = {
             }
 
             if (node == editHost && nodeList[0].parentNode == node
-            && isAllowedChild(tag, node) && splitHostLine(node, offset, nodeList, tag, byKey && !replacingSelection)) {
+            && isAllowedChild(tag, node) && splitHostLine(node, offset, nodeList, tag)) {
                 return true;
             }
 
@@ -9258,6 +9437,7 @@ commands.inserttext = {
         // "Let node and offset be the active range's start node and offset."
         var node = getActiveRange().startContainer;
         var offset = getActiveRange().startOffset;
+        if (isPlainTextOnlyEditingHost(node)) dropPlaceholderNewline(node, offset, getEditingHostOf(node));
 
         // Follow a visually empty inline run to the next paragraph.
         // An empty element with padding can itself hold the line open.
@@ -9640,6 +9820,8 @@ commands.justifyright = {
 commands.outdent = {
     preservesOverrides: true,
     action: function() {
+        if (unlistItems(getActiveRange())) return true;
+
         // "Let items be a list of all lis that are ancestor containers of the
         // range's start and/or end node."
         //
@@ -9939,7 +10121,7 @@ commandNames.forEach(function(command) {
     if ("preservesOverrides" in commands[command]) {
         var oldAction = commands[command].action;
 
-        commands[command].action = function(value, byKey) {
+        commands[command].action = function(value) {
             var overrides = recordCurrentOverrides();
             var tail = null;
             if ((command == "insertparagraph" || command == "insertlinebreak") && !getActiveRange().collapsed) {
@@ -9964,7 +10146,7 @@ commandNames.forEach(function(command) {
                     overrides = styles.concat(overrides);
                 }
             }
-            var ret = oldAction(value, byKey);
+            var ret = oldAction(value);
             if (getActiveRange().collapsed) {
                 if (tail && tail.isConnected && inSameEditingHost(tail, getActiveRange().startContainer)) {
                     getSelection().collapse(tail, 0);

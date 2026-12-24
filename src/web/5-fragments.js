@@ -139,19 +139,29 @@ const fragmentURL = url => {
     const index = searchable(run);
     return terms.map(term => find(run, index, term)).filter(Boolean);
   };
-  // HTML ancestor revealing for element fragments. Only the first summary
-  // is visible while closed. Collect before opening, innermost first.
-  const revealDetails = target => {
-    const closed = [];
-    for (let child = target, p = flatUp(child); p; child = p, p = flatUp(child)) {
-      if (!isHTML(p) || $.name(p) !== 'details' || opened(p)) continue;
-      if (isHTML(child) && $.name(child) === 'summary' &&
-          $.kids(p, true).find(c => isHTML(c) && $.name(c) === 'summary') === child) continue;
-      closed.push(p);
+  // The ancestor revealing algorithm: opens what keeps a target out of sight,
+  // from the target outwards.
+  const untilFound = n => $.ns(n) === 0 && lc($.attr(n, 'hidden') ?? '') === 'until-found';
+  const revealAncestors = target => {
+    const found = [];
+    for (let n = target; n && $.kind(n) !== 9; n = flatUp(n)) {
+      if ($.kind(n) !== 1) continue;
+      if (untilFound(n)) found.push([n, true]);
+      const p = $.parent(n);
+      if (p && $.kind(p) === 1 && $.ns(p) === 0 && $.name(p) === 'details' && $.attr(p, 'open') === null &&
+          $.kids(p, true).find(c => $.ns(c) === 0 && $.name(c) === 'summary') !== n) found.push([p, false]);
     }
-    for (const details of closed) {
-      if (opened(details)) return;
-      setStringAttribute(details, 'open', '');
+    for (const [n, hidden] of found) {
+      if (!$.connected(n)) return;
+      if (hidden) {
+        if (!untilFound(n)) return;
+        fire(n, new Event('beforematch', { bubbles: true }));
+        if (!$.connected(n) || !untilFound(n)) return;
+        n.removeAttribute('hidden');
+      } else {
+        if ($.attr(n, 'open') !== null) return;
+        n.setAttribute('open', '');
+      }
     }
   };
   K.revealFragment = ({n, id, range}, force) => {
@@ -166,7 +176,7 @@ const fragmentURL = url => {
         return [rect[0], rect[1], rect[2], 1];
       });
     } else if (n) {
-      revealDetails(n);
+      revealAncestors(n);
       K.reveal(n, {block:'start'});
     } else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   };

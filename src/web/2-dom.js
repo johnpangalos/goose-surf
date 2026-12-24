@@ -237,10 +237,11 @@ const inserted = (list,batch,moving) => {
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname]', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],[nonce],form[toolname]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
+      if ($.attr(el,'nonce')) K.hideNonce(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el))) (last ||= []).push(el);
       else nowIn(el, n);
@@ -271,7 +272,7 @@ const nowIn = (el, n) => {
     else if (n === 'link') K.link(el);
     else if (n === 'meta') K.meta(el);
     else if (n === 'img' || (n === 'embed' && !K.isEmbedFrame(el)) || (n === 'image' && $.ns(el) === 1) || (n === 'input' && lc($.attr(el, 'type') || '') === 'image')) K.image(el);
-    else if (n === 'audio' || n === 'video') { K.media(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
+    else if (n === 'audio' || n === 'video') { K.media(el); if ($.first(el)) K.syncTextTracks(el); if (n === 'video' && $.attr(el, 'poster')) K.image(el); }
     else if (n === 'style') K.style(el);
     else if (n === 'form' && $.attr(el, 'toolname') !== null) K.formToolTouched?.();
 };
@@ -458,14 +459,16 @@ const cloneNode = (n, deep, d) => {
     return c;
   }
   const c = own2($.clone(n, deep),d);
-  if (treeState.prefixes || treeState.cloneShadows) copyNodeState(n, c, deep, d);
+  if (treeState.prefixes || treeState.cloneShadows || treeState.nonces) copyNodeState(n, c, deep, d);
   if (customs.size && d === G.document) upgradeTree(c);
+  if (deep && K.hasTracks && d === G.document) K.syncTracksIn(c);
   return c;
 };
 // The native clone copied the light tree. Shadow roots opt into cloning
 // separately, and always take their entire tree, even on a shallow clone.
 const copyNodeState = (source, copy, deep, d) => {
   if (source[PREFIX]) hide(copy, PREFIX, source[PREFIX]);
+  if (source[NONCE] !== undefined) hide(copy, NONCE, source[NONCE]);
   if ($.kind(source) === 1) {
     const shadow = $.shadow(source, false);
     if (shadow && shadow[SROOT]?.clonable) {
@@ -727,22 +730,17 @@ const DocumentOrShadow = {
   elementsFromPoint(x, y) {
     if (!$.isNode(this) || ($.kind(this) !== 9 && !isRoot(this))) illegal();
     need(2, arguments, "'elementsFromPoint' on 'Document'");
-    const out = [];
-    let cur = K.hitTest(x, y);
-    const first = cur;
-    while (cur) {
-      if ($.kind(cur) === 1 && (cur === first || !K.shadows || $.rects(cur).length > 0)) {
-        const t = retarget(cur, this);
-        if (t && $.kind(t) === 1 && out[out.length - 1] !== t) out.push(t);
-      }
-      if (K.shadows) {
-        const s = slotFor(cur, true);
-        if (s) { cur = s; continue; }
-      }
-      const p = $.parent(cur);
-      cur = p || ($.kind(cur) === 11 ? $.hostOf(cur) : null);
-    }
-    return out;
+    x = +x;
+    y = +y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError("Failed to execute 'elementsFromPoint' on 'Document': The provided double value is non-finite.");
+    const size = $.viewport(true);
+    if (!(x >= 0 && y >= 0 && x < size[0] && y < size[1]) || ($.kind(this) === 9 && !this.defaultView)) return [];
+    const out = new Set();
+    const add = n => { const t = retarget(n, this); if (t && $.kind(t) === 1) out.add(t); };
+    for (const hit of $.hits(x, y)) if ($.style(hit, 'display', '') !== 'contents') add(hit);
+    // The root ends the list, whether or not its box is here.
+    if (document.documentElement) add(document.documentElement);
+    return [...out];
   },
   getSelection() { if (!$.isNode(this)) throw new TypeError('Illegal invocation'); return $.kind(this) === 9 && !this.defaultView ? null : G.getSelection(); },
   get adoptedStyleSheets() { if (!$.isNode(this) || ($.kind(this) !== 9 && !($.kind(this) === 11 && $.hostOf(this)))) throw new TypeError('Illegal invocation'); return this[ADOPTED] || adopt(this, []); },
@@ -766,8 +764,8 @@ class ShadowRoot extends DocumentFragment {
   get referenceTarget() { return this[SROOT]?.referenceTarget ?? null; }
   set referenceTarget(v) { if (this[SROOT]) this[SROOT].referenceTarget = v === null ? null : str(v); }
   get innerHTML() { return $.html(this, false, htmlScripting(this)); }
-  set innerHTML(v) { setHTML(this, this, v); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); declareShadows(this); }
+  set innerHTML(v) { setHTML(this, this, trustedHTML(v, 'ShadowRoot innerHTML')); }
+  setHTMLUnsafe(v) { setHTML(this, this, trustedString('TrustedHTML', v, 'ShadowRoot setHTMLUnsafe')); declareShadows(this); }
   setHTML(v, opts = undefined) {
     need(1, arguments, "'setHTML' on 'ShadowRoot'");
     const f = fragmentFrom(this.host || own2($.create(1, 'body'), docOf(this)), str(v));
@@ -842,6 +840,7 @@ const fragmentFrom = (ctxEl, html) => {
     const registry = registryFor(ctxEl);
     if (registry !== d.customElementRegistry) for (const n of $.query(f, '*', true)) setRegistry(n, registry);
   }
+  if (d === G.document && /<track/i.test(html)) K.syncTracksIn(f);
   return f;
 };
 
@@ -885,17 +884,31 @@ class Attr extends Node {
   get localName() { return this[AINFO].local; }
   get name() { return this[AINFO].name; }
   get value() { const el = this[AOWNER]; if (!el) return $.data(this) || ''; const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); return x ? x.value : ''; }
-  set value(v) { const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
+  set value(v) { const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { v = attributeValue(el, this.namespaceURI, this[AINFO].local, v); const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
   get ownerElement() { return this[AOWNER]; }
   get specified() { return true; }
 }
 tag(Attr, 'Attr');
+// The type of string an attribute takes, if it is a sink: Trusted Types'
+// "get Trusted Type data for attribute". An element's namespace is HTML 0,
+// SVG 1 or MathML 2.
+const attributeSink = (space, element, ns, local) => {
+  if (ns === null && space <= 2 && local[0] === 'o' && local[1] === 'n' && EVENT_ATTRIBUTES.has(local)) return ['TrustedScript', `Element ${local}`];
+  if (space === 0 && element === 'iframe' && ns === null && local === 'srcdoc') return ['TrustedHTML', 'HTMLIFrameElement srcdoc'];
+  if (space === 0 && element === 'script' && ns === null && local === 'src') return ['TrustedScriptURL', 'HTMLScriptElement src'];
+  if (space === 1 && element === 'script' && (ns === null || ns === NS[4]) && local === 'href') return ['TrustedScriptURL', 'SVGScriptElement href'];
+  return null;
+};
+const attributeValue = (el, ns, local, v) => {
+  const sink = attributeSink($.ns(el), $.name(el), ns, local);
+  return sink ? trustedString(sink[0], v, sink[1]) : str(v);
+};
 const isAttr = (a, m) => { if (!$.isNode(a) || $.kind(a) !== 2) throw new TypeError(`Failed to execute '${m}' on 'Element': parameter 1 is not of type 'Attr'.`); };
 const setAttrNode = (el, a) => {
   isAttr(a, 'setAttributeNode');
   if (a[AOWNER] === el) return a;
   if (a[AOWNER]) fail('InUseAttributeError', "Failed to execute 'setAttributeNode' on 'Element': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.");
-  const { name, local, i } = a[AINFO], value = $.data(a) || '', ns = a.namespaceURI;
+  const { name, local, i } = a[AINFO], ns = a.namespaceURI, value = attributeValue(el, ns, local, $.data(a) || '');
   const x = findAttrNS(el, ns, local);
   let was = null;
   if (x) { was = attrNode(el, x); loseAttr(el, i, local, x.value); if (x.name !== name) $.dropAttr(el, i, local); }
@@ -1081,18 +1094,19 @@ class Element extends Node {
     checkElementReceiver(this);
     if (v === undefined) needCount(2, $.argumentCount(), "'setAttribute' on 'Element'");
     n = str(n);
-    v = str(v);
+    v = trustedOrString(v);
     if (!okAttrName(n)) badChar(`Failed to execute 'setAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (htmlNames(this)) n = lc(n);
-    setStringAttribute(this, n, v);
+    setStringAttribute(this, n, attributeValue(this, null, n, v));
   }
   setAttributeNS(ns, n, v) {
     checkElementReceiver(this);
     need(3, arguments, "'setAttributeNS' on 'Element'");
     ns = nsArg(ns);
     n = str(n);
-    v = str(v);
+    v = trustedOrString(v);
     const [uri, , local] = extract(ns, n, false);
+    v = attributeValue(this, uri, local, v);
     const x = findAttrNS(this, uri, local);
     putAttr(this, x || { name: n, local, i: attrNs(uri), ns: uri }, v);
   }
@@ -1105,7 +1119,8 @@ class Element extends Node {
     if (!okAttrName(n)) badChar(`Failed to execute 'toggleAttribute' on 'Element': '${n}' is not a valid attribute name.`);
     if (this.hasAttribute(n)) { if (force !== undefined && force) return true; this.removeAttribute(n); return false; }
     if (force !== undefined && !force) return false;
-    this.setAttribute(n, '');
+    // Toggling an attribute on is not a sink.
+    setStringAttribute(this, htmlNames(this) ? lc(n) : n, '');
     return true;
   }
   hasAttribute(n) { checkElementReceiver(this); need(1, arguments, "'hasAttribute' on 'Element'"); return $.attr(this, htmlNames(this) ? lc(n) : str(n)) !== null; }
@@ -1147,6 +1162,8 @@ class Element extends Node {
   insertAdjacentText(where, t) { need(2, arguments, "'insertAdjacentText' on 'Element'"); adjacent(this, where, textIn(docOf(this), str(t)), 'insertAdjacentText'); }
   insertAdjacentHTML(where, html) {
     need(2, arguments, "'insertAdjacentHTML' on 'Element'");
+    where = str(where);
+    html = trustedString('TrustedHTML', html, 'Element insertAdjacentHTML');
     const w = lc(where), outside = w === 'beforebegin' || w === 'afterend';
     if (!outside && w !== 'afterbegin' && w !== 'beforeend') adjacent(this, where, null, 'insertAdjacentHTML');
     let ctx = outside ? $.parent(this) : this;
@@ -1156,9 +1173,10 @@ class Element extends Node {
     adjacent(this, w, fragmentFrom($.kind(ctx) === 1 ? ctx : null, str(html)), 'insertAdjacentHTML');
   }
   get innerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, false) : $.html(this, false, htmlScripting(this)); }
-  set innerHTML(v) { setHTML(this, this, v); }
+  set innerHTML(v) { setHTML(this, this, trustedHTML(v, 'Element innerHTML')); }
   get outerHTML() { return K.xmlDocs && isXML(docOf(this)) ? K.xmlOf(this, true) : $.html(this, true, htmlScripting(this)); }
   set outerHTML(v) {
+    v = trustedHTML(v, 'Element outerHTML');
     const p = $.parent(this);
     if (!p) return;
     if ($.kind(p) === 9) fail('NoModificationAllowedError', "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document', which is not an element node.");
@@ -1166,7 +1184,7 @@ class Element extends Node {
     replaceNode(p, f, this);
   }
   getHTML(options) { return htmlWith(this, options); }
-  setHTMLUnsafe(v) { setHTML(this, this, v); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
+  setHTMLUnsafe(v) { setHTML(this, this, trustedString('TrustedHTML', v, 'Element setHTMLUnsafe')); const t = $.name(this) === 'template' ? this.content : this; declareShadows(t); }
   setHTML(v, opts = undefined) {
     need(1, arguments, "'setHTML' on 'Element'");
     const cfg = normalizeSanitizer(opts?.sanitizer);
@@ -1203,6 +1221,7 @@ class Element extends Node {
     if (checkOp && parseFloat($.style(this, 'opacity')) === 0) return false;
     for (let cur = this, first = true; cur; cur = flatUp(cur), first = false) {
       if ($.kind(cur) !== 1) continue;
+      if (K.shutContent(cur)) return false;
       if (!first) {
         const cv = $.style(cur, 'content-visibility');
         if (cv === 'hidden') return false;
@@ -1255,7 +1274,10 @@ mixin(Element, ChildNode);
 mixin(Element, Siblings);
 tag(Element, 'Element');
 unscopable(Element, ...CHILD, ...PARENT, 'slot');
+const NONCE = $.symbol('nonce');
+const setNonce = (el, v) => { treeState.nonces = true; hide(el, NONCE, v); };
 const attrChanged = (el, n, old, v, ns) => {
+  if (!ns && n === 'nonce') setNonce(el, v ?? '');
   if (!ns && n.startsWith('aria-') && el[ARIA_REFS]) delete el[ARIA_REFS][n];
   if (!ns && (n === 'popovertarget' || n === 'commandfor') && el[AIM]) delete el[AIM][n];
   if (treeState.editLog && !ns && old !== v && inEdit(el)) treeState.editLog.changes.push({ target: el, name: n, old, value: v });
@@ -1285,9 +1307,10 @@ const attrChanged = (el, n, old, v, ns) => {
       if (relevant) K.image(el, true);
     }
     else if (t === 'source' && (n === 'srcset' || n === 'sizes' || n === 'media' || n === 'type')) { const p = $.parent(el); if (p && $.kind(p) === 1 && $.name(p) === 'picture') for (let c = $.next(el); c; c = $.next(c)) if ($.kind(c) === 1 && $.name(c) === 'img') K.image(c, true); }
-    else if (t === 'source' && n === 'src' && $.parent(el) instanceof HTMLMediaElement) K.media($.parent(el));
-    else if (t === 'track' && n === 'src' && el[TRACK_STATE]) loadTrackElement(el);
-    else if ((t === 'audio' || t === 'video') && n === 'src') K.media(el);
+    else if (t === 'track' && n === 'src' && old !== v) trackSrcChanged(el);
+    // Setting src starts loading afresh; removing it does nothing by itself.
+    else if ((t === 'audio' || t === 'video') && n === 'src') { if (v !== null && $.ns(el) === 0) K.media(el,true); }
+    else if ((t === 'audio' || t === 'video') && n === 'muted') K.mutedAttribute(el, old);
     else if (t === 'video' && n === 'poster' && !el[MOVIE]?.pixels) {
       if (!v && !el[MOVIE]?.movie) $.natural(el, 0, 0);
       K.image(el, true);
@@ -1766,13 +1789,13 @@ class HTMLElement extends Element {
   set innerText(v) {
     replaceAll(this, innerFragment(v));
   }
-  get hidden() { return this.hasAttribute('hidden'); }
-  set hidden(v) { this.toggleAttribute('hidden', !!v); }
+  get hidden() { const v = $.attr(this, 'hidden'); return v === null ? false : lc(v) === 'until-found' ? 'until-found' : true; }
+  set hidden(v) { if (typeof v === 'string' && lc(v) === 'until-found') this.setAttribute('hidden', 'until-found'); else if (v) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
   get tabIndex() { return countIn($.attr(this, 'tabindex')) ?? K.defaultTabIndex(this); }
   set tabIndex(v) { this.setAttribute('tabindex', toLong(v)); }
   get contentEditable() { const v = lc($.attr(this, 'contenteditable') ?? 'inherit'); return v === '' ? 'true' : v === 'true' || v === 'false' || v === 'plaintext-only' ? v : 'inherit'; }
   set contentEditable(v) { v = lc(str(v)); if (v === 'inherit') this.removeAttribute('contenteditable'); else if (v === 'true' || v === 'false' || v === 'plaintext-only') this.setAttribute('contenteditable', v); else throw new DOMException(`The value provided ('${v}') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.`, 'SyntaxError'); }
-  get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!G.document && G.document.designMode === 'on'; }
+  get isContentEditable() { let e = this; while (e && $.kind(e) === 1) { const v = $.attr(e, 'contenteditable'); if (v !== null) return v !== 'false'; e = $.parent(e); } return !!e && $.kind(e) === 9 && e.designMode === 'on'; }
   get draggable() { return K.draggable(this); }
   set draggable(v) { this.setAttribute('draggable', !!v); }
   get offsetWidth() { if (!$.isNode(this) || $.kind(this) !== 1) illegal(); K.motionCheck(); return Math.round($.metrics(this, true, true)); }
@@ -1842,7 +1865,9 @@ class HTMLElement extends Element {
       fail('NotSupportedError', 'Element internals cannot be attached to this element');
     }
     const internals = Object.create(ElementInternals.prototype);
-    hide(internals, INTERNALS_TARGET, { element: this, states: new Set(), shadowRoot: $.shadow(this, false) });
+    const states = Object.create(CustomStateSet.prototype);
+    hide(states, STATE_SET, { element: this, set: new Set() });
+    hide(internals, INTERNALS_TARGET, { element: this, states, aria: Object.create(null), shadowRoot: $.shadow(this, false) });
     hide(this, ATTACHED_INTERNALS, internals);
     if (def.formAssociated) hide(this, INTERNALS, { flags: {}, message: '', anchor: this });
     return internals;
@@ -1907,6 +1932,55 @@ class ElementInternals {
   reportValidity() { return validateControls([internalsControl(this)], true); }
 }
 tag(ElementInternals, 'ElementInternals');
+// CustomStateSet, a setlike<DOMString>. The engine keeps a copy on the
+// element for :state(), so every change goes to both.
+const STATE_SET = $.symbol('custom states');
+const SET_OPS = (() => {
+  const call = f => Function.prototype.call.bind(f);
+  const P = Set.prototype;
+  return { has: call(P.has), add: call(P.add), delete: call(P.delete), clear: call(P.clear), values: call(P.values), forEach: call(P.forEach), size: call(Object.getOwnPropertyDescriptor(P, 'size').get) };
+})();
+const stateData = s => {
+  const d = s?.[STATE_SET];
+  if (!d) throw new TypeError('Illegal invocation');
+  return d;
+};
+class CustomStateSet {
+  constructor() { illegal(); }
+  get size() { return SET_OPS.size(stateData(this).set); }
+  has(value) { const { set } = stateData(this); need(1, arguments, "'has' on 'CustomStateSet'"); return SET_OPS.has(set, `${value}`); }
+  add(value) {
+    const { element, set } = stateData(this);
+    need(1, arguments, "'add' on 'CustomStateSet'");
+    const name = `${value}`;
+    SET_OPS.add(set, name);
+    $.setCustomState(element, name, true);
+    return this;
+  }
+  delete(value) {
+    const { element, set } = stateData(this);
+    need(1, arguments, "'delete' on 'CustomStateSet'");
+    const name = `${value}`, had = SET_OPS.delete(set, name);
+    if (had) $.setCustomState(element, name, false);
+    return had;
+  }
+  clear() {
+    const { element, set } = stateData(this);
+    SET_OPS.forEach(set, name => $.setCustomState(element, name, false));
+    SET_OPS.clear(set);
+  }
+  entries() { const { set } = stateData(this); return Set.prototype.entries.call(set); }
+  values() { return SET_OPS.values(stateData(this).set); }
+  forEach(callback, self = undefined) {
+    const { set } = stateData(this);
+    if (typeof callback !== 'function') throw new TypeError("Failed to execute 'forEach' on 'CustomStateSet': parameter 1 is not of type 'Function'.");
+    SET_OPS.forEach(set, v => callback.call(self, v, v, this));
+  }
+}
+for (const key of ['keys', Symbol.iterator]) Object.defineProperty(CustomStateSet.prototype, key, { value: CustomStateSet.prototype.values, writable: true, configurable: true, enumerable: key === 'keys' });
+tag(CustomStateSet, 'CustomStateSet');
+// What an element's internals say of an ARIA attribute it doesn't have.
+const internalsAria = (el, attr) => el[ATTACHED_INTERNALS]?.[INTERNALS_TARGET].aria[attr];
 class DOMStringMap {}
 tag(DOMStringMap, 'DOMStringMap');
 // HTML Sanitizer API (setHTML / Sanitizer)
@@ -1960,7 +2034,8 @@ const mergeAdjacentText = root => {
     }
   }
 };
-const sanitizeNode = (root, rawCfg) => {
+// unsafe: remove only what the configuration names.
+const sanitizeNode = (root, rawCfg, unsafe = false) => {
   const cfg = rawCfg && typeof rawCfg === 'object' && 'defaultMode' in rawCfg ? rawCfg : normalizeSanitizer(rawCfg);
   const elKey = (name, ns) => `${ns ?? ''}|${name}`;
   const allowEls = cfg.elements ? new Map(cfg.elements.map(e => [elKey(e.name, e.namespace), e])) : null;
@@ -1980,7 +2055,7 @@ const sanitizeNode = (root, rawCfg) => {
         let action = 'keep', elRule = null;
         if (dropEls && dropEls.has(key)) action = 'drop';
         else if (unwrapEls && unwrapEls.has(key)) action = 'unwrap';
-        else if (SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
+        else if (!unsafe && SAN_UNSAFE.has(nm) && (ns === NS[0] || (ns === NS[1] && nm === 'script'))) action = 'drop';
         else if (allowEls) { elRule = allowEls.get(key); if (!elRule) action = 'drop'; }
         else if (cfg.defaultMode) {
           if (ns !== NS[0] || SAN_DEFAULT_DROP.has(nm) || !SAN_DEFAULT_KEEP.has(nm)) action = 'drop';
@@ -1999,18 +2074,20 @@ const sanitizeNode = (root, rawCfg) => {
             const isData = !a.ns && a.local.startsWith('data-');
             const isEvent = !a.ns && a.local.startsWith('on');
             let keepAttr = true;
-            if (isEvent) keepAttr = false;
+            if (isEvent && !unsafe) keepAttr = false;
             else if (perDrop && perDrop.has(ak)) keepAttr = false;
             else if (dropAttrs && dropAttrs.has(ak)) keepAttr = false;
             else if (perAllow) keepAttr = perAllow.has(ak) || (allowAttrs && allowAttrs.has(ak)) || (cfg.dataAttributes && isData);
             else if (allowAttrs) keepAttr = allowAttrs.has(ak) || (cfg.dataAttributes && isData);
             else if (isData && !cfg.dataAttributes) keepAttr = false;
             else if (cfg.defaultMode && !a.ns && a.local === 'rel') keepAttr = false;
-            if (keepAttr && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
+            if (keepAttr && !unsafe && !a.ns && SAN_URL_ATTRS.has(a.local) && /^\s*javascript:/i.test(a.value)) keepAttr = false;
             if (!keepAttr) dropAttr(c, a);
           }
           walk(c);
           if (nm === 'template' && $.ns(c) === 0) walk(c.content);
+          const shadow = unsafe && $.shadow(c, false);
+          if (shadow) walk(shadow);
         }
       }
       c = nx;
@@ -2042,10 +2119,21 @@ const reflect = (C, props) => {
     Object.defineProperty(C.prototype, prop, { get, set, configurable: true, enumerable: true });
   }
 };
-reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b nonce inputMode enterKeyHint autocapitalize');
+reflect(HTMLElement, 'title lang dir accessKey inert:b autofocus:b inputMode enterKeyHint autocapitalize');
 for (const a of 'atomic autocomplete:AutoComplete braillelabel:BrailleLabel brailleroledescription:BrailleRoleDescription busy checked colcount:ColCount colindex:ColIndex colindextext:ColIndexText colspan:ColSpan current description disabled expanded haspopup:HasPopup hidden invalid keyshortcuts:KeyShortcuts label level live modal multiline:MultiLine multiselectable:MultiSelectable orientation placeholder posinset:PosInSet pressed readonly:ReadOnly relevant required roledescription:RoleDescription rowcount:RowCount rowindex:RowIndex rowindextext:RowIndexText rowspan:RowSpan selected setsize:SetSize sort valuemax:ValueMax valuemin:ValueMin valuenow:ValueNow valuetext:ValueText role'.split(' ')) {
   const [n, p = n[0].toUpperCase() + n.slice(1)] = a.split(':'), attr = n === 'role' ? n : 'aria-' + n;
-  Object.defineProperty(Element.prototype, n === 'role' ? n : 'aria' + p, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+  const name = n === 'role' ? n : 'aria' + p;
+  Object.defineProperty(Element.prototype, name, { configurable: true, enumerable: true, get() { return $.attr(this, attr); }, set(v) { if (v === null || v === undefined) this.removeAttribute(attr); else this.setAttribute(attr, v); } });
+  // ElementInternals has the same attributes, which the element's own override.
+  Object.defineProperty(ElementInternals.prototype, name, { configurable: true, enumerable: true,
+    get() { return internalsData(this).aria[attr] ?? null; },
+    set(v) {
+      const { element, aria } = internalsData(this);
+      const value = v === null || v === undefined ? undefined : `${v}`;
+      if (aria[attr] === value) return;
+      aria[attr] = value;
+      $.setCustomState(element); // only to say that the tree has changed
+    } });
 }
 
 // ID references follow the current tree. Explicit element references survive
@@ -2146,6 +2234,7 @@ class MathMLElement extends Element {
   blur() { blurNode(this); }
 }
 tag(MathMLElement, 'MathMLElement');
+for (const c of [SVGElement, MathMLElement]) reflect(c, 'autofocus:b');
 for (const c of [HTMLElement, SVGElement, MathMLElement]) onHandlers(c.prototype, ON);
 
 class DOMRectList {

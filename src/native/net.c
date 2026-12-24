@@ -129,6 +129,16 @@ static void emit_response_head(NetRequest *r, gboolean no_body) {
     SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
     json_object_object_add(response, "headerBytes", json_object_new_int64(
         soup_message_metrics_get_response_header_bytes_received(metrics)));
+    /* How many milliseconds ago each phase was, as in http1.c. */
+    const guint64 times[6] = {
+        soup_message_metrics_get_dns_start(metrics), soup_message_metrics_get_dns_end(metrics),
+        soup_message_metrics_get_connect_start(metrics), soup_message_metrics_get_tls_start(metrics),
+        soup_message_metrics_get_connect_end(metrics), soup_message_metrics_get_request_start(metrics) };
+    json_object *ago = json_object_new_array();
+    guint64 now = (guint64)g_get_monotonic_time();
+    for (int i = 0; i < 6; i++)
+        json_object_array_add(ago, times[i] ? json_object_new_double((double)(now - times[i]) / 1000.0) : NULL);
+    json_object_object_add(response, "times", ago);
     json_object_object_add(response, "status", json_object_new_int(soup_message_get_status(r->msg)));
     gboolean h2 = soup_message_get_http_version(r->msg) == SOUP_HTTP_2_0;
     if (h2) json_object_object_add(response, "protocol", json_object_new_string("h2"));
@@ -156,10 +166,11 @@ static void finish_request(NetRequest *r, gboolean ok) {
     if (r->switching) {
         /* 101 response already posted. */
     } else if (ok) {
-        guint64 wire = soup_message_metrics_get_response_body_bytes_received(
-            soup_message_get_metrics(r->msg));
-        char buf[32];
-        int n = g_snprintf(buf, sizeof buf, "%" G_GUINT64_FORMAT, wire);
+        SoupMessageMetrics *metrics = soup_message_get_metrics(r->msg);
+        guint64 wire = soup_message_metrics_get_response_body_bytes_received(metrics);
+        guint64 payload = soup_message_metrics_get_response_body_size(metrics);
+        char buf[48];
+        int n = g_snprintf(buf, sizeof buf, "%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT, wire, payload);
         host_cb.post(15, r->id, buf, (size_t)n);
     } else {
         const char *code = r->error_code;

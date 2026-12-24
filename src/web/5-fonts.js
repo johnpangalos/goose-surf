@@ -172,7 +172,8 @@ const loadFace = (face, canvas) => {
     const finish = r => {
       if (r.error || r.status >= 400 || !checkFontCors(s, r)) { next(); return; }
       f.data = r.body || '';
-      if (!takeFont(face, list.length > 0)) next();
+      // Data that is no font is a source that failed, like one that didn't arrive.
+      if (!takeFont(face, true)) next();
     };
     if (canvas && /^https?:/.test(s.url)) {
       const r = K.ask('cachedFont', request);
@@ -288,6 +289,7 @@ K.fontsNow = (now, canvas = false) => {
   }
   return available;
 };
+// `more`: whether a failure is left to the caller, which has other sources.
 const takeFont = (face, more) => {
   const f = face[FACE], bytes = letOut(f.data), had = f.id;
   if (had === null) f.id = $.addFont(bytes, ...fontFace(f));

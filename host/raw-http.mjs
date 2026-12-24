@@ -47,6 +47,21 @@ export async function transportFetch(url, options) {
   }
 }
 
+// When the connection's phases happened, for Resource Timing. A socket taken
+// from the pool only has the request.
+function timeConnection(socket, secure) {
+  const now = performance.now(), times = {};
+  if (!socket.connecting && !socket.secureConnecting) { times.requestStart = now; return times; }
+  times.dnsStart = times.dnsEnd = times.connectStart = now;
+  socket.once('lookup', () => { times.dnsEnd = times.connectStart = performance.now(); });
+  socket.once('connect', () => {
+    times.connectEnd = times.requestStart = performance.now();
+    if (secure) times.secureStart = times.connectEnd;
+  });
+  if (secure) socket.once('secureConnect', () => { times.connectEnd = times.requestStart = performance.now(); });
+  return times;
+}
+
 // Use pooled Node HTTP sockets and take delivery of compressed bytes. The
 // global fetch API decodes before the host can bound Zstandard history or
 // account for concatenated frames.
@@ -69,8 +84,8 @@ function pooledFetch(u, { method, headers, body, signal }) {
       req.removeHeader('Content-Length');
       req.removeHeader('Transfer-Encoding');
     }
-    let start;
-    req.once('socket', socket => { start = socket.bytesRead; });
+    let start, times;
+    req.once('socket', socket => { start = socket.bytesRead; times = timeConnection(socket, client === https); });
     req.on('error', err => {
       if (err.code === 'ECONNRESET' && err.message === 'socket hang up') err.code = 'EMPTY_RESPONSE';
       reject(err);
@@ -87,6 +102,7 @@ function pooledFetch(u, { method, headers, body, signal }) {
       const wire = {
         rawRequestHeaders: req.getRawHeaderNames().map(k => [k, String(req.getHeader(k))]),
         rawResponseHeaders: raw, headersText: text, headerBytes: text.length, bytes: 0, framing: 5,
+        times, protocol: res.httpVersion === '1.0' ? 'http/1.0' : 'http/1.1',
       };
       const headers = makeHeaders(raw);
       // A stream read can contain many HTTP chunks, or part of one.
@@ -168,6 +184,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
     const onAbort = () => fail(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
     signal?.addEventListener?.('abort', onAbort, { once: true });
 
+    const times = timeConnection(socket, secure);
     socket.on('error', err => {
       if (!settled) fail(err);
     });
@@ -176,7 +193,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
       if (payload?.length) socket.write(payload);
     });
 
-    const wire = { rawRequestHeaders: outHeaders, bytes: 0, framing: 0 };
+    const wire = { rawRequestHeaders: outHeaders, bytes: 0, framing: 0, times };
 
     const parseBlocks = (eof = false) => {
       while (!settled) {
@@ -199,6 +216,7 @@ export function rawFetch(url, { method = 'GET', headers = [], body = null, signa
         const statusLine = /^HTTP\/\d\.\d\s+(\d{1,3})(?:[\t ]+(.*))?$/i.exec(lines[0]);
         if (!statusLine) return fail(new Error('Malformed HTTP status line'));
         const status = Number(statusLine[1]);
+        wire.protocol = /^HTTP\/1\.0/i.test(lines[0]) ? 'http/1.0' : 'http/1.1';
         const statusText = statusLine[2] ?? '';
         const rawHeaders = [];
         for (let i = 1; i < lines.length; i++) {

@@ -3,7 +3,7 @@
 // what watches how much of them shows.
 const WATCH = $.symbol('watch');
 const sizeWatchers = new Set(), sightWatchers = new Set();
-let frameSeen = -1, frameTimer = false;
+let frameSeen = -1, frameTimer = false, paintSeen = '';
 K.frameSoon = () => {
   if (frameTimer || K.rafOn) return;
   frameTimer = true;
@@ -17,11 +17,21 @@ K.settled = () => {
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
+  if (!G.document) return;
+  // Until content has shown, a change needs a rendering even if no script
+  // and no screenshot asks for one.
+  if (K.paintPending() || K.lcpPending()) {
+    const state = `${$.renderVersion(true)} ${K.readyState}`;
+    if (state !== paintSeen) { paintSeen = state; K.frameSoon(); }
+  }
+  const watched = K.lastMouse || K.anchoring || K.hasSnap || permissionControls.size || sizeWatchers.size || sightWatchers.size || K.hasSightFrames?.();
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
   const version = $.renderVersion(true);
-  if (version !== frameSeen) { frameSeen = version; K.frameSoon(); }
+  if (version === frameSeen) return;
+  frameSeen = version;
+  // Boxes with content-visibility: auto are watched by the engine itself.
+  if (watched || $.focus() || $.watchesRelevance()) K.frameSoon();
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
 const elementArg = (e, what) => { if (!$.isNode(e) || $.kind(e) !== 1) throw new TypeError(`Failed to execute ${what}: parameter 1 is not of type 'Element'.`); };
@@ -938,22 +948,32 @@ const lookAtSight = () => {
 };
 K.lookAtSight = () => { if (sightWatchers.size) lookAtSight(); K.syncFrameSights?.(); };
 let sightTimer = false;
+// contentvisibilityautostatechange is posted as a task for each box that
+// started or stopped skipping its contents.
+const tellRelevance = changes => {
+  for (let i = 0; changes && i < changes.length; i += 2) {
+    const target = changes[i], skipped = changes[i + 1];
+    queueTask(() => fire(target, new ContentVisibilityAutoStateChangeEvent('contentvisibilityautostatechange', { bubbles: true, skipped })));
+  }
+};
 K.frame = () => {
   if (!G.document) return;
   // Geometry reads during callbacks are provisional until this frame.
   const deliverSizes = sizeWatchers.size && (inFrame || !K.rafOn);
-  if (inFrame || deliverSizes) {
-    $.commitFrameLayout(inFrame);
+  if (inFrame || deliverSizes || (!K.rafOn && $.watchesRelevance())) {
+    tellRelevance($.commitFrameLayout(inFrame));
     if (selectionBoxVersion !== null && selectionBoxVersion !== $.version()) updateSelectionBoxes(true);
   }
   // Resize observations come after outstanding animation callbacks. A
   // skipped target waits for the next frame, even if an error handler
   // changes layout again.
   if (deliverSizes) tellSizes();
+  if (inFrame || !K.rafOn) K.focusFixup();
   if (sightWatchers.size) lookAtSight();
   K.syncFrameSights?.();
   if (permissionControls.size) K.checkPermissionControls();
   K.snapCheck?.();
+  if (inFrame || !K.rafOn) K.paintTiming();
   if (K.lastMouse) K.rehit();
   if (K.anchoring) {
     const updates = $.scrollUpdates();

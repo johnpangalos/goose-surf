@@ -143,7 +143,7 @@ accent-color ~ auto | <color> ~ auto ~ i
 align-content ~ normal | <baseline-position> | <content-distribution> | <overflow-position>? <content-position> ~ normal
 align-items ~ [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> ~ normal
 align-self ~ auto | [ <overflow-position>? normal ] | stretch | <baseline-position> | <overflow-position>? <self-position> | anchor-center ~ auto
-alignment-baseline ~ baseline | alphabetic | ideographic | middle | central | mathematical | text-before-edge | text-after-edge | before-edge | after-edge | hanging | text-top | text-bottom ~ baseline
+alignment-baseline ~ baseline | auto | alphabetic | ideographic | middle | central | mathematical | text-before-edge | text-after-edge | before-edge | after-edge | hanging | text-top | text-bottom ~ baseline
 anchor-name ~ none | <dashed-ident># ~ none
 anchor-scope ~ none | all | <dashed-ident># ~ none
 animation-composition ~ [ replace | add | accumulate ]# ~ replace
@@ -1063,8 +1063,16 @@ for (const p of ['counter-increment', 'counter-reset', 'counter-set']) SERIAL["'
 SERIAL['line-names'] = ps => { const s = texts(ps); return s[0] === '[]' ? [''] : s; };
 SYNTAX['sub-names'] = SYNTAX['line-names'];
 const GENERIC = new Set(SYNTAX['generic-family'].split(' | '));
-SERIAL['family-idents'] = ps => (texts(ps).length === 1 && (CSSV.WIDE.has(low(texts(ps)[0])) || low(texts(ps)[0]) === 'default') ? null : GENERIC.has(low(texts(ps)[0])) ? null : [texts(ps).join(' ')]);
-SYNTAX['family-string'] = (T, i, k) => { const t = T[i]; if (!t || t.t !== 's') return null; const plain = /^-?[a-zA-Z_][-\w]*(?: -?[a-zA-Z_][-\w]*)*$/.test(t.v) && !t.v.split(' ').some(w => WIDE.has(low(w)) || low(w) === 'default' || GENERIC.has(low(w))); return k(i + 1, [plain ? t.v : CSSV.strText(t.v)]); };
+// A family name is written as it is only when it is one identifier that reads
+// back as the same name; otherwise as a string (CSSOM, as browsers do).
+const familyText = name => (/^-?[a-zA-Z_\u0080-\uffff][-\w\u0080-\uffff]*$/.test(name) && !WIDE.has(low(name)) && low(name) !== 'default' && !GENERIC.has(low(name)) ? name : CSSV.strText(name));
+SERIAL['family-idents'] = ps => {
+  const s = texts(ps), first = low(s[0]);
+  if (s.length === 1 && (CSSV.WIDE.has(first) || first === 'default' || GENERIC.has(first))) return null;
+  // the identifiers' values, without their escapes
+  return [familyText(CSSV.tokenize(s.join(' ')).map(t => t.v).join(' '))];
+};
+SYNTAX['family-string'] = (T, i, k) => { const t = T[i]; return t && t.t === 's' ? k(i + 1, [familyText(t.v)]) : null; };
 SYNTAX['area-strings'] = (T, i, k) => {
   const rows = [];
   let j = i;

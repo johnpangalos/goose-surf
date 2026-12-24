@@ -177,7 +177,9 @@ fn hint_sides(es: Es&, t: bool, r: bool, b: bool, l: bool, style: const u8[:]) {
     if b { say(es, "border-bottom-style:"); say(es, style); say(es, ";"); } else { say(es, "border-bottom-style:hidden;"); }
     if l { say(es, "border-left-style:"); say(es, style); say(es, ";"); } else { say(es, "border-left-style:hidden;"); }
 }
-fn hint_img_picture_size(es: Es&, n: i64) {
+// Says the size of an img's picture source, and returns the element whose
+// width and height give the img its ratio.
+fn hint_img_picture_size(es: Es&, n: i64) -> i64 {
     let p = es.nodes[n].parent;
     if p >= 0 && es.nodes[p].kind == NK_ELEMENT && es.nodes[p].ns == 0 && str_eq_ascii(es, es.nodes[p].name, "picture") {
         // HTML presentational hints: <picture><source width/height> applies to <img> when active.
@@ -192,17 +194,33 @@ fn hint_img_picture_size(es: Es&, n: i64) {
                     (media < 0 || says(es, media, "") || css_media(es, media)) {
                     if at(es, c, "width") >= 0 { hint_size(es, c, "width", "width", false); }
                     if at(es, c, "height") >= 0 { hint_size(es, c, "height", "height", false); }
-                    return;
+                    // a source with either one replaces both of the img's
+                    if at(es, c, "width") >= 0 || at(es, c, "height") >= 0 { return c; }
+                    return n;
                 }
             }
             c = es.nodes[c].next;
         }
     }
+    return n;
+}
+// The width and height attributes as a preferred ratio, which the content's
+// own ratio and author CSS override.
+fn hint_ratio(es: Es&, n: i64) {
+    let w = at(es, n, "width"); let h = at(es, n, "height");
+    if w < 0 || h < 0 { return; }
+    let width, wp, wok = hint_number(es, w);
+    let height, hp, hok = hint_number(es, h);
+    if wok && hok && !wp && !hp && width > 0.0 && height > 0.0 {
+        say(es, "aspect-ratio:auto "); say_num(es, width);
+        say(es, " / "); say_num(es, height); say(es, ";");
+    }
 }
 fn hint_replaced(es: Es&, n: i64) {
     hint_size(es, n, "width", "width", false);
     hint_size(es, n, "height", "height", false);
-    if es.nodes[n].name == A_IMG { hint_img_picture_size(es, n); }
+    if es.nodes[n].name == A_IMG { hint_ratio(es, hint_img_picture_size(es, n)); }
+    else if str_eq_ascii(es, es.nodes[n].name, "video") || str_eq_ascii(es, es.nodes[n].name, "input") { hint_ratio(es, n); }
     hint_size(es, n, "hspace", "margin-inline", false);
     hint_size(es, n, "vspace", "margin-block", false);
     let a = at(es, n, "align");
@@ -236,15 +254,7 @@ fn hints_of(es: Es&, n: i64) {
     else if k == 29 {
         // Canvas dimensions describe the bitmap. They also supply a
         // preferred ratio, which author CSS can override with auto.
-        let w = at(es, n, "width"); let h = at(es, n, "height");
-        if w >= 0 && h >= 0 {
-            let width, wp, wok = hint_number(es, w);
-            let height, hp, hok = hint_number(es, h);
-            if wok && hok && !wp && !hp && width > 0.0 && height > 0.0 {
-                say(es, "aspect-ratio:auto "); say_num(es, width);
-                say(es, " / "); say_num(es, height); say(es, ";");
-            }
-        }
+        hint_ratio(es, n);
     }
     else if k == 2 {
         hint_replaced(es, n);

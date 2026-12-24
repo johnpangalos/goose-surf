@@ -1,6 +1,7 @@
 // Text in drawings: every letter has a place of its own.
 import ks_svg;
 import ks_letters;
+import ks_textcase;
 
 fn svg_is_text(es: Es&, n: i64) -> bool { return svg_is(es, n, "text") || svg_is(es, n, "tspan") || svg_is(es, n, "textPath"); }
 // The <text> an element is in, or -1.
@@ -68,9 +69,16 @@ recursive fn svg_chars(es: Es&, n: i64, path: i64, keep0: bool) {
                 i += 1;
                 if u == 9 || u == 10 || u == 13 { u = 32; }
                 if u == 32 && !keep { if es.svg_sp { continue; } es.svg_sp = true; } else { es.svg_sp = false; }
-                if u < 0x10000 {
-                    if tt == W_UPPERCASE || tt == W_CAPITALIZE && (es.schars.len == 0 || es.schars[es.schars.len - 1].u == 32) { u = upper_unit(u); }
-                    else if tt == W_LOWERCASE { u = lower_unit(u); }
+                // A mapping to several characters gives the rest no text of their own.
+                var more: i64 = -1;
+                if tt == W_UPPERCASE || tt == W_LOWERCASE || tt == W_CAPITALIZE {
+                    var p1: i64 = -1;
+                    var p2: i64 = -1;
+                    if off > 0 { p1, p2 = case_before(es, s.start, off); }
+                    else if es.schars.len > 0 { p1 = es.schars[es.schars.len - 1].u; }
+                    let _took = text_case(es, tt, case_lang(es, n), s.start, s.len, off, p1, p2);
+                    if es.case_out.len == 1 { u = es.case_out[0] as i64; }
+                    else if u < 0x10000 && es.case_out.len > 1 { u = es.case_out[0] as i64; more = 1; }
                 }
                 var own: i64 = st;
                 if caps > 0 {
@@ -79,6 +87,9 @@ recursive fn svg_chars(es: Es&, n: i64, path: i64, keep0: bool) {
                     if small && u < 0x10000 { u = upper_unit(u); }
                 }
                 es.schars.push(SChar { u: u, node: c, off: off, units: i - off, el: n, st: own, path: path, keep: keep });
+                if more > 0 {
+                    for k in more..es.case_out.len { es.schars.push(SChar { u: es.case_out[k] as i64, node: c, off: off, units: 0, el: n, st: own, path: path, keep: keep }); }
+                }
             }
         }
         c = es.nodes[c].next;
@@ -129,29 +140,31 @@ fn svg_bidi(es: Es&, lo: i64, hi: i64) {
     }
     es.ltext.resize(at);
 }
-// How far under where a text is put its letters' baseline is, and how much of
-// that is for the baseline it goes by.
-fn svg_baseline(es: Es&, t: i64, el: i64) -> f64, f64 {
-    let st = es.nodes[el].style;
+// How far under the named baseline the alphabetic one is.
+fn svg_baseline_drop(es: Es&, st: i64, v: i64) -> f64 {
+    if v < 0 { return 0.0; }
     let face = style_face(es, st);
     let size = s_fs(es, st);
     let asc = face_asc(es, face, size);
     let desc = face_desc(es, face, size);
-    var d = 0.0;
-    var v, _w = kept_of(es, st, "dominant-baseline", "dominant-baseline", "dominant-baseline", true);
-    if el != t {
-        let a, _aw = kept_of(es, st, "alignment-baseline", "alignment-baseline", "alignment-baseline", false);
-        if a >= 0 && !str_holds(es, a, "auto") && !str_eq_ascii(es, a, "baseline") { v = a; }
-    }
-    if v >= 0 {
-        if str_holds(es, v, "middle") { d = es.faces[face].xh * size / es.faces[face].upem / 2.0; }
-        else if str_holds(es, v, "central") { d = (asc - desc) / 2.0; }
-        else if str_holds(es, v, "hanging") { d = asc * 0.8; }
-        else if str_holds(es, v, "mathematical") { d = asc * 0.5; }
-        else if str_holds(es, v, "before-edge") || str_holds(es, v, "top") { d = asc; }
-        else if str_holds(es, v, "after-edge") || str_holds(es, v, "bottom") || str_holds(es, v, "ideographic") { d = 0.0 - desc; }
-    }
-    let held = d;
+    if str_holds(es, v, "middle") { return es.faces[face].xh * size / es.faces[face].upem / 2.0; }
+    if str_holds(es, v, "central") { return (asc - desc) / 2.0; }
+    if str_holds(es, v, "hanging") { return asc * 0.8; }
+    if str_holds(es, v, "mathematical") { return asc * 0.5; }
+    if str_holds(es, v, "before-edge") || str_eq_ascii(es, v, "text-top") { return asc; }
+    if str_holds(es, v, "after-edge") || str_eq_ascii(es, v, "text-bottom") || str_holds(es, v, "ideographic") { return 0.0 - desc; }
+    return 0.0;
+}
+// How far under where a text is put its letters' baseline is, and how much of
+// that the positions of the letters don't count: what dominant-baseline says.
+// The letters go by their own alignment-baseline, if they have one.
+fn svg_baseline(es: Es&, el: i64, t: i64) -> f64, f64 {
+    let st = es.nodes[el].style;
+    let v, _w = kept_of(es, st, "dominant-baseline", "dominant-baseline", "dominant-baseline", true);
+    let held = svg_baseline_drop(es, st, v);
+    var d = held;
+    let a, _aw = kept_of(es, st, "alignment-baseline", "alignment-baseline", "alignment-baseline", false);
+    if a >= 0 && !str_holds(es, a, "auto") && !str_eq_ascii(es, a, "baseline") { d = svg_baseline_drop(es, st, a); }
     var p = el;
     while p >= 0 && p != t {
         let ps = es.nodes[p].style;
@@ -244,7 +257,7 @@ fn svg_lay(es: Es&, t: i64) {
         }
         if c.dx != UNSET { x += c.dx; }
         if c.dy != UNSET { y += c.dy; }
-        if c.el != el { el = c.el; down, held = svg_baseline(es, t, el); }
+        if c.el != el { el = c.el; down, held = svg_baseline(es, el, t); }
         es.schars[i].px = x;
         es.schars[i].py = y;
         es.schars[i].down = down;
@@ -605,7 +618,7 @@ fn svg_chars_said(es: Es&, n: i64) -> Val {
         if !svg_under(es, c.el, n) { continue; }
         let a, d = svg_cell(es, c);
         let r = c.turn * D_PI / 180.0;
-        for v in [c.px + m_sin(r) * c.held, c.py - m_cos(r) * c.held, c.adv, c.turn, a, d, c.units as f64] { el_push(es, o, v_num(v)); }
+        for v in [c.px + m_sin(r) * c.held, c.py - m_cos(r) * c.held, c.adv, c.turn, a - c.held, d + c.held, c.units as f64] { el_push(es, o, v_num(v)); }
     }
     es.ktmp.resize(mark);
     return v_obj(o);

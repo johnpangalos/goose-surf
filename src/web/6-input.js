@@ -332,6 +332,12 @@ const isFirstSummary = n => {
   for (let c = $.first(p); c; c = $.next(c)) if ($.kind(c) === 1 && $.ns(c) === 0 && $.name(c) === 'summary') return c === n;
   return false;
 };
+// Whether n is in the content a details element does not show.
+K.shutContent = n => {
+  const p = $.parent(n);
+  if (!p || $.kind(p) !== 1 || $.ns(p) !== 0 || $.name(p) !== 'details' || isFirstSummary(n)) return false;
+  return $.style(p, 'content-visibility', '::details-content') === 'hidden' || $.style(p, 'display', '::details-content') === 'none';
+};
 K.defaultTabIndex = n => {
   const ns = $.ns(n), t = $.name(n);
   if (ns === 1 || ns === 2) return t === 'a' ? 0 : -1;
@@ -356,11 +362,17 @@ const focusShown = n => {
     return !!name && $.query(docOf(n),'img[usemap],object[usemap]',true).some(img =>
       $.attr(img,'usemap')==='#'+name && $.rects(img).length>0 && $.style(img,'visibility')==='visible');
   }
+  // Nothing inside skipped contents can take the focus.
+  for (let p = flatUp(n); p; p = flatUp(p)) if ($.kind(p) === 1 && $.style(p, 'content-visibility') === 'hidden') return false;
   while ($.style(n, 'display') === 'contents') { const p = $.parent(n); if (!p) return true; n = $.kind(p) === 11 ? $.hostOf(p) : p; if (!n || $.kind(n) !== 1) return true; } return $.rects(n).length > 0; };
 const scrollFocusable = n => n !== document.documentElement && n !== document.body &&
   ((/auto|scroll/.test($.style(n, 'overflow-y')) && $.metrics(n)[5] > $.metrics(n)[1]) ||
    (/auto|scroll/.test($.style(n, 'overflow-x')) && $.metrics(n)[4] > $.metrics(n)[0]));
 const focusable = (n, allowScroll = false) => $.kind(n) === 1 && $.connected(n) && !$.disabled(n) && !blocked(n) && (K.naturallyFocusable(n) || (isDialog(n) && opened(n)) || !Number.isNaN(parseInt($.attr(n, 'tabindex'))) || (allowScroll && scrollFocusable(n))) && focusShown(n) && $.style(n, 'visibility') === 'visible';
+// HTML's focus fixup: what stops being focusable (disabled, hidden, not
+// rendered) loses the focus at the next rendering update.
+K.focusFixup = () => { const n = $.focus(); if (n && !focusable(n, true)) K.focus(null); };
+const isSearch = n => $.ns(n) === 0 && $.name(n) === 'input' && n.type === 'search';
 const isEditable = n => ($.name(n) === 'input' && TYPED.includes(n.type)) || $.name(n) === 'textarea';
 const commitChange = n => { if (isEditable(n) && n[EDITED]) { syncControl(n, true); hide(n, EDITED, false); if (n.value !== n[FOCUSV]) { hide(n, FOCUSV, n.value); fireSimple(n, 'change', true); } } };
 const EDITED = $.symbol('edited by the user');
@@ -439,6 +451,7 @@ K.focus = (n, o) => {
   else if (!switchWindow && (K.inFrame || K.frameCount())) $.post('focus', '{}');
   if (isEditable(n)) {
     hide(n, FOCUSV, n.value);
+    if (n[FIELDS]) { n[FIELDS].i = 0; n[FIELDS].text = ''; }
     if (selecting) {
       selecting = null;
       const p = $.parent(n);
@@ -464,37 +477,71 @@ K.focus = (n, o) => {
   if ($.focus() === n) fire(n, new FocusEvent('focusin', { bubbles: true, composed: true, relatedTarget: old }));
 };
 hide(Document.prototype, K.FOCUS_IN, (n, o) => K.focus(n, o));
-hide(Document.prototype, K.BLUR_IN, n => { if ($.focus() === n) K.focus(null); });
+hide(Document.prototype, K.BLUR_IN, n => {
+  let f = $.focus();
+  // A delegating host passes blur() on to the focus in its shadow tree.
+  if (f !== n && delegates(n)) while (f && $.kind($.root(f)) === 11) { f = $.hostOf($.root(f)); if (f === n) break; }
+  if (f === n) K.focus(null);
+});
 const isTabStop = n => focusable(n) && !(isDialog(n) && $.attr(n, 'tabindex') === null) && !(parseInt($.attr(n, 'tabindex')) < 0);
 const orderedTabStops = stops => {
   const key = n => { const t = parseInt($.attr(n, 'tabindex')); return t > 0 ? t : Infinity; };
   return stops.map((n, i) => [n, key(n), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] - b[1])).map(x => x[0]);
 };
 
-// A shadow host or slot owns a separate focus navigation scope. Order
-// positive tabindex values within that scope, then splice it at the
-// owner's position. Only walk distributed children, or fallback if empty.
-const scopedTabStops = (nodes, tree) => {
+// The popovers that show and have an invoker are navigated right after it,
+// wherever they are in the tree.
+const invokedPopovers = () => {
+  const sources = new Map();
+  for (const p of [...popAuto, ...popHint, ...popManual]) {
+    const s = p[POP].source;
+    if (s && $.connected(p) && $.connected(s) && docOf(p) === document && docOf(s) === document) sources.set(p, s);
+  }
+  // A popover that holds its own invoker, directly or through other
+  // popovers, keeps its place.
+  const loops = [...sources.keys()].filter(p => {
+    const seen = new Set();
+    for (let n = sources.get(p); n && !seen.has(n); n = sources.get(n) || flatUp(n)) {
+      if (n === p) return true;
+      seen.add(n);
+    }
+    return false;
+  });
+  for (const p of loops) sources.delete(p);
+  const after = new Map();
+  for (const [p, s] of sources) after.set(s, [...after.get(s) || [], p]);
+  return { popovers: sources, after };
+};
+
+// A shadow host, slot or invoked popover owns a separate focus navigation
+// scope. Order positive tabindex values within that scope, then splice it
+// at the owner's (or invoker's) position. Only walk distributed children,
+// or fallback if empty.
+const scopedTabStops = (nodes, tree, invoked, entered = null) => {
   const pending = nodes.slice().reverse(), entries = [], scopes = new Map();
   while (pending.length) {
     const n = pending.pop();
-    if ($.kind(n) !== 1) continue;
+    if ($.kind(n) !== 1 || (n !== entered && invoked.popovers.has(n))) continue;
     tree.push(n);
-    const sr = $.shadow(n, false);
-    if (sr || (isSlot(n) && isRoot($.root(n)))) {
-      if (parseInt($.attr(n, 'tabindex')) < 0) continue;
-      const assigned = sr ? [] : slotted(n);
+    const popovers = invoked.after.get(n);
+    const sr = $.shadow(n, false), slot = !sr && isSlot(n) && isRoot($.root(n));
+    let stops = null;
+    if (sr || slot || n === entered) {
+      if (n !== entered && parseInt($.attr(n, 'tabindex')) < 0) continue;
+      const assigned = slot ? slotted(n) : [];
       const children = assigned.length ? assigned : $.kids(sr || n, true);
-      const stops = scopedTabStops(children, tree);
+      stops = scopedTabStops(children, tree, invoked);
       if (!delegates(n) && isTabStop(n)) stops.unshift(n);
-      if (stops.length) {
-        scopes.set(n, stops);
-        entries.push(n);
-      }
     } else {
-      if (isTabStop(n)) entries.push(n);
-      for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
+      if (popovers) stops = isTabStop(n) ? [n] : [];
+      else if (isTabStop(n)) entries.push(n);
     }
+    if (popovers) for (const p of popovers) stops.push(...scopedTabStops([p], tree, invoked, p));
+    if (stops?.length) {
+      scopes.set(n, stops);
+      entries.push(n);
+    }
+    if (!sr && !slot && n !== entered) for (let c = $.last(n); c; c = $.prev(c)) pending.push(c);
   }
   return orderedTabStops(entries).flatMap(n => scopes.get(n) || [n]);
 };
@@ -502,8 +549,9 @@ const scopedTabStops = (nodes, tree) => {
 // Filter candidates while scanning the original order, so other controls
 // interleaved with a radio group keep their ordinary Tab positions.
 const nextTabFocus = (current, backward) => {
-  const tree = K.shadows ? [] : $.query(document, '*', true);
-  let order = K.shadows ? scopedTabStops($.kids(document, true), tree) : orderedTabStops(tree.filter(isTabStop));
+  const invoked = invokedPopovers(), scoped = K.shadows || invoked.popovers.size > 0;
+  const tree = scoped ? [] : $.query(document, '*', true);
+  let order = scoped ? scopedTabStops($.kids(document, true), tree, invoked) : orderedTabStops(tree.filter(isTabStop));
   const available = new Set(order), groupTarget = new Map();
   if (backward) order.reverse();
   let start = order.indexOf(current);
@@ -828,7 +876,28 @@ const implicitSubmit = n => {
 
 // ----------------------------------------------------------- text editing
 const editRange = n => { const len = rawValue(n).length; let r = n[SELR]; if (!r) r = hide(n, SELR, { start: 0, end: 0, dir: 'none' }); r.start = Math.min(r.start, len); r.end = Math.min(r.end, len); return r; };
-const richHost = n => { let h = null; for (; n && $.kind(n) === 1; n = $.parent(n)) { const v = lc($.attr(n, 'contenteditable') ?? 'inherit'); if (v === 'false') break; if (v === '' || v === 'true' || v === 'plaintext-only') h = n; } return h; };
+// In design mode the whole document is editable, and the body (or else the
+// root element) hosts whatever no contenteditable="false" keeps out of it.
+const richHost = n => {
+  let h = null, body = null, top = null;
+  for (; n && $.kind(n) === 1; n = $.parent(n)) {
+    const v = lc($.attr(n, 'contenteditable') ?? 'inherit');
+    if (v === 'false') return h;
+    if (v === '' || v === 'true' || v === 'plaintext-only') h = n;
+    if ($.name(n) === 'body') body = n;
+    top = n;
+  }
+  // A plain text editor inside the document stays one.
+  return n && $.kind(n) === 9 && n.designMode === 'on' && !(h && plainHost(h)) ? body || top : h;
+};
+// Keys reach a design mode document even while no element has focus.
+// They go where the selection is: with neither, there is nothing to type into.
+const typingFocus = () => {
+  const on = $.focus();
+  if (on || document.designMode !== 'on') return on;
+  const r = selRange0();
+  return r && (K.richHost(r.startContainer) || document.body || document.documentElement);
+};
 K.richHost = n => richHost($.kind(n) === 1 ? n : $.parent(n));
 const caret = (n, s, e = s) => { hide(n, SELR, { start: s, end: e, dir: 'none' }); $.touch(); };
 // Follow the moving end of a keyboard selection. Re-read the caret
@@ -1016,7 +1085,7 @@ const recordControlUndo = (n, inputType) => {
   const r = editRange(n);
   if (inputType === 'insertText' && h.group === 'insertText' && h.undo.length &&
       r.start === r.end && r.start === h.caret) return;
-  h.undo.push({ value: n.value, start: r.start, end: r.end });
+  h.undo.push({ value: rawValue(n), start: r.start, end: r.end });
   if (h.undo.length > 100) h.undo.shift();
   h.redo.length = 0;
   h.group = inputType === 'insertText' ? 'insertText' : null;
@@ -1035,7 +1104,7 @@ const runHistory = (n, redo, fromExec = false) => {
     if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data: null, inputType }))) return false;
     h.group = null;
     const r = editRange(n);
-    to.push({ value: n.value, start: r.start, end: r.end });
+    to.push({ value: rawValue(n), start: r.start, end: r.end });
     const snap = from.pop();
     $.setValue(n, snap.value);
     hide(n, DIRTY, true); hide(n, EDITED, true); syncControl(n);
@@ -1481,9 +1550,17 @@ const computeDeleteTargetRange = (host, r, back, word) => {
 };
 // Replace [s, e) of a control with text, with beforeinput and input events.
 const editControl = (n, s, e, text, inputType, data, fromExec = false) => {
-  if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
+  // Text is not typed into a date or time control's value.
+  if ($.attr(n, 'readonly') !== null || $.disabled(n) || dated(n)) return false;
   if (!fromExec && !fire(n, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType }))) return false;
   if (!fromExec && (inputType === 'insertText' || inputType === 'insertLineBreak') && !fire(n, K.newTextEvent('textInput', { bubbles: true, cancelable: true, composed: true, view: G, data: data ?? '\n' }))) return false;
+  // A number field takes only what a floating-point number is made of. Text
+  // with none of it changes nothing, though the command still succeeds.
+  if (text && $.name(n) === 'input' && n.type === 'number') {
+    text = text.replace(/[^0-9+\-.eE]/g, '');
+    if (!text) return fromExec;
+    if (data !== null) data = text;
+  }
   recordControlUndo(n, inputType);
   const v = rawValue(n);
   const mx = $.name(n) === 'textarea' || TEXTY.includes(n.type) || n.type === 'email' ? n.maxLength : -1;
@@ -1504,6 +1581,8 @@ const plainHost = h => lc($.attr(h, 'contenteditable')) === 'plaintext-only';
 const editRich = (host, act, inputType, data, targetRanges = null, fromExec = false) => {
   let r = selRange0();
   if (!r || !$.contains(host, r.startContainer)) r = placeCaretStart(host);
+  // Nothing is typed into a part of the host that is not editable.
+  if (!K.richHost(r.startContainer)) return;
   const ranges = targetRanges ?? editTargets(r);
   if (!fire(host, new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, data, inputType, targetRanges: ranges }))) return;
   const typed = inputType === 'insertText' ? data : inputType === 'insertParagraph' || inputType === 'insertLineBreak' ? '\n' : null;
@@ -1514,7 +1593,7 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
   if (!r) return;
   const target = K.richHost(r.startContainer);
   if (!target || target !== K.richHost(r.endContainer) || !$.connected(target) || docOf(target) !== document) return;
-  if (target !== host && (target !== richHost($.focus()) || $.root(target) !== $.root(host) ||
+  if (target !== host && (target !== richHost(typingFocus()) || $.root(target) !== $.root(host) ||
       plainHost(target) !== plainHost(host))) return;
   host = target;
   const result = recordEdit(host, inputType, () => act(r, host));
@@ -1528,7 +1607,7 @@ const editRich = (host, act, inputType, data, targetRanges = null, fromExec = fa
 // Take one sample for the whole capture, including transparent backgrounds.
 // The client can hide the caret through the ordinary CSS cascade.
 K.captureCaret = () => {
-  const host = $.focus(), r = selRange0();
+  const host = typingFocus(), r = selRange0();
   if (!host || !r || !r.collapsed || !richHost(host) || !$.contains(host, r.startContainer)) return;
   const css = getComputedStyle(host);
   if (css.visibility !== 'visible' || +css.opacity === 0) return;
@@ -1545,8 +1624,32 @@ const insertRich = (r, text) => {
   let c = r.startContainer, o = r.startOffset;
   if ($.kind(c) !== 3) { const k = $.kids(c, false), prev = k[o - 1]; if (prev && $.kind(prev) === 3) { c = prev; o = $.data(prev).length; } else { const t = document.createTextNode(''); insertNode(c, t, k[o] || null); c = t; o = 0; } }
   c.insertData(o, text);
+  dropPlaceholderNewline(c, o, o + text.length);
   const nr = new Range(); nr.setStart(c, o + text.length); nr.setEnd(c, o + text.length);
   selected(theSelection, nr);
+};
+// The newline that holds open a plain editor's final empty line goes once
+// text is typed there.
+const dropPlaceholderNewline = (c, start, end) => {
+  const rest = c.data.slice(end);
+  if ((rest && rest !== '\n') || c.data[end - 1] === '\n') return;
+  const host = richHost($.parent(c));
+  if (!host || !plainHost(host)) return;
+  const before = new Range(); before.setStart(host, 0); before.setEnd(c, start);
+  const after = new Range(); after.setStart(c, end); after.setEnd(host, $.kids(host, false).length);
+  if (!before.toString().endsWith('\n') || after.toString() !== '\n') return;
+  // The newline may be left in a text node of its own.
+  let t = c, at = end;
+  while ($.kind(t) !== 3 || at >= $.data(t).length) {
+    if ($.first(t) && t !== c) t = $.first(t);
+    else {
+      while (t !== host && !$.next(t)) t = $.parent(t);
+      if (t === host) return;
+      t = $.next(t);
+    }
+    at = 0;
+  }
+  t.deleteData(at, 1);
 };
 // A composition replaces the previous provisional range even if the IME
 // has selected only part of it. Selection offsets are relative to the text.
@@ -1573,7 +1676,7 @@ const composeRich = (n, host, p, commit) => {
     else if (run.text.length) return false;
   }
   const valid = () => {
-    if (r && $.focus() === n && $.connected(host) && docOf(host) === document &&
+    if (r && typingFocus() === n && $.connected(host) && docOf(host) === document &&
         K.richHost(r.startContainer) === host && K.richHost(r.endContainer) === host) return true;
     if (composing?.n === n) endComposition();
     return false;
@@ -1624,7 +1727,7 @@ const composeRich = (n, host, p, commit) => {
   return true;
 };
 K.composition = (p,commit = false) => {
-  const n = $.focus();
+  const n = typingFocus();
   if (!n) return false;
   if (composing && composing.n !== n) endComposition();
   if (!isEditable(n)) {
@@ -1634,16 +1737,16 @@ K.composition = (p,commit = false) => {
   if ($.attr(n,'readonly') !== null || $.disabled(n)) return false;
   let {start,end} = composing || editRange(n);
   if (p.replacementStart >= 0 && p.replacementEnd >= p.replacementStart) {
-    start = Math.min(n.value.length,p.replacementStart);
-    end = Math.min(n.value.length,p.replacementEnd);
+    start = Math.min(rawValue(n).length,p.replacementStart);
+    end = Math.min(rawValue(n).length,p.replacementEnd);
   }
   const text = $.name(n) === 'input' ? p.text.replace(/[\r\n]+/g,'') : p.text;
   const initial = !composing;
   if (!text && initial) return true;
   caret(n,start,end);
   if (initial) {
-    compositionEvent(n,'compositionstart',n.value.slice(start,end));
-    if ($.focus() !== n) return false;
+    compositionEvent(n,'compositionstart',rawValue(n).slice(start,end));
+    if (typingFocus() !== n) return false;
   }
   const c = composing = {n,start,end:start+text.length,text};
   compositionEvent(n,'compositionupdate',text);
@@ -1652,7 +1755,7 @@ K.composition = (p,commit = false) => {
   fire(n,new InputEvent('beforeinput',{...init,data:text}));
   if (composing !== c) return false;
   if (initial) recordControlUndo(n,init.inputType);
-  $.setValue(n,n.value.slice(0,start)+text+n.value.slice(end));
+  $.setValue(n,rawValue(n).slice(0,start)+text+rawValue(n).slice(end));
   editValueRanges(n, start, end, text.length);
   hide(n,DIRTY,true); hide(n,EDITED,true);
   const position = k => start + Math.min(text.length,Math.max(0,k ?? text.length));
@@ -1662,8 +1765,8 @@ K.composition = (p,commit = false) => {
   return true;
 };
 K.insertText = text => {
-  if (composing && composing.n === $.focus()) { K.composition({text},true); return; }
-  const n = $.focus();
+  if (composing && composing.n === typingFocus()) { K.composition({text},true); return; }
+  const n = typingFocus();
   if (!n) return;
   if (isEditable(n)) { const r = editRange(n); editControl(n, r.start, r.end, text, 'insertText', text); return; }
   const h = richHost(n);
@@ -1695,6 +1798,16 @@ const deleteText = (n, back, word, fromExec = false) => {
     if (!cur.collapsed) { cur.deleteContents(); return; }
     let c = cur.startContainer, o = cur.startOffset;
     if ($.kind(c) !== 3) { const k = $.kids(c, false)[back ? o - 1 : o]; if (!k) return; if ($.kind(k) !== 3) { removeNode(k); return; } c = k; o = back ? $.data(k).length : 0; }
+    // At the edge of its text node, the character is in a neighbour.
+    while (back ? !o : o === $.data(c).length) {
+      let k = c;
+      while (k !== host && !(back ? $.prev(k) : $.next(k))) k = $.parent(k);
+      if (k === host) return;
+      k = back ? $.prev(k) : $.next(k);
+      while ($.first(k)) k = back ? $.last(k) : $.first(k);
+      if ($.kind(k) !== 3) { removeNode(k); return; }
+      c = k; o = back ? $.data(k).length : 0;
+    }
     const edge = characterEdge($.data(c), o, !back, true);
     if (edge !== o) {
       const start = Math.min(o, edge);
@@ -1726,14 +1839,14 @@ const fastEditStyle = e => {
   if (!e || $.kind(e) !== 1) return {};
   return new EditStyle(e);
 };
-const commands = () => editCommands ??= new Function('document', 'getSelection', 'getComputedStyle', 'Node',
-  'isAtomicEditChild', 'richDeleteRange', K.ask('editing', {}).text)(
-    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, richDeleteRange);
+const commands = () => editCommands ??= ownCompile(() => new Function('document', 'getSelection', 'getComputedStyle', 'Node',
+  'isAtomicEditChild', 'richDeleteRange', 'contextFragment', 'fragmentContext', K.ask('editing', {}).text)(
+    document, () => theSelection, fastEditStyle, Node, isAtomicEditChild, richDeleteRange, contextFragment, fragmentContext));
 const CONTROL_EXTRA = new Set(['cut', 'copy', 'paste', 'undo', 'redo', 'selectall']);
 // A question about a command: an unknown one, or one that fails, answers `or`.
 K.editing = (ask, c, or) => {
   if (ask === 'Supported' && CONTROL_EXTRA.has(c)) return true;
-  const n = $.focus();
+  const n = typingFocus();
   if (ask === 'Enabled' && n && isEditable(n)) {
     const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
     const r = editRange(n);
@@ -1756,10 +1869,11 @@ K.editing = (ask, c, or) => {
   try { return commands()['queryCommand' + ask](c); } catch { return or; }
 };
 const COMMAND_INPUT = { inserttext: 'insertText', insertparagraph: 'insertParagraph', insertlinebreak: 'insertLineBreak', delete: 'deleteContentBackward', forwarddelete: 'deleteContentForward', bold: 'formatBold', italic: 'formatItalic', underline: 'formatUnderline', strikethrough: 'formatStrikeThrough', superscript: 'formatSuperscript', subscript: 'formatSubscript', insertorderedlist: 'insertOrderedList', insertunorderedlist: 'insertUnorderedList', inserthorizontalrule: 'insertHorizontalRule', indent: 'formatIndent', outdent: 'formatOutdent', justifyfull: 'formatJustifyFull', justifycenter: 'formatJustifyCenter', justifyleft: 'formatJustifyLeft', justifyright: 'formatJustifyRight', createlink: 'insertLink', unlink: 'formatRemove', removeformat: 'formatRemove', backcolor: 'formatBackColor', hilitecolor: 'formatBackColor', forecolor: 'formatFontColor', fontname: 'formatFontName', fontsize: 'formatFontSize', formatblock: 'formatBlock', inserthtml: 'insertText', insertimage: '' };
-const editCommand = (c, v, byKey = false) => { try { return commands().execCommand(c, false, v, undefined, byKey); } catch { return false; } };
+const editCommand = (c, v) => { try { return commands().execCommand(c, false, v); } catch { return false; } };
 let executing = false;
 K.execCommand = (c, v) => {
-  const n = $.focus();
+  const n = typingFocus();
+  if (c === 'copy' || c === 'cut' || c === 'paste') return !executing && (c === 'paste' ? pasteClipboard(true) : copySelection(c, true));
   if (n && isEditable(n)) {
     if (c === 'selectall') { selectAll(n); return true; }
     if (c === 'undo') return runHistory(n, false, true);
@@ -1770,9 +1884,6 @@ K.execCommand = (c, v) => {
       const writable = $.attr(n, 'readonly') === null && !$.disabled(n);
       const r = editRange(n);
       switch (c) {
-        case 'copy': if (r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return true;
-        case 'cut': if (!writable || r.start === r.end) return false; K.clip = rawValue(n).slice(r.start, r.end); return editControl(n, r.start, r.end, '', 'deleteByCut', null, true);
-        case 'paste': if (!writable) return false; return editControl(n, r.start, r.end, K.clip || '', 'insertFromPaste', K.clip || '', true);
         case 'inserttext': return editControl(n, r.start, r.end, v, 'insertText', v, true);
         case 'inserthtml': { const frag = fragmentFrom(document.body || document.documentElement, v); const txt = $.text(frag); return editControl(n, r.start, r.end, txt, 'insertText', txt, true); }
         case 'insertparagraph': return $.name(n) === 'textarea' ? editControl(n, r.start, r.end, '\n', 'insertParagraph', null, true) : false;
@@ -1785,12 +1896,6 @@ K.execCommand = (c, v) => {
   }
   switch (c) {
     case 'selectall': selectAll(n); return true;
-    case 'copy': case 'cut': {
-      if (c === 'cut' && !(theSelection.anchorNode && richHost(theSelection.anchorNode))) return false;
-      defaultKey({ key: c === 'cut' ? 'x' : 'c', modifiers: 2 });
-      return true;
-    }
-    case 'paste': if (K.clip) K.insertText(K.clip); return true;
     case 'undo': return !!n && runHistory(n, false, true);
     case 'redo': return !!n && runHistory(n, true, true);
   }
@@ -1807,6 +1912,205 @@ K.execCommand = (c, v) => {
   } finally { executing = false; }
 };
 
+// -------------------------------------------------------------- clipboard
+// One clipboard for a page and its frames: the strings by type, and what
+// clipboard.write() was last given.
+K.clipboard = () => (K.focusOwner.board ??= { data: [], items: [] });
+Object.defineProperty(K, 'clip', {
+  configurable: true,
+  get() { return K.clipboard().data.find(d => d[0] === 'text/plain')?.[1] || ''; },
+  set(v) { const board = K.clipboard(); board.data = [['text/plain', v]]; board.items = []; },
+});
+// Clipboard events go to the edited control, else where the selection starts.
+const clipTarget = () => {
+  const n = $.focus();
+  if (n && isEditable(n)) return n;
+  let t = selRange0()?.startContainer;
+  if (t && $.kind(t) !== 1) t = $.kind(t) === 11 ? $.hostOf(t) : $.parent(t);
+  if (t && $.kind(t) === 11) t = $.hostOf(t);
+  return (t && $.kind(t) === 1 ? t : n) || document.body || document.documentElement;
+};
+// The event, and whether the page left the default to happen. The data can
+// be reached only while the event is dispatched.
+const clipEvent = (type, dt) => {
+  const ok = fire(clipTarget(), new ClipboardEvent(type, { bubbles: true, cancelable: true, composed: true, clipboardData: dt }));
+  const data = dt.items._l.filter(i => i.kind === 'string').map(i => [i.type, i._v]);
+  hide(dt, '_external', true);
+  dt.items._reset([]);
+  return [ok, data];
+};
+const selectedHtml = () => {
+  try { const d = document.createElement('div'); d.append(theSelection.getRangeAt(0).cloneContents()); return d.innerHTML; } catch { return ''; }
+};
+let clipping = false;
+const copySelection = (type, fromExec) => {
+  if (clipping) return false;
+  clipping = true;
+  try {
+    const dt = new DataTransfer(), [ok, data] = clipEvent(type, dt);
+    if (!ok) {
+      if (data.length || dt._cleared) { const board = K.clipboard(); board.data = data; board.items = []; }
+      return true;
+    }
+    const n = typingFocus();
+    if (n && isEditable(n)) {
+      const r = editRange(n), text = n.type === 'password' ? '' : rawValue(n).slice(r.start, r.end);
+      if (!text) return true;
+      K.clip = text;
+      if (type === 'cut') editControl(n, r.start, r.end, '', 'deleteByCut', null, fromExec);
+      return true;
+    }
+    const text = theSelection.toString();
+    if (!text) return true;
+    K.clip = text;
+    const html = selectedHtml();
+    if (html) K.clipboard().data.push(['text/html', html]);
+    const host = type === 'cut' && n && richHost(n);
+    if (host) editRich(host, () => { editCommand('delete', ''); }, 'deleteByCut', null, null, fromExec);
+    return true;
+  } finally { clipping = false; }
+};
+const pasteClipboard = fromExec => {
+  if (clipping) return false;
+  clipping = true;
+  try {
+    const dt = new DataTransfer();
+    for (const [type, v] of K.clipboard().data) dt.setData(type, v);
+    hide(dt, '_external', true);
+    if (!clipEvent('paste', dt)[0]) return true;
+    const n = typingFocus();
+    let text = K.clip;
+    if (n && isEditable(n)) {
+      if ($.attr(n, 'readonly') !== null || $.disabled(n)) return false;
+      // A one-line field takes a line break as a space.
+      if ($.name(n) === 'input') text = text.replace(/[\r\n]+$/, '').replace(/\r\n|[\r\n]/g, ' ');
+      const r = editRange(n);
+      if (text) editControl(n, r.start, r.end, text, 'insertFromPaste', text, fromExec);
+      return true;
+    }
+    const h = n && richHost(n);
+    if (h && text) editRich(h, (r, host) => {
+      if (plainHost(host) || (!editCommands && r.collapsed && $.kind(r.startContainer) === 3 && !/\s/.test(text))) insertRich(r, text); else editCommand('inserttext', text);
+    }, 'insertFromPaste', null, null, fromExec);
+    return true;
+  } finally { clipping = false; }
+};
+
+// ------------------------------------------------------- select type-ahead
+const typed = { list: null, text: '', at: 0 };
+const typeAhead = (n, ch) => {
+  if ($.disabled(n)) return;
+  const now = K.now();
+  if (typed.list !== n || now - typed.at > 1000) typed.text = '';
+  if (ch === ' ' && !typed.text) return;
+  typed.list = n; typed.at = now;
+  typed.text += ch.toLowerCase();
+  // One letter typed again and again walks through the options it starts.
+  const repeating = [...typed.text].every(c => c === typed.text[0]);
+  const want = repeating ? typed.text[0] : typed.text;
+  const all = optionsOf(n), cur = all.indexOf(selectedOptions(n)[0]);
+  const from = cur < 0 ? 0 : cur + (repeating ? 1 : 0);
+  for (let i = 0; i < all.length; i++) {
+    const o = all[(from + i) % all.length];
+    if ($.disabled(o) || !($.attr(o, 'label') || o.text).replace(/^\s+/, '').toLowerCase().startsWith(want)) continue;
+    const was = chosen(n);
+    if (isList(n)) { pickOption(n, o); K.reveal(o, { block: 'nearest', inline: 'nearest', container: 'nearest' }); }
+    else if (o !== all[cur]) o.selected = true;
+    if (chosen(n) !== was) toggleInput(n);
+    return;
+  }
+};
+
+// ------------------------------------------------ date and time field keys
+// A date or time control is a row of fields, in the order en-US shows them.
+const dated = n => $.name(n) === 'input' && DATED.includes(n.type);
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const LIMITS = { mo: [1, 12], d: [1, 31], w: [1, 53], y: [1, 275760], h: [1, 12], mi: [0, 59], s: [0, 59], ms: [0, 999], ap: [0, 1] };
+const fieldsOf = n => {
+  const t = n.type, value = n.value;
+  let st = n[FIELDS];
+  if (st && st.type === t && st.value === value) return st;
+  const day = /^(\d+)-(\d\d)-(\d\d)/.exec(value), month = /^(\d+)-(\d\d)$/.exec(value), week = /^(\d+)-W(\d\d)$/.exec(value), clock = /(?:^|T)(\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?$/.exec(value);
+  const f = {};
+  if (day) { f.y = +day[1]; f.mo = +day[2]; f.d = +day[3]; }
+  if (month) { f.y = +month[1]; f.mo = +month[2]; }
+  if (week) { f.y = +week[1]; f.w = +week[2]; }
+  const step = t === 'time' || t === 'datetime-local' ? stepOf(n) : null;
+  const ms = !!clock?.[4] || (step !== null && step % 1000 !== 0);
+  const s = ms || !!clock?.[3] || (step !== null && step % 60000 !== 0);
+  if (clock) {
+    f.h = +clock[1] % 12 || 12; f.mi = +clock[2]; f.ap = +clock[1] < 12 ? 0 : 1;
+    if (s) f.s = +(clock[3] || 0);
+    if (ms) f.ms = +(clock[4] || '').padEnd(3, '0');
+  }
+  const date = ['mo', 'd', 'y'], time = ['h', 'mi', ...(s ? ['s'] : []), ...(ms ? ['ms'] : []), 'ap'];
+  const order = t === 'date' ? date : t === 'month' ? ['mo', 'y'] : t === 'week' ? ['w', 'y'] : t === 'time' ? time : [...date, ...time];
+  st = { type: t, value, f, order, i: st && st.type === t ? Math.min(st.i, order.length - 1) : 0, text: '', at: 0 };
+  return hide(n, FIELDS, st);
+};
+const fieldsValue = ({ type, f, order }) => {
+  if (order.some(k => f[k] === undefined)) return '';
+  const clock = () => clockText(((f.h % 12 + 12 * f.ap) * 3600 + f.mi * 60 + (f.s || 0)) * 1000 + (f.ms || 0));
+  if (type === 'time') return clock();
+  const v = type === 'month' ? `${four(f.y)}-${two(f.mo)}` : type === 'week' ? `${four(f.y)}-W${two(f.w)}` : `${four(f.y)}-${two(f.mo)}-${two(f.d)}`;
+  if (Number.isNaN(READ[type === 'datetime-local' ? 'date' : type](v))) return '';
+  return type === 'datetime-local' ? v + 'T' + clock() : v;
+};
+const mutable = n => $.attr(n, 'readonly') === null && !$.disabled(n);
+const commitFields = (n, st) => {
+  const v = fieldsValue(st), was = n.value;
+  st.value = v;
+  $.setValue(n, v);
+  hide(n, DIRTY, true);
+  hide(n, FOCUSV, v);
+  if (v !== was) toggleInput(n); else syncControl(n, true);
+};
+const moveField = (st, by) => {
+  const i = st.i + by;
+  if (i < 0 || i >= st.order.length) return false;
+  st.i = i; st.text = '';
+  return true;
+};
+const fieldChar = (n, ch) => {
+  const st = fieldsOf(n), k = st.order[st.i];
+  if (ch === '/' || ch === ':') { if (st.text) moveField(st, 1); return; }
+  if (!mutable(n)) return;
+  if (K.now() - st.at > 1000) st.text = '';
+  st.at = K.now();
+  const c = ch.toLowerCase();
+  if (k === 'ap') { if (c !== 'a' && c !== 'p') return; st.f.ap = c === 'a' ? 0 : 1; }
+  else if (ch >= '0' && ch <= '9') {
+    const [lo, hi] = LIMITS[k];
+    st.text = /^\d*$/.test(st.text) ? st.text + ch : ch;
+    const x = +st.text, full = st.text.length >= String(hi).length || x * 10 > hi;
+    st.f[k] = x >= lo ? Math.min(x, hi) : full ? lo : undefined;
+    if (full) { st.text = ''; moveField(st, 1); }
+  } else if (st.type === 'month' && k === 'mo' && /^[a-z]$/.test(c)) {
+    st.text = /^[a-z]*$/.test(st.text) ? st.text + c : c;
+    const m = MONTHS.findIndex(name => name.startsWith(st.text));
+    if (m < 0) return;
+    st.f.mo = m + 1;
+  } else return;
+  commitFields(n, st);
+};
+// Whether a key was the control's own.
+const fieldKey = (n, k, p) => {
+  const st = fieldsOf(n);
+  if (k === 'Tab') return !(p.modifiers & 7) && moveField(st, p.modifiers & 8 ? -1 : 1);
+  if (p.modifiers & 7) return false;
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { moveField(st, k === 'ArrowLeft' ? -1 : 1); return true; }
+  const up = k === 'ArrowUp', clear = k === 'Backspace' || k === 'Delete';
+  if (!up && k !== 'ArrowDown' && !clear) return k === 'Home' || k === 'End';
+  if (!mutable(n)) return true;
+  const name = st.order[st.i], [lo, hi] = LIMITS[name], x = st.f[name];
+  st.text = '';
+  if (clear) st.f[name] = undefined;
+  else if (x === undefined) st.f[name] = name === 'y' ? new Date().getFullYear() : name === 'ap' ? 0 : up ? lo : hi;
+  else st.f[name] = lo + (x - lo + (up ? 1 : hi - lo)) % (hi - lo + 1);
+  commitFields(n, st);
+  return true;
+};
+
 // --------------------------------------------------------------- keyboard
 const MOVE = { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1, Home: 1, End: 1 };
 const keyInit = p => ({ bubbles: true, cancelable: true, composed: true, view: G, key: p.key || '', code: p.code || '', location: p.location || 0, repeat: !!p.autoRepeat, altKey: !!(p.modifiers & 1), ctrlKey: !!(p.modifiers & 2), metaKey: !!(p.modifiers & 4), shiftKey: !!(p.modifiers & 8), keyCode: p.windowsVirtualKeyCode || 0, which: p.windowsVirtualKeyCode || 0 });
@@ -1815,23 +2119,30 @@ const charKey = (p, text) => {
   const t = keyTarget();
   const code = text.charCodeAt(0);
   if (!fire(t, new KeyboardEvent('keypress', { ...keyInit(p), keyCode: code, charCode: code, which: code }))) return;
-  const n = $.focus();
+  const n = typingFocus();
   if (!n) { if (text === ' ') defaultKey(p); return; }
   if (text === '\r' || text === '\n') {
     if ($.name(n) === 'textarea') { const r = editRange(n); editControl(n, r.start, r.end, '\n', 'insertLineBreak', null); }
-    else if (isEditable(n)) { commitChange(n); implicitSubmit(n); }
+    else if (isEditable(n)) {
+      const search = isSearch(n);
+      commitChange(n); implicitSubmit(n);
+      // As a task of its own, after any submission.
+      if (search) setTimeout(() => fireSimple(n, 'search', true), 0);
+    }
     else if (['input', 'button', 'a', 'summary'].includes($.name(n))) {
       if ($.name(n) === 'input' && (n.type === 'checkbox' || n.type === 'radio')) implicitSubmit(n);
       else K.click(n, new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G, pointerId: -1 }), true);
-    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', '', true); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
+    } else { const h = richHost(n); if (h) { const line = plainHost(h) || !!(p.modifiers & 8); editRich(h, () => { editCommand(line ? 'insertlinebreak' : 'insertparagraph', ''); }, line ? 'insertLineBreak' : 'insertParagraph', null); } }
     return;
   }
   if (p.modifiers & 6) return;
+  if ($.name(n) === 'select') { if (!(p.modifiers & 1)) typeAhead(n, text); return; }
+  if (dated(n)) { fieldChar(n, text); return; }
   if (text === ' ' && !isEditable(n) && !richHost(n)) { if (!['button', 'summary', 'select', 'input'].includes($.name(n))) defaultKey(p); return; }
   K.insertText(text);
 };
 const defaultKey = p => {
-  const n = $.focus(), k = p.key, mod = p.modifiers & 6;
+  const n = typingFocus(), k = p.key, mod = p.modifiers & 6;
   if (mod && lc(k) === 'a') { selectAll(n); return; }
   if (mod && lc(k) === 'z' && n) { runHistory(n, !!(p.modifiers & 8)); return; }
   if (mod && lc(k) === 'y' && n) { runHistory(n, true); return; }
@@ -1841,16 +2152,34 @@ const defaultKey = p => {
     editRich(richHost(n), () => { editCommand(cmd, ''); }, it, null, null, true);
     return;
   }
-  if (mod && (lc(k) === 'c' || lc(k) === 'x') && n) { if (isEditable(n)) { const r = editRange(n); K.clip = n.value.slice(r.start, r.end); if (lc(k) === 'x') editControl(n, r.start, r.end, '', 'deleteByCut', null); } else { K.clip = theSelection.toString(); if (lc(k) === 'x' && richHost(n)) editRich(richHost(n), () => { editCommand('delete', ''); }, 'deleteByCut', null); } return; }
-  if (mod && lc(k) === 'v') { if (K.clip) K.insertText(K.clip); return; }
-  if (k === 'Tab') return K.advanceTab(n, !!(p.modifiers & 8));
+  if (mod && (lc(k) === 'c' || lc(k) === 'x')) { copySelection(lc(k) === 'c' ? 'copy' : 'cut', false); return; }
+  if (mod && lc(k) === 'v') { pasteClipboard(false); return; }
+  if (n && dated(n) && fieldKey(n, k, p)) return;
+  if (k === 'Tab') {
+    K.advanceTab($.focus(), !!(p.modifiers & 8));
+    // Going backwards arrives at a date or time control's last field.
+    const to = $.focus();
+    if (p.modifiers & 8 && to && to !== n && dated(to)) { const st = fieldsOf(to); st.i = st.order.length - 1; }
+    return;
+  }
   if (n && (k === 'Backspace' || k === 'Delete')) {
     // Chromium on Linux dispatches the key events without deleting
     // text when Alt or Meta is held.
     if (!(p.modifiers & 5)) deleteText(n, k === 'Backspace', !!(p.modifiers & 2));
     return;
   }
-  if (k === 'Escape') { K.escape(); return; }
+  if (k === 'Escape') {
+    // Clearing a search field is all the key does; the change event is
+    // left to the blur or Enter that commits it.
+    if (n && isSearch(n) && mutable(n) && n.value !== '') {
+      n.value = '';
+      syncControl(n, true);
+      hide(n, EDITED, true);
+      fire(n, new Event('input', { bubbles: true, composed: true }));
+      fireSimple(n, 'search', true);
+    } else K.escape();
+    return;
+  }
   if (n && $.name(n) === 'select' && MOVE[k]) {
     const list = isList(n);
     const mode = list ? $.style(n, 'writing-mode') : 'horizontal-tb';
@@ -1895,7 +2224,7 @@ const defaultKey = p => {
     return;
   }
   if (n && isEditable(n) && MOVE[k]) {
-    const r = editRange(n), v = n.value, fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
+    const r = editRange(n), v = rawValue(n), fwd = k === 'ArrowRight' || k === 'ArrowDown' || k === 'End';
     const back = r.dir === 'backward', anchor = back ? r.end : r.start, head = back ? r.start : r.end;
     let to;
     if (k === 'Home') { to = !mod && $.name(n) === 'textarea' ? v.lastIndexOf('\n', head - 1) + 1 : 0; }
@@ -1909,8 +2238,8 @@ const defaultKey = p => {
     revealCaret(n, to);
     return;
   }
-  if (n && (isEditable(n) || richHost(n))) return;
-  const on = n || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
+  if ($.focus() && (isEditable(n) || richHost(n))) return;
+  const on = $.focus() || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
   const page = (box ? $.metrics(box)[1] : G.innerHeight) * 0.875;
   const dy = { PageDown: page, PageUp: -page, ' ': p.modifiers & 8 ? -page : page, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k], dx = { ArrowLeft: -40, ArrowRight: 40 }[k];
   if (dx || dy) scrollFrom(on, dx || 0, dy || 0);
@@ -2075,7 +2404,7 @@ class DataTransfer {
   get files() { if (!this._files) hide(this, '_files', fileList(this.items._l.filter(i => i.kind === 'file').map(i => i._v))); return this._files; }
   getData(t) { const i = this.items._l.find(x => x.kind === 'string' && x.type === dataType(t)); return i ? i._v : ''; }
   setData(t, v) { if (this._external) return; t = dataType(t); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || i.type !== t)); this.items.add(v, t); }
-  clearData(t) { if (this._external) return; this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
+  clearData(t) { if (this._external) return; if (t === undefined) hide(this, '_cleared', true); this.items._reset(this.items._l.filter(i => i.kind !== 'string' || (t !== undefined && i.type !== dataType(t)))); }
   setDragImage() {}
 }
 tag(DataTransfer, 'DataTransfer');
@@ -2653,3 +2982,6 @@ K.viewportZoom = ({x=0, y=0, factor, absolute, touch, read}) => {
   return visual;
 };
 K.resized = () => { fireSimple(G, 'resize'); K.frame(); };
+// What comes through these is the user's doing: Event Timing measures it.
+K.key = K.userInput(K.key, true);
+for (const name of ['mouse', 'touch', 'insertText', 'composition', 'externalDrag', 'endDrag']) if (K[name]) K[name] = K.userInput(K[name]);

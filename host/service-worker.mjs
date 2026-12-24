@@ -17,6 +17,7 @@ const version = v => v ? {id:v.id,scope:v.reg.scope,url:v.url,state:v.state,modu
 const describe = r => ({id:r.id,scope:r.scope,updateViaCache:r.updateViaCache,
   installing:version(r.installing),waiting:version(r.waiting),active:version(r.active)});
 const failure = (message, name = 'TypeError') => ({error:message,name});
+const preloadDefaults = {enabled:false,headerValue:'true'};
 const tell = (f, service) => f.engine?.fetched(-1,{service});
 const expires = result => {
   const directive = result.headers.find(([k])=>k.toLowerCase()==='cache-control')?.[1] || '';
@@ -73,6 +74,16 @@ export class ServiceWorkers {
       if (new URL(url).origin !== origin) return failure('Client URL must be same-origin','SecurityError');
       const r = this.#match(url,storageSite);
       return r ? describe(r) : null;
+    }
+    if (action === 'preload') {
+      // An unregistered registration lives on while its worker does.
+      let r = this.#registrations.get(key);
+      if (r?.id !== registrationId) r = [...this.#versions.values()].find(v => v.reg.id === registrationId)?.reg;
+      if (r && r.origin !== origin) r = undefined;
+      if (!request.set) return r?.preload ?? preloadDefaults;
+      if (!r?.active) return failure('The registration does not have an active worker','InvalidStateError');
+      r.preload = {...(r.preload ?? preloadDefaults),...request.set};
+      return {};
     }
     if (action === 'unregister' || action === 'update') {
       const r = this.#registrations.get(key);
@@ -326,6 +337,7 @@ export class ServiceWorkers {
     try { ok = await this.#run(r,frame); } finally { r.starting--; }
     if (!ok || r.state === 'redundant') { this.#idle(r); return {error:true}; }
     const id = ++r.sequence;
+    const preload = kind === 'document' && request.method === 'GET' && r.reg.preload?.enabled ? r.reg.preload : null;
     const response = await new Promise(resolve => {
       const done = value => {
         if (!r.requests.delete(id)) return;
@@ -340,8 +352,9 @@ export class ServiceWorkers {
       signal.addEventListener('abort',cancel,{once:true});
       this.#send(r,{type:'fetch',id,kind,navigation,clientId:kind === 'document' ? '' : clientId(frame),
         resultingClientId:kind === 'document' && loaderId ? frame.id + '.' + loaderId : '',
-        url:request.url,method:request.method,body:request.body?.toString('latin1'),
+        url:request.url,method:request.method,preload:!!preload,body:request.body?.toString('latin1'),
         headers:request.headers.filter(([k])=>!/^(cookie|authorization|proxy-authorization|host|connection)$/i.test(k))});
+      if (preload) this.#preload(r,id,frame,request,preload.headerValue,signal,navigation);
     });
     if (!response || response.error) { this.#idle(r); return response; }
     const {status,statusText,headers,body} = response;
@@ -349,6 +362,26 @@ export class ServiceWorkers {
     if (response.stream) result.stream = {body:this.#reader(r,id,signal)};
     else { result.bytes = Buffer.from(body,'latin1'); this.#idle(r); }
     return result;
+  }
+  // The navigation's own network request, made while the worker starts on
+  // the event. A redirect is the worker's to follow.
+  async #preload(v,id,frame,request,headerValue,signal,navigation) {
+    const control = new AbortController();
+    const cancel = () => control.abort();
+    signal.addEventListener('abort',cancel,{once:true});
+    v.starting++;
+    let response = null;
+    try {
+      const r = await frame.page.network.load(frame,{kind:'document',url:request.url,navigation,control,redirect:'manual',bypassWorkers:true,
+        headers:[...request.headers,['Service-Worker-Navigation-Preload',headerValue]]});
+      if (!r.error) response = {status:r.status,statusText:r.statusText,headers:r.headers,body:r.bytes.toString('latin1')};
+    } catch {
+    } finally {
+      v.starting--;
+      signal.removeEventListener?.('abort',cancel);
+    }
+    if (v.state !== 'redundant') this.#send(v,{type:'preload',id,response});
+    this.#idle(v);
   }
   // Request one chunk at a time. The page can cancel an idle reader even
   // if the worker has never produced a single byte.

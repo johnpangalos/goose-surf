@@ -989,14 +989,28 @@ const blobResponse = (url, method, range, b = blobs.get(url.split('#')[0])) => {
   const body = b[BLOB_BYTES].slice(from, to + 1);
   return { status: 206, statusText: 'Partial Content', headers: [['content-length', String(body.length)], ['content-range', `bytes ${from}-${to}/${n}`], ['content-type', ct]], body, url };
 };
+const CONNECT_KINDS = ['fetch', 'xhr', 'eventsource'];
 const loadURL = (o, cb) => {
   let r;
-  if (/^data:/.test(o.url)) r = dataURL(o.url, o.kind === 'image') || { error: 'bad data URL' };
+  const connects = CONNECT_KINDS.includes(o.kind);
+  if (connects && !requestAllowed('connect', o.url)) r = { error: 'blocked by the Content Security Policy', refused: true };
+  else if (/^data:/.test(o.url)) r = dataURL(o.url, o.kind === 'image') || { error: 'bad data URL' };
   else if (/^blob:/.test(o.url) && (o.blob || blobs.has(o.url.split('#')[0]))) {
     const ranges = (o.headers || []).filter(h => lc(h[0]) === 'range').map(h => h[1]);
     r = blobResponse(o.url, o.method || 'GET', ranges.length ? ranges.join(', ') : undefined, o.blob) || { error: 'blob not found' };
   }
-  else return hostFetch(o, cb);
+  else if (!connects) return hostFetch(o, cb);
+  else {
+    let id = 0, checked = false;
+    return id = hostFetch(o, x => {
+      if (!checked && x.url) {
+        checked = true;
+        if (!requestAllowed('connect', o.url, x.url)) { cancelLoad(id); cb({ error: 'blocked by the Content Security Policy', refused: true }); return; }
+      }
+      cb(x);
+    });
+  }
+  if (o.kind === 'module' && o.integrity && r.body !== undefined && !K.integrityMatches(o.integrity, r.body)) r = { error: 'net::ERR_FAILED' };
   if (r.body !== undefined && (o.kind === 'script' || o.kind === 'stylesheet' || (o.kind === 'module' && mimeOf({ list: lowerHeaders(r.headers || []) })?.essence !== 'application/wasm'))) r.body = unbom(r.body);
   const id = ++fetchSeq;
   inflight.set(id, cb);
@@ -1106,7 +1120,8 @@ Object.defineProperty(G, 'fetchLater', { value: function fetchLater(input, init 
   const bytes = url.length + (body?.length || 0) + headers.reduce((n, [k,v]) => n + k.length + v.length, 0);
   if (deferredBytes + bytes > 65536) fail('QuotaExceededError', 'Deferred fetch queue is full');
   deferredBytes += bytes;
-  $.post('deferFetch', JSON.stringify({ id, url, method, headers, body, redirect, credentials, mode, referrer, policy, cache, integrity }));
+  const allowedByPolicy = requestAllowed('connect', url);
+  if (allowedByPolicy) $.post('deferFetch', JSON.stringify({ id, url, method, headers, body, redirect, credentials, mode, referrer, policy, cache, integrity }));
   const state = { activated: false };
   const result = Object.create(FetchLaterResult.prototype);
   hide(result, FLR, state);
@@ -1116,7 +1131,7 @@ Object.defineProperty(G, 'fetchLater', { value: function fetchLater(input, init 
     sig[ALGOS].delete(cancel);
     deferredBytes -= bytes;
     state.activated = activate;
-    $.post('finishDeferred', JSON.stringify({ id, activate }));
+    if (allowedByPolicy) $.post('finishDeferred', JSON.stringify({ id, activate }));
   };
   const cancel = () => finish(false);
   sig[ALGOS].add(cancel);
@@ -1244,8 +1259,9 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
     const total = () => { const n = s.headers.some(h => h[0] === 'content-encoding') ? 0 : +(headerGet({ list: s.headers }, 'content-length') || 0); return Number.isFinite(n) ? n : 0; };
     if (s.sync) {
       let r;
-      if (/^(data|blob):/.test(s.target)) r = (/^data:/.test(s.target) ? dataURL(s.target) : blobResponse(s.target, s.method, undefined, s.blob)) || { error: 'bad' };
-      else r = K.ask('load', { ...ask, timeout: s.timeout });
+      if (/^(data|blob):/.test(s.target)) r = !requestAllowed('connect', s.target) ? { error: 'csp' } : (/^data:/.test(s.target) ? dataURL(s.target) : blobResponse(s.target, s.method, undefined, s.blob)) || { error: 'bad' };
+      else r = requestAllowed('connect', s.target) ? K.ask('load', { ...ask, timeout: s.timeout }) : { error: 'csp' };
+      if (!r.error && r.url && !requestAllowed('connect', s.target, r.url)) r = { error: 'csp' };
       if (r.cookies) K.cookiesNow(r.cookies);
       if (r.error) { s.sending = false; s.state = 4; noResponse(s); if (r.error === 'timeout') xhrFailed(x, 'timeout', ['TimeoutError', `Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${s.target}'.`]); xhrFailed(x, 'error', ['NetworkError', `Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${s.target}'.`]); }
       head(r);
@@ -1347,44 +1363,69 @@ onHandlers(XMLHttpRequest.prototype, ['readystatechange']);
 for (const [k, v] of [['UNSENT', 0], ['OPENED', 1], ['HEADERS_RECEIVED', 2], ['LOADING', 3], ['DONE', 4]]) for (const o of [XMLHttpRequest, XMLHttpRequest.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
 tag(XMLHttpRequest, 'XMLHttpRequest');
 class EventSource extends EventTarget {
-  constructor(u, o = {}) {
+  constructor(u, o = undefined) {
+    need(1, arguments, "'EventSource'");
+    if (o !== undefined && o !== null && typeof o !== 'object' && typeof o !== 'function') throw new TypeError("Failed to construct 'EventSource': The provided value is not of type 'EventSourceInit'.");
+    let url;
+    const given = usv(u);
+    try { url = new URL(given, K.baseURL()).href; } catch { fail('SyntaxError', `Failed to construct 'EventSource': Cannot open an EventSource to '${given}'. The URL is invalid.`); }
     super();
-    hide(this, '_s', { url: new URL(str(u), K.baseURL()).href, state: 0, last: '', retry: 3000, id: 0, timer: 0, with: !!o.withCredentials });
+    // last: the last event ID string; buffer: what the latest id field set.
+    hide(this, '_s', { url, origin: '', state: 0, last: '', buffer: '', retry: 3000, id: 0, timer: 0, with: !!o?.withCredentials });
     this._open();
   }
   get url() { return this._s.url; } get readyState() { return this._s.state; } get withCredentials() { return this._s.with; }
   _open() {
     const s = this._s;
-    let text = '', bytes = '', type = '', data = [];
-    const again = () => { if (s.state === 2) return; s.state = 0; fireSimple(this, 'error'); if (s.state === 0) s.timer = setTimeout(() => this._open(), s.retry); };
+    let bytes = '', type = '', data = [], first = true;
+    // The connection was lost: try again, unless the error handler closes.
+    const again = () => { if (s.state === 2) return; s.state = 0; fireSimple(this, 'error'); if (s.state === 0) s.timer = setTimeout(() => { if (s.state === 0) this._open(); }, s.retry); };
+    // No use trying again.
+    const give = () => { s.state = 2; cancelLoad(s.id); fireSimple(this, 'error'); };
     const line = l => {
       if (l === '') {
-        if (data.length) fire(this, new MessageEvent(type || 'message', { data: data.join('\n'), origin: new URL(s.url).origin, lastEventId: s.last }));
+        s.last = s.buffer;
+        if (data.length) fire(this, new MessageEvent(type || 'message', { data: data.join('\n'), origin: s.origin, lastEventId: s.last }));
         type = ''; data = [];
         return;
       }
       const m = /^([^:]*)(?:: ?([\s\S]*))?$/.exec(l), v = m[2] || '';
-      if (m[1] === 'data') data.push(v); else if (m[1] === 'event') type = v; else if (m[1] === 'id') s.last = v; else if (m[1] === 'retry' && /^\d+$/.test(v)) s.retry = +v;
+      if (m[1] === 'data') data.push(v); else if (m[1] === 'event') type = v; else if (m[1] === 'id') { if (!v.includes('\0')) s.buffer = v; } else if (m[1] === 'retry' && /^\d+$/.test(v)) s.retry = +v;
     };
-    s.id = loadURL({ kind: 'eventsource', url: s.url, method: 'GET', headers: [['cache-control', 'no-cache'], ...(s.last ? [['last-event-id', s.last]] : [])], body: null, credentials: s.with ? 'include' : 'same-origin' }, r => {
+    // Whole lines only, so no character is cut in half.
+    const read = end => {
+      let cut = Math.max(bytes.lastIndexOf('\n'), bytes.lastIndexOf('\r', bytes.length - 2));
+      if (end && bytes.endsWith('\r')) cut = bytes.length - 1;
+      if (cut < 0) return;
+      let ready = unutf8(bytes.slice(0, cut + 1));
+      bytes = bytes.slice(cut + 1);
+      if (first) { first = false; if (ready.charCodeAt(0) === 0xfeff) ready = ready.slice(1); }
+      for (const l of ready.replace(/\r\n?/g, '\n').split('\n').slice(0, -1)) { if (s.state === 2) return; line(l); }
+    };
+    // Only these schemes can be fetched at all.
+    if (!/^(https?|data|blob):/.test(s.url)) { queueTask(() => { if (s.state !== 2) give(); }); return; }
+    let id = '';
+    for (const b of utf8(s.last)) id += String.fromCharCode(b);
+    s.buffer = s.last;
+    s.id = loadURL({ kind: 'eventsource', stream: true, url: s.url, method: 'GET', headers: id ? [['last-event-id', id]] : [], body: null, mode: 'cors', cache: 'no-store', credentials: s.with ? 'include' : 'same-origin' }, r => {
       if (s.state === 2) return;
       if (r.status !== undefined) {
-        if (r.status !== 200 || !/^text\/event-stream/i.test((r.headers.find(h => lc(h[0]) === 'content-type') || [])[1] || '')) { s.state = 2; $.post('cancel', JSON.stringify({ id: s.id })); inflight.delete(s.id); fireSimple(this, 'error'); return; }
+        const type = mimeOf({ list: lowerHeaders(r.headers || []) })?.essence;
+        if (r.status !== 200 || type !== 'text/event-stream') { give(); return; }
+        s.origin = new URL(r.url || s.url).origin;
         s.state = 1;
         fireSimple(this, 'open');
+        // A data: or blob: URL comes whole.
+        if (r.more === undefined && s.state === 1) { bytes = r.body || ''; read(true); again(); }
         return;
       }
-      if (r.chunk === undefined) { again(); return; }
-      bytes += r.chunk;
-      // whole lines only, so no character is cut in half
-      const cut = Math.max(bytes.lastIndexOf('\n'), bytes.lastIndexOf('\r', bytes.length - 2));
-      if (cut < 0) return;
-      const ready = unutf8(bytes.slice(0, cut + 1));
-      bytes = bytes.slice(cut + 1);
-      for (const l of ready.replace(/\r\n?/g, '\n').split('\n').slice(0, -1)) { line(l); if (s.state === 2) return; }
+      if (r.chunk !== undefined) { bytes += r.chunk; read(false); return; }
+      if (r.refused) { give(); return; }
+      read(true);
+      again();
     });
   }
-  close() { const s = this._s; if (s.state === 2) return; s.state = 2; clearTimeout(s.timer); inflight.delete(s.id); $.post('cancel', JSON.stringify({ id: s.id })); }
+  close() { const s = this._s; if (s.state === 2) return; s.state = 2; clearTimeout(s.timer); cancelLoad(s.id); }
 }
 onHandlers(EventSource.prototype, ['open', 'message', 'error']);
 for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSED', 2]]) for (const o of [EventSource, EventSource.prototype]) Object.defineProperty(o, k, { value: v, enumerable: true });
@@ -1419,6 +1460,12 @@ class WebSocket extends EventTarget {
       else if (r.failed !== undefined) { s.state = 3; fireSimple(this, 'error'); }
       else if (r.closed) { s.state = 3; fire(this, new CloseEvent('close', { code: r.closed.code, reason: r.closed.reason, wasClean: r.closed.clean })); }
     });
+    if (!requestAllowed('connect', s.url)) {
+      s.state = 3;
+      inflight.delete(s.id);
+      queueTask(() => { fireSimple(this, 'error'); fire(this, new CloseEvent('close', { code: 1006, reason: '', wasClean: false })); });
+      return;
+    }
     $.post('socket', JSON.stringify({ id: s.id, url: s.url, protocols: list }));
   }
   get url() { return wsOf(this).url; }

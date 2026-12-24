@@ -237,7 +237,7 @@ export const answer = async (network, frame, o) => {
     case 'decompress': return unpack(o.format, Buffer.from(o.bytes, 'latin1'), o.last);
     case 'cryptoCapabilities': return cryptoCapabilities(o.name, o.query);
     case 'crypto': return subtle(frame.page.context, o);
-    case 'hash': return { hash: createHash('sha' + o.bits).update(o.text).digest('base64') };
+    case 'hash': return { hash: createHash('sha' + o.bits).update(o.latin1 ? Buffer.from(o.text, 'latin1') : o.text).digest('base64') };
     case 'intl': return intl(o);
     case 'editing': return { text: readFileSync(join(frame.page.browser.assets, 'editing.js'), 'utf8') };
     case 'font': return fontFor(o);

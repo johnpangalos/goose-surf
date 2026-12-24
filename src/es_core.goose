@@ -382,6 +382,9 @@ struct RememberedSize {
     inline_size: f64 = -1.0, block_size: f64 = -1.0,
     offscreen: bool = false, placed: bool = false,
     selected: bool = false, next_selected: bool = false,
+    // What contentvisibilityautostatechange last said: 0 nothing yet,
+    // 1 the contents show, 2 they're skipped.
+    told: i32 = 0,
 }
 struct ParserForm { control: i64, owner: i64 }
 struct DNodeExt {
@@ -404,6 +407,7 @@ struct DNodeExt {
     value: i32 = -1,     // live control value (string id), -1 when pristine
     sx: f64 = 0.0,       // scroll offsets
     sy: f64 = 0.0,
+    states: i32 = -1,    // first of the names :state() and the like ask for, in es.state_names
 }
 struct DNode {
     kind: u8 = 0,
@@ -436,6 +440,7 @@ const NS_SEL_DIRTY: i64 = 8;
 const NS_SCRIPT_DONE: i64 = 16;
 const NS_INDETERMINATE: i64 = 32;
 const NS_FORM_ASSOC: i64 = 64;
+const NS_DESIGN_MODE: i64 = 128; // a document whose designMode is on
 const NS_DOM_IMAGE: i64 = 16384; // SVG image loaded by the DOM rather than the CSS image cache
 const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML document
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
@@ -577,7 +582,7 @@ struct CssHint { prop: i64, v: CVal, name: i64 = -1 }
 // fabs: its font size came from a length, not from a keyword
 // Values are immutable once shared. Each node still owns its Style and pseudos.
 struct MotionValue { previous: i32 = -1, prop: i32, value: CVal }
-struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1 }
+struct StyleExtra { alignment: i32 = -1, full: i32 = -1, underlying: i32 = -1, try_priority: i32 = 0, zoom: f64 = 1.0, before: i32 = -1, after: i32 = -1, marker: i32 = -1, first_line: i32 = -1, backdrop: i32 = -1, bare_before: i32 = -1, bare_after: i32 = -1, destination: i32 = -1, details_content: i32 = -1 }
 // Bits of Style.math_flags: math-style: compact, and math-shift: compact.
 const MATH_COMPACT: i64 = 1;
 const MATH_LOW: i64 = 2;
@@ -770,6 +775,9 @@ struct LBox {
 // k: 1 text, 2 inline box. s/n is a range of es.ltext; d0/dn of the DOM text.
 struct HighlightSpan { pe: i64, lo: i64, hi: i64, next: i64 }
 struct HighlightStyle { st: i64 = -1, fg: bool = false, bg: bool = false, shadow: bool = false, recolor: bool = false }
+struct HighlightPart { lo: i64, hi: i64, st: HighlightStyle, default_target: bool = false }
+struct DecorationTint { lo: i64, hi: i64, color: i64 }
+struct DecorationLayer { style: i64 = -1, owner: i64 = -1, metrics: i64 = -1 }
 // A hanging end contributes ink and selection geometry but no scroll
 // range. Negative for a left overhang. Fits before the aligned coordinates.
 struct Frag { k: u8, box: i32, st: i32 = -1, hang: f32 = 0.0, x: f64, y: f64, w: f64, h: f64, base: f64 = 0.0, s: i32 = 0, n: i32 = 0, d0: i32 = 0, dn: i32 = 0, rev: bool = false, lo: bool = false, ro: bool = false, trim_start: bool = false, cut: i32 = -1 }
@@ -1143,6 +1151,7 @@ root struct Es {
     parsers: i64[>..] = [],   // stacks of the parsers of documents not shown
     compile_world: i64 = 0,
     world: i64 = 0,           // world of the CDP call under way
+    codegen_exempt: i64 = 0,  // a debugger evaluation is running
     handle_worlds: i64[>..] = [],
     mod_out: i64[>..] = [],   // see compile_module_source
     rejects: i64[>..] = [],   // promises rejected with nothing handling them yet
@@ -1302,10 +1311,14 @@ root struct Es {
     hp_an: i64[>..] = [],
     hp_av: i64[>..] = [],
     hp_scripting: bool = true,
-    hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1,
+    hp_annotation: i64 = -1, hp_encoding: i64 = -1, hp_color: i64 = -1, hp_face: i64 = -1, hp_is: i64 = -1, hp_autofocus: i64 = -1, hp_nonce: i64 = -1,
     doc_quirks: bool = true,
     doc_lang: i64 = -1,
     slot_pool: i64[>..] = [],
+    // Each node's custom states (and a document's view transition), as lists.
+    state_names: i64[>..] = [],
+    state_next: i64[>..] = [],
+    free_state: i64 = -1,
     doc_limited: bool = false, // the document's doctype is nearly one for quirks mode
     tag_codes: dictionary<i64, i64> = dictionary<i64, i64> {},
     svg_tags: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1412,6 +1425,9 @@ root struct Es {
     doc_h: f64 = 0.0,
     rect_flat: bool = false, // rectangles come as they are before transforms
     rect_out: f64[>..] = [],
+    // hit testing for elementsFromPoint: go on past a hit, noting every node
+    hit_all: bool = false,
+    hits: i64[>..] = [],
     tforms: TForm[>..] = [],
     cur_tf: i64 = -1,
     form3: Form3[>..] = [], tm3: f64[16] = [0.0; 16], org_z: f64 = 0.0, tm_motion: bool = false,
@@ -1445,7 +1461,8 @@ root struct Es {
     named_rules: CssNamedRule[>..] = [],
     // the rules in es.act by what they ask of an element: the first with a
     // key, and for each rule the next
-    rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
+    rule_first: dictionary<i64, i64> = dictionary<i64, i64> {}, rule_next: i64[>..] = [], vt_pes: i64[>..] = [], // the ::view-transition-*() the rules name
+    rule_pes: dictionary<i64, i64> = dictionary<i64, i64> {},
     rule_stale: bool = true,
     // container queries: the one being read, the sizes of containers (node,
     // width, height) at the last layout, and the one being asked
@@ -1556,7 +1573,10 @@ root struct Es {
     // the lines left before a box is cut short, and the last of those
     clamp: LineClamp = LineClamp {},
     hi_at: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_spans: HighlightSpan[>..] = [],
-    hi_measured: i64 = -1, hi_walk: i64[>..] = [], hi_pe: i64 = -1, hi_used: bool = false, hi_recolor: bool = false,
+    hi_measured: i64 = -1, hi_walk: i64[>..] = [],
+    // Stacks for painting, which recurses: each user drops what it pushed.
+    hi_parts: HighlightPart[>..] = [], hi_layers: HighlightStyle[>..] = [], deco_tints: DecorationTint[>..] = [], deco_layers: DecorationLayer[>..] = [],
+    hi_pe: i64 = -1, hi_used: bool = false, hi_recolor: bool = false,
     hi_cached: dictionary<i64, i64> = dictionary<i64, i64> {}, hi_styles: HighlightStyle[>..] = [],
     sel_at: dictionary<i64, i64> = dictionary<i64, i64> {}, sel_lo: i64[>..] = [], sel_hi: i64[>..] = [],
     damage_clock: i64 = 0, damage_samples: PaintSample[>..] = [],
@@ -1697,7 +1717,7 @@ root struct Es {
     chan: Chan = Chan { on: false, k: 0, a: 0.0, b: 0.0, c: 0.0, al: 0.0 }, col_cur: i64 = 255, col_night: bool = false, col_any: bool = false,
     col_names: i64[>..] = [], col_light: dictionary<i64, i64> = dictionary<i64, i64> {}, col_dark: dictionary<i64, i64> = dictionary<i64, i64> {},
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
-    pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
+    pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [], case_out: u16[>..] = [], case_l: i64[>..] = [], case_n: i64[>..] = [], case_m: i64[>..] = [], case_ci: i64[>..] = [], case_cased: i64[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     ascii1_atom: i32[128] = [-1; 128], kw_atom: i32[52] = [-1; 52],
@@ -4481,6 +4501,13 @@ fn nd_ext_at(es: Es&, n: i64) -> i64 {
 }
 fn nd_ext_free(es: Es&, x: i64) {
     if x < 0 { return; }
+    var s: i64 = es.node_ext[x].states;
+    while s >= 0 {
+        let next = es.state_next[s];
+        es.state_next[s] = es.free_state;
+        es.free_state = s;
+        s = next;
+    }
     es.node_ext[x] = DNodeExt { content: es.free_node_ext };
     es.free_node_ext = x as i32;
 }
@@ -4495,6 +4522,43 @@ fn nd_slot_start(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x <
 fn nd_slot_len(es: const Es&, n: i64) -> i64 { let x = es.nodes[n].ext; if x < 0 { return 0; } return es.node_ext[x].slot_len; }
 fn nd_slot_manual(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].slot_manual; }
 fn nd_shadow_closed(es: const Es&, n: i64) -> bool { let x = es.nodes[n].ext; if x < 0 { return false; } return es.node_ext[x].shadow_closed; }
+fn nd_has_state(es: const Es&, n: i64, name: i64) -> bool {
+    let x = es.nodes[n].ext;
+    if x < 0 { return false; }
+    var s: i64 = es.node_ext[x].states;
+    while s >= 0 {
+        if es.state_names[s] == name { return true; }
+        s = es.state_next[s];
+    }
+    return false;
+}
+// Give node n the state named by an atom, or take it away; did that change it?
+fn nd_set_state(es: Es&, n: i64, name: i64, on: bool) -> bool {
+    if nd_has_state(es, n, name) == on { return false; }
+    let x = nd_ext_at(es, n);
+    if on {
+        var s = es.free_state;
+        if s >= 0 {
+            es.free_state = es.state_next[s];
+            es.state_names[s] = name;
+        } else {
+            s = es.state_names.len;
+            es.state_names.push(name);
+            es.state_next.push(-1);
+        }
+        es.state_next[s] = es.node_ext[x].states;
+        es.node_ext[x].states = s as i32;
+        return true;
+    }
+    var prev: i64 = -1;
+    var s: i64 = es.node_ext[x].states;
+    while es.state_names[s] != name { prev = s; s = es.state_next[s]; }
+    if prev < 0 { es.node_ext[x].states = es.state_next[s] as i32; }
+    else { es.state_next[prev] = es.state_next[s]; }
+    es.state_next[s] = es.free_state;
+    es.free_state = s;
+    return true;
+}
 // Consecutive import ranges for a single stylesheet owner.
 fn clear_sheet_sources(es: Es&, n: i64) {
     var key = n << 32;
@@ -4532,6 +4596,7 @@ fn st_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x <
 fn st_marker(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].marker; }
 fn st_first_line(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].first_line; }
 fn st_backdrop(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].backdrop; }
+fn st_details_content(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].details_content; }
 fn st_bare_before(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_before; }
 fn st_bare_after(es: const Es&, st: i64) -> i64 { let x = es.styles[st].extra; if x < 0 { return -1; } return es.style_ext[x].bare_after; }
 fn st_set_full(es: Es&, st: i64, v: i64) { if v < 0 && es.styles[st].extra < 0 { return; } let at = st_ext_at(es, st); es.style_ext[at].full = v as i32; }

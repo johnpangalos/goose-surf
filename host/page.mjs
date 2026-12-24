@@ -1660,6 +1660,12 @@ export class Page {
         const value = name === 'setDOMStorageItem' ? p.value : null;
         if ((name !== 'clear' && typeof key !== 'string') ||
             (name === 'setDOMStorageItem' && typeof value !== 'string')) throw new Error('Invalid storage item');
+        if (value !== null) {
+          // Ten MiB an area, at two bytes a UTF-16 code unit, as for setItem.
+          let used = key.length + value.length;
+          for (const [k, v] of stores.get(origin) ?? []) if (k !== key) used += k.length + v.length;
+          if (used > 5 * 1024 * 1024) throw new Error('Setting the value exceeded the quota');
+        }
         this.browser.changeStorage(this.context, isLocalStorage ? null : this, origin, {key, value});
         return {};
       }

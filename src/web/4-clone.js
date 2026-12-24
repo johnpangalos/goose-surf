@@ -165,9 +165,8 @@ const serialize = (value, transfer = [], what = '', forStorage = false) => {
       const c = t[CV];
       if (c.detached) notCloned('An OffscreenCanvas is detached and could not be transferred.');
       if (c.context) notCloned('An OffscreenCanvas with a rendering context could not be transferred.');
-      const w = c.w, h = c.h;
-      c.detached = true; c.w = 0; c.h = 0;
-      list[i] = ['C', w, h];
+      const w = c.w, h = c.h, port = K.unlinkOffscreen(t);
+      list[i] = ['C', w, h, port && undock(port)];
     } else list[i] = moveStream(t);
   });
   return { root, list, ports };
@@ -202,7 +201,7 @@ const deserialize = ({ root, list, ports }, copyBuffers = false) => {
       }
       case 'FL': { const arr = []; o = made[at] = fileList(arr); for (const f of e[1]) arr.push(val(f)); return o; }
       case 'B': return made[at] = CLONES.ImageBitmap[1]([e[1], e[2], e[3]]);
-      case 'C': return made[at] = new OffscreenCanvas(e[1], e[2]);
+      case 'C': o = made[at] = new OffscreenCanvas(e[1], e[2]); if (e[3]) K.linkOffscreen(o, dock(e[3])); return o;
       case 'X':
         if (!CLONES[e[1]]) notCloned('Interface unavailable in this realm.');
         return made[at] = CLONES[e[1]][1](e[2]);
@@ -271,6 +270,7 @@ const wireEntry = e => {
     case 'X': return wirePlatform(e, btoa);
     case 'B': return ['B', e[1], e[2], btoa(e[3])];
     case 'P': return ['P', ship(e[1])];
+    case 'C': return ['C', e[1], e[2], e[3] && ship(e[3])];
     case 'Z': return ['Z', ...e.slice(1).map(x => (typeof x === 'object' ? ship(x) : x))];
     case 'D': return ['D', Number.isNaN(e[1]) ? null : e[1]];
     default: return e;
@@ -284,6 +284,7 @@ const unwire = text => {
       case 'X': return wirePlatform(e, atob);
       case 'B': return ['B', e[1], e[2], atob(e[3])];
       case 'P': return ['P', land(e[1])];
+      case 'C': return ['C', e[1], e[2], e[3] && land(e[3])];
       case 'Z': return ['Z', ...e.slice(1).map(x => (typeof x === 'object' ? land(x) : x))];
       default: return e;
     }

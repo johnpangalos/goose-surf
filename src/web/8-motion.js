@@ -574,7 +574,7 @@ const lengthParts = t => {
 };
 // Filter functions pair up; what one list lacks is the other's doing nothing.
 const FILTER_REST = { brightness: '1', contrast: '1', saturate: '1', opacity: '1', grayscale: '0', sepia: '0', invert: '0', 'hue-rotate': '0deg', blur: '0px', 'drop-shadow': 'rgba(0, 0, 0, 0) 0px 0px 0px' };
-const filterList = t => {
+const filterFunctions = t => {
   if (t === 'none') return [];
   const out = [];
   for (const m of t.matchAll(/([a-z-]+)\(((?:[^()]|\([^()]*\))*)\)/gi)) {
@@ -605,7 +605,7 @@ const filterList = t => {
   return out;
 };
 const mixFilter = (a, b, p, accumulate = false) => {
-  const x = filterList(a), y = filterList(b);
+  const x = filterFunctions(a), y = filterFunctions(b);
   if (!x || !y) return null;
   const n = Math.max(x.length, y.length), out = [];
   for (let i = 0; i < n; i++) {
@@ -997,11 +997,35 @@ const geometryPlan = (prop, a, b) => {
 // zero shadows of the corresponding type. Inset and outer shadows cannot
 // interpolate with one another, even if other pairs in the list match.
 const shadowProperty = p => p === 'text-shadow' || p === 'box-shadow';
+const strokeLength = p => p === 'stroke-width' || p === 'stroke-dashoffset' || p === 'stroke-dasharray';
 const computedPaint = (el, pe, prop, text) => {
+  // A position mixes as two offsets from the top left, keywords as percentages.
+  if (text && prop === 'object-position') {
+    const wide = lc(text);
+    if (wide === 'inherit') {
+      const from = pe ? el : el.parentElement;
+      return from ? COMPUTED.underlying(from, prop, '') : computedPaint(el, pe, prop, 'initial');
+    }
+    if (wide === 'initial' || wide === 'unset') text = CSSP.PROPS.get(prop).initial;
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
+  }
   if (shadowProperty(prop)) return COMPUTED.shadow(el, pe, prop, text);
   if (originProperty(prop) || prop === 'mask-position' || prop === 'transform' && /(?:\dem\b|\drem\b|\d(?:v[wh]|ex|ch)\b|calc\()/i.test(text))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
-  if (text && (prop === 'color' || prop.endsWith('-color') || prop === 'fill' || prop === 'stroke') &&
+  if (strokeLength(prop)) return COMPUTED.shadow(el, pe, prop, text);
+  if (text && prop === 'background-position') {
+    if (text === 'inherit') return el.parentElement ? COMPUTED.position(el.parentElement, '') : '0% 0%';
+    return COMPUTED.position(el, pe, /^(?:initial|unset)$/i.test(text) ? '0% 0%' : text);
+  }
+  // Filter lengths mix in pixels.
+  if (text && (prop === 'filter' || prop === 'backdrop-filter') && /\(\s*[^()]*(?:\d(?:[a-z]*(?:em|ex|ch|ic|lh)|r?cap|[sld]?v[a-z]+|cq[a-z]+|pt|pc|in|cm|mm|q)\b|(?:calc|min|max|clamp)\()/i.test(text))
+    return COMPUTED.computeFor(el, pe, prop, text) || text;
+  // Paints mix as colors, however they are written.
+  if (text && (prop === 'fill' || prop === 'stroke') && !/^rgba?\([\d., ]*\)$/.test(text)) {
+    const value = COMPUTED.computeFor(el, pe, prop, text) || text;
+    return lc(value) === 'currentcolor' ? $.style(el, 'color', pe) : value;
+  }
+  if (text && (prop === 'color' || prop.endsWith('-color')) &&
       (prop === 'accent-color' || /^(?:currentcolor|color-mix\(|(?:color|rgba?|hsla?|hwb|lch|lab|oklch|oklab)\(from\s)/i.test(text)))
     return COMPUTED.computeFor(el, pe, prop, text) || text;
   return text;
@@ -1206,6 +1230,8 @@ const mix = (prop, a, b, p) => {
   if (t === null || prop !== 'clip-path' && prop !== 'shape-outside') return t;
   return t.replace(/\b(?:circle|ellipse)\([^)]*?(?=\)| at )/g, above0).replace(/ round ([^)]*)/g, (m, r) => { const s = above0(r); return /[1-9]/.test(s) ? ' round ' + s : ''; });
 };
+// normal spacing is a zero length when it mixes with another value.
+const spacingValue = (prop, v) => v === 'normal' && (prop === 'letter-spacing' || prop === 'word-spacing') ? '0px' : v;
 const mixed = (prop, a, b, p) => {
   if (a === b) {
     if (a === 'Infinitypx') return '3.35544e+07px';
@@ -1213,6 +1239,8 @@ const mixed = (prop, a, b, p) => {
     return a;
   }
   if (prop === 'fit-tolerance') return mixUnitToken(a, b, p, true);
+  a = spacingValue(prop, a);
+  b = spacingValue(prop, b);
   // Anchor distances depend on the current containing block and tree
   // scope. Keep both queries live until layout resolves the length.
   if ((a.includes('anchor(') || b.includes('anchor(') || a.includes('anchor-size(') || b.includes('anchor-size(')) &&
@@ -1349,7 +1377,7 @@ const mixed = (prop, a, b, p) => {
     }
     return `rect(${out.join(', ')})`;
   }
-  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position') {
+  if (prop === 'background-size' || prop === 'mask-size' || prop === 'mask-position' || prop === 'background-position' || prop === 'object-position') {
     return mixRepeatableList(prop, a, b, p, prop.endsWith('-size'));
   }
   if (/^(?:mask|border)-border-(?:width|outset|slice)$|^border-image-(?:width|outset|slice)$/.test(prop)) {
@@ -1383,6 +1411,22 @@ const mixed = (prop, a, b, p) => {
   }
   if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
   if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
+  if (prop === 'stroke-dasharray') {
+    if (a === 'none' || b === 'none') return null;
+    const la = CSSP.splitList(a), lb = CSSP.splitList(b);
+    const n = (la.length * lb.length) / gcdInt(la.length, lb.length);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const plan = coordinatePlan(la[i % la.length].trim(), lb[i % lb.length].trim(), true, false);
+      if (!plan) return null;
+      out.push(plan(p));
+    }
+    return out.join(', ');
+  }
+  if (prop === 'stroke-width' || prop === 'stroke-dashoffset') {
+    const plan = coordinatePlan(a, b, prop === 'stroke-width', false);
+    if (plan) return plan(p);
+  }
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
   if (modernColors.test(a) || modernColors.test(b)) {
@@ -1975,7 +2019,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     return plan ? plan(1) : extra;
   }
   if (k === 'offset-rotate') return addOffsetTurn(base, extra);
-  if (offsetPosition(k)) {
+  if (offsetPosition(k) || k === 'object-position') {
     const plan = positionPlan(base, extra, true);
     return plan ? plan(1) : extra;
   }
@@ -1997,6 +2041,7 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     }
     return base + ' ' + extra;
   }
+  if (k === 'stroke-dasharray') return extra;
   if (k === 'aspect-ratio') {
     const parseR = s => {
       const auto = s.startsWith('auto ');
@@ -2010,6 +2055,8 @@ const compositeValue = (k, base, extra, op, target, pe = '') => {
     if (ra && rb && ra.auto === rb.auto) return (ra.auto ? 'auto ' : '') + round(ra.r * rb.r, 6) + ' / 1';
     return extra;
   }
+  base = spacingValue(k, base);
+  extra = spacingValue(k, extra);
   const numbers = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
   const x = numbers.exec(base), y = numbers.exec(extra);
   if (x && y && x[2] === y[2]) {
@@ -2104,7 +2151,7 @@ const frameLonghands = (s, text, rawProps) => {
   // The cascade keeps some shorthands as tokens as well as expanding
   // their native longhands. Reapplying that token after interpolation
   // would overwrite the sampled longhands with a discrete jump.
-  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space'))) {
+  for (const [k, v] of [...seen]) if (!k.startsWith('--') && (!COMPUTED.native(k) || (CSSP.SHORTS.has(k) && k !== 'white-space' && k !== 'background-position'))) {
     seen.delete(k);
     for (const [p, t] of COMPUTED.keyframed(s.target, k, v, s.pseudo || '')) seen.set(p, t);
   }
@@ -2126,7 +2173,7 @@ const frameValue = (target, p, text) => {
   if (p === 'background-size') return COMPUTED.computeFor(target, '', p, text) || text;
   if (p === 'transform') return text.replace(/\btranslate\(([^,()]+),\s*0(?:px)?\)/gi, 'translate($1)');
   if ((p === 'filter' || p === 'backdrop-filter') && text.includes('drop-shadow(')) {
-    const parts = filterList(text);
+    const parts = filterFunctions(text);
     if (parts && parts.length) return parts.map(([fn, value]) => fn + '(' + value + ')').join(' ');
   }
   return text;
@@ -3326,7 +3373,7 @@ const dispatchMotion = () => {
   }
   for (const {a, type, elapsed} of events) {
     const st = a[MOTION], css = st.kind === 'css';
-    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || '', elapsedTime:elapsed / 1000 };
+    const init = { bubbles:true, animation:a, pseudoElement:boxPseudo(st.box) || st.transitionPseudo || '', elapsedTime:elapsed / 1000 };
     if (css) init.animationName = st.name;
     else init.propertyName = st.name;
     fire(st.target, css ? new AnimationEvent(type, init) : new TransitionEvent(type, init));

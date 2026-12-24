@@ -37,6 +37,40 @@ class TextTrackCue extends EventTarget {
 }
 onHandlers(TextTrackCue.prototype, ['enter', 'exit']);
 tag(TextTrackCue, 'TextTrackCue');
+// WebVTT cue text parsing and DOM construction rules.
+const cueRefs = s => (s.includes('&') ? htmlDocument(`<body><textarea>x${s.replace(/</g, '&lt;')}</textarea>`, 'about:blank').body.firstChild.textContent.slice(1) : s);
+const CUE_TAGS = { c: 'span', i: 'i', b: 'b', u: 'u', ruby: 'ruby', rt: 'rt', v: 'span', lang: 'span' };
+const vttStamp = t => {
+  const two = (n, w = 2) => String(n).padStart(w, '0');
+  const ms = Math.round(t * 1000);
+  return `${two(Math.floor(ms / 3600000))}:${two(Math.floor(ms / 60000) % 60)}:${two(Math.floor(ms / 1000) % 60)}.${two(ms % 1000, 3)}`;
+};
+const cueFragment = text => {
+  const fragment = document.createDocumentFragment(), open = [];
+  const current = () => (open.length ? open[open.length - 1].node : fragment);
+  for (const [token] of text.matchAll(/<[^>]*>?|[^<]+/g)) {
+    if (token[0] !== '<') { current().appendChild(document.createTextNode(cueRefs(token))); continue; }
+    const tag = token.slice(1, token.endsWith('>') ? -1 : undefined);
+    if (tag[0] === '/') {
+      const name = tag.slice(1), top = open[open.length - 1]?.name;
+      if (name === top) open.pop();
+      else if (name === 'ruby' && top === 'rt') open.length -= 2;
+    } else if (/^[0-9]/.test(tag)) {
+      const time = /[\t\n\f\r ]/.test(tag) ? NaN : parseVttTime(tag);
+      if (Number.isFinite(time)) current().appendChild(document.createProcessingInstruction('timestamp', vttStamp(time)));
+    } else {
+      const [, name, classes, rest] = /^([^\t\n\f .]*)((?:\.[^\t\n\f .]*)*)([\s\S]*)$/.exec(tag);
+      if (!Object.hasOwn(CUE_TAGS, name) || (name === 'rt' && open[open.length - 1]?.name !== 'ruby')) continue;
+      const node = document.createElement(CUE_TAGS[name]);
+      const names = classes.split('.').filter(Boolean).join(' ');
+      if (names) node.setAttribute('class', names);
+      if (name === 'v' || name === 'lang') node.setAttribute(name === 'v' ? 'title' : 'lang', cueRefs(rest).replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, ''));
+      current().appendChild(node);
+      open.push({ name, node });
+    }
+  }
+  return fragment;
+};
 const REGION = $.symbol('vtt region');
 const regionOf = t => { if (!t || !t[REGION]) throw new TypeError('Illegal invocation'); return t[REGION]; };
 const pct0100 = (v, m) => { v = asDouble(v, m); if (v < 0 || v > 100) fail('IndexSizeError', `The value provided (${v}) is outside the range [0, 100].`); return v; };
@@ -70,7 +104,7 @@ class VTTCue extends TextTrackCue {
   get line() { return cueOf(this).line; } set line(v) { cueOf(this).line = v === 'auto' ? v : asDouble(v, 'VTTCue'); }
   get position() { return cueOf(this).position; } set position(v) { const c = cueOf(this); if (v !== 'auto') { v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); } c.position = v; }
   get size() { return cueOf(this).size; } set size(v) { const c = cueOf(this); v = asDouble(v, 'VTTCue'); if (v < 0 || v > 100) fail('IndexSizeError', 'The value provided is outside the range [0, 100].'); c.size = v; }
-  getCueAsHTML() { const f = document.createDocumentFragment(); f.append(this.text.replace(/<[^>]*>/g, '')); return f; }
+  getCueAsHTML() { return cueFragment(cueOf(this).text); }
 }
 for (const k of Object.keys(CUE_WORDS)) Object.defineProperty(VTTCue.prototype, k, { get() { return cueOf(this)[k]; }, set(v) { const c = cueOf(this); v = str(v); if (CUE_WORDS[k].includes(v)) c[k] = v; }, enumerable: true, configurable: true });
 tag(VTTCue, 'VTTCue');
@@ -102,6 +136,36 @@ const parseVttTime = s => {
   if (!m) return NaN;
   return (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
 };
+// A value a setting does not allow leaves the cue's default. Regions are not supported.
+const vttPercent = s => { const n = /^\d+(?:\.\d+)?%$/.test(s) ? parseFloat(s) : NaN; return n <= 100 ? n : NaN; };
+const applyCueSettings = (cue, settings) => {
+  const c = cue[TRACK];
+  for (const setting of settings.split(/[\t\n\f\r ]+/)) {
+    const colon = setting.indexOf(':');
+    if (colon < 1 || colon === setting.length - 1) continue;
+    const name = setting.slice(0, colon), value = setting.slice(colon + 1);
+    const comma = value.indexOf(','), first = comma < 0 ? value : value.slice(0, comma), second = comma < 0 ? null : value.slice(comma + 1);
+    if (name === 'vertical') {
+      if (value === 'rl' || value === 'lr') c.vertical = value;
+    } else if (name === 'line') {
+      const percent = first.endsWith('%');
+      const n = percent ? vttPercent(first) : /^-?\d+(?:\.\d+)?$/.test(first) ? Number(first) : NaN;
+      if (!Number.isFinite(n) || (second !== null && !CUE_WORDS.lineAlign.includes(second))) continue;
+      c.line = n; c.snapToLines = !percent;
+      if (second !== null) c.lineAlign = second;
+    } else if (name === 'position') {
+      const n = vttPercent(first);
+      if (Number.isNaN(n) || (second !== null && !['line-left', 'center', 'line-right'].includes(second))) continue;
+      c.position = n;
+      if (second !== null) c.positionAlign = second;
+    } else if (name === 'size') {
+      const n = vttPercent(value);
+      if (!Number.isNaN(n)) c.size = n;
+    } else if (name === 'align') {
+      if (CUE_WORDS.align.includes(value)) c.align = value;
+    }
+  }
+};
 const parseWebVTT = (text, track) => {
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   if (!/^WEBVTT(?:[ \t]|$)/.test(lines[0] || '')) return false;
@@ -124,46 +188,65 @@ const parseWebVTT = (text, track) => {
     }
     const timing = lines[i++].split('-->');
     const start = parseVttTime(timing[0]);
-    const rest = (timing[1] || '').trim().split(/[ \t]+/);
-    const end = parseVttTime(rest[0] || '');
+    const [, until = '', settings = ''] = /^[ \t\f]*([0-9:.]*)([\s\S]*)$/.exec(timing[1] || '');
+    const end = parseVttTime(until);
     const body = [];
-    while (i < lines.length && lines[i].trim() !== '') body.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() !== '' && !lines[i].includes('-->')) body.push(lines[i++]);
     if (Number.isFinite(start) && Number.isFinite(end)) {
       const cue = new VTTCue(start, end, body.join('\n'));
       cue.id = id;
+      applyCueSettings(cue, settings);
       track.addCue(cue);
     }
   }
   return true;
 };
-const loadTrackElement = el => {
-  const src = $.attr(el, 'src');
-  const st = el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: null, generation: 0 });
-  if (st.loadedSrc === src && st.readyState >= 1) return;
-  const generation = ++st.generation;
-  if (st.loadedSrc !== null) {
-    const cues = el.track[TRACK].all;
-    for (const cue of cues) cue[TRACK].track = null;
-    cues.length = 0;
-    updateActiveCues(el.track);
-  }
-  st.loadedSrc = src;
-  if (!src || el.track.mode === 'disabled') { st.readyState = 0; return; }
-  st.readyState = 1;
-  const url = resolved(src);
-  if (!url) { st.readyState = 3; setTimeout(() => { if (st.generation === generation) fireSimple(el, 'error'); }, 0); return; }
-  G.fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(txt => {
-    if (st.generation !== generation) return;
-    const tr = el.track;
-    if (parseWebVTT(txt, tr)) { st.readyState = 2; fireSimple(el, 'load'); }
-    else { st.readyState = 3; fireSimple(el, 'error'); }
-  }).catch(() => {
-    if (st.generation !== generation) return;
-    st.readyState = 3;
-    fireSimple(el, 'error');
-  });
-};
+// The track processing model. A load starts in a later task, and only for a
+// track of a media element whose mode is not disabled.
 const TRACK_STATE = $.symbol('track state');
+const trackState = el => el[TRACK_STATE] || hide(el, TRACK_STATE, { readyState: 0, loadedSrc: undefined, generation: 0, queued: false });
+const scheduleTrack = el => {
+  const st = trackState(el);
+  if (st.queued) return;
+  st.queued = true;
+  queueTask(() => { st.queued = false; loadTrackElement(el); });
+};
+const dropCues = track => {
+  const cues = track[TRACK].all;
+  for (const cue of cues) cue[TRACK].track = null;
+  cues.length = 0;
+  updateActiveCues(track);
+};
+// A new URL discards what the old one gave, even while the track is disabled.
+const trackSrcChanged = el => {
+  const st = trackState(el);
+  if (st.loadedSrc !== undefined) dropCues(el.track);
+  st.generation++;
+  st.loadedSrc = undefined;
+  st.readyState = 0;
+  scheduleTrack(el);
+};
+const loadTrackElement = el => {
+  const media = $.parent(el);
+  if (!media || docOf(el) !== document || !(media instanceof G.HTMLMediaElement) || el.track.mode === 'disabled') return;
+  const src = $.attr(el, 'src'), st = trackState(el);
+  if (st.loadedSrc === src) return;
+  const generation = ++st.generation;
+  st.loadedSrc = src;
+  st.readyState = 1;
+  const done = ok => {
+    if (st.generation !== generation) return;
+    st.readyState = ok ? 2 : 3;
+    fireSimple(el, ok ? 'load' : 'error');
+  };
+  const url = src && resolved(src);
+  if (!url) { queueTask(() => done(false)); return; }
+  const cors = $.attr(media, 'crossorigin');
+  const options = { mode: cors === null ? 'same-origin' : 'cors', credentials: lc(cors || '') === 'use-credentials' ? 'include' : 'same-origin' };
+  G.fetch(url, options).then(r => r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))).then(text => {
+    if (st.generation === generation) done(parseWebVTT(text, el.track));
+  }).catch(() => done(false));
+};
 class TextTrack extends EventTarget {
   constructor() { illegal(); }
   get cues() { const t = this[TRACK]; return t.mode === 'disabled' ? null : t.cues; }
@@ -175,7 +258,7 @@ class TextTrack extends EventTarget {
     if (!['disabled', 'hidden', 'showing'].includes(v) || v === t.mode) return;
     t.mode = v;
     updateActiveCues(this);
-    if (t.of && v !== 'disabled') loadTrackElement(t.of);
+    if (t.of && v !== 'disabled') scheduleTrack(t.of);
     const l = t.media && t.media[TRACK];
     if (l) setTimeout(() => fireSimple(l, 'change'), 0);
   }
@@ -196,6 +279,7 @@ K.syncTextTracks = media => {
   const view = textTracksOf(media), target = media[TRACK], list = target[TRACK];
   const elements = $.kids(media,true).filter(c => $.name(c) === 'track' && $.ns(c) === 0).map(c => c.track);
   const added = elements.filter(t => !list.includes(t));
+  if (elements.length) K.hasTracks = true;
   const emit = (type, track) => queueTask(() => fire(target, new G.TrackEvent(type, {track})));
   for (const t of list) if (t[TRACK].of && !elements.includes(t)) {
     t[TRACK].media = null;
@@ -208,6 +292,7 @@ K.syncTextTracks = media => {
   for (const t of added) {
     t[TRACK].media = media;
     emit('addtrack',t);
+    if (t.mode !== 'disabled') scheduleTrack(t[TRACK].of);
     if (t[TRACK].of.default) queueTask(() => {
       if (t[TRACK].media !== media || !t[TRACK].of.default || t.mode !== 'disabled') return;
       const group = k => k === 'captions' ? 'subtitles' : k;
@@ -216,6 +301,11 @@ K.syncTextTracks = media => {
     });
   }
   return view;
+};
+// Media elements that arrived whole, with their track children already in them.
+K.syncTracksIn = root => {
+  if ($.kind(root) === 1 && ($.name(root) === 'video' || $.name(root) === 'audio')) K.syncTextTracks(root);
+  for (const media of $.query(root, 'video,audio', true)) if (media instanceof G.HTMLMediaElement) K.syncTextTracks(media);
 };
 Object.defineProperties(G.HTMLMediaElement.prototype, {
   textTracks: { get() { return K.syncTextTracks(this); }, enumerable: true, configurable: true },

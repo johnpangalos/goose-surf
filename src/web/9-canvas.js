@@ -717,6 +717,46 @@ class OffscreenCanvas extends EventTarget {
 onHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored']);
 tag(OffscreenCanvas, 'OffscreenCanvas');
 
+// -- a canvas element's OffscreenCanvas in another global
+// What it draws comes back through a message port that went along with it,
+// after each turn that changed its pixels.
+const linked = new Map(); // OffscreenCanvas -> { port, sent }
+const placeFrame = (el, w, h, buf, clean) => {
+  const c = el[CV];
+  c.pixels = {};
+  c.id = buf ? $.bitmap(w, h, c.id >= 0 ? c.id : undefined, c.pixels) : -1;
+  if (buf) $.putPixels(c.id, buf, w, [0, 0, 0, 0, w, h]);
+  c.w = w; c.h = h; c.clean = clean;
+  $.showImage(el, c.id);
+};
+const sendFrame = (off, link) => {
+  const c = off[CV];
+  if (!c.context) return;
+  if (c.gl2) K.syncGL(c.gl2);
+  const mark = c.id < 0 ? 'none' : c.id + ':' + $.written(c.id);
+  if (mark === link.sent) return;
+  link.sent = mark;
+  let buf = null;
+  if (c.id >= 0) { buf = $.buffer(c.w * c.h * 4, ArrayBuffer.prototype); $.getPixels(c.id, buf, c.w, [0, 0, 0, 0, c.w, c.h]); }
+  link.port.postMessage([c.w, c.h, buf, c.clean], buf ? [buf] : []);
+};
+// Detaches an OffscreenCanvas; returns the port its new owner sends through.
+K.unlinkOffscreen = off => {
+  const c = off[CV], link = linked.get(off);
+  linked.delete(off);
+  hide(off, CV, { id: -1, w: 0, h: 0, clean: true, context: null, el: null, detached: true });
+  if (!c.lent) return link ? link.port : null;
+  const [here, there] = newPorts();
+  here.onmessage = e => placeFrame(c.el, ...e.data);
+  return there;
+};
+K.linkOffscreen = (off, port) => { linked.set(off, { port, sent: '' }); };
+const settledBeforeCanvas = K.settled;
+K.settled = () => {
+  settledBeforeCanvas();
+  for (const [off, link] of linked) sendFrame(off, link);
+};
+
 const rasterSource = (canvas, id, pixels, w, h, clean) => {
   const o = pixels?.[3];
   if (o && clean && canvas instanceof HTMLElement && G.getComputedStyle(canvas).imageOrientation === 'none') {
@@ -724,6 +764,41 @@ const rasterSource = (canvas, id, pixels, w, h, clean) => {
     if (o >= 5) [w, h] = [h, w];
   }
   return { id, pixels, w, h, clean };
+};
+// An SVG image is a drawing: it is painted at whatever size it's wanted.
+// `vector(w, h)` is a source of it that many pixels large.
+const SVG_SIDE = 4096;
+// Lengths it lacks come from its shape and the canvas it's drawn on.
+const svgSize = (i, canvas) => {
+  const [ownW, ownH] = i.own, r = i.ratio;
+  if ((ownW && ownH) || !canvas || !canvas.width || !canvas.height) return [i.w, i.h];
+  if (ownW) return [i.w, r ? i.w / r : canvas.height];
+  if (ownH) return [r ? i.h * r : canvas.width, i.h];
+  if (!r) return [canvas.width, canvas.height];
+  const k = Math.min(canvas.width / r, canvas.height);
+  return [k * r, k];
+};
+const svgSource = (image, i, clean, canvas) => {
+  if (!i.w || !i.h) return null;
+  const [nw, nh] = svgSize(i, canvas);
+  const w = Math.max(1, Math.round(nw)), h = Math.max(1, Math.round(nh));
+  const side = x => Math.max(1, Math.min(SVG_SIDE, Math.round(x) || 1));
+  const vector = (W, H) => {
+    W = side(W); H = side(H);
+    // An animated drawing is painted as it is now.
+    let hit = !i.drawing && i.rasters?.find(r => r.w === W && r.h === H && r.nw === nw && r.nh === nh);
+    if (!hit) {
+      const pixels = {}, id = $.svgBitmap(image, W, H, nw, nh, pixels);
+      if (id < 0) return null;
+      hit = { id, pixels, w: W, h: H, nw, nh, clean };
+      // Keep the one at its own size and the last other one.
+      const own = W === side(w) && H === side(h);
+      i.rasters = [...(i.rasters || []).filter(r => (r.w === side(w) && r.h === side(h)) !== own), hit];
+    }
+    return { ...hit };
+  };
+  const s = vector(w, h);
+  return s && { ...s, vector, sized: i.own[0] && i.own[1] };
 };
 // What an image source shows: {id, w, h, clean}; null when it is not there yet.
 const sourceOf = (image, what, canvas) => {
@@ -736,9 +811,10 @@ const sourceOf = (image, what, canvas) => {
     if (!i) return null;
     if (!i.done) return null;
     if (!i.ok) fail('InvalidStateError', `${what}: The HTMLImageElement provided is in the 'broken' state.`);
-    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
+    if (i.svg) return svgSource(image, i, clean, canvas);
+    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if ((G.HTMLCanvasElement && image instanceof G.HTMLCanvasElement) || image instanceof OffscreenCanvas) {
@@ -753,9 +829,10 @@ const sourceOf = (image, what, canvas) => {
     const i = image[imageInfo];
     if (!i || !i.done) return null;
     if (!i.ok) fail('InvalidStateError', `${what}: The SVGImageElement provided is in the 'broken' state.`);
-    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     let clean = i.cors || /^data:/.test(i.url);
     try { clean = clean || new URL(i.url).origin === K.originHere(); } catch {}
+    if (i.svg) return svgSource(image, i, clean, canvas);
+    if (i.image === undefined || i.image < 0 || !i.w || !i.h) return null;
     return rasterSource(canvas, i.image, i.pixels, i.w, i.h, clean);
   }
   if (G.HTMLVideoElement && image instanceof G.HTMLVideoElement) {
@@ -799,6 +876,13 @@ expose('createImageBitmap', async function createImageBitmap(image, ...l) {
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
   const W = (opts && toULong(opts.resizeWidth)) || (opts && opts.resizeHeight ? Math.ceil(w * toULong(opts.resizeHeight) / h) : w), H = (opts && toULong(opts.resizeHeight)) || (opts && opts.resizeWidth ? Math.ceil(h * toULong(opts.resizeWidth) / w) : h);
+  if (s.vector) {
+    if (!s.sized && !(opts && opts.resizeWidth && opts.resizeHeight)) fail('InvalidStateError', 'The source image has no intrinsic size and no resize options were given.');
+    // Paint it at the size asked for, then cut that.
+    const big = s.vector(s.w * W / w, s.h * H / h), fx = big.w / s.w, fy = big.h / s.h;
+    x *= fx; w *= fx; y *= fy; h *= fy;
+    s = big;
+  }
   const pixels = {}, id = $.bitmap(W, H, undefined, pixels), flip = opts && opts.imageOrientation === 'flipY';
   const box = [0, 0, 0, 1, W, 0, 1, W, H, 1, 0, H, 4];
   $.draw(id, box, [4, 1, 9, 0, w / W, 0, 0, (flip ? -h : h) / H, x, flip ? y + h : y, s.id, 0, 0, W === w && H === h ? 0 : 1, 0, 0, s.w, s.h, 0], [], [], []);
@@ -847,7 +931,7 @@ const putPixels = (id, image, dx, dy, x, y, w, h) => {
 
 // ------------------------------------------------------------ the context
 const freshState = () => ({
-  m: UNIT, clips: [], fill: [0, 0, 0, 1], stroke: [0, 0, 0, 1], width: 1, cap: 'butt', join: 'miter', miter: 10, dash: [], offset: 0, alpha: 1, op: 'source-over', shadow: [0, 0, 0, 0], blur: 0, sx: 0, sy: 0, filter: 'none',
+  m: UNIT, clips: [], fill: [0, 0, 0, 1], stroke: [0, 0, 0, 1], width: 1, cap: 'butt', join: 'miter', miter: 10, dash: [], offset: 0, alpha: 1, op: 'source-over', shadow: [0, 0, 0, 0], blur: 0, sx: 0, sy: 0, filter: 'none', filters: [],
   font: parseFont('10px sans-serif'), px: 10, align: 'start', baseline: 'alphabetic', direction: 'inherit', lang: 'inherit', letter: '0px', word: '0px', kerning: 'auto', stretch: 'normal', caps: 'normal', rendering: 'auto', smooth: true, quality: 'low',
 });
 const resetContext = x => { const c = x[CV]; c.s = freshState(); c.stack = []; Object.assign(x[PEN], new Pen()); if (!c.opts.alpha && c.canvas.id >= 0) $.draw(c.canvas.id, [0, 0, 0, 1, c.canvas.w, 0, 1, c.canvas.w, c.canvas.h, 1, 0, c.canvas.h, 4], [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], [], []); };
@@ -876,7 +960,108 @@ const floatSurface = c => {
   }
   return dst.hdr;
 };
+// ------------------------------------------------------------ ctx.filter
+// The functions of a <filter-value-list> with their arguments as written
+// (Filter Effects 1), 'none' as no functions, or null for anything else.
+const filterList = text => {
+  if (typeof CSSV === 'undefined') return null;
+  const T = CSSV.tokenize(text);
+  if (!CSSV.matchAll(CSSV.longhandMatch('filter'), T)) return null;
+  const out = [];
+  for (const t of T) {
+    if (t.t !== 'f' || t.l === 'url') continue;
+    out.push([t.l, t.a.filter(a => !(a.t === 'c' && a.v === ','))]);
+  }
+  return out;
+};
+const ANGLES = { deg: Math.PI / 180, grad: Math.PI / 200, rad: 1, turn: 2 * Math.PI };
+// One argument as a number, pixels or radians.
+const filterNumber = (t, kind, em) => {
+  const unit = (n, u) => (u === '%' ? n / 100 : !u ? n : kind === 'angle' ? n * ANGLES[u.toLowerCase()] : inPixels([n, u.toLowerCase()], em));
+  if (t.t === 'n') return t.n;
+  if (t.t === 'p') return t.n / 100;
+  const type = t.t === 'f' ? (kind === 'number' ? 'number-percentage' : kind) : null;
+  const text = type ? CSSV.numeric(t, type) || '' : CSSV.tokText(t);
+  let sum = 0;
+  for (const m of text.matchAll(/(?:([-+]) )?(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)/gi)) sum += (m[1] === '-' ? -1 : 1) * unit(+m[2], m[3]);
+  return Number.isFinite(sum) ? sum : 0;
+};
+// The colour matrix rows [r, g, b, offset] of a function at amount a.
+const filterMatrix = (name, a) => {
+  if (name === 'brightness') return [a, 0, 0, 0, 0, a, 0, 0, 0, 0, a, 0];
+  if (name === 'contrast') { const t = 0.5 - 0.5 * a; return [a, 0, 0, t, 0, a, 0, t, 0, 0, a, t]; }
+  if (name === 'invert') { const k = 1 - 2 * a; return [k, 0, 0, a, 0, k, 0, a, 0, 0, k, a]; }
+  if (name === 'opacity') return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+  if (name === 'grayscale') { const k = 1 - a; return [0.2126 + 0.7874 * k, 0.7152 - 0.7152 * k, 0.0722 - 0.0722 * k, 0, 0.2126 - 0.2126 * k, 0.7152 + 0.2848 * k, 0.0722 - 0.0722 * k, 0, 0.2126 - 0.2126 * k, 0.7152 - 0.7152 * k, 0.0722 + 0.9278 * k, 0]; }
+  if (name === 'sepia') { const k = 1 - a; return [0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k, 0, 0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k, 0, 0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k, 0]; }
+  if (name === 'saturate') return [0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a, 0, 0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a, 0, 0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a, 0];
+  const c = Math.cos(a), s = Math.sin(a);
+  return [0.213 + 0.787 * c - 0.213 * s, 0.715 - 0.715 * c - 0.715 * s, 0.072 - 0.072 * c + 0.928 * s, 0, 0.213 - 0.213 * c + 0.143 * s, 0.715 + 0.285 * c + 0.14 * s, 0.072 - 0.072 * c - 0.283 * s, 0, 0.213 - 0.213 * c - 0.787 * s, 0.715 - 0.715 * c + 0.715 * s, 0.072 + 0.928 * c + 0.072 * s, 0];
+};
+// What the engine runs, and how far outside a shape it can leave paint.
+const filterOps = c => {
+  const ops = [], em = c.s.px;
+  let reach = 0;
+  for (const [name, args] of c.s.filters) {
+    if (name === 'blur') {
+      const sigma = Math.min(300, Math.max(0, args.length ? filterNumber(args[0], 'length', em) : 0));
+      if (sigma > 0) { ops.push(0, sigma); reach += Math.ceil(sigma * 3) + 2; }
+    } else if (name === 'drop-shadow') {
+      const lengths = [];
+      let colour = null;
+      for (const a of args) {
+        if (a.t === 'd' || a.t === 'n' || (a.t === 'f' && CSSV.MATH.has(a.l))) lengths.push(filterNumber(a, 'length', em));
+        else colour = CSSV.tokText(a);
+      }
+      const own = !c.owner || !(c.owner instanceof HTMLElement) || !$.connected(c.owner) ? [0, 0, 0, 1] : parseColor($.style(c.owner, 'color')) || [0, 0, 0, 1];
+      const col = colour === null || lc(colour) === 'currentcolor' ? own : parseCanvasColor(colour, own, false) || own;
+      const [dx = 0, dy = 0, blur = 0] = lengths, sigma = Math.min(300, Math.max(0, blur));
+      ops.push(2, dx, dy, sigma, col[0] / 255, col[1] / 255, col[2] / 255, col[3]);
+      reach += Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) + sigma * 3) + 2;
+    } else {
+      let a = args.length ? filterNumber(args[0], name === 'hue-rotate' ? 'angle' : 'number', em) : name === 'hue-rotate' ? 0 : 1;
+      if (name !== 'hue-rotate') a = Math.max(0, a);
+      if (name === 'grayscale' || name === 'invert' || name === 'opacity' || name === 'sepia') a = Math.min(1, a);
+      ops.push(1, ...filterMatrix(name, a), name === 'opacity' ? a : 1);
+    }
+  }
+  return { ops, reach: Math.min(4096, reach) };
+};
+// The shape alone goes onto a layer, which is filtered and then drawn with
+// the state's alpha, shadow, operator and clips.
+const drawFiltered = (c, path, paint, stops, shadow) => {
+  const dst = c.canvas, { ops, reach } = filterOps(c);
+  if (!ops.length) return false;
+  let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+  for (let i = 0; i < path.length;) {
+    const op = path[i++];
+    for (let n = op === 4 ? 0 : op === 2 ? 2 : op === 3 ? 3 : 1; n > 0; n--, i += 2) {
+      ax = Math.min(ax, path[i]); bx = Math.max(bx, path[i]); ay = Math.min(ay, path[i + 1]); by = Math.max(by, path[i + 1]);
+    }
+  }
+  const more = reach + (shadow.length ? Math.min(4096, Math.ceil(Math.max(Math.abs(shadow[0]), Math.abs(shadow[1])) + shadow[2] * 3) + 1) : 0);
+  const x0 = Math.floor(Math.max(ax - reach, -more)), y0 = Math.floor(Math.max(ay - reach, -more));
+  const w = Math.ceil(Math.min(bx + reach, dst.w + more)) - x0, h = Math.ceil(Math.min(by + reach, dst.h + more)) - y0;
+  let id = -1, box = [], source = -1;
+  if (w > 0 && h > 0 && w * h <= 1 << 25) {
+    if (!c.layer || c.layer.room < w * h) c.layer = { room: w * h, id: undefined, owner: {} };
+    id = c.layer.id = $.bitmap(w, h, c.layer.id, c.layer.owner);
+    const move = [1, 0, 0, 1, -x0, -y0], inner = paint.slice(0, 4 + 6);
+    inner[1] = 1; inner[2] = 0;
+    inner.splice(4, 6, ...times(paint.slice(4, 10), [1, 0, 0, 1, x0, y0]));
+    $.draw(id, through(path, move), [...inner, ...paint.slice(10)], stops, [], []);
+    $.filterBitmap(id, ops);
+    source = id;
+    box = [0, x0, y0, 1, x0 + w, y0, 1, x0 + w, y0 + h, 1, x0, y0 + h, 4];
+  }
+  if (source >= 0) composite(c, box, [4, paint[1], paint[2], 0, 1, 0, 0, 1, -x0, -y0, id, 0, 0, 0, 0, 0, w, h, 1], [], shadow);
+  return true;
+};
 const drawCanvas = (c, path, paint, stops, shadow, source, color) => {
+  if (c.s.filters.length && drawFiltered(c, path, paint, stops, shadow)) return;
+  composite(c, path, paint, stops, shadow, source, color);
+};
+const composite = (c, path, paint, stops, shadow, source, color) => {
   const dst = c.canvas;
   if (c.opts.colorType !== 'float16') return $.draw(dst.id, path, paint, stops, c.s.clips, shadow);
   const surface = floatSurface(c);
@@ -1014,7 +1199,7 @@ const attributes = {
   letterSpacing: length('letter'), wordSpacing: length('word'),
   fontKerning: choice('kerning', ['auto', 'normal', 'none']), fontStretch: choice('stretch', ['ultra-condensed', 'extra-condensed', 'condensed', 'semi-condensed', 'normal', 'semi-expanded', 'expanded', 'extra-expanded', 'ultra-expanded']),
   fontVariantCaps: choice('caps', ['normal', 'small-caps', 'all-small-caps', 'petite-caps', 'all-petite-caps', 'unicase', 'titling-caps']), textRendering: choice('rendering', ['auto', 'optimizeSpeed', 'optimizeLegibility', 'geometricPrecision']),
-  filter: { get() { return ctxOf(this).s.filter; }, set(v) { ctxOf(this).s.filter = str(v); } },
+  filter: { get() { return ctxOf(this).s.filter; }, set(v) { const s = ctxOf(this).s, list = filterList(v = str(v)); if (list) { s.filter = v; s.filters = list; } } },
   font: {
     get() { return fontText(ctxOf(this).s); },
     set(v) {
@@ -1067,7 +1252,7 @@ const methods = {
     const c = ctxOf(this);
     x = +x; y = +y; w = +w; h = +h;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || c.canvas.id < 0) return;
-    drawCanvas(c, box(c.s.m, x, y, w, h), c.opts.alpha ? [0, 1, 6, 0, ...UNIT, 0, 0, 0, 1] : [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], []);
+    composite(c, box(c.s.m, x, y, w, h), c.opts.alpha ? [0, 1, 6, 0, ...UNIT, 0, 0, 0, 1] : [0, 1, 0, 0, ...UNIT, 0, 0, 0, 1], [], []);
   },
   fillRect(x, y, w, h) {
     need(4, arguments, "'fillRect' on 'CanvasRenderingContext2D'");
@@ -1140,7 +1325,7 @@ const methods = {
     const what = "Failed to execute 'drawImage' on 'CanvasRenderingContext2D'", c = ctxOf(this);
     need(3, arguments, "'drawImage' on 'CanvasRenderingContext2D'");
     if (l.length !== 2 && l.length !== 4 && l.length < 8) throw new TypeError(`${what}: Valid arities are: [3, 5, 9], but ${l.length + 1} arguments provided.`);
-    const s = sourceOf(image, what, c.owner), n = l.map(Number);
+    let s = sourceOf(image, what, c.owner), n = l.map(Number);
     if (!s || !finite(n)) return;
     let [sx, sy, sw, sh, dx, dy, dw, dh] = l.length >= 8 ? n : l.length === 4 ? [0, 0, s.w, s.h, ...n] : [0, 0, s.w, s.h, ...n, s.w, s.h];
     if (sw < 0) { sx += sw; sw = -sw; }
@@ -1148,6 +1333,13 @@ const methods = {
     if (dw < 0) { dx += dw; dw = -dw; }
     if (dh < 0) { dy += dh; dh = -dh; }
     if (!sw || !sh || !dw || !dh) return;
+    if (s.vector) {
+      // Paint a drawing as large as it comes out on the canvas.
+      const [a, b, p, q] = c.s.m, big = s.vector(s.w * dw / sw * Math.hypot(a, b), s.h * dh / sh * Math.hypot(p, q));
+      const fx = big.w / s.w, fy = big.h / s.h;
+      sx *= fx; sw *= fx; sy *= fy; sh *= fy;
+      s = big;
+    }
     // only what lies inside the source is drawn
     const kx = dw / sw, ky = dh / sh, x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(s.w, sx + sw), y1 = Math.min(s.h, sy + sh);
     if (x1 <= x0 || y1 <= y0) return;
