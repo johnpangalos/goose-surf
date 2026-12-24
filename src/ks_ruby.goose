@@ -839,6 +839,10 @@ fn ruby_mark_offset(es: Es&, base: i64, under: bool) -> f64 {
 }
 // The measured central baseline already runs from the block start,
 // including in vertical-lr. Do not reverse it again at placement.
+fn half_em(es: const Es&, size: f64) -> f64 {
+    let half = floor(size / 2.0);
+    return if under_first(es) { half } else { size - half };
+}
 fn ruby_central(es: Es&, b: i64) -> bool {
     return es.boxes[b].ruby == 1 && es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, es.boxes[b].st) >= 0;
 }
@@ -879,7 +883,7 @@ fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64
     let st = es.boxes[b].st;
     let fs = s_fs(es, st);
     let f = style_face(es, st);
-    var up = if central { fs / 2.0 } else { fs * es.faces[f].em };
+    var up = if central { half_em(es, fs) } else { fs * es.faces[f].em };
     var down = fs - up;
     var j = i;
     while j < end {
@@ -898,7 +902,7 @@ fn ruby_level(es: Es&, i: i64, end: i64, b: i64, central: bool) -> i64, f64, f64
             let bst = es.boxes[part].st;
             let size = s_fs(es, bst);
             let bf = style_face(es, bst);
-            let above = if central { size / 2.0 } else { size * es.faces[bf].em };
+            let above = if central { half_em(es, size) } else { size * es.faces[bf].em };
             up = max(up, above);
             down = max(down, size - above);
         }
@@ -937,7 +941,7 @@ fn ruby_position(es: Es&, b: i64, host: i64, central: bool, up: f64, down: f64) 
         let tst = ruby_text_style(es, t);
         let tface = style_face(es, tst);
         let tf = s_fs(es, tst);
-        let tup = if central { tf / 2.0 } else { tf * es.faces[tface].em };
+        let tup = if central { half_em(es, tf) } else { tf * es.faces[tface].em };
         let after = under != (central && es.axis_lr);
         var t0 = bx_b0(es, t);
         var t1 = bx_b1(es, t);
@@ -1255,7 +1259,7 @@ fn ruby_room(es: Es&, container: i64, p: i64, e: i64, a: f64, d: f64, xh: f64, a
                 let ts = ruby_text_style(es, row);
                 let face = style_face(es, ts);
                 let fs = s_fs(es, ts);
-                let rup = if central { fs / 2.0 } else { fs * es.faces[face].em };
+                let rup = if central { half_em(es, fs) } else { fs * es.faces[face].em };
                 if t.y < lb_b0(es, x) {
                     over = min(over, ty + t.y + max(lb_b0(es, t), 0.0) - rup - ruby_before(es, t) + allow - before);
                     if after > 0.0 { under = max(under, ty + lb_b1(es, x) + below + after); }

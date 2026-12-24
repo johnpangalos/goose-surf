@@ -3567,25 +3567,31 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
         if bx_b0(es, b) >= 0.0 { bx_set_b0(es, b, bx_b0(es, b) + (bx_cdy(es, b))); bx_set_b1(es, b, bx_b1(es, b) + (bx_cdy(es, b))); }
     }
 }
+fn text_control(es: const Es&, b: i64) -> bool {
+    let c = es.boxes[b].ctl;
+    return c == CT_TEXT || c == CT_BUTTON || c == CT_PERMISSION || c == CT_SELECT || c == CT_FILE;
+}
 fn replaced_baseline(es: Es&, b: i64) {
     let x = es.boxes[b];
     if x.ctl == CT_CHECK || x.ctl == CT_RADIO { bx_set_b0(es, b, x.h); bx_set_b1(es, b, x.h); return; }
     if x.ctl == CT_RANGE { bx_set_b0(es, b, x.h); bx_set_b1(es, b, x.h); return; }
     if x.ctl == CT_COLOR { bx_set_b0(es, b, x.h - 6.0); bx_set_b1(es, b, x.h - 6.0); return; }
-    if x.ctl == CT_TEXT || x.ctl == CT_BUTTON || x.ctl == CT_PERMISSION || x.ctl == CT_SELECT || x.ctl == CT_FILE {
+    if text_control(es, b) {
         let f = style_face(es, x.st);
         let fs = s_fs(es, x.st);
         let a = face_asc(es, f, fs);
         let d = face_desc(es, f, fs);
         let inner = x.h - lb_bt(es, x) - lb_bb(es, x) - lb_pt(es, x) - lb_pb(es, x);
-        let y = lb_bt(es, x) + lb_pt(es, x) + (inner - a - d) / 2.0 + a;
+        // Vertical lines align the middle of the text, unless it is sideways.
+        let up = if es.axis_box < 0 { a } else if central_line(es, x.st) { a - middle_drop(es, a, d) } else if under_first(es) { d } else { a };
+        let y = lb_bt(es, x) + lb_pt(es, x) + (inner - a - d) / 2.0 + up;
         if x.ctl == CT_BUTTON {
             // The input's anonymous label contributes its last baseline,
             // including the same leading as an ordinary button line.
             let lh = if native_look(es, b) { a + d + face_gap(es, f, fs) } else { line_height(es, x.st) };
             let rows = button_rows(es, button_label(es, x.node));
             let offset = ((rows - 1) as f64) * lh;
-            let first = lb_bt(es, x) + lb_pt(es, x) + max(0.0, (inner - lh - offset) / 2.0) + a + floor((lh - a - d) / 2.0);
+            let first = lb_bt(es, x) + lb_pt(es, x) + max(0.0, (inner - lh - offset) / 2.0) + up + floor((lh - a - d) / 2.0);
             bx_set_b0(es, b, first);
             bx_set_b1(es, b, first + offset);
         } else {
@@ -4860,19 +4866,20 @@ fn middle_drop(es: const Es&, asc: f64, desc: f64) -> f64 {
     let half = floor((asc + desc) / 2.0);
     return if under_first(es) { asc - half } else { half - desc };
 }
+fn inside_marker(es: const Es&, b: i64) -> bool { return es.boxes[b].anon && lb_mst(es, es.boxes[b]) >= 0; }
 // Vertical lines with mixed or upright text align the middles of their
 // fonts, not their alphabetic baselines.
 fn central_line(es: const Es&, st: i64) -> bool {
     return es.axis_box >= 0 && !es.axis_sideways && text_orientation(es, st) >= 0;
 }
+// Is the under side of the line the one that lines are laid out from?
+fn under_first(es: const Es&) -> bool { return es.axis_box >= 0 && es.axis_lr && !es.axis_sideways; }
 // Lines are laid out as if their over side came first. In vertical-lr
 // it comes last, so the ascent and descent of a font trade places.
-// Is the under side of the line where lines are laid out from?
-fn under_first(es: const Es&) -> bool { return es.axis_box >= 0 && es.axis_lr && !es.axis_sideways; }
 fn turned_shift(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
     let p = es.boxes[b].parent;
-    if st < 0 || p < 0 || es.boxes[b].anon { return 0.0; }
+    if st < 0 || p < 0 || es.boxes[b].anon && !inside_marker(es, b) { return 0.0; }
     let pst = es.boxes[p].st;
     let central = central_line(es, pst);
     if !central && !under_first(es) { return alphabetic_shift(es, b); }
@@ -4983,7 +4990,8 @@ fn finish_inline_group(groups: InlineGroup[>..]&, active: i64&, a: f64&, d: f64&
 // continuations. Each line has its own set of measured groups.
 fn inl_position(es: Es&, b: i64, parent: f64, a: f64, d: f64, groups: const InlineGroup[:], cursor: i64&) -> f64 {
     let st = es.boxes[b].st;
-    if st < 0 || es.boxes[b].anon { return parent; }
+    if st < 0 { return parent; }
+    if es.boxes[b].anon { return if es.axis_box >= 0 && inside_marker(es, b) { parent + inl_shift(es, b) } else { parent }; }
     if (layout_flags(es, st) & LF_VA_BASELINE) != 0 && inline_alignment(es, st) < 0 && es.axis_box < 0 { return parent; }
     if cursor < groups.len && groups[cursor].box == b {
         let g = groups[cursor];
@@ -7134,7 +7142,7 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
         }
         else {
             let central = !es.axis_sideways && text_orientation(es, st) >= 0;
-            if under_first(es) && kind == BX_REPL { up = full - up; }
+            if under_first(es) && kind == BX_REPL && !text_control(es, b) { up = full - up; }
             else if under_first(es) && !central && !scrolls { up += asc - desc; }
             if central && (!scrolls || kind == BX_REPL) { up += middle_drop(es, asc, desc); }
         }
