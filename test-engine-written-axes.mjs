@@ -126,6 +126,9 @@ for (const [outer, inner] of [['vertical-rl', 'vertical-lr'], ['vertical-lr', 'v
     td{padding:0}u,s{display:block;flex:none;width:30px;height:12px;background:#cde}s{width:20px;height:25px;background:#edc}`,
     name.includes('table') ? `<table style="border:solid;border-width:1px 2px 3px 4px;writing-mode:${inner};${style}">${body}</table><s></s>` : `<main>${body}</main><s></s>`);
 }
+// An absolute box keeps no grid area when only its insets were tried.
+add('absolute box in a vertical table', 'main{display:grid;min-width:min-content;position:absolute}div{writing-mode:vertical-rl}p{margin:0;position:sticky}u{position:absolute;width:9px;height:7px;background:#edc}',
+  '<main><div><table><tr><td><p> </p></td></tr><tr><td><u></u></td></tr></table></div></main>');
 
 const geometry = `Array.from(document.querySelectorAll('body *'), el => {
   const r = el.getBoundingClientRect();

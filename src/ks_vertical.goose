@@ -486,7 +486,7 @@ recursive fn axis_close_subtree(es: Es&, b: i64, span: f64, along: f64, back: bo
             let vsuy = lb_suy(es, v);
             bx_set_sux(es, c, axis_start(vsuy, 0.0, inner, inner_back));
             bx_set_suy(es, c, axis_start(vsux, 0.0, line, inner_up));
-            if lb_garea(es, v) >= 0 {
+            if lb_garea(es, v) >= 0 && es.gabs[lb_garea(es, v)].box >= 0 {
                 // Stored grid offsets are relative to the padding box.
                 // The end inset in the block direction is a coordinate.
                 let a = es.gabs[lb_garea(es, v)];
