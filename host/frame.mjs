@@ -802,7 +802,7 @@ export class Frame {
     if (this.repeatsAncestor(u.href)) return this.#skipEmbedding(loaderId);
     const swap = async () => {
       const taken = await this.#swap({url:final, crossed, csp, replace, history, smooth:!browserInitiated || history !== null});
-      if (n === this.#navigation && !this.#closed) { this.#handover = taken; return true; }
+      if (n === this.#navigation && !this.#closed) { this.#handover = {navigation:n, taken}; return true; }
       // The document stays, or yet another takes its place.
       if (!this.#closed && this.engine) {
         this.watchSwap = true;
@@ -1040,8 +1040,9 @@ export class Frame {
     const { page } = this;
     this.cspSandboxed = csp.some(p => p.split(/[;,]/).some(d => /^\s*sandbox(?:\s|$)/i.test(d)));
     const sandbox = this.#sandboxWith(csp);
-    // Its pictures go to the next document of the same origin.
-    const transition = this.#handover;
+    // Its pictures go to the next document of the same origin. A response may
+    // still fail after they are taken, so they are only for that navigation.
+    const transition = this.#handover?.navigation === this.#navigation ? this.#handover.taken : null;
     this.#handover = null;
     if (this.watchSwap && this.engine && !keep) {
       this.watchSwap = false;

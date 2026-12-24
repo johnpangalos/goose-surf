@@ -26,6 +26,12 @@ const pages = {
 };
 const server = http.createServer((request, response) => {
   const name = new URL(request.url, 'http://x').pathname.slice(1);
+  if (name === 'torn') {
+    response.writeHead(200, {'content-type': 'text/html; charset=x-user-defined'});
+    response.write('<!doctype html>' + ' '.repeat(200));
+    setTimeout(() => response.destroy(), 200);
+    return;
+  }
   response.setHeader('content-type', 'text/html');
   response.end('<!doctype html>' + (pages[name]?.() ?? ''));
 });
@@ -107,6 +113,15 @@ try {
   check('the old one does not opt in', await page.evaluate(() => seen), 'none');
   await follow('old', other + '/next');
   check('another origin', await page.evaluate(() => seen), 'none');
+  // The pictures are taken, but the response has an encoding that can't be
+  // read in parts and then breaks off. They must not reach the next page.
+  await page.goto(site + '/old');
+  await page.evaluate(() => { onpageswap = () => { window.told = true; }; location.href = 'torn'; });
+  await page.waitForFunction(() => window.told);
+  await new Promise(done => setTimeout(done, 400));
+  await page.goto(other + '/next');
+  await frames();
+  check('another origin after a broken response', await page.evaluate(() => seen), 'none');
   await follow('old', 'layers');
   check('layers', await page.evaluate(() => seen), 'won ready');
   await follow('old', 'media');
