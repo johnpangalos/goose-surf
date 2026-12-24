@@ -116,7 +116,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("a:link{color:linktext;text-decoration:underline;cursor:pointer}\n");
     b.append("hr{color:gray;border:1px inset;margin:.5em auto;overflow:hidden}\n");
     b.append("table{display:table;border-spacing:2px;box-sizing:border-box;text-indent:0}\n");
-    b.append("caption{display:table-caption;text-align:center}\n");
+    b.append("caption{display:table-caption;text-align:-webkit-center}\n");
     b.append("thead{display:table-header-group;vertical-align:middle}\n");
     b.append("tbody{display:table-row-group;vertical-align:middle}\n");
     b.append("tfoot{display:table-footer-group;vertical-align:middle}\n");

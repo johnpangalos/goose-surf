@@ -1673,6 +1673,7 @@ fn box_edges(es: Es&, b: i64, cbw: f64) {
             bx_set_imin(es, b, -1.0);
         }
         es.b_edges[e] = BoxEdges { mt: mt, mr: mr, mb: mb, ml: ml, pt: pt, pr: pr, pb: pb, pl: pl, bt: bt, br: br, bb: bb, bl: bl };
+        if es.axis_lr && es.axis_box >= 0 && starts_apart(es, b) { flip_inline_edges(es, b); }
         if k == BX_BLOCK && es.boxes[b].ext >= 0 {
             let resume = es.b_ext[es.boxes[b].ext].column_used >= 0.0;
             let more = bx_part(es, b) >= 0;
@@ -2763,7 +2764,8 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             let l1, h1 = sized_contributions(es, b, width, l0, h0);
             lo = l1; hi = h1;
         }
-        let mx = width_prop(es, b, X_MAX_WIDTH, -1.0);
+        // What the contents alone make of a width has no limits.
+        let mx = if free { -1.0 } else { width_prop(es, b, X_MAX_WIDTH, -1.0) };
         if mx >= 0.0 { lo = min(lo, mx); hi = min(hi, mx); }
         else if !free && vmax.k == CV_KW && (vmax.s == W_MIN_CONTENT || vmax.s == W_MAX_CONTENT) {
             let a, z = intrinsic_free(es, b);
@@ -2775,7 +2777,7 @@ recursive fn intrinsic(es: Es&, b: i64) -> f64, f64 {
             let l1, h1 = sized_contributions(es, b, vmax, a, z);
             lo = min(lo, l1); hi = min(hi, h1);
         }
-        let mn = width_prop(es, b, X_MIN_WIDTH, -1.0);
+        let mn = if free { -1.0 } else { width_prop(es, b, X_MIN_WIDTH, -1.0) };
         if mn >= 0.0 { lo = max(lo, mn); hi = max(hi, mn); }
         else if !free && vmin.k == CV_KW && (vmin.s == W_MIN_CONTENT || vmin.s == W_MAX_CONTENT) {
             let a, z = intrinsic_free(es, b);
@@ -3161,8 +3163,15 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
     if !past && clears(es, c) { return m; }
-    box_edges(es, c, cbw);
-    var under = collapsed_top(es, c, cbw, past);
+    // Percentages are of the room inside this box.
+    var room = cbw;
+    if cbw >= 0.0 && !es.boxes[b].anon {
+        if (layout_flags(es, es.boxes[b].st) & LF_FIXED_BLOCK_OK) != 0 || !es.boxes[c].anon && s_pct(es, es.boxes[c].st, X_MARGIN_TOP) {
+            room = max(0.0, block_width(es, b, cbw) - hedge(es, b));
+        }
+    }
+    box_edges(es, c, room);
+    var under = collapsed_top(es, c, room, past);
     // Both margins of an empty first child meet the parent's top edge.
     let x = es.boxes[c];
     if !x.anon && x.first < 0 && top_collapses(es, c) && vedge(es, c) == 0.0 &&
@@ -3742,6 +3751,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         var cy = y + gap;
         var cleared = false;
         var clear_y = 0.0;
+        let first_margin = at_top;
         if clears(es, c) {
             let fb = floats_bottom(es, float_side(es, c, X_CLEAR));
             if fb > cy { cleared = true; clear_y = fb; cy = fb; at_top = false; }
@@ -3866,7 +3876,7 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         if through {
             // margins collapse through an empty box
             // A margin that takes it past the floats leaves nothing to clear.
-            if cleared && y + margin_join(pm, collapsed_top(es, c, available, true)) >= clear_y { cleared = false; }
+            if cleared && !first_margin && y + margin_join(pm, collapsed_top(es, c, available, true)) >= clear_y { cleared = false; }
             if cleared {
                 // Clearance moved it: what follows starts from there, with
                 // the box's own margins still to join its own.
@@ -4963,8 +4973,8 @@ fn alphabetic_shift(es: Es&, b: i64) -> f64 {
         let xh = es.faces[face].xh * fs / es.faces[face].upem;
         return (a - d) / 2.0 - floor(xh * 32.0) / 64.0;
     }
-    if v.s == W_SUB { return floor(fs / 5.0) + 1.0; }
-    if v.s == W_SUPER { return -floor(fs / 3.0) - 1.0; }
+    if v.s == W_SUB { return floor(fs * 64.0 / 5.0) / 64.0 + 1.0; }
+    if v.s == W_SUPER { return -floor(fs * 64.0 / 3.0) / 64.0 - 1.0; }
     return 0.0;
 }
 // A top or bottom aligned subtree has its own baseline. Measure the
@@ -7124,6 +7134,10 @@ fn central_offset(es: const Es&, asc: f64, desc: f64) -> f64 {
     let v = (asc - desc) / 2.0;
     return if es.axis_lr { ceil(v) } else { floor(v) };
 }
+fn parent_size(es: const Es&, b: i64) -> f64 {
+    let p = es.boxes[b].parent;
+    return s_fs(es, es.boxes[if p >= 0 { p } else { b }].st);
+}
 // Extent of an atomic inline above and below the baseline; or its full
 // height when it aligns to the line box. A zero-height atom may still
 // align to an edge, so its height cannot stand in for the alignment.
@@ -7182,8 +7196,8 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
             else if v.s == W_TOP || v.s == W_BOTTOM { return 0.0, 0.0, full, true; }
             else if v.s == W_TEXT_TOP { up = if over < 0.0 { full - desc } else { asc }; }
             else if v.s == W_TEXT_BOTTOM { up = if over < 0.0 { asc } else { full - desc }; }
-            else if v.s == W_SUPER { up += over * s_fs(es, st) * 0.4; }
-            else if v.s == W_SUB { up -= over * s_fs(es, st) * 0.2; }
+            else if v.s == W_SUPER { up += over * (floor(parent_size(es, b) * 64.0 / 3.0) / 64.0 + 1.0); }
+            else if v.s == W_SUB { up -= over * (floor(parent_size(es, b) * 64.0 / 5.0) / 64.0 + 1.0); }
         }
     }
     return up, full - up, 0.0, false;
@@ -8119,7 +8133,8 @@ recursive fn flex_position(es: Es&, b: i64, mark: i64, end: i64, l: i64, way: Fl
         if way.back && ma0 || !way.back && ma1 { pos += each; }
         // across it, from the side its lines start at
         if row && al == W_STRETCH && !ca0 && !ca1 && (x.anon || s_auto(es, x.st, X_HEIGHT)) {
-            let want = clamp_h(es, c, lc - lb_mt(es, x) - lb_mb(es, x), ch);
+            var want = clamp_h(es, c, lc - lb_mt(es, x) - lb_mb(es, x), ch);
+            if want > x.h && !x.anon && x.kind != BX_REPL && size_intrinsic(s_kw(es, x.st, X_MAX_HEIGHT)) { want = x.h; }
             if abs_f(want - x.h) > 0.001 || x.pct { lay(es, c, f.main, want, ch); x = es.boxes[c]; }
             es.boxes[c].known = 1;
         }
