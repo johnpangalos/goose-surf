@@ -138,7 +138,7 @@ fn ua_css(b: u8[>..]&) {
     b.append("select:is([size],[multiple]) option{line-height:normal}\n");
     // A focused list box keeps the selected foreground and background
     // even when an author sets important colors on the option.
-    let list_box = "select:is([multiple],[size]:not([size='1'],[size='0'],[size=''])):not(:-ks-base)";
+    let list_box = "select:is([multiple]:not([size='1']),[size]:not([size='1'],[size='0'],[size=''])):not(:-ks-base)";
     b.append(list_box); b.append(" option:checked{background-color:#cecece;color:#101010}\n");
     b.append(list_box); b.append(" option:checked:disabled,");
     b.append(list_box); b.append(":disabled option:checked{color:graytext}\n");

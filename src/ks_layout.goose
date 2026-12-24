@@ -1251,7 +1251,7 @@ fn list_rows(es: Es&, n: i64) -> i64 {
     let size = attr_int(es, n, A_SIZE, 0);
     if size > 1 { return size; }
     if !attr_has(es, n, A_MULTIPLE) { return 0; }
-    if size == 1 { return 1; }
+    if size == 1 { return 0; }
     return 4;
 }
 // What a details element shows: its summary, or one made up for it, and the
@@ -2663,7 +2663,7 @@ fn select_shown(es: Es&, n: i64) -> i64 {
     while c >= 0 {
         if is_option_of(es, c, n) {
             if first < 0 && !node_disabled(es, c) { first = c; }
-            if (es.nodes[c].state & NS_SELECTED) != 0 || ((es.nodes[c].state & NS_SEL_DIRTY) == 0 && attr_has(es, c, A_SELECTED)) { sel = c; }
+            if (es.nodes[c].state & NS_SELECTED) != 0 { sel = c; }
         }
         c = node_next(es, c, n);
     }
