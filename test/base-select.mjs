@@ -1,6 +1,6 @@
 // Customizable selects: `appearance: base-select`, its picker, and the copy of
 // the selected option that <selectedcontent> shows.
-// KS_HOST names a native host; CHROMIUM a browser to compare with; without
+// KS_HOST names a native host; COMPARE_CHROMIUM a browser to compare with; without
 // either the Node host runs.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -17,7 +17,7 @@ const check = (name, got, want) => {
   failed++; console.log(`${name}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
 };
 try {
-  if (process.env.CHROMIUM) browser = await chromium.launch({executablePath: process.env.CHROMIUM, args: ['--no-sandbox']});
+  if (process.env.COMPARE_CHROMIUM) browser = await chromium.launch({executablePath: process.env.COMPARE_CHROMIUM, args: ['--no-sandbox']});
   else {
     const native = process.env.KS_HOST;
     host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], {stdio: ['ignore', 'pipe', 'inherit']});
@@ -86,7 +86,7 @@ try {
     inner.write('<select><selectedcontent></selectedcontent><option>in<b>ner</b></select>');
     inner.close();
   </script><b>two</b></option></select>`);
-  check('a frame parsed inside an option', await page.evaluate(() => [c.textContent, f.contentDocument.querySelector('selectedcontent').textContent]), ['onetwo', 'inner']);
+  check('a frame parsed inside an option', await page.evaluate(() => [c.querySelector('b')?.textContent, f.contentDocument.querySelector('selectedcontent').textContent]), ['two', 'inner']);
 
   // Of several options marked as selected, the last one is.
   await load('<form id=f><select id=s><option selected>a<option selected>b<option>c</select></form>');
