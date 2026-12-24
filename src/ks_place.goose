@@ -2348,6 +2348,13 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     } else if cb >= 0 && !es.paginating && es.col_runs.len > 0 && es.boxes[cb].kind != BX_INLINE {
         var previous: i64 = 0;
         if !s_auto(es, st, X_TOP) || !s_auto(es, st, X_BOTTOM) {
+            // What c is in may have started in another column.
+            let between = if s_auto(es, st, X_LEFT) && s_auto(es, st, X_RIGHT) { positioned_between(es, c, cb) } else { -1 };
+            let root = if between >= 0 { positioned_column_root(es, cb) } else { -1 };
+            if root >= 0 {
+                let pitch = es.col_runs[lb_cr(es, es.boxes[root])].pitch;
+                nx += column_offset(pitch, column_of(es, cb)) - column_offset(pitch, column_of(es, between));
+            }
             let dx, dy, steps = earlier_column(es, cb, ny);
             nx += dx; ny += dy; previous = steps;
         }
