@@ -469,7 +469,13 @@ export class Frame {
       case 'frameSandbox': { const c = this.children.get(data.key); if (c) { c.ownSandbox = data.sandbox; c.flags = bothAllow(this.sandbox, data.sandbox); } break; }
       case 'frameAllow': { const c = this.children.get(data.key); if (c) c.allowAttr = data.allow; break; }
       case 'frameIntrinsic':
-        if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
+        if (this.parent && !this.object) {
+          // How big it was before, for a document that mayn't know the rest.
+          if (data.size && !this.sized) this.plainSize = this.size;
+          this.sized = !!data.size;
+          if (!data.direct) this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
+        }
+        else if (this.object && this.mime === 'image/svg+xml') this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:data.size});
         break;
       case 'frameSize': this.children.get(data.key)?.resize(data); break;
       case 'frameSight': this.children.get(data.key)?.updateSight(data); break;
@@ -1011,9 +1017,16 @@ export class Frame {
     if (this.object && this.mime === 'image/svg+xml') {
       this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:null});
     }
+    const before = this.origin;
     Object.assign(this, { url, mime, charset, loaderId, referrerPolicy: policy, title: '', crossOriginIsolated });
     // a frame's first document is in whatever sandbox its element says
     this.sandbox = sandbox;
+    // Another origin's document doesn't learn how big the last one was.
+    if (this.sized && this.origin !== before) {
+      this.sized = false;
+      this.size = this.plainSize;
+      this.parent.engine?.fetched(-1, {frameIntrinsic:this.key, size:null});
+    }
     // Keep an origin's first choice for subsequent documents in this page.
     if (this.origin === 'null') originAgentCluster = true;
     else if (originAgentCluster !== undefined) {
@@ -1067,7 +1080,7 @@ export class Frame {
         hostIDB: !this.opaque && this.origin !== 'null',
         localStorage: this.opaque ? [] : [...(page.context.localStorage.get(this.origin) ?? [])],
         sessionStorage: this.opaque ? [] : [...(page.sessionStorage.get(this.origin) ?? [])],
-        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, topHasOpener:!!page.openerFrame, object:this.object, remoteParent:this.#localRoot ? this.parent.key : 0, localLoad:!keep && !this.object && !this.#localRoot && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
+        ...(this.main ? {} : { frame: { name:this.name, parent:this.parent.site, parentIsTop:this.parent === page.main, parentOrigin:this.parent.origin, sized:!!this.sized, topHasOpener:!!page.openerFrame, object:this.object, remoteParent:this.#localRoot ? this.parent.key : 0, localLoad:!keep && !this.object && !this.#localRoot && this.engine instanceof Seat, sight: this.sight || null }, base: /^about:/.test(url) ? this.parent.site : null }),
       },
       ...page.documentSetup(), metrics: this.#metrics(), layoutOff: page.layoutMode === 'off',
     });

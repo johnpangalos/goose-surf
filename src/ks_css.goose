@@ -209,6 +209,7 @@ fn css_init(es: Es&) {
         es.keep_bits.insert(atom(es, w), KEEP_FONT_FEATURE);
     }
     es.keep_bits.insert(atom(es, "column-height"), 12);
+    es.keep_bits.insert(atom(es, "frame-sizing"), 21);
     es.keep_bits.insert(atom(es, "text-box-trim"), 5);
     for w in [atom(es, "rule"), atom(es, "column-rule"), atom(es, "row-rule"), atom(es, "rule-style"), atom(es, "column-rule-style"), atom(es, "row-rule-style"), atom(es, "-webkit-column-rule"), atom(es, "-webkit-column-rule-style")] { es.keep_bits.insert(w, 11); }
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);

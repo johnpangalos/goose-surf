@@ -685,8 +685,9 @@ const scheduleRefresh = (input, reason) => {
   refreshTask = { seconds, url, reason, timer:null };
   if (K.readyState === 'complete') armRefresh();
 };
-K.meta = n => {
+K.meta = (n, parsed) => {
   if ($.ns(n) !== 0 || $.root(n) !== document) return;
+  if (K.inFrame) K.sizingMeta(n, parsed);
   if (lc($.attr(n, 'name') || '') === 'referrer') {
     const policy = lc(($.attr(n,'content') || '').trim());
     if (policy && REFERRER_POLICIES.includes(policy)) $.post('referrerPolicy', JSON.stringify({policy}));
@@ -1661,6 +1662,7 @@ const sourceAllows = (src, u) => {
   if (port !== '*' && (port || '') !== u.port && !(port && !u.port && String(SPECIAL[u.protocol.slice(0, -1)]) === port)) return false;
   return !path || (path.endsWith('/') ? u.pathname.startsWith(path) : u.pathname === path);
 };
+K.sourceAllows = sourceAllows;
 // May on… attributes run?
 K.inlineAllowed = () => K.may('scripts') && policies.every(p => {
   const name = ['script-src-attr', 'script-src', 'default-src'].find(x => p.has(x));
@@ -1899,7 +1901,7 @@ const settleParsed = () => {
     else if (name === 'style') K.style(n, true);
     else if (name === 'meta') {
       if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));
-      K.meta(n);
+      K.meta(n, true);
     }
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (customs.size && customs.has(customName(n))) upgrade(n, true);
@@ -2076,6 +2078,7 @@ const parse = () => {
       K.times.domContentLoadedEventStart = K.now(); $.lifecycle('DOMContentLoaded');
       if (document[LIST]?.get('DOMContentLoaded')?.length || G[LIST]?.get('DOMContentLoaded')?.length) fireSimple(document, 'DOMContentLoaded', true);
       K.times.domContentLoadedEventEnd = K.now();
+      if (K.inFrame) K.sizeFrame();
       if (generation !== loadGeneration) return;
       K.parsed = true;
       K.startWorkerMessages();
@@ -2248,6 +2251,7 @@ const finishLoad = () => {
   K.times.loadEventStart = K.now(); if (hasWinListener('load')) fire(G, new Event('load')); K.times.loadEventEnd = K.now();
   K.finishNavigationTiming();
   if (K.svgObject && K.contentType === 'image/svg+xml') K.sendIntrinsic();
+  if (K.inFrame) K.sizeFrame(true);
   $.lifecycle('load');
   if (firstFrame) embedder.initialFrameLoaded(K.framePlace);
   else if (K.frameParent && K.localLoad)
