@@ -1427,6 +1427,13 @@ fn node_disabled(es: const Es&, n: i64) -> bool {
     }
     return false;
 }
+// Does `required` mean something on this control?
+fn can_require(es: const Es&, n: i64) -> bool {
+    let nm = es.nodes[n].name;
+    if nm == A_SELECT || nm == A_TEXTAREA { return true; }
+    return nm == A_INPUT_TAG && !input_type_is(es, n, "hidden") && !input_type_is(es, n, "range") && !input_type_is(es, n, "color") &&
+        !input_type_is(es, n, "submit") && !input_type_is(es, n, "image") && !input_type_is(es, n, "reset") && !input_type_is(es, n, "button");
+}
 fn input_type_is(es: const Es&, n: i64, t: const u8[:]) -> bool {
     let v = attr_get(es, n, A_TYPE);
     if v < 0 { return false; }
@@ -1588,8 +1595,8 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
         PS_HOVER => { return (es.hover >= 0 && node_contains(es, n, es.hover)) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
-        PS_REQUIRED => { return attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
-        PS_OPTIONAL => { return !attr_has(es, n, A_REQUIRED) && (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA); },
+        PS_REQUIRED => { return can_require(es, n) && attr_has(es, n, A_REQUIRED); },
+        PS_OPTIONAL => { return (nm == A_INPUT_TAG || nm == A_SELECT || nm == A_TEXTAREA) && !(can_require(es, n) && attr_has(es, n, A_REQUIRED)); },
         PS_READ_WRITE => { return sel_writable(es, n); },
         PS_READ_ONLY => { return !sel_writable(es, n); },
         PS_PLACEHOLDER => { return is_text_control(es, n) && attr_has(es, n, A_PLACEHOLDER) && es.strs[control_value(es, n)].len == 0; },

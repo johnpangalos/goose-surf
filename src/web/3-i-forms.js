@@ -482,7 +482,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get willValidate() { return validates(this); },
-  stepUp(n = 1) { stepBy(this, toLong(n), 'stepUp'); }, stepDown(n = 1) { stepBy(this, -toLong(n), 'stepDown'); }, showPicker() {},
+  stepUp(n = 1) { stepBy(this, toLong(n), 'stepUp'); }, stepDown(n = 1) { stepBy(this, -toLong(n), 'stepDown'); }, showPicker() { const t = this.type; checkPicker(this, t !== 'file' && t !== 'color', $.attr(this, 'readonly') !== null && WITH_READONLY.has(t)); },
 });
 // A list of files; the same one while the files are.
 const fileLists = new WeakSet();
@@ -544,6 +544,16 @@ const selectedOptions = s => {
   return r ? [r] : [];
 };
 const CLEARED = $.symbol('selection cleared');
+const WITH_READONLY = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']);
+// No picker shows here, but a page can tell when it may ask for one.
+const checkPicker = (n, sameOrigin, readonly) => {
+  const no = (name, why) => fail(name, `Failed to execute 'showPicker' on '${n.constructor.name}': ${why}`);
+  if ($.disabled(n) || readonly) no('InvalidStateError', 'The control is not mutable.');
+  if (sameOrigin) for (let w = K; w.inFrame; w = w.frameParent)
+    if (!w.frameParent || w.frameParent.originHere() !== K.originHere()) no('SecurityError', 'It was called from a cross-origin frame.');
+  if (!G.navigator.userActivation.isActive) no('NotAllowedError', 'It needs a user gesture.');
+  K.consumeActivation();
+};
 const optionsOf = s => $.query(s, 'option', true).filter(o => $.ns(o) === 0);
 const setOptionCount = (s, n) => { const o = optionsOf(s); n = toULong(n); for (let i = o.length - 1; i >= n; i--) removeNode(o[i]); if (n > o.length && n <= 100000) for (let i = o.length; i < n; i++) insertNode(s, htmlIn(s, 'option'), null); };
 const setOption = (s, i, v) => { const o = optionsOf(s); if (v === null || v === undefined) { if (o[i]) removeNode(o[i]); return; } if (!(v instanceof G.HTMLOptionElement)) throw new TypeError("Failed to set an indexed property on 'HTMLOptionsCollection': parameter 2 is not of type 'HTMLOptionElement'."); if (i < o.length) replaceNode($.parent(o[i]), v, o[i]); else { setOptionCount(s, i); insertNode(s, v, null); } };
@@ -574,6 +584,7 @@ el('HTMLSelectElement', 'select', 'multiple:b required:b autocomplete', {
   get value() { const s = selectedOptions(this)[0]; return s ? s.value : ''; },
   set value(v) { v = str(v); pickOption(this, optionsOf(this).find(x => x.value === v)); },
   get size() { const n = leadingInt($.attr(this, 'size')); return n === null || n < 0 ? 0 : n; }, set size(v) { this.setAttribute('size', toULong(v)); },
+  showPicker() { checkPicker(this, true, false); if (!$.rects(this).length) fail('NotSupportedError', "Failed to execute 'showPicker' on 'HTMLSelectElement': The element is not rendered."); },
   add(o, before = null) { need(1, arguments, "'add' on 'HTMLSelectElement'"); addOption(this, o, before); }, remove(i) { if (!arguments.length) removeNode(this); else { const o = optionsOf(this)[toLong(i)]; if (o) removeNode(o); } }, item(i) { return this.options[toULong(i)] || null; }, namedItem(n) { return this.options.namedItem(n); }, showPicker() {},
   [Symbol.iterator]() { return this.options[Symbol.iterator](); },
 });

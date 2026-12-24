@@ -1774,6 +1774,17 @@ const moduleScript = (n, run) => {
   })();
 };
 const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { cb(null); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+// Scripts a page adds with async set to false run in the order it added them.
+let scriptOrder = [];
+const inOrder = () => {
+  const job = { run: null };
+  scriptOrder.push(job);
+  return go => {
+    job.run = go;
+    // A script here can add others, or make the next one ready.
+    while (scriptOrder[0]?.run) { const { run } = scriptOrder.shift(); run(); }
+  };
+};
 // A script element became connected, or got its source, other than by the parser.
 K.script = n => {
   if (K.scriptsDisabled) return;
@@ -1783,18 +1794,21 @@ K.script = n => {
   if (!isClassic(n) && !isModule(n)) return;
   const src = scriptSource(n);
   if (src === null && !$.text(n)) return;
+  hide(n, FORCE_ASYNC, forcedAsync(n));
+  const ordered = $.name(n) === 'script' && !$.ns(n) && !n.async;
   $.setState(n, st | 16);
   if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-  if (isModule(n)) { moduleScript(n, go => go()); return; }
+  if (isModule(n)) { moduleScript(n, ordered ? inOrder() : go => go()); return; }
   if ($.attr(n, 'nomodule') !== null) return;
   if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
   const owner = document;
-  fetchScript(n, t => {
+  const turn = ordered ? inOrder() : go => go();
+  fetchScript(n, t => turn(() => {
     if (docOf(n) !== owner) return;
     if (t === null) { fireSimple(n, 'error'); return; }
     runScript(n, t, true);
     fireSimple(n, 'load');
-  });
+  }));
 };
 const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange'); };
 // Templates with a shadowrootmode become shadow roots.
@@ -2336,6 +2350,7 @@ K.start = (url, html, o) => {
   if (o.histLen) K.historyChanged({at:o.histIndex, length:o.histLen});
   restoreHistory(o.session, url);
   K.refreshActivation?.();
+  K.lastModified = o.lastModified ?? null;
   if (o.refresh) scheduleRefresh(o.refresh, 'httpHeaderRefresh');
   // Only process initial text directives in a top-level browsing context.
   // Same-document navigations can subsequently indicate text in a frame.
