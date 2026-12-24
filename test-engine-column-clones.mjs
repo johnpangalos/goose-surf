@@ -40,6 +40,21 @@ for (const [name, body] of Object.entries(bodies)) {
       <main>${body}</main>`]);
   }
 }
+for (const mode of ['vertical-rl', 'vertical-lr']) {
+  for (const name of ['borders', 'different borders', 'one in another', 'shadow and outline']) {
+    const body = bodies[name].replaceAll('height:', 'block-size:');
+    cases.push([`${name} ${mode}`, `<!doctype html>
+      <style>
+        body { margin: 0 }
+        main { writing-mode: ${mode}; margin: 10px; columns: 3; column-gap: 12px; column-fill: auto;
+               width: 100px; height: 140px }
+        section { background: orange }
+        div { background: khaki }
+        i { display: block; background: green }
+      </style>
+      <main>${body}</main>`]);
+  }
+}
 const viewport = {width: 280, height: 160};
 const measure = `[...document.querySelectorAll('section,div,i')].map(e =>
   [...e.getClientRects()].map(({x,y,width,height}) => [x,y,width,height]))`;
