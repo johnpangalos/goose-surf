@@ -1310,6 +1310,8 @@ root struct Es {
     sx_nth_of: bool = false,       // siblings' other traits
     focus: i64 = -1,
     focus_seen: bool = false, // is it :focus-visible?
+    focus_line: dictionary<i64, i64> = dictionary<i64, i64> {}, // it and what it is shown in
+    focus_line_of: i64 = -1, focus_line_ver: i64 = -1,
     hover: i64 = -1,
     hover_end: i64 = -1,    // a select around what's hovered that isn't: that is in its picker
     pressed: i64 = -1,      // what a pointer is held down on, and the same for it

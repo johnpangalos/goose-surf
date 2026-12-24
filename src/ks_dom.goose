@@ -802,15 +802,24 @@ fn host_has_focus(es: const Es&, n: i64) -> bool {
 }
 // Is the focus on an element, or in what is shown inside it?
 fn holds_focus(es: Es&, n: i64) -> bool {
-    var c = es.focus;
-    while c >= 0 {
-        if c == n { return true; }
-        let p = es.nodes[c].parent as i64;
-        if p < 0 { c = nd_host(es, c); continue; }
-        let s = if nd_shadow(es, p) >= 0 { slot_of(es, c) } else { -1 };
-        c = if s >= 0 { s } else { p };
+    if es.focus < 0 { return false; }
+    if n == es.focus { return true; }
+    // Finding the slot of a child looks through a whole shadow tree, and
+    // styling asks this for each element.
+    if es.focus_line_of != es.focus || es.focus_line_ver != es.dom_ver {
+        es.focus_line.clear();
+        es.focus_line_of = es.focus;
+        es.focus_line_ver = es.dom_ver;
+        var c = es.focus;
+        while c >= 0 {
+            es.focus_line.insert(c, 1);
+            let p = es.nodes[c].parent as i64;
+            if p < 0 { c = nd_host(es, c); continue; }
+            let s = if nd_shadow(es, p) >= 0 { slot_of(es, c) } else { -1 };
+            c = if s >= 0 { s } else { p };
+        }
     }
-    return false;
+    return dict_or(es.focus_line, n, 0) != 0;
 }
 // Topmost ancestor; shadow roots are their own roots.
 fn node_root(es: const Es&, n: i64) -> i64 {
