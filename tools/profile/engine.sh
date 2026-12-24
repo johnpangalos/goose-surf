@@ -23,7 +23,7 @@ train_engine() (
   local split=()
   read -r -a split <<< "$(pgo_split_flags)"
   "$gen" src/ks_engine.goose --target native -O2 --stack-reserve 64G -o "$dir/ks-engine.c"
-  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "$dir/ks-engine.c"
+  patch_runtime_c "$dir/ks-engine.c"
   append_region_hooks "$dir/ks-engine.c"
   "$cc" "${flags[@]}" -fprofile-generate -Dmain=ks_training_main -c "$dir/ks-engine.c" -o "$train.o"
   link_trainer() {
@@ -57,7 +57,7 @@ train_host() (
   local split=()
   read -r -a split <<< "$(pgo_split_flags)"
   "$gen" src/ks_host.goose --target native -O2 --stack-reserve 64G -o "$dir/ks-serve.c"
-  sed -i 's/root descriptor cannot be copied");}$/&\n#undef v/' "$dir/ks-serve.c"
+  patch_runtime_c "$dir/ks-serve.c"
   append_region_hooks "$dir/ks-serve.c"
   "$cc" "${flags[@]}" -fprofile-generate -c "$dir/ks-serve.c" -o "$train.o"
   link_host_trainer() {
