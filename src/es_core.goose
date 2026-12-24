@@ -673,7 +673,7 @@ struct TurnMemo {
 struct LayMemo {
     prev: i32 = -1, known: u8 = 0, turn: u8 = 0, pct: bool = false,
     bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, ih: f64 = 0.0, edges: BoxEdges = BoxEdges {},
-    h: f64 = 0.0, b0: f64 = 0.0, b1: f64 = 0.0, mbo: f64 = 0.0, cdy: f64 = 0.0,
+    h: f64 = 0.0, b0: f64 = 0.0, b1: f64 = 0.0, mbo: f64 = 0.0, cdy: f64 = 0.0, cont: f64 = 0.0,
 }
 struct BoxLay {
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
@@ -1615,7 +1615,7 @@ root struct Es {
     gi: GItem[>..] = [],
     gn: GName[>..] = [], gn_at: i64 = -1, gn_col: bool = false,
     gar: GArea[>..] = [],
-    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, pad_shim_box: i64 = -1, pad_shim_top: f64 = 0.0, pad_shim_bot: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
+    gstack: i64[>..] = [], ih: f64 = -1.0, gap_px: u8[>..] = [], free_box: i64 = -1, grid_of: i64 = -1, grid_in: f64 = -1.0, stretch_box: i64 = -1, stretch_h: f64 = 0.0, band_deep: i64 = 0, fill_box: i64 = -1, fill_w: f64 = 0.0, fill_h: f64 = 0.0, pad_shim_box: i64 = -1, pad_shim_top: f64 = 0.0, pad_shim_bot: f64 = 0.0, ginfo: GInfo[>..] = [], gsz: f64[>..] = [], gabs: GAbs[>..] = [], gt_total: f64 = 0.0,
     gocc: i64[>..] = [],
     clips: Clip[>..] = [],
     escaped_extents: ScrollExtent[>..] = [],

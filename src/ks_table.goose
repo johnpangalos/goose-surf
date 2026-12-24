@@ -282,7 +282,17 @@ recursive fn table_columns(es: Es&, b: i64, id: i64, sp: f64) {
             var a = 0.0;
             var z = 0.0;
             if vertical_context(es, g.box) { z = max(0.0, vertical_size(es, g.box, -1.0, -1.0, -1.0) - e); a = z; }
-            else { a, z = intrinsic_content(es, g.box); }
+            else {
+                // Pictures take their widths from shares of a cell's height.
+                let ih = es.ih;
+                es.ih = -1.0;
+                if !anon {
+                    let h = height_prop(es, g.box, X_HEIGHT, -1.0);
+                    if h >= 0.0 { es.ih = max(0.0, h - vedge(es, g.box)); }
+                }
+                a, z = intrinsic_content(es, g.box);
+                es.ih = ih;
+            }
             // Keep the measured advances until the columns are positioned.
             // Rounding up each cell independently shifts later glyphs relative
             // to the same text laid out as one continuous run.
@@ -438,10 +448,16 @@ recursive fn table_intrinsic(es: Es&, b: i64) -> f64, f64 {
     if !es.boxes[b].anon && s_kw(es, es.boxes[b].st, X_TABLE_LAYOUT) == W_FIXED && s_pct(es, es.boxes[b].st, X_WIDTH) { hi = 1.0e6; }
     return lo, max(lo, hi);
 }
+// Whether a table's columns take their widths without looking at its cells.
+fn table_fixed(es: const Es&, b: i64) -> bool {
+    if es.boxes[b].anon { return false; }
+    let st = es.boxes[b].st;
+    return s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && (!s_auto(es, st, X_WIDTH) || fills_up(s_kw(es, st, X_WIDTH)));
+}
 // How little a table's border box may be.
 recursive fn table_least(es: Es&, b: i64) -> f64 {
     let st = es.boxes[b].st;
-    if !es.boxes[b].anon && s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !s_auto(es, st, X_WIDTH) {
+    if table_fixed(es, b) {
         return table_fixed_least(es, b);
     }
     let lo, _hi = table_intrinsic(es, b);
@@ -521,7 +537,7 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     var vis_cols: i64 = 0;
     for i in t.nc { if !col_collapsed(es, t, i) { vis_cols += 1; } }
     let inner = max(0.0, cw - sp * (if vis_cols > 0 { (vis_cols + 1) as f64 } else { 0.0 }));
-    if s_kw(es, st, X_TABLE_LAYOUT) == W_FIXED && !es.boxes[b].anon && !s_auto(es, st, X_WIDTH) {
+    if table_fixed(es, b) {
         for i in t.nc {
             var c = TCol {};
             for k in 2 {

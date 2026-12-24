@@ -648,6 +648,8 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
     if ratio > 0.0 && bw >= 0.0 && (h < 0.0 || size_intrinsic(s_kw(es, x.st, X_MIN_HEIGHT))) {
         h = max(h, ratio_block(es, b, bw, ratio, border));
     }
+    // Between two insets its block size is definite.
+    let pinned = x.out >= 3 && bw >= 0.0 && s_auto(es, x.st, X_WIDTH) && !s_auto(es, x.st, X_LEFT) && !s_auto(es, x.st, X_RIGHT);
     let outer = es.axis_box;
     let previous_root = es.horizontal_root;
     if cross { es.horizontal_root = b; }
@@ -662,7 +664,14 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, siz
     turn_edges(es, b, edges, back, up, cross);
     es.ih = bw;
     if ratio > 0.0 && bh < 0.0 && h >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO { h = ratio_min_width(es, b, h); }
-    if h < 0.0 { h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b)); }
+    if h < 0.0 {
+        let sb = es.stretch_box;
+        let sh = es.stretch_h;
+        if pinned { es.stretch_box = b; es.stretch_h = bw; }
+        h = fit_width(es, b, cbh, avail - bx_mt(es, b) - bx_mb(es, b));
+        es.stretch_box = sb;
+        es.stretch_h = sh;
+    }
     // An inherited axis fills its parent's tracks, even when the item
     // has a more restrictive min or max size in the other writing mode.
     else if bh < 0.0 || bx_sub(es, b) < 0 || es.subs[bx_sub(es, b)].cs == 0 { h = clamp_w(es, b, h, avail); }
