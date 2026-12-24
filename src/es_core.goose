@@ -1310,6 +1310,8 @@ root struct Es {
     sx_nth_of: bool = false,       // siblings' other traits
     focus: i64 = -1,
     focus_seen: bool = false, // is it :focus-visible?
+    focus_line: dictionary<i64, i64> = dictionary<i64, i64> {}, // it and what it is shown in
+    focus_line_of: i64 = -1, focus_line_ver: i64 = -1,
     hover: i64 = -1,
     hover_end: i64 = -1,    // a select around what's hovered that isn't: that is in its picker
     pressed: i64 = -1,      // what a pointer is held down on, and the same for it
@@ -1330,6 +1332,7 @@ root struct Es {
     any_content: bool = false,      // is there a <selectedcontent>?
     // Only the exceptional non-ancestor associations from full HTML parses.
     parser_form: dictionary<i64, i64> = dictionary<i64, i64> {},
+    parser_radios: dictionary<i64, i64> = dictionary<i64, i64> {}, // the checked button of each group
     parser_form_pairs: ParserForm[>..] = [],
     hp_observe: bool = false,
     hp_slots: bool = false,
@@ -1748,7 +1751,7 @@ root struct Es {
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
     cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_wall: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
-    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, has_intrinsic_sizes: bool = false, has_position_tries: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
+    cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, has_intrinsic_sizes: bool = false, has_position_tries: bool = false, has_reading_flow: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     ascii1_atom: i32[128] = [-1; 128], kw_atom: i32[52] = [-1; 52],
     parse_id_gen: u32 = 0,
     parse_id_g: u32[1024] = [0; 1024],

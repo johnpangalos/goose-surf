@@ -984,6 +984,7 @@ const updateFragmentTarget = (href, restore = false) => {
   } else n = indicated(raw) || (id !== raw && indicated(id));
   K.fragmentTarget = !!n;
   $.target(n || null);
+  if (n) K.tabStartsAt(n);
   return { n, id, range };
 };
 const hashTo = (href, replace, source = null, user = false, explicit = false) => {

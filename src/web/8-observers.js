@@ -21,6 +21,7 @@ K.settled = () => {
   // the timeline here so sampling it never schedules another wake-up.
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
+  K.fixFocusSoon();
   if (K.syncGL) K.syncGL();
   if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames()) && !$.skips()) || !G.document) return calm() && 1;
   // Observations can cross frames, but parsing a detached tree cannot
@@ -976,5 +977,6 @@ K.frame = () => {
     if (!updates) K.anchoring = false;
     else if (updates !== true) for (const n of updates) scrollNotice(n);
   }
+  K.fixFocus();
 };
 if (K._prejit) K._prejit.push(holderOf, widened, hasContain, docInfoOf, sightOf);

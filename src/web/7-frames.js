@@ -136,14 +136,14 @@ K.hasWindowFocus = () => !K.left && !K.tabBlurred && (focusOwner.current === K |
 const tabFocus = blurred => {
   K.tabBlurred = blurred;
   if (focusOwner.current !== K) return;
-  if (!blurred) fire(G, new FocusEvent('focus'));
+  if (!blurred) fire(G, new FocusEvent('focus', { view: G, composed: true }));
   const active = $.focus();
   if (active) {
-    fire(active, new FocusEvent(blurred ? 'blur' : 'focus', { composed:true }));
+    fire(active, new FocusEvent(blurred ? 'blur' : 'focus', { view: G, composed:true }));
     if ($.focus() === active)
-      fire(active, new FocusEvent(blurred ? 'focusout' : 'focusin', { bubbles:true, composed:true }));
+      fire(active, new FocusEvent(blurred ? 'focusout' : 'focusin', { view: G, bubbles:true, composed:true }));
   }
-  if (blurred) fire(G, new FocusEvent('blur'));
+  if (blurred) fire(G, new FocusEvent('blur', { view: G, composed: true }));
 };
 K.visibility = state => {
   const {hidden, blurred, emulation} = state;
@@ -172,7 +172,7 @@ K.blurWindow = next => {
   }
   if (!K.tabBlurred && !K.left && !focusOwner.current) {
     focusOwner.entering = next;
-    fire(G, new FocusEvent('blur'));
+    fire(G, new FocusEvent('blur', { view: G, composed: true }));
     focusOwner.entering = null;
   }
 };
@@ -185,7 +185,7 @@ K.focusWindow = () => {
   if (K.left || focusOwner.current) return;
   focusOwner.current = K;
   $.post('focus', '{}');
-  if (!K.tabBlurred) fire(G, new FocusEvent('focus'));
+  if (!K.tabBlurred) fire(G, new FocusEvent('focus', { view: G, composed: true }));
 };
 K.frameRemote = key => {
   const f = frames.get(key);

@@ -39,6 +39,17 @@ const readAccessibility = ({method, frameId, base, offset, target, depth, role, 
   const roleOf = (n, tag) => {
     const explicit = clean(attr(n, 'role')).split(' ')[0];
     if (explicit) return explicit === 'presentation' ? 'none' : explicit;
+    const own = ownRole(n, tag);
+    // A focus group gives its element and its items a role if they have none.
+    if (own === 'generic') { const made = groupMade(n); if (made && made !== NO_GROUP) return made.role; }
+    if (own === 'generic' && $.attr(n, 'popover') !== null && popMode(n)) return 'group';
+    if ((own === 'generic' || tag === 'button') && focusable(n)) {
+      const g = groupOf(n);
+      if (g) return groupMade(g).itemRole || own;
+    }
+    return own;
+  };
+  const ownRole = (n, tag) => {
     if (isPermissionTag(tag) && $.ns(n) === 0) return 'button';
     if (tag === 'td') {
       for (let p = n.parentElement; p; p = p.parentElement) {
