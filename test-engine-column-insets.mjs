@@ -93,6 +93,38 @@ for (const direction of ['ltr', 'rtl']) {
       <main><section><div><aside></aside></div></section></main>`]);
   }
 }
+// Absolute boxes are broken into the columns their holder is broken into,
+// wherever they are placed from, and left whole when the holder is.
+const tall = 'width:100%;height:160px;background:green';
+const strip = '<i></i>';
+for (const [name, body] of Object.entries({
+  'later column': `<section style="height:40px"><div style="top:130px;${tall}"></div></section>`,
+  'earlier column': `<header></header><section style="height:40px"><div style="top:-90px;${tall}"></div></section>`,
+  'both axes': `<header></header><section style="height:40px"><div style="top:-90px;left:4px;${tall}"></div></section>`,
+  'absolute in absolute': `<section style="height:40px"><div style="top:60px;${tall}"><div style="top:70px;width:50%;height:60px;background:orange"></div></div></section>`,
+  'nested before its holder': `<header></header><section style="height:40px"><div style="top:20px;${tall}"><div style="top:-60px;width:50%;height:90px;background:orange"></div></div></section>`,
+  // Chromium misses clicks on the second piece here, so take none.
+  'fixed in a transform': `<header></header><section style="height:40px;transform:translateX(0)"><div style="position:fixed;pointer-events:none;top:30px;${tall}"></div></section>`,
+  'in an inline box': `<header></header><p><span>${strip}${strip}<div style="top:-30px;width:30px;height:160px;background:green"></div></span></p>`,
+  'after lines in an inline box': `<p><span>${strip.repeat(9)}<div style="width:30px;height:160px;background:green"></div></span></p>`,
+  'held outside the columns': `<header></header><div style="${tall}"><div style="top:120px;width:50%;height:60px;background:orange"></div></div>`,
+  'in a box that hides overflow': `<div style="position:static;overflow:hidden;height:60px"><section style="height:30px"><div style="top:10px;${tall}"></div></section></div>`,
+})) {
+  for (const direction of ['ltr', 'rtl']) {
+    cases.push([`${name} ${direction}`, `<!doctype html>
+      <style>
+        body { margin: 0 }
+        main { margin: 20px; columns: 3; column-gap: 12px; column-fill: auto;
+               width: 174px; height: 100px; direction: ${direction}; font-size: 0; line-height: 0 }
+        header { height: 80px }
+        section, span { position: relative }
+        p { margin: 0 }
+        div { position: absolute }
+        i { display: inline-block; width: 40px; height: 30px; background: teal }
+      </style>
+      <main>${body}</main>`]);
+  }
+}
 const viewport = {width: 260, height: 200};
 const measure = `[...document.querySelectorAll('section,div,aside,footer,article')].map(e => {
   return [...e.getClientRects()].map(({x,y,width,height}) =>

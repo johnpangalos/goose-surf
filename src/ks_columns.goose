@@ -2414,6 +2414,12 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
                 bx_set_sux(es, c, lb_sux(es, x) + es.slices[lb_sl(es, item)].x);
                 return;
             }
+            let holder = positioned_holder(es, c);
+            if holder >= 0 && holder != x.parent && block_column_inset(es, c, holder) {
+                let first = if positioned_between(es, c, holder) >= 0 { 0 } else { column_of(es, holder) };
+                bx_set_sux(es, c, ox + lb_sux(es, x) + column_x(es, first) - nx);
+                return;
+            }
             if item.parent >= 0 && item.kind == BX_BLOCK && es.boxes[item.parent].kind == BX_FLEX &&
                 !item.vertical_stack && !column_monolith(es, x.parent) &&
                 item.st >= 0 && !item.anon && s_kw(es, item.st, X_POSITION) != W_STATIC &&
@@ -2450,11 +2456,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         // position that still has room in the previous column.
         if k > 0 && abs_f(anchor - es.cuts[es.cut_m + k].at) < 0.01 &&
             (after_row || anchor < es.cuts[es.cut_m + k - 1].start + column_tall(es, k - 1) - 0.01) { k -= 1; }
-        if x.parent >= 0 && lb_sl_n(es, es.boxes[x.parent]) > 1 &&
-            visible_axis(es, x.parent, X_OVERFLOW_X) && s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
-            let ext = bx_ext_at(es, c);
-            es.b_ext[ext].col_first = k as i32;
-        }
+        let ext = bx_ext_at(es, c);
+        es.b_ext[ext].col_static = k as i32;
         bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
         bx_set_suy(es, c, oy + xsuy - cut_origin(es, k, oy + xsuy) + column_y(es, k) - ny);
         return;
@@ -2503,7 +2506,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     // The physical x may include a margin or a relative offset. Record
     // the actual column, including in RTL, before applying those offsets.
-    if !positioned && k > 0 && x.kind == BX_BLOCK && x.first >= 0 && !x.anon && s_kw(es, x.st, X_POSITION) != W_STATIC {
+    if !positioned && k > 0 && x.kind == BX_BLOCK && x.first >= 0 && !x.anon && holds_positioned(es, c) {
         let ext = bx_ext_at(es, c);
         es.b_ext[ext].col_first = k as i32;
     }
@@ -2685,7 +2688,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
 }
 // Sizing and placement must use the same set of column fragments.
-fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
+fn positioned_column_root(es: Es&, cb: i64) -> i64 {
     var b = es.boxes[cb].parent;
     while b >= 0 && bx_cr_n(es, b) == 0 { b = es.boxes[b].parent; }
     if b < 0 { return -1; }
@@ -2693,28 +2696,65 @@ fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
     // If the column set is itself fragmented, its run is in the
     // unfragmented coordinate space. Keep the enclosing slices.
     if p.vertical_stack || lb_cr_n(es, p) != 1 || lb_sl_n(es, p) > 1 { return -1; }
+    // An absolute box placed in something around the column set isn't
+    // broken into its columns, and neither is what is placed in that box
+    // or in one that can't be broken.
+    var at = cb;
+    while at != b {
+        if column_monolith(es, at) { return -1; }
+        let holder = if es.boxes[at].out >= 3 { positioned_holder(es, at) } else { es.boxes[at].parent };
+        while at != b && at != holder { at = es.boxes[at].parent; }
+        if at == b && holder != b { return -1; }
+    }
     return b;
 }
 
-fn block_column_inset(es: const Es&, c: i64, cb: i64) -> bool {
+// How far down cb is moved from its place in the columns of root.
+// Breaks are at the same content wherever that is painted.
+fn moved_in_columns(es: const Es&, cb: i64, root: i64) -> f64 {
+    var dy = 0.0;
+    var b = cb;
+    while b >= 0 && b != root {
+        if es.boxes[b].ext >= 0 { dy += es.b_ext[es.boxes[b].ext].moved; }
+        b = es.boxes[b].parent;
+    }
+    return dy;
+}
+// The box that c, absolute or fixed, is placed in.
+fn holds_positioned(es: const Es&, b: i64) -> bool { return positioned(es, b) || holds_fixed(es, b); }
+// The outermost column that c starts in, where that isn't the first.
+fn column_of(es: const Es&, c: i64) -> i64 { return if es.boxes[c].ext >= 0 { es.b_ext[es.boxes[c].ext].col_first as i64 } else { 0 }; }
+// An absolute box that c is in, and that isn't what c is placed in.
+fn positioned_between(es: const Es&, c: i64, holder: i64) -> i64 {
+    var b = es.boxes[c].parent;
+    while b >= 0 && b != holder { if es.boxes[b].out >= 3 { return b; } b = es.boxes[b].parent; }
+    return -1;
+}
+fn positioned_holder(es: const Es&, c: i64) -> i64 {
+    let fixed = es.boxes[c].out == 4;
+    var b = es.boxes[c].parent;
+    while b >= 0 && !(!fixed && positioned(es, b) || holds_fixed(es, b)) { b = es.boxes[b].parent; }
+    return b;
+}
+fn block_column_inset(es: Es&, c: i64, cb: i64) -> bool {
     let holder = es.boxes[cb];
     let x = es.boxes[c];
     return holder.kind == BX_BLOCK && !holder.anon && !holder.vertical_stack && lb_sl_n(es, holder) > 1 &&
-        x.out == 3 && x.parent == cb && s_kw(es, holder.st, X_POSITION) != W_STATIC &&
+        x.out >= 3 && positioned_holder(es, c) == cb &&
         s_auto(es, x.st, X_LEFT) && s_auto(es, x.st, X_RIGHT) &&
         (!s_auto(es, x.st, X_TOP) || !s_auto(es, x.st, X_BOTTOM)) && positioned_column_root(es, cb) >= 0;
 }
 // Resolve the origin separately from cutting the positioned subtree.
 // Even an indivisible box can start in an earlier column. If it would
 // start before the first column, leave the excess as negative overflow.
-fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
+fn earlier_column(es: Es&, cb: i64, y: f64) -> f64, f64, i64 {
     let holder = es.boxes[cb];
     if holder.ext < 0 || es.b_ext[holder.ext].col_first == 0 { return 0.0, 0.0, 0; }
     let root = positioned_column_root(es, cb);
     if root < 0 { return 0.0, 0.0, 0; }
     let p = es.boxes[root];
     let run = es.col_runs[lb_cr(es, p)];
-    let before = p.ay + run.y - y;
+    let before = p.ay + run.y + moved_in_columns(es, cb, root) - y;
     if run.h <= 0.0 || before <= 0.0 { return 0.0, 0.0, 0; }
     let first = es.b_ext[holder.ext].col_first as i64;
     let steps = min(first as f64, ceil(before / run.h)) as! i64;
@@ -2725,7 +2765,7 @@ fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
 // the resolved position, and later columns get the full available height.
 recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64) {
     let x = es.boxes[c];
-    if x.kind != BX_BLOCK || x.ifc && x.first >= 0 || column_monolith(es, c) || column_monolith(es, cb) { return; }
+    if x.kind != BX_BLOCK || column_monolith(es, c) || column_monolith(es, cb) { return; }
     let nested = lb_cr_n(es, x) > 0;
     if nested {
         // Only a continuous inner flow can be redistributed by nested_block.
@@ -2736,19 +2776,25 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     if b < 0 { return; }
     let p = es.boxes[b];
     let run = es.col_runs[lb_cr(es, p)];
-    var inset = y - p.ay - run.y;
+    var inset = y - p.ay - run.y - moved_in_columns(es, cb, b);
     var dx = 0.0;
     var dy = 0.0;
     let holder = es.boxes[cb];
-    // An inset at the column boundary starts a new fragment even if
-    // the containing item ended there and has no continuation itself.
-    if run.h > 0.0 && inset >= run.h && x.first < 0 && holder.parent >= 0 &&
-        es.boxes[holder.parent].kind == BX_FLEX {
-        let skip = floor(inset / run.h);
+    // An inset past the column boundary starts in a later column, even if
+    // the containing block ended before and has no continuation itself.
+    // A box of no height at the boundary stays at the end of its column.
+    var skip = 0.0;
+    if run.h > 0.0 && inset >= run.h && !visible_axis(es, cb, X_OVERFLOW_X) && (x.h > 0.0 || inset > run.h + 0.01) {
+        skip = floor(inset / run.h);
         dx = skip * run.pitch;
         dy = -skip * run.h;
         inset += dy;
     }
+    // Boxes that c positions can start in columns before its own.
+    let from_static = s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM);
+    let base = if !from_static { column_of(es, cb) } else if x.ext >= 0 { es.b_ext[x.ext].col_static as i64 } else { 0 };
+    let column = base - previous + (skip as! i64);
+    if column != 0 || x.ext >= 0 { let ext = bx_ext_at(es, c); es.b_ext[ext].col_first = column as i32; }
     // A negative inset into the first column adds to the room
     // available before its first break. cut_at accounts for this head.
     if run.h <= 0.0 || inset >= run.h { return; }
@@ -2758,7 +2804,7 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     var covered = previous + max(1, lb_sl_n(es, holder));
     if clipped && x.parent == cb && x.ext >= 0 && holder.ext >= 0 &&
         s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
-        let start = es.b_ext[x.ext].col_first - es.b_ext[holder.ext].col_first;
+        let start = es.b_ext[x.ext].col_static - es.b_ext[holder.ext].col_first;
         covered -= max(0, start);
     }
     if previous == 0 && clips_content(es, cb) && !visible_axis(es, cb, X_OVERFLOW_Y) && lb_sl_n(es, holder) == 0 &&
