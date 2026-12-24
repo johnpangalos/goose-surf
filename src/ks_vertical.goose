@@ -616,7 +616,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     if x.kind == BX_TABLE { h = max(h, table_least(es, b)); }
     // A block size that comes from the content is nothing to take shares of,
     // also when the container lays the box out again at that size.
-    let from_content = x.known == 0 && x.out < 3 && x.kind == BX_BLOCK && bw >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO &&
+    let from_content = x.known == 0 && x.out < 3 && x.kind == BX_BLOCK && bw >= 0.0 && s_kw(es, x.st, X_HEIGHT) == W_AUTO &&
         x.parent >= 0 && es.boxes[x.parent].kind == BX_BLOCK;
     if from_content { es.boxes[b].known = 2; }
     lay(es, b, h, bw, -1.0);

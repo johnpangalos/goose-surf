@@ -3181,6 +3181,21 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64
     }
     return margin_join(m, under);
 }
+// Where the floats end that the first descendants of b are to clear, or -1
+// when none of those clears any. Floats that b moves can't be passed.
+fn top_clear_end(es: const Es&, b: i64) -> f64 {
+    var end = -1.0;
+    var own = false;
+    var p = b;
+    while !es.boxes[p].ifc && top_collapses(es, p) && !trims_margin(es, p, true) {
+        var c = es.boxes[p].first;
+        while c >= 0 && es.boxes[c].out != 0 { if es.boxes[c].out < 3 { own = true; } c = es.boxes[c].next; }
+        if c < 0 { break; }
+        if clears(es, c) { end = if own { 1.0e9 } else { max(end, floats_bottom(es, float_side(es, c, X_CLEAR))) }; }
+        p = c;
+    }
+    return end;
+}
 fn clears(es: const Es&, b: i64) -> bool {
     if es.boxes[b].anon || es.boxes[b].st < 0 { return false; }
     let st = es.boxes[b].st;
@@ -3745,7 +3760,16 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             c = es.boxes[c].next;
             continue;
         }
-        let mt = collapsed_top(es, c, available);
+        var mt = collapsed_top(es, c, available);
+        if es.floats.len > es.fl_mark && !at_top {
+            // Descendants that clear floats need no clearance when their
+            // margins take the whole box past those floats.
+            let end = top_clear_end(es, c);
+            if end >= 0.0 {
+                let all = collapsed_top(es, c, available, true);
+                if y + margin_join(pm, all) >= end { mt = all; }
+            }
+        }
         var gap = margin_join(pm, mt);
         if at_top { gap = 0.0; }
         var cy = y + gap;
@@ -3836,7 +3860,10 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
             }
             es.ruby_clearance = max(0.0, if bx_b1(es, b) >= 0.0 { gap } else { room + cy });
         }
+        let moved = es.top_floats;
+        if !first_margin { es.top_floats = es.floats.len; }
         lay(es, c, bw, -1.0, ch);
+        es.top_floats = moved;
         es.ruby_clearance = room;
         es.bfc_x = sx;
         es.bfc_y = sy;
@@ -3875,8 +3902,9 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
         let mb = bx_mbo(es, c);
         if through {
             // margins collapse through an empty box
-            // A margin that takes it past the floats leaves nothing to clear.
-            if cleared && !first_margin && y + margin_join(pm, collapsed_top(es, c, available, true)) >= clear_y { cleared = false; }
+            // A margin that takes it past the floats leaves nothing to clear,
+            // unless they are in a parent that the margin moves as well.
+            if cleared && !(first_margin && floats_bottom(es, float_side(es, c, X_CLEAR), es.top_floats) > y) && y + margin_join(pm, collapsed_top(es, c, available, true)) >= clear_y { cleared = false; }
             if cleared {
                 // Clearance moved it: what follows starts from there, with
                 // the box's own margins still to join its own.
@@ -3920,9 +3948,9 @@ fn float_band(es: const Es&, y: f64, h: f64, cw: f64) -> f64, f64 {
     }
     return l, r;
 }
-fn floats_bottom(es: const Es&, side: i64) -> f64 {
+fn floats_bottom(es: const Es&, side: i64, from: i64 = 0) -> f64 {
     var y = 0.0;
-    for i in es.fl_mark..es.floats.len {
+    for i in max(from, es.fl_mark)..es.floats.len {
         let f = es.floats[i];
         if side == W_BOTH || (side == W_LEFT && f.left) || (side == W_RIGHT && !f.left) { y = max(y, f.y1 - es.bfc_y); }
     }

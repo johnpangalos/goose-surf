@@ -63,7 +63,7 @@ for (const [i, value] of ['rect(5px,60px,40px,10px)', 'rect(5px 60px 40px 10px)'
 for (const margin of [0, 10, 40]) for (const clear of ['none', 'left']) {
   add(`clearance ${margin} ${clear}`, `main{width:200px;background:#eee}s{float:left;width:40px;height:30px;background:#edc}
     p{clear:${clear};margin:${margin}px 0 7px}u{display:block;height:12px;margin:3px 0;background:#cde}`,
-    '<main><s></s><p><u></u></p></main><main><s></s><p></p></main>');
+    '<main><s></s><p><u></u></p></main><main><s></s><p></p></main><main><s></s></main><main><p></p></main><main><s></s><div><p></p></div></main>');
 }
 for (const direction of ['row', 'column']) for (const basis of ['auto', '0px', '30%', 'content', '60px']) {
   for (const limit of ['', 'min-width:min-content;max-width:20px', 'max-height:min-content', 'min-height:20%']) {
