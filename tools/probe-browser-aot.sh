@@ -31,7 +31,7 @@ phase goose-latest-to-c "$probe/browser-engine.c" "$compiler" src/ks_engine.goos
   -O2 --stack-reserve 64G -o "$probe/browser-engine.c" || true
 python3 -B tools/check-aot.py profile > "$probe/engine.regions"
 phase goose-latest-to-wasm "$wasm" "$compiler" src/ks_engine.goose --target wasm-direct \
-  --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 --wasm-region-profile "$probe/engine.regions" -O2 -o "$wasm"
+  --wasm-memory64 --wasm-bundled-host --wasm-max-pages 1048576 --wasm-region-profile "$probe/engine.regions" -O2 -o "$wasm"
 test -s "$wasm"
 phase wtime-aot-elf "$elf" "$aot" "$wasm" --backend x64 --target-cpu x86-64-v3 --cdylib --typed-callbacks -o "$elf"
 test -s "$elf"

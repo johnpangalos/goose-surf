@@ -44,15 +44,15 @@ python3 -B tools/engine_layout.py out aot
 This builds `src/ks_engine.goose` with Goosew v2026.6-24, wtime-aot
 v0.18.48 and the fixed typed adapter from that release. The build pins
 the CPU target to x86-64-v3 even on machines with AVX-512. The region
-profile assigns extra space to growing tables within the existing
-16 GiB Wasm limit. The build checks the archive, compiler and adapter
+profile assigns extra space to growing tables within the
+64 GiB Wasm limit. The build checks the archive, compiler and adapter
 hashes, the 40 callbacks, memory limits, entry points and native link
 before recording startup data. Missing tools or either missing embedded
 startup program stop the build.
 The native controller, sandbox, prelude and optional modules use the
 usual build. Profile-guided compilation applies only to the native path.
 
-The AOT library reserves 16 GiB of address space per page process. If
+The AOT library reserves 64 GiB of address space per page process. If
 pages exit at startup with trap 12 on a machine with less memory, set
 `vm.overcommit_memory=1`.
 

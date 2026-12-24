@@ -145,16 +145,20 @@ compile_native() {
   rm "out/$binary.c"
 }
 compile_aot() {
-  local host="$wtime/surf-host.c"
+  # 64 GiB of address space for each page process. Pages of memory are 64 KiB.
+  local fixture="$wtime/surf-host.c" host=out/surf-host.c wasm_pages=1048576
   fetch "https://raw.githubusercontent.com/mewhhaha/wtime/$wtime_rev/tests/fixtures/aot/surf-host.c" \
-    "$host" 2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc
+    "$fixture" 2c0d2954dff9a00dd94720e5712575969bb99b64d0a3ef7bfa14ee73f55ff0cc
+  # The fixture stops at 16 GiB.
+  sed "s/host, 262144,/host, $wasm_pages,/" "$fixture" > "$host"
+  grep -q "host, $wasm_pages," "$host"
 
   python3 -B tools/check-aot.py profile > out/engine.regions
   local aot_src="src/.ks_engine_aot.goose"
   sed 's/^import es_jit;$/import es_jit_stub;/' src/ks_engine.goose > "$aot_src"
   trap 'rm -f -- "$aot_src"' RETURN
   build_phase goose-to-wasm/ks-engine "$goosew" "$aot_src" \
-    --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages 262144 \
+    --target wasm-direct --wasm-memory64 --wasm-bundled-host --wasm-max-pages "$wasm_pages" \
     --wasm-region-profile out/engine.regions -O2 -o out/engine.wasm
   rm -f -- "$aot_src"
   build_phase verify/wasm python3 -B tools/check-aot.py wasm "$host"
@@ -165,6 +169,7 @@ compile_aot() {
   rm out/engine.wasm out/engine.regions
   build_phase clang-object/typed-host "$cc" -O2 -fstack-protector-strong -fPIE \
     -c "$host" -o out/ks-engine.o
+  rm "$host"
 }
 # The second link reuses the compiled objects. If the build machine
 # cannot run the program or compress its image, keep the source loader.
