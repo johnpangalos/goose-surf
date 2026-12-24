@@ -23,6 +23,11 @@ const bodies = {
   'shadow and outline': `<section style="${clone}height:180px;box-shadow:0 0 0 3px teal;outline:2px solid navy"></section>`,
   'plain grid rows': `<section style="display:grid">${block(150)}${block(120)}</section>`,
   'plain grid rows with a break inside': `<section style="display:grid"><div>${block(20)}${block(20, 'break-after:column;')}</div>${block(40)}</section>`,
+  'border boxes in a row': `<section style="${clone}border:3px solid;padding:2px;box-sizing:border-box;height:150px"></section>`.repeat(4),
+  'border boxes in a row, in another': `<section style="${clone}border:3px solid">${`<div style="${clone}border:3px solid;box-sizing:border-box;height:130px"></div>`.repeat(3)}</section>`,
+  'short border boxes in a row': `<section style="${clone}border:3px solid;padding:2px;box-sizing:border-box;height:60px"><b></b></section>`.repeat(5),
+  'room after the contents': `<section style="border:3px solid;box-sizing:border-box;height:60px"><b></b></section>`.repeat(5),
+  'no room for a line': `<section style="${clone}border:20px solid"><div style="${clone}border:solid;border-width:25px 0"><b></b> <b></b> <b></b></div></section>`,
   'relative percentage in a split box': `<section><i style="position:relative;left:50%;width:20px;height:150px"></i></section>`,
 };
 const cases = [];
@@ -36,6 +41,8 @@ for (const [name, body] of Object.entries(bodies)) {
         section { background: orange }
         div { background: khaki }
         i { display: block; background: green }
+        b { display: inline-block; vertical-align: top; width: 9px; height: 12px; background: navy }
+        section:has(b) { font: 0/0 serif }
       </style>
       <main>${body}</main>`]);
   }

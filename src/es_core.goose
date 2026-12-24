@@ -1585,7 +1585,7 @@ root struct Es {
     flex_stacks: FlexStack[>..] = [], stack_base: i64 = 0,
     lane_h: f64 = 0.0, grid_cap: f64 = -1.0, lane_root: i64 = -1,
     cut_units: ColUnit[>..] = [], cut_clones: ColClone[>..] = [], clone_path: ColClone[>..] = [], clone_base: i64 = 0, cut_next: bool = false, cuts: ColCut[>..] = [], cut_m: i64 = 0, cut_n: i64 = 0, cut_per_page: i64 = 0, cut_stride: f64 = -1.0, cut_lead: f64 = 0.0, cut_first: f64 = 0.0, cut_last: f64 = 0.0, cut_pitch: f64 = 0.0, cut_top: f64 = 0.0, cut_h: f64 = 0.0,
-    has_text_trim: bool = false, has_deco_clone: bool = false, clone_up: i64 = -1, has_gap_rules: bool = false,
+    has_text_trim: bool = false, has_deco_clone: bool = false, clone_up: i64 = -1, clone_extra: f64 = 0.0, clone_from: f64 = 0.0, clone_edge: f64 = 0.0, clone_foot: f64 = 0.0, has_gap_rules: bool = false,
     math_names: dictionary<i64, i64> = dictionary<i64, i64> {}, math_fit: MathFit = MathFit {}, math_fits: dictionary<i64, MathFit> = dictionary<i64, MathFit> {}, // box -> how it was last stretched
     math_cores: dictionary<i64, i64> = dictionary<i64, i64> {}, math_ops: dictionary<i64, MathOp> = dictionary<i64, MathOp> {}, // box -> what math_core and math_op said
     math_dom: i64 = -1, math_style: i64 = -1, // the versions those are of
