@@ -345,9 +345,16 @@ fn flow_prepare(es: Es&) -> bool {
     }
     es.flow_checked = true;
     es.boxes[b].st = es.nodes[n].style as i32;
-    // Invalidate the path to the root and all sizes inside the changed box.
+    // Invalidate the path to the root, where a box can be as wide as what is in
+    // it, and all sizes inside the changed box.
     a = es.boxes[b].parent;
-    while a >= 0 { bx_set_lw(es, a, -1.0); a = es.boxes[a].parent; }
+    while a >= 0 {
+        bx_set_lw(es, a, -1.0);
+        bx_set_imin(es, a, -1.0);
+        bx_set_imax(es, a, -1.0);
+        bx_set_imh(es, a, -1.0);
+        a = es.boxes[a].parent;
+    }
     bx_set_line_fit(es, b, -1.0);
     if b != flow_fit_box { flow_fit_box = -1; }
     flow_clear(es, b);
@@ -388,6 +395,7 @@ fn layout_pass(es: Es&, size_only: bool) {
         es.overflow_cuts.clear();
         es.ltext.clear();
     }
+    if es.top_memos.count > 0 { es.top_memos.clear(); }
     es.turn_memos.clear();
     es.turn_last.clear();
     es.lay_memos.clear();
@@ -434,6 +442,7 @@ fn layout_pass(es: Es&, size_only: bool) {
     es.root_box = -1;
     es.cnts.clear();
     es.cnt_mark = 0;
+    es.cnt_wall = 0;
     es.quote_at = 0;
     if !es.flow_reuse {
         es.svg_has_foreign = false; es.svg_has_blend = false;
@@ -547,6 +556,7 @@ fn reposition_scroll(es: Es&, doc: bool) -> bool {
     return true;
 }
 fn layout_place(es: Es&) {
+    es.realms[es.shown].placings += 1;
     es.escaped_extents.clear();
     es.try_pending.clear();
     es.placement_pending = false;
@@ -631,6 +641,7 @@ fn build_tops(es: Es&, r: i64) {
             let st = dict_or(es.tops_shown, n, -1);
             if st < 0 { continue; }
             es.tops_shown.insert(n, -1);
+            if locked_by(es, n, false) >= 0 { continue; }
             again = true;
             let s = es.nodes[n].style;
             let bs = cached_pseudo_style(es, s, n, atom(es, "backdrop"));
@@ -936,7 +947,14 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     if held && (layout_flags(es, d.style) & LF_NO_COUNTERS) == 0 { cnt_enter(es, c, d.style, false, true); }
     // Contents without a box share the sibling scope.
     if held { es.cnt_mark = es.cnts.len; }
+    // Style containment starts counters of its own, that still read the ones
+    // outside, and puts quotes back as they were.
+    let alone = held && contained(es, d.style) & HOLD_STYLE != 0;
+    let wall = es.cnt_wall;
+    let quotes = es.quote_at;
+    if alone { es.cnt_wall = es.cnts.len; }
     build_box(es, c, pb, pst);
+    if alone { es.cnt_wall = wall; es.quote_at = quotes; }
     if held {
         es.cnts.resize(es.cnt_mark);
         // Only the list-item reset is local to the nested list. Named
@@ -3417,13 +3435,12 @@ fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     if es.vt_types.count > 0 && transition_scope(es, node) { return true; }
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
     if vertical_context(es, b) || (fl & LF_NO_LINE_CLAMP) == 0 && line_clamp(es, st) != 0 { return true; }
-    let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
+    let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE && !root_contained(es, es.boxes[parent].st, st);
     if (!body_prop && (scroll_axis(es, st, X_OVERFLOW_Y) || scroll_axis(es, st, X_OVERFLOW_X))) || s_kw(es, st, X_ALIGN_CONTENT) != W_NORMAL { return true; }
     let d = s_kw(es, st, X_DISPLAY);
     if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, st) != 0 { return true; }
-    let v = sv(es, st, X_CONTAIN);
-    return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, st, X_CONTAIN, W_STRICT) || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "content"));
+    return contained(es, st) & (HOLD_LAYOUT | HOLD_PAINT) != 0;
 }
 // Margins adjoining the top of b: positive part and negative part.
 fn margin_join(a: f64, b: f64) -> f64 {
@@ -3474,7 +3491,19 @@ fn trailing_margin(es: const Es&, b: i64, c: i64) -> f64 {
 }
 // The top margin of b once its first children's margins collapse into it.
 // `past` also takes in children that ask for clearance, as if there were none.
-recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64 {
+// What the answers of the next functions depend on besides the box and the
+// room. Every level of nesting asks again, so what is this deep below the box
+// that is asked about is kept for one layout.
+const TOP_DEEP: i64 = 8;
+fn top_key(es: const Es&, past: bool) -> i64 {
+    var k = es.axis_box * 16;
+    if past { k += 1; }
+    if es.quirk_top { k += 2; }
+    if es.axis_lr { k += 4; }
+    if es.axis_sideways { k += 8; }
+    return k;
+}
+recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false, deep: i64 = 0) -> f64 {
     var m = bx_mt(es, b);
     if es.quirk_top && quirk_margin(es, b, m) { m = 0.0; }
     if es.boxes[b].ifc || !top_collapses(es, b) || trims_margin(es, b, true) { return m; }
@@ -3482,6 +3511,11 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64
     while c >= 0 && es.boxes[c].out != 0 { c = es.boxes[c].next; }
     if c < 0 { return m; }
     if !past && clears(es, c) { return m; }
+    let key = top_key(es, past);
+    if deep >= TOP_DEEP {
+        let hit = es.top_memos.get(b * 2);
+        if hit { if hit.key == key && hit.room == cbw { return hit.top; } }
+    }
     // Percentages are of the room inside this box.
     var room = cbw;
     if cbw >= 0.0 && !es.boxes[b].anon {
@@ -3489,16 +3523,81 @@ recursive fn collapsed_top(es: Es&, b: i64, cbw: f64, past: bool = false) -> f64
             room = max(0.0, block_width(es, b, cbw) - hedge(es, b));
         }
     }
-    box_edges(es, c, room);
-    var under = collapsed_top(es, c, room, past);
-    // Both margins of an empty first child meet the parent's top edge.
-    let x = es.boxes[c];
-    if !x.anon && x.first < 0 && top_collapses(es, c) && vedge(es, c) == 0.0 &&
-        s_kw(es, x.st, X_HEIGHT) == W_AUTO && (layout_flags(es, x.st) & LF_NO_ASPECT) != 0 &&
-        height_prop(es, c, X_MIN_HEIGHT, -1.0) <= 0.0 {
-        under = margin_join(under, bx_mb(es, c));
+    // The margins of what has no height join on both sides of it, so that what
+    // comes next meets the parent's top edge as well.
+    var taken = 0.0;
+    while true {
+        box_edges(es, c, room);
+        // One that has to go below the floats has its margin above it there.
+        if taken > 0.0 && is_bfc(es, c) && taken + block_width(es, c, room) > room && sv(es, es.boxes[c].st, X_WIDTH).k == CV_LEN { break; }
+        m = margin_join(m, collapsed_top(es, c, room, past, deep + 1));
+        if !margins_meet(es, c, room, deep + 1) { break; }
+        m = margin_join(m, bx_mb(es, c));
+        taken += floats_width(es, c, room);
+        c = es.boxes[c].next;
+        while c >= 0 && es.boxes[c].out != 0 { taken += floats_width(es, c, room); c = es.boxes[c].next; }
+        if c < 0 || !past && clears(es, c) { break; }
     }
-    return margin_join(m, under);
+    if deep >= TOP_DEEP { es.top_memos.insert(b * 2, TopMemo { key: key, room: cbw, top: m }); }
+    return m;
+}
+// Will this child, with its edges known, have no height for its margins to be
+// on either side of? Asked before it is laid out.
+recursive fn margins_meet(es: Es&, b: i64, cbw: f64, deep: i64 = 0) -> bool {
+    if es.boxes[b].ifc && !no_lines(es, b) { return false; }
+    let x = es.boxes[b];
+    if x.kind != BX_BLOCK || is_bfc(es, b) || vedge(es, b) != 0.0 || lb_marker(es, x) >= 0 { return false; }
+    if !x.anon {
+        if height_prop(es, b, X_HEIGHT, -1.0) > 0.0 && height_prop(es, b, X_MAX_HEIGHT, -1.0) != 0.0 || (layout_flags(es, x.st) & LF_NO_ASPECT) == 0 || height_prop(es, b, X_MIN_HEIGHT, -1.0) > 0.0 { return false; }
+    }
+    return contents_meet(es, b, cbw, deep);
+}
+recursive fn contents_meet(es: Es&, b: i64, cbw: f64, deep: i64 = 0) -> bool {
+    if es.boxes[b].ifc { return no_lines(es, b); }
+    var c = es.boxes[b].first;
+    if c < 0 { return true; }
+    let key = if deep >= TOP_DEEP { top_key(es, false) } else { 0 };
+    if deep >= TOP_DEEP {
+        let hit = es.top_memos.get(b * 2 + 1);
+        if hit { if hit.key == key && hit.room == cbw { return hit.meet; } }
+    }
+    var meet = true;
+    while meet && c >= 0 {
+        if es.boxes[c].out == 0 {
+            box_edges(es, c, cbw);
+            meet = margins_meet(es, c, cbw, deep + 1);
+        }
+        c = es.boxes[c].next;
+    }
+    if deep >= TOP_DEEP { es.top_memos.insert(b * 2 + 1, TopMemo { key: key, room: cbw, meet: meet }); }
+    return meet;
+}
+// How wide the floats in this box are for certain, before they are laid out.
+recursive fn floats_width(es: Es&, b: i64, cbw: f64) -> f64 {
+    let x = es.boxes[b];
+    if x.out == 1 || x.out == 2 {
+        if x.anon || x.st < 0 { return 0.0; }
+        let w = sv(es, x.st, X_WIDTH);
+        return if w.k == CV_LEN { max(0.0, w.a + w.b * max(cbw, 0.0)) } else { 0.0 };
+    }
+    var sum = 0.0;
+    if x.out != 0 { return sum; }
+    var c = x.first;
+    while c >= 0 { sum += floats_width(es, c, cbw); c = es.boxes[c].next; }
+    return sum;
+}
+// Is there nothing in this inline content that makes a line?
+recursive fn no_lines(es: Es&, b: i64) -> bool {
+    var c = es.boxes[b].first;
+    while c >= 0 {
+        let x = es.boxes[c];
+        if x.out == 0 {
+            if x.kind == BX_TEXT { if !ws_collapses(es, x.st) || !white_text(es, c) { return false; } }
+            else if x.kind != BX_INLINE || x.st < 0 || (layout_flags(es, x.st) & LF_ZERO_EDGES) == 0 || !no_lines(es, c) { return false; }
+        }
+        c = es.boxes[c].next;
+    }
+    return true;
 }
 // Where the floats end that the first descendants of b are to clear, or -1
 // when none of those clears any. Floats that b moves can't be passed.
@@ -3617,6 +3716,13 @@ recursive fn lay(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) {
     else if es.axis_box >= 0 && reverse_block_flow(es, b) { lay_reverse_block(es, b, bw, bh, cbh); }
     else {
         lay_new(es, b, bw, bh, cbh, bfc);
+        // A box with layout containment has no baseline.
+        if bfc && !es.boxes[b].anon && bx_b0(es, b) >= 0.0 && contained(es, es.boxes[b].st) & HOLD_LAYOUT != 0 {
+            // A cell then goes by the bottom of its contents.
+            let line = if s_kw(es, es.boxes[b].st, X_DISPLAY) == W_TABLE_CELL { es.boxes[b].h - lb_bb(es, es.boxes[b]) - lb_pb(es, es.boxes[b]) } else { -1.0 };
+            bx_set_b0(es, b, line);
+            bx_set_b1(es, b, line);
+        }
         if es.has_math && !es.boxes[b].anon {
             let kind = math_token(es, b);
             if kind != MG_ROW { math_trim(es, b, cbh); }
@@ -4319,7 +4425,9 @@ recursive fn lay_blocks(es: Es&, b: i64, cw: f64, ch: f64, auto_h: bool) -> f64 
                 tries += 1;
             }
         }
-        let through = es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c);
+        // One that is made 0 high still has the lines that are in it.
+        let through = es.boxes[c].h == 0.0 && vedge(es, c) == 0.0 && !is_bfc(es, c) &&
+            (es.boxes[c].anon || s_kw(es, es.boxes[c].st, X_HEIGHT) == W_AUTO || contents_meet(es, c, available));
         if before.root >= 0 {
             // A fitting empty descendant also establishes a clamp point.
             // It ends the preceding line's eligibility for the marker.
@@ -7707,7 +7815,8 @@ fn atom_extent(es: Es&, b: i64, xh: f64, asc: f64, desc: f64) -> f64, f64, f64, 
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
     let kind = es.boxes[b].kind;
-    let b1 = bx_b1(es, b);
+    // A control keeps the baseline that its own text is drawn on.
+    let b1 = if kind == BX_REPL && !es.boxes[b].anon && contained(es, st) & HOLD_LAYOUT != 0 { -1.0 } else { bx_b1(es, b) };
     var up = full;
     // A ruby column borrows its parent's style, not its overflow clip.
     let scrolls = (fl & LF_OVF_VISIBLE) == 0 && es.boxes[b].ctl != CT_ALT_INLINE && es.boxes[b].ruby != 1 && s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE && s_kw(es, st, X_OVERFLOW_Y) != W_CLIP &&
@@ -8564,7 +8673,7 @@ fn flex_resolve(es: Es&, mark: i64, end: i64, l: i64, avail: f64, gap: f64) -> f
 // box. The container's writing mode decides which edge, or the center.
 fn flex_row_baseline(es: const Es&, b: i64, c: i64, last: bool) -> f64 {
     let line = if last { bx_b1(es, c) } else { bx_b0(es, c) };
-    if line >= 0.0 { return line; }
+    if line >= 0.0 && (es.boxes[c].kind != BX_REPL || es.boxes[c].anon || contained(es, es.boxes[c].st) & HOLD_LAYOUT == 0) { return line; }
     return es.boxes[c].h * grid_baseline_fraction(es, b, true);
 }
 // Baseline groups at each edge need room on both sides of their shared

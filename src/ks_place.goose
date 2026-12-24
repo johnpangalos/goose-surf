@@ -56,14 +56,13 @@ fn style_row_flags(es: const Es&, st: i64) -> i64 {
     if sv(es, st, X_TRANSFORM).k == CV_STR { fl = fl | SF_XFORM; }
     let flt = sv(es, st, X_FILTER).k == CV_STR || sv(es, st, X_BACKDROP_FILTER).k == CV_STR;
     if flt || s_says(es, st, X_WILL_CHANGE, "filter") { fl = fl | SF_FILTER; }
-    if s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "perspective") { fl = fl | SF_FIX_BLK; }
+    let held = contained(es, st);
+    if held & (HOLD_LAYOUT | HOLD_PAINT) != 0 || s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "perspective") { fl = fl | SF_FIX_BLK; }
     let blend = s_kw(es, st, X_MIX_BLEND_MODE) != W_NORMAL;
     if blend { fl = fl | SF_BLEND; }
-    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE || s_says(es, st, X_WILL_CHANGE, "clip-path") || s_says(es, st, X_WILL_CHANGE, "mix-blend-mode") || s_says(es, st, X_WILL_CHANGE, "opacity") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "backdrop-filter") || s_says(es, st, X_WILL_CHANGE, "mask") || s_says(es, st, X_WILL_CHANGE, "isolation") { fl = fl | SF_EFFECTS; }
+    if s_num(es, st, X_OPACITY, 1.0) < 1.0 || blend || s_kw(es, st, X_ISOLATION) != W_AUTO || s_kw(es, st, X_CLIP_PATH) != W_NONE || s_kw(es, st, X_MASK_IMAGE) != W_NONE || s_kw(es, st, X_FILTER) != W_NONE || s_kw(es, st, X_BACKDROP_FILTER) != W_NONE || s_says(es, st, X_WILL_CHANGE, "clip-path") || s_says(es, st, X_WILL_CHANGE, "mix-blend-mode") || s_says(es, st, X_WILL_CHANGE, "opacity") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "backdrop-filter") || s_says(es, st, X_WILL_CHANGE, "mask") || s_says(es, st, X_WILL_CHANGE, "isolation") || s_says(es, st, X_WILL_CHANGE, "contain") { fl = fl | SF_EFFECTS; }
     if sv(es, st, X_Z_INDEX).k == CV_NUM { fl = fl | SF_ZINDEX; }
-    if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE ||
-       (s_kw(es, st, X_CONTAIN) != W_NONE && (s_says(es, st, X_CONTAIN, "paint") ||
-        s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content"))) { fl = fl | SF_OVF; }
+    if s_kw(es, st, X_OVERFLOW_Y) != W_VISIBLE || s_kw(es, st, X_OVERFLOW_X) != W_VISIBLE || held & HOLD_PAINT != 0 { fl = fl | SF_OVF; }
     if row >= style_row_cache.len { style_row_cache.resize(row + 1, StyleRowCache {}); }
     style_row_cache[row].sflags = fl;
     style_row_cache[row].sgen = style_row_gen;
@@ -925,7 +924,7 @@ fn clips_content(es: const Es&, b: i64) -> bool {
     if parent < 0 { return false; }
     if (style_flags(es, es.boxes[b].st) & SF_OVF) == 0 { return false; }
     let node = es.boxes[b].node;
-    if node >= 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 { return s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) != W_VISIBLE; }
+    if node >= 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 { return s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) != W_VISIBLE || root_contained(es, es.boxes[parent].st, es.boxes[b].st); }
     return true;
 }
 // A clip on one axis can leave the perpendicular axis visible.
@@ -1080,7 +1079,7 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
     if kind == BX_TEXT || kind == BX_BR { return ax, ay; }
     if kind == BX_REPL {
         let rc = clip_with(es, clip, ax + bx_bl(es, b), ay + bx_bt(es, b), ax + bw_ - bx_br(es, b), ay + bh_ - bx_bb(es, b));
-        es.boxes[b].iclip = rc as i32;
+        es.boxes[b].iclip = (if skipped_inside(es, b) { clip_with(es, rc, ax, ay, ax, ay) } else { rc }) as i32;
         if es.boxes[b].ctl == CT_AREA { area_layout(es,b); }
         else if es.boxes[b].ctl == CT_TEXT { field_layout(es,b,clip); }
         return ax + bw_, ay + bh_;
@@ -1102,6 +1101,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
             for ci in ti.nc { if col_collapsed(es, ti, ci) { clips = true; break; } }
         }
     }
+    let skipped = skipped_inside(es, b);
+    if skipped { es.realms[es.shown].has_intrinsic_sizes = true; }
     let gutters = if clips { box_gutters(es, es.boxes[b]) } else { Gutters {} };
     let open_x = clips && visible_axis(es, b, X_OVERFLOW_X);
     let open_y = clips && visible_axis(es, b, X_OVERFLOW_Y);
@@ -1117,6 +1118,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
         if sliced || (!open_x && !open_y && rounded(es, st)) {
             es.clips[kclip].box = b; es.clips[kclip].up = es.clips[clip].r; es.clips[kclip].r = kclip;
         }
+        // Nothing shows of what is skipped, and nothing there is hit.
+        if skipped { kclip = clip_with(es, kclip, ax, ay, ax, ay); }
         es.boxes[b].iclip = kclip as i32;
         if kcb == b { kac = kclip; }
         if kind != BX_INLINE {
@@ -1322,6 +1325,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
     if clips {
         return if open_x { max(ax + bw_, mr) } else { ax + bw_ }, if open_y { max(ay + bh_, mb) } else { ay + bh_ };
     }
+    // What sticks out of a box with layout containment is only ink.
+    if own && contained(es, st) & HOLD_LAYOUT != 0 { return ax + bw_, ay + bh_; }
     return mr, mb;
 }
 // Lay out and place the absolutely positioned box c; (ox, oy) is its parent's
@@ -1567,6 +1572,10 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
         }
         let b = es.nodes[source].box;
         if b < 0 || b >= es.boxes.len || es.boxes[b].node != source || !anchor_acceptable(es, b, c, cb) { return -1; }
+        if es.realms[es.shown].has_intrinsic_sizes {
+            if anchor_hidden(es, source, q.node) { return -1; }
+            anchor_used(es, source, q.node);
+        }
         if es.boxes[b].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
         return b;
     }
@@ -1584,8 +1593,10 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
         if !anchor_scope_visible(es, aroot, query_root) { continue; }
         if anchor_scope_owner(es, bx.node, name, aroot) != qscope { continue; }
         if !anchor_acceptable(es, i, c, cb) { continue; }
+        if es.realms[es.shown].has_intrinsic_sizes && anchor_hidden(es, bx.node, es.boxes[c].node) { continue; }
         best = i;
     }
+    if best >= 0 && es.realms[es.shown].has_intrinsic_sizes { anchor_used(es, es.boxes[best].node, es.boxes[c].node); }
     if best >= 0 && es.boxes[best].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
     return best;
 }
@@ -3411,7 +3422,7 @@ fn canvas_source(es: Es&) -> i64 {
         var k = es.boxes[root].first;
         while k >= 0 {
             let n = es.boxes[k].node;
-            if n >= 0 && es.nodes[n].name == A_BODY { return k; }
+            if n >= 0 && es.nodes[n].name == A_BODY { return if root_contained(es, es.boxes[root].st, es.boxes[k].st) { root } else { k }; }
             k = es.boxes[k].next;
         }
     }
@@ -4254,8 +4265,7 @@ recursive fn anchor_pick(es: Es&, b: i64, view: Rect, clip: i64, depth: i64) -> 
         es.nodes[x.node].box == b && s_kw(es, x.st, X_VISIBILITY) != W_HIDDEN;
     if eligible && r.y >= view.y && r.x >= view.x &&
         r.y + r.h <= view.y + view.h && r.x + r.w <= view.x + view.w { return b; }
-    if !visible && !x.anon && x.st >= 0 && (s_says(es,x.st,X_CONTAIN,"strict") ||
-        s_says(es,x.st,X_CONTAIN,"content") || s_says(es,x.st,X_CONTAIN,"paint")) { return -1; }
+    if !visible && !x.anon && x.st >= 0 && contained(es, x.st) & HOLD_PAINT != 0 { return -1; }
     var descend = !clips_content(es,b);
     if !descend && visible && x.kind != BX_REPL {
         let rx, ry = scroll_room(es,b);
@@ -4466,6 +4476,7 @@ fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
         let nx = max(x0, min(x, x1));
         let ny = max(y0, min(y, y1));
         if nx == es.doc_sx && ny == es.doc_sy { return false; }
+        es.scroll_seq += 1;
         es.raster_ver = -1;
         if explicit { anchor_watch(es,es.doc,nx,ny); }
         es.doc_sx = nx;
@@ -4491,6 +4502,7 @@ fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
     let nx = max(x0, min(x, x1));
     let ny = max(y0, min(y, y1));
     if nx == nd_sx(es, n) && ny == nd_sy(es, n) { return false; }
+    es.scroll_seq += 1;
     es.raster_ver = -1;
     if es.boxes[b].ctl == CT_AREA || es.boxes[b].ctl == CT_TEXT {
         nd_set_sx(es,n,nx); nd_set_sy(es,n,ny);
@@ -5324,7 +5336,7 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         if d.style < 0 { return; }
         kst = d.style;
         disp = s_kw(es, kst, X_DISPLAY);
-        if disp == W_NONE || s_kw(es, kst, X_CONTENT_VISIBILITY) == W_HIDDEN { return; }
+        if disp == W_NONE || hides_inside(es, n, true) { return; }
         if d.ns == 1 && !es.inner_sel {
             if str_eq_ascii(es, d.name, "defs") || str_eq_ascii(es, d.name, "style") || str_eq_ascii(es, d.name, "script") || str_eq_ascii(es, d.name, "title") || str_eq_ascii(es, d.name, "desc") || str_eq_ascii(es, d.name, "metadata") { return; }
         }
@@ -5431,7 +5443,7 @@ fn inner_text(es: Es&, n: i64) -> i64 {
     let a_lang = atom(es, "lang");
     let a_xml = atom(es, "xml:lang");
     let u0 = es.units.len;
-    if inner_ignored(es, n) { return str_from_tail(es, u0); }
+    if inner_ignored(es, n) || hides_inside(es, n, true) || locked_by(es, n, true) >= 0 { return str_from_tail(es, u0); }
     var t = InnerT { u0: u0, a_lang: a_lang, a_xml: a_xml };
     if es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 {
         if es.nodes[n].name == A_SELECT { t.in_select = 1; }
@@ -6105,7 +6117,14 @@ fn selection_overlap(es: Es&, sc: i64, so: i64, ec: i64, eo: i64) {
 }
 fn far_from_view(es: Es&, n: i64) -> bool {
     let r = placed_rect(es, n);
-    return r.x + r.w < -es.vw || r.y + r.h < -es.vh || r.x > 2.0 * es.vw || r.y > 2.0 * es.vh;
+    var x0 = r.x; var y0 = r.y; var x1 = r.x + r.w; var y1 = r.y + r.h;
+    let b = es.nodes[n].box;
+    if b >= 0 && es.boxes[b].node == n && sv(es, es.boxes[b].st, X_OVERFLOW_CLIP_MARGIN).k == CV_STR {
+        // What shows outside of the box counts.
+        let m = clip_margins(es, b);
+        y0 -= max(0.0, m[0]); x1 += max(0.0, m[1]); y1 += max(0.0, m[2]); x0 -= max(0.0, m[3]);
+    }
+    return x1 < -es.vw || y1 < -es.vh || x0 > 2.0 * es.vw || y0 > 2.0 * es.vh;
 }
 // New auto boxes need a position before the engine can decide to skip
 // their contents. Only repeat layout for boxes initially far from view.
@@ -6118,8 +6137,9 @@ fn initial_offscreen_sizes(es: Es&) -> bool {
         if n >= es.nodes.len || remembered_index(es, n) != i { continue; }
         let b = es.nodes[n].box;
         if b < 0 || b >= es.boxes.len || es.boxes[b].node != n { continue; }
-        es.remembered_sizes[i].placed = true;
-        if s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) == W_AUTO && far_from_view(es, n) {
+        // Until the first frame, where the document is scrolled to can change.
+        if s_kw(es, es.boxes[b].st, X_CONTENT_VISIBILITY) == W_AUTO && !entry.offscreen && far_from_view(es, n) {
+            es.remembered_sizes[i].anchored = entry.anchor_tick == es.realms[es.shown].placings;
             es.remembered_sizes[i].offscreen = true;
             changed = true;
         }
@@ -6129,7 +6149,8 @@ fn initial_offscreen_sizes(es: Es&) -> bool {
 // Update the last remembered sizes at a rendering opportunity, not
 // during synchronous geometry reads. Node indices are weak references.
 // A collected node loses its extension, including the back pointer.
-fn commit_intrinsic_sizes(es: Es&) {
+// Returns whether what is skipped changed, so that layout has to run again.
+fn commit_intrinsic_sizes(es: Es&) -> bool {
     var count = 0;
     var dirty = false;
     for i in es.remembered_sizes.len {
@@ -6142,15 +6163,14 @@ fn commit_intrinsic_sizes(es: Es&) {
             continue;
         }
         let b = es.nodes[n].box;
-        if entry.doc == es.doc && b >= 0 && b < es.boxes.len && es.boxes[b].node == n && es.boxes[b].kind != BX_INLINE {
+        // What is hidden with something else waits until that shows.
+        if entry.doc == es.doc && b >= 0 && b < es.boxes.len && es.boxes[b].node == n && es.boxes[b].kind != BX_INLINE && locked_by(es, n, true) < 0 {
             let q = es.boxes[b];
             let st = q.st;
             let cv = s_kw(es, st, X_CONTENT_VISIBILITY);
-            let away = far_from_view(es, n);
-            let changed = cv == W_AUTO && entry.offscreen != away;
-            entry.offscreen = away;
-            if changed { dirty = true; }
-            else if cv == W_VISIBLE || (cv == W_AUTO && (!away || auto_relevant(es, i))) {
+            let skipped = skips_size_contents(es, st, n);
+            // The size of what was laid out with its contents.
+            if !skipped && cv != W_HIDDEN {
                 let vertical = writing_axis(s_kw(es, st, X_WRITING_MODE)) != 0;
                 let g = box_gutters(es, q);
                 let z = st_zoom(es, st);
@@ -6160,6 +6180,18 @@ fn commit_intrinsic_sizes(es: Es&) {
                 if entry.axes & 1 != 0 { entry.inline_size = if vertical { h } else { w }; }
                 if entry.axes & 2 != 0 { entry.block_size = if vertical { w } else { h }; }
             }
+            entry.anchored = entry.anchor_tick == es.realms[es.shown].placings;
+            entry.offscreen = far_from_view(es, n);
+            entry.placed = true;
+            es.remembered_sizes[i].anchored = entry.anchored;
+            es.remembered_sizes[i].offscreen = entry.offscreen;
+            if cv != W_AUTO { entry.told = -1; entry.tell = false; }
+            else {
+                let now = skips_size_contents(es, st, n);
+                if now != skipped { dirty = true; }
+                let state: i64 = if now { 1 } else { 0 };
+                if contained(es, st) & HOLD_PAINT != 0 && entry.told != state { entry.told = state; entry.tell = true; }
+            }
         }
         es.node_ext[ext].remembered = count as i32;
         es.remembered_sizes[count] = entry;
@@ -6167,6 +6199,21 @@ fn commit_intrinsic_sizes(es: Es&) {
     }
     es.remembered_sizes.resize(count);
     if dirty { touch_shown(es); }
+    return dirty;
+}
+// Before a picture is taken: what has come near since the last frame shows.
+fn settle_skipped(es: Es&) {
+    let shown = es.shown;
+    for r in es.realms.len {
+        if !es.realms[r].has_intrinsic_sizes || es.realms[r].gone || es.realms[r].retired || es.realms[r].layout_off { continue; }
+        show_realm(es, r);
+        // What shows can move the next of them near, or out of reach.
+        for _k in 4 {
+            layout_update(es);
+            if !commit_intrinsic_sizes(es) { break; }
+        }
+    }
+    show_realm(es, shown);
 }
 // Read all ResizeObserver sizes from the same layout. CSS dimensions
 // exclude effective zoom. Device pixels span the two snapped content
@@ -6357,7 +6404,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             if r > 0 { sync_frame_layout(es, r); }
             show_realm(es, r);
             layout_update(es);
-            if es.realms[r].has_intrinsic_sizes { commit_intrinsic_sizes(es); }
+            if es.realms[r].has_intrinsic_sizes { let _changed = commit_intrinsic_sizes(es); }
             if !es.realms[r].has_position_tries || !truthy(es, a0) { continue; }
             // A box that disappears for a rendered frame loses its last
             // successful fallback. Layout reads alone do not advance time.
@@ -6373,8 +6420,19 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             }
         }
         show_realm(es, shown);
-        return v_undef(), true;
+        // What began or stopped to be skipped, each with its state.
+        var told: i64 = -1;
+        for i in es.remembered_sizes.len {
+            if !es.remembered_sizes[i].tell { continue; }
+            es.remembered_sizes[i].tell = false;
+            if told < 0 { told = array_new(es); }
+            let node = v_node(es, es.remembered_sizes[i].node);
+            el_push(es, told, node);
+            el_push(es, told, v_bool(es.remembered_sizes[i].told == 1));
+        }
+        return if told >= 0 { v_obj(told) } else { v_undef() }, true;
     }
+    if id == 1675 { return v_bool(es.realms[realm_now(es)].has_intrinsic_sizes), true; } // skips()
     if id == 1609 {
         layout_update(es);
         var events = -1;
@@ -6565,6 +6623,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         let st = es.nodes[n].style;
         return v_bool(st >= 0 && skips_size_contents(es, st, n)), true;
     }
+    if id == 1674 { // locked(n, soft): what keeps n from showing, or null
+        style_now(es);
+        let by = locked_by(es, n, truthy(es, a1));
+        return if by >= 0 { v_node(es, by) } else { v_null() }, true;
+    }
     if id == 1647 {
         // Scrolling to a descendant needs its real position and the
         // scroll range of the expanded subtree. Activate all its auto
@@ -6578,6 +6641,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
             if b < 0 { break; }
             let i = remembered_index(es, es.boxes[b].node);
             if i >= 0 && es.remembered_sizes[i].offscreen {
+                es.remembered_sizes[i].placed = true;
                 es.remembered_sizes[i].offscreen = false;
                 changed = true;
             }
@@ -6733,8 +6797,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 mask = mask | 8;
                 if ov == W_AUTO || ov == W_SCROLL || ov == W_HIDDEN { mask = mask | 16; }
             }
-            if (fl & SF_OVF) != 0 && s_kw(es, st, X_CONTAIN) != W_NONE &&
-               (s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content")) {
+            if (fl & SF_OVF) != 0 && contained(es, st) & HOLD_PAINT != 0 {
                 mask = mask | 32;
             }
             if ((fl & SF_EFFECTS) != 0 && s_kw(es, st, X_CLIP_PATH) != W_NONE) ||
@@ -6745,7 +6808,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 var hf = sv(es, st, X_TRANSFORM).k == CV_STR || sv(es, st, X_FILTER).k == CV_STR;
                 if !hf && es.styles[st].deep && !str_eq_ascii(es, perspective_value(es, st), "none") { hf = true; }
                 if !hf && (s_says(es, st, X_WILL_CHANGE, "transform") || s_says(es, st, X_WILL_CHANGE, "filter") || s_says(es, st, X_WILL_CHANGE, "perspective")) { hf = true; }
-                if !hf && (s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "strict") || s_says(es, st, X_CONTAIN, "content") || s_says(es, st, X_CONTAIN, "layout")) { hf = true; }
+                if !hf && contained(es, st) & (HOLD_LAYOUT | HOLD_PAINT) != 0 { hf = true; }
                 if hf { mask = mask | 128; }
             }
             return v_int(mask), true;
@@ -7018,7 +7081,7 @@ recursive fn content_extent(es: const Es&, b: i64, continuous: bool, inside: boo
         mr = max(mr, es.boxes[f.box].ax + scroll_right(f));
         mb = max(mb, es.boxes[f.box].ay + f.y + f.h);
     }
-    if x.kind == BX_REPL { return mr, mb; }
+    if x.kind == BX_REPL || !x.anon && x.st >= 0 && contained(es, x.st) & HOLD_LAYOUT != 0 { return mr, mb; }
     let contains = inside || positioned(es, b) || holds_fixed(es, b);
     var c = x.first;
     while c >= 0 {

@@ -177,6 +177,8 @@ fn font_scan_wanted(es: Es&, r: i64) {
             if !need_fallback {
                 if q.ns == 0 && (q.name == A_INPUT_TAG || q.name == A_TEXTAREA || q.name == A_SELECT || q.name == A_OPTGROUP || q.name == A_OPTION) {
                     if face_has_pending_font(es, style_face(es, st), r) { need_fallback = true; }
+                } else if overflow_mark(es, st) >= 0 && face_has_pending_font(es, style_face(es, st), r) {
+                    need_fallback = true; // what stands where a line is cut off
                 } else if es.styles[st].extra >= 0 {
                     let pb = st_before(es, st);
                     let pa = st_after(es, st);
@@ -231,7 +233,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id == 1674 || id == 1675 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -666,6 +668,8 @@ fn web_init(es: Es&) {
     web_fn(es, o, "choice", 1671);
     web_fn(es, o, "choose", 1672);
     web_fn(es, o, "selectOf", 1673);
+    web_fn(es, o, "locked", 1674);
+    web_fn(es, o, "skips", 1675);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -1552,7 +1556,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1674 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if id == 1620 {
@@ -2109,8 +2113,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, c), true;
     }
     if id == 1577 {
+        // renderVersion(1 of any document, 2 with scrolling too): what depends on
+        // where things are also changes when anything is scrolled.
         let version = if truthy(es, a0) { es.render_tree } else { es.realms[realm_now(es)].render_ver };
-        return v_int(max(es.render_all, version)), true;
+        let moved = if a0.k == VK_NUM && a0.n == 2.0 { es.scroll_seq } else { 0 };
+        return v_int(max(es.render_all, version) + moved), true;
     }
     if id == 1576 { // zoom(element): how much bigger than they say its lengths are
         style_now(es);

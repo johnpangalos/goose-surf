@@ -17,10 +17,10 @@ K.settled = () => {
   try { settledFrames(); } finally { resetTimeline(); }
   if (scrollDirty) flushHistoryScroll();
   if (K.syncGL) K.syncGL();
-  if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames())) || !G.document) return;
+  if ((!K.lastMouse && !K.anchoring && !K.hasSnap && !permissionControls.size && !sizeWatchers.size && !sightWatchers.size && !(K.hasSightFrames && K.hasSightFrames()) && !$.skips()) || !G.document) return;
   // Observations can cross frames, but parsing a detached tree cannot
   // change any target's geometry.
-  const version = $.renderVersion(true);
+  const version = $.renderVersion(2);
   if (version !== frameSeen) { frameSeen = version; K.frameSoon(); }
 };
 const callFunction = (f, name) => { if (typeof f !== 'function') throw new TypeError(`Failed to construct '${name}': parameter 1 is not of type 'Function'.`); return f; };
@@ -70,6 +70,7 @@ const tellSizes = () => {
     for (const o of sizeWatchers) {
       const w = o[WATCH], list = [];
       for (const [n, at] of w.on) {
+        if ($.skips() && $.locked(n, true)) continue;
         const s = $.metrics(n, 1) || emptyBox;
         const inline = s[at.offset + (s[8] ? 1 : 0)], block = s[at.offset + (s[8] ? 0 : 1)];
         if (inline === at.inline && block === at.block) continue;
@@ -605,6 +606,7 @@ const sightOf = (w, target, ancCache, docCache, targetDoc, targetDi, root, rootI
   let doc = targetDoc || docOf(target);
   const isSvg = $.ns(target) === 1;
   if (!$.connected(target) || target === root || (rootDoc && doc !== rootDoc)) return NOWHERE;
+  if ($.skips() && $.locked(target, true)) return NOWHERE;
   let rect;
   if (isSvg) {
     const sr = $.rect(target, true);
@@ -891,7 +893,7 @@ const overlies = (a, b) => {
 let lastSightVer = -1, lastSightParent = undefined;
 const lookAtSight = () => {
   K.motionCheck();
-  const curVer = $.renderVersion(true);
+  const curVer = $.renderVersion(2);
   const unchanged = curVer === lastSightVer && parentSight === lastSightParent;
   const now = K.now();
   let told = false, wait = Infinity, ancCache = null, docCache = null;
@@ -929,7 +931,7 @@ const lookAtSight = () => {
       told = true;
     }
   }
-  lastSightVer = $.renderVersion(true);
+  lastSightVer = $.renderVersion(2);
   lastSightParent = parentSight;
   if (wait < Infinity && !sightTimer) { sightTimer = true; setTimeout(() => { sightTimer = false; K.frame(); }, Math.ceil(wait)); }
   if (told) setTimeout(() => {
@@ -942,8 +944,16 @@ K.frame = () => {
   if (!G.document) return;
   // Geometry reads during callbacks are provisional until this frame.
   const deliverSizes = sizeWatchers.size && (inFrame || !K.rafOn);
-  if (inFrame || deliverSizes) {
-    $.commitFrameLayout(inFrame);
+  if (inFrame || deliverSizes || (!K.rafOn && $.skips())) {
+    const skips = $.commitFrameLayout(inFrame);
+    if (skips) queueTask(() => {
+      const heard = hearing('contentvisibilityautostatechange');
+      for (let i = 0; i < skips.length; i += 2) {
+        if (!$.connected(skips[i]) || !heard(skips[i])) continue;
+        fire(skips[i], new SkipEvent('contentvisibilityautostatechange', { bubbles: true, skipped: skips[i + 1] }));
+        heard.reset();
+      }
+    });
     if (selectionBoxVersion !== null && selectionBoxVersion !== $.version()) updateSelectionBoxes(true);
   }
   // Resize observations come after outstanding animation callbacks. A

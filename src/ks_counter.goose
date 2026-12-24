@@ -111,7 +111,7 @@ fn cnt_enter(es: Es&, n: i64, st: i64, pseudo: bool, can_item: bool = true) {
         es.vt.resize(m);
     }
     if item && !counted {
-        let at = cnt_find(es, li, 0);
+        let at = cnt_find(es, li, es.cnt_wall);
         if at >= 0 && es.cnts[at].rev { cnt_add(es, li, -1); } else { cnt_add(es, li, 1); }
     }
     v = sv(es, st, X_COUNTER_SET);
@@ -135,7 +135,7 @@ fn cnt_increment_value(current: i64, step: i64) -> i64 {
     return if sum >= -2147483648 && sum <= 2147483647 { sum } else { current };
 }
 fn cnt_add(es: Es&, name: i64, k: i64) {
-    let i = cnt_find(es, name, 0);
+    let i = cnt_find(es, name, es.cnt_wall);
     if i >= 0 {
         es.cnts[i].n = cnt_increment_value(es.cnts[i].n, k);
         return;
@@ -143,7 +143,7 @@ fn cnt_add(es: Es&, name: i64, k: i64) {
     es.cnts.push(Counter { name: name, n: k, rev: false });
 }
 fn cnt_put(es: Es&, name: i64, k: i64) {
-    let i = cnt_find(es, name, 0);
+    let i = cnt_find(es, name, es.cnt_wall);
     if i >= 0 { es.cnts[i].n = k; return; }
     es.cnts.push(Counter { name: name, n: k, rev: false });
 }
@@ -193,6 +193,7 @@ recursive fn cnt_scan(es: Es&, n: i64, name: i64) -> bool {
     if d == W_NONE { return false; }
     if d == W_CONTENTS { cnt_scan_in(es, n, name); return false; }
     if cnt_tally(es, st, name, false, cnt_is_item(es, st)) { return true; }
+    if contained(es, st) & HOLD_STYLE != 0 { return false; }
     cnt_scan_in(es, n, name);
     return false;
 }

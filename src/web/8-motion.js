@@ -1446,7 +1446,7 @@ const mixed = (prop, a, b, p) => {
     return out.join(' ');
   }
   if (prop === 'perspective' && a.endsWith('px') && b.endsWith('px')) return Math.max(0, round(lerp(parseFloat(a), parseFloat(b), p), 6)) + 'px';
-  if (prop === 'visibility') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
+  if (prop === 'visibility' || prop === 'content-visibility' && a !== 'auto' && b !== 'auto') return a === 'visible' || b === 'visible' ? (p <= 0 ? a : p >= 1 ? b : 'visible') : null;
   const ca = rgba(a), cb = rgba(b);
   if (ca && cb) return mixColor(ca, cb, p);
   if (modernColors.test(a) || modernColors.test(b)) {
@@ -2833,6 +2833,12 @@ const animChanged = (self, st) => {
   // the timer once when the pending effects are sampled together.
   if (!st.paused && !moving) K.motionSoon();
 };
+// Time passes unnoticed for what CSS moves while its element is skipped.
+const unseenMotion = st => {
+  if (st.kind === 'script' || st.gone || !st.target || !$.skips()) return false;
+  const n = ownNode(st.target) ? $.parent(st.target) : st.target;
+  return !!n && $.connected(n) && !!$.locked(n, true);
+};
 const animSettle = (self, st, explicit = false) => {
   let sampled;
   // hold at the edges, and say when it is over
@@ -2854,6 +2860,7 @@ const animSettle = (self, st, explicit = false) => {
     return;
   }
   if (st.told || (!explicit && st.settling)) return;
+  if (st.unseen = !explicit && unseenMotion(st)) return;
   // A later seek in this task can undo the finish. Defer the promise
   // and event together, except for an explicit call to finish().
   const settle = () => {
@@ -3910,6 +3917,7 @@ const passPhase = (a, n) => {
   const t = effect ? effect.timing : {duration:0, delay:0, iterationStart:0};
   const d = t.duration === 'auto' ? 0 : t.duration;
   if (!effect) n = { phase: animNow(st) === null ? 'idle' : 'after' };
+  if ((n.phase !== was || n.iteration !== st.iteration) && (st.unseen = unseenMotion(st))) return;
   st.phase = n.phase;
   const delay = effect?.delay ?? 0;
   if (st.kind === 'css') {
@@ -3997,7 +4005,7 @@ K.motionNow = () => {
       } else {
         allClean = false;
       }
-      if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !relevant(a, sample) && animPlayState(st) !== 'paused') {
+      if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !st.unseen && !relevant(a, sample) && animPlayState(st) !== 'paused') {
         deactivate(a);
         if (st.kind === 'transition') { const by = transitions.get(st.box); if (by && by.get(st.name) === a) by.delete(st.name); }
       }
@@ -4056,7 +4064,7 @@ K.motionNow = () => {
         if (!m) over.set(t, (m = new Map()));
         sampleInto(a, m, sample);
       }
-      if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !relevant(a, sample) && animPlayState(st) !== 'paused') {
+      if (st.replaceState === 'removed' ? animPlayState(st) !== 'running' : !st.unseen && !relevant(a, sample) && animPlayState(st) !== 'paused') {
         deactivate(a);
         if (st.kind === 'transition') { const by = transitions.get(st.box); if (by && by.get(st.name) === a) by.delete(st.name); }
       }

@@ -135,29 +135,45 @@ const fragmentURL = url => {
     if (cut < 0) return [];
     const terms = href.slice(cut + 3).split('&').map(directive).filter(Boolean);
     if (!terms.length) return [];
-    const run = textRun(document, true);
+    const run = textRun(document, 'found');
     const index = searchable(run);
     return terms.map(term => find(run, index, term)).filter(Boolean);
   };
-  // HTML ancestor revealing for element fragments. Only the first summary
-  // is visible while closed. Collect before opening, innermost first.
-  const revealDetails = target => {
-    const closed = [];
-    for (let child = target, p = flatUp(child); p; child = p, p = flatUp(child)) {
-      if (!isHTML(p) || $.name(p) !== 'details' || opened(p)) continue;
-      if (isHTML(child) && $.name(child) === 'summary' &&
-          $.kids(p, true).find(c => isHTML(c) && $.name(c) === 'summary') === child) continue;
-      closed.push(p);
+  // HTML's ancestor revealing: closed details open and what is hidden until
+  // it is found shows. Collect them first, innermost first. Stop once a
+  // listener has changed one of those still to come. Only the first summary is
+  // visible in a closed details.
+  const revealAncestors = target => {
+    const hidden = [];
+    for (let child = null, p = target; p; child = p, p = flatUp(child)) {
+      if (!isHTML(p)) continue;
+      if (child && $.name(p) === 'details' && !opened(p) &&
+          !(isHTML(child) && $.name(child) === 'summary' && $.kids(p, true).find(c => isHTML(c) && $.name(c) === 'summary') === child)) hidden.push([p, false]);
+      if (isUntilFound(p)) hidden.push([p, true]);
     }
-    for (const details of closed) {
-      if (opened(details)) return;
-      setStringAttribute(details, 'open', '');
+    const heard = hearing('beforematch');
+    for (const [n, untilFound] of hidden) {
+      if (untilFound) {
+        // Already showing is fine. Hidden in another way is not.
+        const shows = () => $.attr(n, 'hidden') === null;
+        if (shows()) continue;
+        if (!isUntilFound(n)) return;
+        if (heard(n)) { fire(n, new Event('beforematch', { bubbles: true })); heard.reset(); }
+        if (!$.connected(n)) return;
+        if (shows()) continue;
+        if (!isUntilFound(n)) return;
+        n.removeAttribute('hidden');
+      } else {
+        if (opened(n)) return;
+        setStringAttribute(n, 'open', '');
+      }
     }
   };
   K.revealFragment = ({n, id, range}, force) => {
     if (range) {
       const {sc, so, ec, eo} = range[R];
       const start = $.parent(sc);
+      revealAncestors(start);
       // Center the first indicated line, even in a multi-block range.
       K.reveal(start, {block:'center'}, () => {
         const rect = $.rangeRect(sc, so, sc === ec ? eo : nodeLen(sc))[0];
@@ -166,7 +182,7 @@ const fragmentURL = url => {
         return [rect[0], rect[1], rect[2], 1];
       });
     } else if (n) {
-      revealDetails(n);
+      revealAncestors(n);
       K.reveal(n, {block:'start'});
     } else if (force || !id || /^top$/i.test(id)) K.scroll(document, 0, 0);
   };

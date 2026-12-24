@@ -904,8 +904,7 @@ fn is_subgrid(es: const Es&, b: i64, rows: bool) -> bool {
     let x = es.boxes[b];
     if x.kind != BX_GRID || x.anon || x.out >= 3 || x.parent < 0 || es.boxes[x.parent].kind != BX_GRID { return false; }
     if cq_type(es, x.st) != 0 { return false; }
-    let cv = sv(es, x.st, X_CONTAIN);
-    if (cv.k == CV_STR || cv.k == CV_KW && cv.s != W_NONE) && (s_word(es, x.st, X_CONTAIN, W_STRICT) || s_says(es, x.st, X_CONTAIN, "layout") || s_says(es, x.st, X_CONTAIN, "paint") || s_says(es, x.st, X_CONTAIN, "content")) { return false; }
+    if contained(es, x.st) & (HOLD_LAYOUT | HOLD_PAINT) != 0 { return false; }
     return is_subgrid_kw(es, x.st, if rows { X_GRID_TEMPLATE_ROWS } else { X_GRID_TEMPLATE_COLUMNS });
 }
 // Effective gap of subgrid b along an axis, inheriting parent_gap when normal.

@@ -329,6 +329,15 @@ const implementationDocument = impl => {
 class Document extends Node {
   get [LEFT_DOC]() { return K.left && !docInfo(this); }
   get customElementRegistry() { return this === G.document ? defaultRegistry : this[CE_REG] || null; }
+  caretRangeFromPoint(x = 0, y = 0) {
+    if (!$.isNode(this) || $.kind(this) !== 9) illegal();
+    const at = this.caretPositionFromPoint(x, y);
+    if (!at) return null;
+    const range = this.createRange();
+    // A text field is a node without a place inside.
+    range.setStart(at.offsetNode, /^(input|textarea)$/.test($.name(at.offsetNode)) ? 0 : at.offset);
+    return range;
+  }
   caretPositionFromPoint(x, y, options = {}) {
     if (!$.isNode(this) || $.kind(this) !== 9) illegal();
     need(2, arguments, "'caretPositionFromPoint' on 'Document'");
@@ -1220,6 +1229,8 @@ const isAtomicEditChild = n => {
     default: return false;
   }
 };
+// Hidden text that a search may find, and then shows.
+const isUntilFound = n => $.ns(n) === 0 && lc($.attr(n, 'hidden') || '') === 'until-found';
 const textRun = (root = document, visible = false, editing = false) => {
   const list = [], starts = new Map(), extents = new Map(), breaks = new Set([0]);
   let text = '';
@@ -1231,7 +1242,7 @@ const textRun = (root = document, visible = false, editing = false) => {
     const atom = editing && isAtomicEditChild(n);
     if (!atom && UNSEEN.includes($.name(n))) return;
     const d = $.style(n, 'display');
-    if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden') return;
+    if (d === 'none' || visible && $.style(n, 'content-visibility') === 'hidden' && !(visible === 'found' && isUntilFound(n))) return;
     starts.set(n, text.length);
     if (atom) {
       list.push({ n, at: text.length, len: 1, text: false, atom: true });

@@ -383,6 +383,10 @@ struct RememberedSize {
     inline_size: f64 = -1.0, block_size: f64 = -1.0,
     offscreen: bool = false, placed: bool = false,
     selected: bool = false, next_selected: bool = false,
+    // Whether something is placed by an anchor in it, and at which placement.
+    anchored: bool = false, anchor_tick: i64 = -1,
+    // What the page was last told: 1 skipped, 0 not, -1 nothing.
+    told: i64 = -1, tell: bool = false,
 }
 struct ParserForm { control: i64, owner: i64 }
 struct DNodeExt {
@@ -492,6 +496,8 @@ struct Realm {
     damage_mark: i64 = 0,
     layout_off: bool = false,
     has_intrinsic_sizes: bool = false,
+    // How often its boxes were placed.
+    placings: i64 = 0,
     has_position_tries: bool = false, try_frame: i64 = 0,
     retired: bool = false, // removed or replaced, kept by live references only
     marked: bool = false,  // reachable in this collection
@@ -679,6 +685,9 @@ struct LayMemo {
     bw: f64 = 0.0, bh: f64 = 0.0, cbh: f64 = 0.0, ih: f64 = 0.0, edges: BoxEdges = BoxEdges {},
     h: f64 = 0.0, b0: f64 = 0.0, b1: f64 = 0.0, mbo: f64 = 0.0, cdy: f64 = 0.0, cont: f64 = 0.0,
 }
+// The top margin of a box with those of its contents, or whether its margins
+// meet, with what that depends on: the room and see top_key.
+struct TopMemo { key: i64 = 0, room: f64 = 0.0, top: f64 = 0.0, meet: bool = false }
 struct BoxLay {
     mbo: f64 = 0.0,           // bottom margin after collapsing through children
     b0: f64 = -1.0, b1: f64 = -1.0,   // first and last baseline from the border top
@@ -1261,6 +1270,7 @@ root struct Es {
     any_on_attr: bool = false,
     element_ver: i64 = 0, // element inserted or removed, including moves between parents
     render_all: i64 = 0,   // last change that may affect any document
+    scroll_seq: i64 = 0,   // how often anything was scrolled
     render_tree: i64 = 0,  // last mutation in any connected document
     cls_pool: i64[>..] = [],       // elements' class names as atoms
     bl_nodes: i64[>..] = [],       // the elements above the one being styled, from the top
@@ -1719,6 +1729,7 @@ root struct Es {
     p_x: f64 = 0.0, p_y: f64 = 0.0, p_s: f64 = 1.0,
     cx0: i64 = 0, cy0: i64 = 0, cx1: i64 = 0, cy1: i64 = 0,
     canvas_box: i64 = -1,
+    top_memos: dictionary<i64, TopMemo> = dictionary<i64, TopMemo> {}, // by box * 2, and one more for whether they meet
     vts: VtTree[>..] = [], vt_shots: VtShot[>..] = [], vt_now: i64 = -1, vt_wanted: bool = false, vt_ghost: bool = false, vt_types: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_sized: dictionary<i64, VtSize> = dictionary<i64, VtSize> {},
     vt_whole: bool = false, vt_tight: bool = false,
     vt_shot_at: dictionary<i64, i64> = dictionary<i64, i64> {}, vt_caps: dictionary<i64, i64> = dictionary<i64, i64> {},
@@ -1735,7 +1746,7 @@ root struct Es {
     col_names: i64[>..] = [], col_light: dictionary<i64, i64> = dictionary<i64, i64> {}, col_dark: dictionary<i64, i64> = dictionary<i64, i64> {},
     col_memo: dictionary<i64, i64> = dictionary<i64, i64> {}, col_stack: ColShare[>..] = [], calc_turn: bool = false,
     pmi: f64[6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], cv_out: f64[>..] = [], act_held: ActRule[>..] = [],
-    cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
+    cnt_buf: u16[>..] = [], cnts: Counter[>..] = [], cnt_mark: i64 = 0, cnt_wall: i64 = 0, cnt_item: i64 = -1, cnt_sum: i64 = 0, cnt_last: i64 = 0, cnt_done: bool = false, mark_kind: i64 = 0, quote_at: i64 = 0,
     cstyles: dictionary<i64, i64> = dictionary<i64, i64> {}, any_marker: bool = false, any_letter: bool = false, inh_used0: u64 = 0, inh_used1: u64 = 0, inh_used2: u64 = 0, inh_used3: u64 = 0, sh_track_impure: bool = false, sh_impure_hit: bool = false, hosted: bool = false, fallen: bool = false, emoji_is: i64 = -2,
     ascii1_atom: i32[128] = [-1; 128], kw_atom: i32[52] = [-1; 52],
     parse_id_gen: u32 = 0,
