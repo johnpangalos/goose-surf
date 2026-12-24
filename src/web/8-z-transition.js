@@ -86,7 +86,7 @@ class ViewTransitionTypeSet {
   add(v) { need(1, arguments, "'add' on 'ViewTransitionTypeSet'"); const s = this[TRANSITION]; s.set.add(str(v)); s.told(); return this; }
   delete(v) { need(1, arguments, "'delete' on 'ViewTransitionTypeSet'"); const s = this[TRANSITION], had = s.set.delete(str(v)); s.told(); return had; }
   clear() { const s = this[TRANSITION]; s.set.clear(); s.told(); }
-  forEach(f, that) { need(1, arguments, "'forEach' on 'ViewTransitionTypeSet'"); this[TRANSITION].set.forEach(v => f.call(that, v, v, this)); }
+  forEach(f) { const that = arguments[1]; need(1, arguments, "'forEach' on 'ViewTransitionTypeSet'"); this[TRANSITION].set.forEach(v => f.call(that, v, v, this)); }
   entries() { return this[TRANSITION].set.entries(); }
   keys() { return this[TRANSITION].set.values(); }
   values() { return this[TRANSITION].set.values(); }
@@ -94,7 +94,6 @@ class ViewTransitionTypeSet {
 tag(ViewTransitionTypeSet, 'ViewTransitionTypeSet');
 for (const k of ['size', 'has', 'add', 'delete', 'clear', 'forEach', 'entries', 'keys', 'values'])
   Object.defineProperty(ViewTransitionTypeSet.prototype, k, { enumerable: true });
-Object.defineProperty(ViewTransitionTypeSet.prototype, 'keys', { value: ViewTransitionTypeSet.prototype.values, writable: true, configurable: true, enumerable: true });
 Object.defineProperty(ViewTransitionTypeSet.prototype, Symbol.iterator, { value: ViewTransitionTypeSet.prototype.values, writable: true, configurable: true, enumerable: false });
 
 const vtPromise = () => {
@@ -103,11 +102,13 @@ const vtPromise = () => {
   return p;
 };
 const vtOf = t => { const s = t && t[TRANSITION]; if (!s || !(t instanceof ViewTransition)) throw new TypeError('Illegal invocation'); return s; };
+// A getter of a promise rejects rather than throws.
+const vtPromised = (t, k) => { try { return vtOf(t)[k].promise; } catch (e) { return Promise.reject(e); } };
 class ViewTransition {
   constructor() { if (arguments[0] !== TRANSITION) illegal(); }
-  get updateCallbackDone() { return vtOf(this).updated.promise; }
-  get ready() { return vtOf(this).ready.promise; }
-  get finished() { return vtOf(this).finished.promise; }
+  get updateCallbackDone() { return vtPromised(this, 'updated'); }
+  get ready() { return vtPromised(this, 'ready'); }
+  get finished() { return vtPromised(this, 'finished'); }
   get types() { return vtOf(this).types; }
   get transitionRoot() { return vtOf(this).root; }
   skipTransition() { const s = vtOf(this); if (s.phase !== 'done') vtSkip(s, new DOMException('Transition was skipped', 'AbortError')); }
@@ -144,6 +145,12 @@ const vtStart = (root, options) => {
   const s = { t, root, update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), nodes: null, tree: null, held: new Set(), waiting: 0, called: false, whole: root === document.documentElement };
   s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (vtRunning.get(root) === t) $.vtActive(root, vtTypes(s.types)); });
   hide(t, TRANSITION, s);
+  if (K.left) {
+    vtSkip(s, new DOMException('Transition was skipped', 'AbortError'));
+    // Nobody is left to tell of it.
+    s.ready.promise.catch(() => {});
+    return t;
+  }
   if (K.hidden || !root.isConnected) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
   const before = vtRunning.get(root);
   if (before) vtSkip(before[TRANSITION], new DOMException('Transition was skipped', 'AbortError'));
@@ -266,7 +273,7 @@ const vtCaptureOld = s => {
     r.oldEl = null;
   }
   s.phase = 'captured';
-  if (s.whole) { K.renderHeld = s; $.vtFreeze(true); }
+  if (s.whole) { motionNow(); K.renderHeld = s; $.vtFreeze(true); }
   else vtStill(s);
   if (s.leaving) { setTimeout(() => { if (s.phase === 'captured') vtPack(s); }, 0); return; }
   // The pictures are taken when this task ends.
@@ -318,7 +325,8 @@ const vtCall = s => {
   s.called = true;
   if (s.phase !== 'done') s.phase = 'called';
   let p;
-  try { p = s.update ? Promise.resolve(s.update.call(undefined)) : Promise.resolve(); }
+  if (s.update && K.realms && $.callbackHook(s.update, 1) === true) p = Promise.reject(new DOMException('The document of the callback is gone', 'AbortError'));
+  else try { p = s.update ? Promise.resolve(s.update.call(undefined)) : Promise.resolve(); }
   catch (e) { p = Promise.reject(e); }
   p.then(() => {
     s.settled = [true];
@@ -338,6 +346,9 @@ const vtThaw = s => {
   K.renderHeld = null;
   $.vtFreeze(false);
   K.rafOn = false;
+  // Animations that began meanwhile start now.
+  resetTimeline();
+  if (waitingPlayback.size) { playbackQueued = true; setTimeout(completePlayback, 0); }
   scheduleFrame();
 };
 const vtActivate = s => {
@@ -452,7 +463,8 @@ const vtClear = s => {
 };
 const vtSkip = (s, reason) => {
   if (s.phase === 'done') return;
-  if (!s.called) setTimeout(() => vtCall(s), 0);
+  // In a document that is gone nothing is called any more.
+  if (!s.called) { if (K.left) { s.called = true; s.settled = [true]; s.updated.resolve(); } else setTimeout(() => vtCall(s), 0); }
   vtClear(s);
   s.phase = 'done';
   s.ready.reject(reason);
@@ -501,7 +513,6 @@ const vtArrive = text => {
   s.called = true;
   s.settled = [true];
   s.updated.resolve();
-  if (s.view !== vtView()) vtSkip(s, vtInvalid('Transition was aborted because the viewport size changed'));
   return t;
 };
 const vtBegin = t => { const s = t[TRANSITION]; if (s.phase === 'called') vtActivate(s); };

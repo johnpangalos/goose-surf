@@ -53,6 +53,8 @@ export class Page {
   opener = null; // id of the page that opened this one
   openerReachable = false;
   metrics = {};
+  // The size a script opened the window with, while a client sets none.
+  windowMetrics = null;
   bypassCSP = false;
   scriptsDisabled = false;
   focused; // the frame that gets key events
@@ -1033,6 +1035,12 @@ export class Page {
       w.scale = v.scale;
     }
     return m;
+  }
+  resizeWindow(width, height) {
+    if (!this.windowMetrics || this.metrics !== this.windowMetrics) return;
+    const size = v => Math.min(10000, Math.max(100, v));
+    this.windowMetrics = {...this.windowMetrics, width:size(width), height:size(height)};
+    this.#setMetrics(this.windowMetrics).catch(() => {});
   }
   async #setMetrics(p, override = true) {
     this.metrics = override ? p : {};
@@ -2043,7 +2051,7 @@ export class Page {
       }
       case 'IO.close': this.#streams.delete(p.handle); return {};
       case 'Emulation.setDeviceMetricsOverride': return this.#setMetrics(p);
-      case 'Emulation.clearDeviceMetricsOverride': return this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
+      case 'Emulation.clearDeviceMetricsOverride': return this.windowMetrics ? this.#setMetrics(this.windowMetrics) : this.#setMetrics({ width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }, false);
       case 'Emulation.setScriptExecutionDisabled':
         this.scriptsDisabled = !!p.value;
         await Promise.all([...this.main.tree()].filter(f => f.base).map(f => {

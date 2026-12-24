@@ -779,6 +779,7 @@ const LEAF = {
     return null;
   },
   ident: t => (t.t === 'i' ? idText(t.v) : evalIdentFn(t)),
+  'type-ident': t => t.t === 'i' && !WIDE.has(t.l) && t.l !== 'default' && t.l !== 'none' && !t.v.startsWith('-ua-') ? idText(t.v) : null,
   'custom-ident': t => {
     if (t.t === 'i') return !WIDE.has(t.l) && t.l !== 'default' ? idText(t.v) : null;
     const s = evalIdentFn(t);

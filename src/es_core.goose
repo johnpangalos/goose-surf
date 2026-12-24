@@ -1162,6 +1162,7 @@ root struct Es {
     handle_worlds: i64[>..] = [],
     mod_out: i64[>..] = [],   // see compile_module_source
     rejects: i64[>..] = [],   // promises rejected with nothing handling them yet
+    rejects_noted: i64 = 0,   // so many of them were there a turn ago
     job_head: i64 = 0,
     // VM
     stack: Val[>..] = [],

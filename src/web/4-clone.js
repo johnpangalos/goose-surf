@@ -420,6 +420,8 @@ class BroadcastChannel extends EventTarget {
     super();
     hide(this, '_name', usv(str(name)));
     hide(this, '_owner', K);
+    // A page that goes away may still tell others, on their own queues.
+    hide(this, '_queue', f => queueTask(f));
     hide(this, '_deliver', (record, origin, copyBuffers) => { if (!K.left) deliver(this, record, { origin }, copyBuffers); });
     if (!K.left) sharedCasts().push(this);
   }
@@ -443,7 +445,7 @@ const hearCast = (name, record, from) => {
   // Each recipient gets its own ArrayBuffers. Within a single graph,
   // deserialize still reuses the buffer for every view and alias.
   const copyBuffers = targets.length > 1;
-  for (const c of targets) queueTask(() => { if (list.includes(c)) c._deliver(record, origin, copyBuffers); });
+  for (const c of targets) c._queue(() => { if (list.includes(c)) c._deliver(record, origin, copyBuffers); });
 };
 K.dropCasts = () => {
   if (!treeState.casts) return;

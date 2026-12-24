@@ -450,6 +450,7 @@ export class Frame {
       }
       case 'open': { if (!this.allows('popups')) break; const popup = page.browser.openPopup(this, data, this.allows('popups-to-escape-sandbox') ? null : this.sandbox); if (data.id) this.#windows.set(data.id, popup); break; }
       case 'window': this.#toWindow(data); break;
+      case 'resizeWindow': if (this.main) page.resizeWindow(data.width, data.height); break;
       case 'close': if (page.opener && this.main) this.unloadTree().finally(() => page.browser.closePage(page)); break;
       case 'cookie': if (this.opaque) break; page.context.cookies.setHeader(this.site, data.cookie, true); page.cookiesChanged(this); break;
       case 'storage': if (this.opaque) break; page.browser.changeStorage(page.context, data.kind === 'sessionStorage' ? page : null, this.origin, data, this); break;

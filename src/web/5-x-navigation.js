@@ -413,7 +413,7 @@
   K.swap = data => {
     if (data?.dropped) { vtDropped(); return false; }
     if (K.left) return false;
-    const t = data && data.smooth && data.type !== 'reload' ? vtLeave() : null;
+    const t = data && data.smooth && data.type !== 'reload' && !heldBack() ? vtLeave() : null;
     if (!hasWinListener('pageswap')) return !!t;
     let activation = null;
     if (data && current()) {

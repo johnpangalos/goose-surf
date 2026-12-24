@@ -2715,6 +2715,7 @@ const applyPendingRate = st => {
 };
 const completePlayback = (onlyDriven = false) => {
   if (!onlyDriven) playbackQueued = false;
+  if (K.renderHeld) return;
   if (!waitingPlayback.size) return;
   for (const a of [...waitingPlayback]) {
     const st = a[MOTION];
@@ -4286,6 +4287,6 @@ K.motionFrame = () => {
   try { K.motion(refresh || undefined); } finally { samplingScroll = false; }
   if (composition?.driven) $.checkpoint();
 };
-const resetTimeline = () => { motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
+const resetTimeline = () => { if (K.renderHeld) return; motionAt = null; soonDirty = true; lastNowClock = NaN; if (clockDriven) sampledVersion = -1; };
 K.wake = () => { resetTimeline(); if (pendingEffects.size || painted.size || svgTracks.size || svgSamples.size) K.motion(); };
 if (K._prejit) K._prejit.push(bezier(0.25, 0.1, 0.25, 1));

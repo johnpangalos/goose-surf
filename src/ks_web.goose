@@ -2036,6 +2036,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             let cls = es.objs[target].cls;
             if cls == OC_FUNC {
                 let r = world_realm(fn_world(es.objs[target].pv));
+                // Is the document of the callback gone?
+                if arg(es, ab, argc, 1).k == VK_NUM { return v_bool(es.realms[r].gone), true; }
                 if truthy(es, arg(es, ab, argc, 1)) { return hook_at(es, r, "deliverMutations"), true; }
                 return hook_at(es, r, "report"), true;
             }

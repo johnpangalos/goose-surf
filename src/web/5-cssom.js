@@ -440,7 +440,7 @@ for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototy
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
-class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); const l = v ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []; return Object.freeze(l.some(x => /^none$/i.test(x)) ? [] : l); } }
+class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []); } }
 tag(CSSViewTransitionRule, 'CSSViewTransitionRule');
 class CSSFontFaceDescriptors extends CSSStyleDeclaration {}
 tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');
@@ -623,7 +623,7 @@ const DESCRIPTORS = {
   'counter-style': { system: 'cyclic | numeric | alphabetic | symbolic | additive | fixed <integer>? | extends <custom-ident>', symbols: SYMBOL + '+', 'additive-symbols': `[ <integer [0,∞]> && ${SYMBOL} ]#`, negative: '[ <string> | <custom-ident> ]{1,2}', prefix: SYMBOL, suffix: SYMBOL, range: 'auto | [ [ <integer> | infinite ]{2} ]#', pad: `<integer [0,∞]> && ${SYMBOL}`, 'speak-as': 'auto | bullets | numbers | words | spell-out | <custom-ident>', fallback: '<custom-ident>' },
   property: { syntax: '<string>', inherits: 'true | false', 'initial-value': '<any>' },
   'font-palette-values': { 'font-family': '[ <family-string> | <family-idents> ]#', 'base-palette': 'light | dark | <integer [0,∞]>', 'override-colors': '[ <integer [0,∞]> <color> ]#' },
-  'view-transition': { navigation: 'auto | none', types: 'none | <custom-ident>+' },
+  'view-transition': { navigation: 'auto | none', types: 'none | <type-ident>+' },
 };
 // Descriptors have no element whose siblings could supply the value.
 const needsTree = tokens => CSSV.some(tokens, t => t.t === 'f' && (t.l === 'sibling-index' || t.l === 'sibling-count' || t.l === 'random' || t.l === 'random-item'));
