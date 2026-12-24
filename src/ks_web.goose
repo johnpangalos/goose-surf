@@ -653,6 +653,9 @@ fn web_init(es: Es&) {
     web_fn(es, o, "vtShot", 1661);
     web_fn(es, o, "vtActive", 1662);
     web_fn(es, o, "vtFreeze", 1663);
+    web_fn(es, o, "vtRule", 1664);
+    web_fn(es, o, "vtTaken", 1665);
+    web_fn(es, o, "vtGive", 1666);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);

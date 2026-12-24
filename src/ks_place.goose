@@ -6406,7 +6406,7 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, v_num(vw)); el_push(es, o, v_num(vh)); el_push(es, o, v_num(es.doc_sx)); el_push(es, o, v_num(es.doc_sy)); el_push(es, o, v_num(es.dpr));
         return v_obj(o), true;
     }
-    if id >= 1657 && id <= 1663 { return vt_native(es, id, a0, a1, a2), true; }
+    if id >= 1657 && id <= 1666 { return vt_native(es, id, a0, a1, a2), true; }
     if id == 1656 { // framedSize(): the width and height a frame can take from this document
         let o = array_new(es);
         el_push(es, o, v_num(framed_size(es, false))); el_push(es, o, v_num(framed_size(es, true)));

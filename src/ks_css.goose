@@ -3229,6 +3229,7 @@ recursive fn css_at_rule(es: Es&, p0: i64, hi: i64, media: i64, layer: i64, pare
             let body = css_text(es, b + 1, e);
             es.named_rules.push(CssNamedRule { name: key, body: body, media: media, layer: layer, try_rule: true });
         }
+    } else if str_eq_ascii(es, name, "view-transition") { es.has_vt_rule = true;
     } else if str_eq_ascii(es, name, "container") || str_eq_ascii(es, name, "scope") || str_eq_ascii(es, name, "starting-style") {
         if str_eq_ascii(es, name, "starting-style") && css_skip(es, sp.pos, b) == b {
             // Name-defining rules inside the block are active normally.
@@ -4662,6 +4663,7 @@ fn style_update(es: Es&) {
         }
     }
     es.has_scroll_snap = false;
+    es.has_vt_rule = false;
     es.layout_struct_dirty = true;
     es.act.clear();
     es.rule_stale = true;

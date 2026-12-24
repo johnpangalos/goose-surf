@@ -268,6 +268,7 @@ const vtCaptureOld = s => {
   s.phase = 'captured';
   if (s.whole) { K.renderHeld = s; $.vtFreeze(true); }
   else vtStill(s);
+  if (s.leaving) { setTimeout(() => { if (s.phase === 'captured') vtPack(s); }, 0); return; }
   // The pictures are taken when this task ends.
   setTimeout(() => {
     if (s.phase !== 'captured') return;
@@ -437,6 +438,7 @@ const vtTick = s => {
 };
 const vtClear = s => {
   if (vtRunning.get(s.root) !== s.t) return;
+  if (s.leaving) vtTold('');
   vtRunning.delete(s.root);
   if (s.timer) clearTimeout(s.timer);
   vtThaw(s);
@@ -456,6 +458,53 @@ const vtSkip = (s, reason) => {
   s.ready.reject(reason);
   if (s.settled) { if (s.settled[0]) s.finished.resolve(); else s.finished.reject(s.settled[1]); }
 };
+// A transition from one document to the next: the old one takes the pictures,
+// and the host hands them on.
+const vtTold = text => $.post('swapped', JSON.stringify({ text }));
+const vtLeave = () => {
+  const rule = K.hidden ? null : K.transitionRule();
+  if (!rule || rule.navigation !== 'auto' || !document.documentElement) return null;
+  const t = vtStart(document.documentElement, { types: rule.types }), s = t[TRANSITION];
+  s.leaving = true;
+  return t;
+};
+// The page stays after all.
+const vtDropped = () => {
+  for (const t of [...vtRunning.values()]) if (t[TRANSITION].leaving) t.skipTransition();
+};
+const vtPack = s => {
+  const items = [];
+  for (const r of s.items.values()) {
+    const taken = $.vtTaken(r.oldNode);
+    items.push({ name: r.name, classes: r.classes, parent: r.parent, old: r.old, taken, picture: taken && $.encodeImage(taken[0], 0, 100, true) });
+  }
+  vtTold(JSON.stringify({ view: s.view, items }));
+};
+const vtArrive = text => {
+  const rule = K.hidden ? null : K.transitionRule();
+  if (!rule || rule.navigation !== 'auto' || !document.documentElement) return null;
+  const from = JSON.parse(text), t = vtStart(document.documentElement, { types: rule.types }), s = t[TRANSITION];
+  if (s.phase === 'done') return t;
+  s.view = from.view;
+  s.nodes = new Map();
+  s.tree = vtMake(s.root, '', '');
+  s.nodes.set(' ', s.tree);
+  for (const { name, classes, parent, old, taken, picture } of from.items) {
+    const r = { name, classes, parent, old, now: null, el: null, children: null };
+    s.items.set(name, r);
+    r.oldNode = vtMake(s.root, 'old', name, null, classes);
+    s.nodes.set('old ' + name, r.oldNode);
+    const i = picture && $.decodeImage(picture, -1, true);
+    if (i) $.vtGive(r.oldNode, i[0], taken);
+  }
+  s.phase = 'called';
+  s.called = true;
+  s.settled = [true];
+  s.updated.resolve();
+  if (s.view !== vtView()) vtSkip(s, vtInvalid('Transition was aborted because the viewport size changed'));
+  return t;
+};
+const vtBegin = t => { const s = t[TRANSITION]; if (s.phase === 'called') vtActivate(s); };
 K.transitionFrame = () => {
   for (const t of [...vtRunning.values()]) {
     const s = t[TRANSITION];

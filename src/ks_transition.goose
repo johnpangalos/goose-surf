@@ -349,6 +349,33 @@ fn vt_native(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val {
         else { es.vt_freeze = 0; img_drop(es, es.vt_page); es.vt_page = -1; touch_shown(es); }
         return v_undef();
     }
+    if id == 1664 { // vtRule(): do the style sheets have a @view-transition rule?
+        if es.style_ver != es.dom_ver { style_update(es); }
+        return v_bool(es.has_vt_rule);
+    }
+    if id == 1665 {
+        // vtTaken(pseudo-element): the picture it has, the size of what is in
+        // it, and where in that the picture goes. For the next document.
+        let at = dict_or(es.vt_shot_at, node_of(es, a0), -1);
+        if at < 0 { return v_null(); }
+        let s = es.vt_shots[at];
+        if s.empty || s.img < 0 { return v_null(); }
+        let o = array_new(es);
+        for v in [s.img as f64, s.w, s.h, s.ink.x, s.ink.y, s.ink.w, s.ink.h] { el_push(es, o, v_num(v)); }
+        return v_obj(o);
+    }
+    if id == 1666 { // vtGive(pseudo-element, a picture, the numbers from vtTaken)
+        let n = node_of(es, a0);
+        if n < 0 || a1.k != VK_NUM || a2.k != VK_OBJ || es.vt_shot_at.contains(n) { return v_undef(); }
+        var v: f64[7] = [0.0; 7];
+        for i in 7 { v[i] = el_get(es, a2.r as i64, i).n; }
+        let img = a1.n as! i64;
+        es.imgs[img].owner = -1;
+        es.vt_shot_at.insert(n, es.vt_shots.len);
+        es.vt_shots.push(VtShot { node: n as i32, doc: es.doc, img: img, w: v[1], h: v[2], ink: Rect { x: v[3], y: v[4], w: v[5], h: v[6] } });
+        touch_shown(es);
+        return v_undef();
+    }
     // vtShot(pseudo-element, element, live): the picture it shows, once the
     // running task has ended, or whenever the page is painted. Painting can't
     // happen inside a script. Without an element, it shows none any more.

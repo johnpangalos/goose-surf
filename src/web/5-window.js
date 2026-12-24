@@ -227,8 +227,21 @@ const heldBack = () => {
 // A callback that queues the next frame has already spent part of the
 // interval sampling styles and running script. Count that time once.
 let inFrame = false, rafDue = 0;
+// The first frame of a document: before anything else in it the page is told,
+// and a transition from the page before takes hold.
+const reveal = () => {
+  K.revealed = true;
+  const from = K.inbound;
+  K.inbound = null;
+  if (K.left) return;
+  const t = from ? vtArrive(from) : null;
+  if (hasWinListener('pagereveal')) fire(G, new PageRevealEvent('pagereveal', { viewTransition:t }));
+  $.checkpoint();
+  if (t) { vtBegin(t); $.checkpoint(); }
+};
 const showFrame = () => {
-  if (heldBack()) { setTimeout(showFrame, 8); return; }
+  if (heldBack() || K.inbound && !K.parsed && K.now() < 4000) { setTimeout(showFrame, 8); return; }
+  if (!K.revealed && !K.renderHeld && (K.inbound || K.readyState !== 'loading')) reveal();
   // While a view transition waits for the page, no frame is shown.
   if (K.renderHeld) return;
   K.rafOn = false;
@@ -736,6 +749,7 @@ const loadDocument = (url, o) => {
   // document yet. Send its navigation through the embedding frame.
   if (K.url === 'about:blank' && K.frameParent?.navigateInitialFrame(K.framePlace, url, o)) return;
   if (K.frameParent) K.frameParent.frameNavigating(K.framePlace);
+  K.lookForSwap();
   $.post('navigate', JSON.stringify({ url, ...o }));
 };
 // Scroll offsets belong to individual entries. Coalesce movement until
@@ -1076,7 +1090,7 @@ class History {
       // A standalone engine has no coordinator for the tab. It can
       // still traverse its own document's local stack.
       setTimeout(() => K.traverse(n,{position:histAt+n}),0);
-    } else $.post('history', JSON.stringify({delta:n}));
+    } else { K.lookForSwap(); $.post('history', JSON.stringify({delta:n})); }
   }
   back() { this.go(-1); }
   forward() { this.go(1); }
@@ -2265,9 +2279,8 @@ const finishLoad = () => {
   K.loadComplete = true;
   if (!K.left && hasWinListener('pageshow')) fire(G, new PageTransitionEvent('pageshow'));
   if (!K.left && initialPosition) restorePosition(true);
-  if (!K.left && hasWinListener('pagereveal')) requestAnimationFrame(() => {
-    if (!K.left) fire(G,new PageRevealEvent('pagereveal'));
-  });
+  if (!K.revealed && hasWinListener('pagereveal')) scheduleFrame();
+  K.lookForSwap();
   if (K.loaded) armRefresh();
 };
 // One resource finished; fire load when nothing is outstanding.
@@ -2323,6 +2336,9 @@ K.start = (url, html, o) => {
   K.disableScripts(!!o.scriptsDisabled);
   K.cacheDisabled = !!o.cacheDisabled;
   o = o || {};
+  K.revealed = false;
+  K.inbound = o.transition || null;
+  if (K.inbound) scheduleFrame();
   K.hostIDB = !!o.hostIDB;
   K.hostCache = o.hostIDB !== undefined || !!embedder?.hostCache;
   K.crossOriginIsolated = !!o.crossOriginIsolated;

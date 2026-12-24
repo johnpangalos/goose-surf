@@ -440,7 +440,7 @@ for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototy
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
-class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? v.split(' ') : []); } }
+class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []); } }
 tag(CSSViewTransitionRule, 'CSSViewTransitionRule');
 class CSSFontFaceDescriptors extends CSSStyleDeclaration {}
 tag(CSSFontFaceDescriptors, 'CSSFontFaceDescriptors');
@@ -1223,6 +1223,47 @@ K.checkSheet = (root, sheet) => {
 };
 // Constructed and inspector sheets are mirrored into one hidden <style> holder.
 const inspectorSheets = [];
+// The @view-transition rule that wins, wherever cascade layers put it.
+K.transitionRule = () => {
+  if (!$.vtRule()) return null;
+  const top = { inner: new Map() }, found = [];
+  const layerIn = (at, name) => {
+    for (const w of name ? name.split('.') : [$.symbol('')]) {
+      if (!at.inner.has(w)) at.inner.set(w, { inner: new Map() });
+      at = at.inner.get(w);
+    }
+    return at;
+  };
+  const walk = (l, at) => {
+    for (const r of l) {
+      if (r instanceof CSSViewTransitionRule) found.push([at, r]);
+      else if (r instanceof CSSLayerStatementRule) for (const n of r[RU].names) layerIn(at, n);
+      else if (r instanceof CSSLayerBlockRule) walk(r[RU].rules, layerIn(at, r[RU].name));
+      else if (r instanceof CSSImportRule) {
+        const s = r.styleSheet, m = r[RU].media.mediaText, name = r[RU].layer;
+        if (s && (!m || $.media(m))) walk(sheetRules(s), name === null || name === undefined ? at : layerIn(at, name));
+      } else if ((r instanceof CSSMediaRule || r instanceof CSSSupportsRule) && r.matches) walk(r[RU].rules, at);
+    }
+  };
+  for (const s of [...styleSheetsOf(document), ...(document[ADOPTED] || [])]) {
+    if (!s || s.disabled) continue;
+    const m = s.media.mediaText;
+    if (!m || $.media(m)) walk(sheetRules(s), top);
+  }
+  // What is in no layer comes last, and a layer after those in it.
+  let order = 0;
+  const number = at => { for (const x of at.inner.values()) number(x); at.order = order++; };
+  number(top);
+  let best = null;
+  for (const [at, r] of found) if (!best || at.order >= best[0]) best = [at.order, r];
+  return best && best[1];
+};
+// The host asks a page before it goes only if there is something to ask.
+K.lookForSwap = () => {
+  if (K.watchSwap || !$.vtRule()) return;
+  K.watchSwap = true;
+  $.post('watchSwap', '{}');
+};
 const syncAdopted = () => {
   const roots = new Set(K.adopters);
   if (inspectorSheets.length) roots.add(document);
