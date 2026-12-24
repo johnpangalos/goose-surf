@@ -73,6 +73,19 @@ try {
   await page.evaluate(() => { const f = document.createElement('iframe'); f.srcdoc = document.querySelector('iframe').srcdoc; return new Promise(done => { f.onload = done; document.body.append(f); }); });
   check('and one that comes later', await page.evaluate(() => { const w = frames[12]; return w.getComputedStyle(w.document.querySelector('p')).height; }), '7px');
 
+  // The first frame of a tab after its text was collected.
+  const other = await browser.newPage();
+  other.setDefaultTimeout(20000);
+  await other.setContent('<p>x');
+  await other.evaluate(() => { window.kept = []; for (let i = 0; i < 100000; i++) { const s = `text ${i} ${i * 7}`; if (i % 10 === 0) kept.push([s, {s}]); } });
+  for (let i = 0; i < 4; i++) await other.evaluate(() => 1);
+  check('a first frame after a collection', await other.evaluate(() => new Promise(done => {
+    const f = document.createElement('iframe');
+    f.srcdoc = '<p>in';
+    f.onload = () => done([f.contentDocument.body.textContent, kept.length, kept[9999][1].s]);
+    document.body.append(f);
+  })).catch(e => String(e).split('\n')[0]), ['in', 10000, 'text 99990 699930']);
+
   console.log(`${passed} passed, ${failed} failed`);
 } finally {
   await browser?.close();

@@ -84,7 +84,7 @@ fn seed_record(es: Es&, r: i64, base: i64, env: i64, pins: i64) {
     es.gc_env.clear(); es.gc_env.resize(env, 0); es.gc_env.resize(es.envs.len, -1);
     es.gc_nodes.clear(); es.gc_nodes.resize(es.nodes.len, false);
     es.gc_tables.clear(); es.gc_tables.resize(es.maptabs.len, -1);
-    es.gc_strings.clear();
+    es.gc_strings.clear(); es.gc_str_min = 1; es.gc_str_max = 0;
     gc_realm(es, realm);
     for i in pins..es.gc_owned.len { gc_mark(es, es.gc_owned[i].obj); }
     gc_drain(es);

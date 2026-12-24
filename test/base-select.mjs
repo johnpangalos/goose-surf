@@ -219,6 +219,11 @@ try {
   await load('<select id=s><button><selectedcontent id=c></selectedcontent></button><option id=o>a</select>');
   check('copies of itself', await page.evaluate(() => { for (let i = 0; i < 30; i++) { o.append(document.createElement('selectedcontent')); s.append(o); } return o.childNodes.length; }), 31);
 
+  check('an option outside a select keeps what a script chose', await page.evaluate(() => {
+    const o = document.createElement('option'), seen = [];
+    for (const v of [false, true]) { o.selected = v; o.defaultSelected = true; seen.push(o.selected); o.defaultSelected = false; seen.push(o.selected); }
+    return seen;
+  }), [false, false, true, true]);
   check('page errors', errors, []);
   console.log(`${passed} passed, ${failed} failed`);
 } finally {

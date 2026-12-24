@@ -1999,7 +1999,8 @@ fn gc_idle(es: Es&) {
 }
 fn gc_scratch(es: Es&) {
     es.gc_index.clear(); es.gc_live.clear(); es.gc_env.clear(); es.gc_tables.clear();
-    es.gc_strings.clear(); es.gc_susp.clear(); es.gc_await.clear(); es.gc_drop.clear();
+    es.gc_strings.clear(); es.gc_str_min = 1; es.gc_str_max = 0;
+    es.gc_susp.clear(); es.gc_await.clear(); es.gc_drop.clear();
     es.gc_nodes.clear();
 }
 fn gc_weight(es: const Es&) -> i64 {
