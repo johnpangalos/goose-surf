@@ -2456,11 +2456,8 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
         // position that still has room in the previous column.
         if k > 0 && abs_f(anchor - es.cuts[es.cut_m + k].at) < 0.01 &&
             (after_row || anchor < es.cuts[es.cut_m + k - 1].start + column_tall(es, k - 1) - 0.01) { k -= 1; }
-        if x.parent >= 0 && lb_sl_n(es, es.boxes[x.parent]) > 1 &&
-            visible_axis(es, x.parent, X_OVERFLOW_X) && s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
-            let ext = bx_ext_at(es, c);
-            es.b_ext[ext].col_first = k as i32;
-        }
+        let ext = bx_ext_at(es, c);
+        es.b_ext[ext].col_static = k as i32;
         bx_set_sux(es, c, ox + xsux + column_x(es, k) - nx);
         bx_set_suy(es, c, oy + xsuy - cut_origin(es, k, oy + xsuy) + column_y(es, k) - ny);
         return;
@@ -2784,7 +2781,9 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
         inset += dy;
     }
     // Boxes that c positions can start in columns before its own.
-    let column = (if holder.ext >= 0 { es.b_ext[holder.ext].col_first as i64 } else { 0 }) - previous + (skip as! i64);
+    let from_static = s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM);
+    let base = if !from_static { column_of(es, cb) } else if x.ext >= 0 { es.b_ext[x.ext].col_static as i64 } else { 0 };
+    let column = base - previous + (skip as! i64);
     if column != 0 || x.ext >= 0 { let ext = bx_ext_at(es, c); es.b_ext[ext].col_first = column as i32; }
     // A negative inset into the first column adds to the room
     // available before its first break. cut_at accounts for this head.
@@ -2795,7 +2794,7 @@ recursive fn positioned_columns(es: Es&, c: i64, cb: i64, y: f64, previous: i64)
     var covered = previous + max(1, lb_sl_n(es, holder));
     if clipped && x.parent == cb && x.ext >= 0 && holder.ext >= 0 &&
         s_auto(es, x.st, X_TOP) && s_auto(es, x.st, X_BOTTOM) {
-        let start = es.b_ext[x.ext].col_first - es.b_ext[holder.ext].col_first;
+        let start = es.b_ext[x.ext].col_static - es.b_ext[holder.ext].col_first;
         covered -= max(0, start);
     }
     if previous == 0 && clips_content(es, cb) && !visible_axis(es, cb, X_OVERFLOW_Y) && lb_sl_n(es, holder) == 0 &&

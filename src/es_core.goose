@@ -710,6 +710,7 @@ struct BoxExt {
     col_skip: f32 = 0.0,         // deferred float occupying continuation fragments
     col_end: f32 = 0.0,          // last visible content beyond the box in column layout
     before_clip: i32 = -1,       // box starts and ends before this containing block
+    col_static: i32 = 0,         // the column that the static position of an absolute box is in
     col_first: i32 = 0,          // first column occupied by a positioned containing block
     inline_anchor: i32 = -1, // resolved bidi direction of an inline static position
     tbl: i32 = -1, cap_t: f64 = 0.0, cap_b: f64 = 0.0, // of a table: its es.tinfo, and how tall its captions are
