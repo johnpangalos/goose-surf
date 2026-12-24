@@ -210,7 +210,6 @@ fn axis_style(es: Es&, v: i64, back: bool, up: bool, restore: bool) {
     axis_pair(es, v + X_MIN_WIDTH, v + X_MIN_HEIGHT);
     axis_pair(es, v + X_MAX_WIDTH, v + X_MAX_HEIGHT);
     axis_pair(es, v + X_OVERFLOW_X, v + X_OVERFLOW_Y);
-    axis_pair(es, v + X_BORDER_SPACING, v + X_BORDER_SPACING_Y);
     for group in FLOW_GROUPS {
         let at = v + group;
         if back {
@@ -487,6 +486,10 @@ recursive fn orthogonal_intrinsic_height(es: Es&, b: i64) -> f64, f64 {
     return lo, hi;
 }
 
+fn pct_edges(es: const Es&, st: i64) -> bool {
+    return s_pct(es, st, X_PADDING_TOP) || s_pct(es, st, X_PADDING_RIGHT) || s_pct(es, st, X_PADDING_BOTTOM) || s_pct(es, st, X_PADDING_LEFT) ||
+        s_pct(es, st, X_MARGIN_TOP) || s_pct(es, st, X_MARGIN_RIGHT) || s_pct(es, st, X_MARGIN_BOTTOM) || s_pct(es, st, X_MARGIN_LEFT);
+}
 // The box's own line baselines are perpendicular to the lines of the
 // containing flow. A grid can use them to align items within a column.
 recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> f64, f64, f64 {
@@ -497,7 +500,8 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let cross = es.axis_box >= 0;
     let back = if cross { !es.axis_lr } else { axis < 0 };
     let up = if cross { es.axis_lr && es.axis_sideways } else { axis == 2 };
-    let edges = if x.edges >= 0 { es.b_edges[x.edges] } else { BoxEdges {} };
+    let had = x.edges >= 0;
+    let edges = if had { es.b_edges[x.edges] } else { BoxEdges {} };
     let ih = es.ih;
     var h = bh;
     if h < 0.0 { h = height_prop(es, b, X_HEIGHT, cbh); }
@@ -518,16 +522,29 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     let mark = es.axis_styles.len;
     axis_open_subtree(es, b, back, up, cross);
     box_edges(es, b, avail);
-    // Rotate the padding already resolved against the parent's inline
-    // size. The child's own available inline size is perpendicular to it.
-    if x.parent >= 0 && es.boxes[x.parent].kind == BX_GRID && es.boxes[b].edges >= 0 &&
-        (s_pct(es, x.st, X_PADDING_TOP) || s_pct(es, x.st, X_PADDING_RIGHT) ||
-         s_pct(es, x.st, X_PADDING_BOTTOM) || s_pct(es, x.st, X_PADDING_LEFT)) {
+    // Percentages in margins and padding are shares of the parent's inline
+    // size, which the parent has already resolved. Turn those to this axis.
+    if had && es.boxes[b].edges >= 0 && pct_edges(es, x.st) {
         let e = es.boxes[b].edges;
-        es.b_edges[e].pt = if back { edges.pr } else { edges.pl };
-        es.b_edges[e].pb = if back { edges.pl } else { edges.pr };
-        es.b_edges[e].pl = if up { edges.pb } else { edges.pt };
-        es.b_edges[e].pr = if up { edges.pt } else { edges.pb };
+        if cross {
+            es.b_edges[e].pt = if up { edges.pr } else { edges.pl };
+            es.b_edges[e].pb = if up { edges.pl } else { edges.pr };
+            es.b_edges[e].pl = if back { edges.pb } else { edges.pt };
+            es.b_edges[e].pr = if back { edges.pt } else { edges.pb };
+            es.b_edges[e].mt = if up { edges.mr } else { edges.ml };
+            es.b_edges[e].mb = if up { edges.ml } else { edges.mr };
+            es.b_edges[e].ml = if back { edges.mb } else { edges.mt };
+            es.b_edges[e].mr = if back { edges.mt } else { edges.mb };
+        } else {
+            es.b_edges[e].pt = if back { edges.pr } else { edges.pl };
+            es.b_edges[e].pb = if back { edges.pl } else { edges.pr };
+            es.b_edges[e].pl = if up { edges.pb } else { edges.pt };
+            es.b_edges[e].pr = if up { edges.pt } else { edges.pb };
+            es.b_edges[e].mt = if back { edges.mr } else { edges.ml };
+            es.b_edges[e].mb = if back { edges.ml } else { edges.mr };
+            es.b_edges[e].ml = if up { edges.mb } else { edges.mt };
+            es.b_edges[e].mr = if up { edges.mt } else { edges.mb };
+        }
     }
     es.ih = bw;
     if ratio > 0.0 && bh < 0.0 && h >= 0.0 && s_kw(es, x.st, X_WIDTH) == W_AUTO { h = ratio_min_width(es, b, h); }
@@ -535,6 +552,7 @@ recursive fn orthogonal_metrics(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64) -> 
     // An inherited axis fills its parent's tracks, even when the item
     // has a more restrictive min or max size in the other writing mode.
     else if bh < 0.0 || bx_sub(es, b) < 0 || es.subs[bx_sub(es, b)].cs == 0 { h = clamp_w(es, b, h, avail); }
+    if x.kind == BX_TABLE { h = max(h, table_least(es, b)); }
     lay(es, b, h, bw, -1.0);
     es.ih = ih;
     es.axis_box = outer;
