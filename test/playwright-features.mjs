@@ -13,7 +13,7 @@ import { domAcceptance } from './dom-acceptance.mjs';
 import { richComposition, compositionHistory, editEvents, fillFocus, handledFill } from './editable-input.mjs';
 import { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors } from './live-selection.mjs';
 import { formattingSteps } from './edit-style.mjs';
-import { editingTreeSteps, editingListJoin, editingSelectionChange } from './edit-tree.mjs';
+import { editingTreeSteps, editingListJoin, editingBlockJoins, editingSelectionChange } from './edit-tree.mjs';
 import { variableRestyles } from './variable-restyles.mjs';
 import { constants as zlib, brotliCompressSync, brotliDecompressSync, crc32, gzipSync, gunzipSync, deflateSync, inflateSync, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { createServer } from 'node:http';
@@ -359,7 +359,7 @@ Object.assign(T, domAcceptance(base), shadowMutations);
 T.shadowReflectionPages = options => shadowMutations.shadowReflectionPages(options,base);
 Object.assign(T, { richComposition, compositionHistory, editEvents, fillFocus, handledFill });
 Object.assign(T, { caretLines, liveTextSelection, composedRemoval, selectionVisibility, inlineMovement, backwardDrag, selectionColors });
-Object.assign(T, { editingTreeSteps, editingListJoin, editingSelectionChange, formattingSteps });
+Object.assign(T, { editingTreeSteps, editingListJoin, editingBlockJoins, editingSelectionChange, formattingSteps });
 
 T.listBoxArrows = async ({page}) => {
   await page.setContent('<!doctype html><select multiple size=4>' +
