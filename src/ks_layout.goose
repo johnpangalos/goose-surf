@@ -3350,6 +3350,7 @@ fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     if !inside && es.axis_box >= 0 && reverse_block_flow(es, b) { return true; }
     let st = es.boxes[b].st;
     let fl = layout_flags(es, st);
+    if es.vt_types.count > 0 && transition_scope(es, node) { return true; }
     if (fl & LF_NON_BFC_STYLE) != 0 && !es.styles[st].cols { return false; }
     if vertical_context(es, b) || (fl & LF_NO_LINE_CLAMP) == 0 && line_clamp(es, st) != 0 { return true; }
     let body_prop = node >= 0 && es.nodes[node].ns == 0 && es.nodes[node].name == A_BODY && es.boxes[parent].st >= 0 && s_kw(es, es.boxes[parent].st, X_OVERFLOW_Y) == W_VISIBLE;
@@ -3357,7 +3358,6 @@ fn is_bfc(es: const Es&, b: i64, inside: bool = false) -> bool {
     let d = s_kw(es, st, X_DISPLAY);
     if in_columns(es, b) { return true; }
     if d == W_FLOW_ROOT || d == W_WEBKIT_BOX || d == W_TABLE_CELL || d == W_TABLE_CAPTION || cq_type(es, st) != 0 { return true; }
-    if es.vt_types.count > 0 && transition_scope(es, node) { return true; }
     let v = sv(es, st, X_CONTAIN);
     return (v.k == CV_STR || v.k == CV_KW && v.s != W_NONE) && (s_word(es, st, X_CONTAIN, W_STRICT) || s_says(es, st, X_CONTAIN, "layout") || s_says(es, st, X_CONTAIN, "paint") || s_says(es, st, X_CONTAIN, "content"));
 }
@@ -3814,7 +3814,7 @@ recursive fn lay_new(es: Es&, b: i64, bw: f64, bh: f64, cbh: f64, bfc: bool) {
             h = clamp_h(es, b, sized_box(es, b, vh, h, ve, cbh), cbh);
         }
     }
-    let sz_less = if !anon && (fl & LF_NON_BFC_STYLE) == 0 { sizeless(es, b) } else { 0 };
+    let sz_less = if !anon && ((fl & LF_NON_BFC_STYLE) == 0 || es.vt_sized.count > 0) { sizeless(es, b) } else { 0 };
     let fallback = if sz_less & 2 != 0 { contained_length(es, b, true) } else { -1.0 };
     if h < 0.0 && sz_less & 2 != 0 {
         var size = fallback;

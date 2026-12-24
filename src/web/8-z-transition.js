@@ -5,7 +5,7 @@
 const TRANSITION = $.symbol('view transition');
 const VT_NS = -7;             // the namespace of the pseudo-elements' nodes
 const VT_UA = '-ua-view-transition-';
-const transitions = new Map(); // by the element that each is in
+const vtRunning = new Map(); // by the element that each is in
 const vtNodes = new WeakMap(); // pseudo-element -> [its originating element, part, name]
 const publicEffect = s => {
   const v = s.target && $.ns(s.target) === VT_NS && vtNodes.get(s.target);
@@ -31,7 +31,7 @@ const vtMake = (el, part, name, parent, classes) => {
 };
 // The node that stands for a pseudo-element of el, when there is one.
 const vtNode = (el, text) => {
-  const v = vtParse(text), t = v && transitions.get(el);
+  const v = vtParse(text), t = v && vtRunning.get(el);
   if (!t) return null;
   return t[TRANSITION].nodes?.get(v[0] + ' ' + v[1]) || null;
 };
@@ -68,7 +68,7 @@ const vtFrames = (n, name) => {
   if (name === '-ua-mix-blend-mode-plus-lighter') return 'from{mix-blend-mode:plus-lighter}to{mix-blend-mode:plus-lighter}';
   const m = $.ns(n) === VT_NS && name.match(/^-ua-view-transition-group-(children-)?anim-(.*)$/s);
   if (m) {
-    const v = vtNodes.get(n), t = v && transitions.get(v[0]), r = t && t[TRANSITION].items.get(m[2]);
+    const v = vtNodes.get(n), t = v && vtRunning.get(v[0]), r = t && t[TRANSITION].items.get(m[2]);
     if (!r || !r.old) return null;
     return m[1] ? `from{${vtEdges(r.old)}}` : `from{width:${r.old.w}px;height:${r.old.h}px;transform:${r.oldTransform};backdrop-filter:${r.old.props['backdrop-filter']}}`;
   }
@@ -142,12 +142,12 @@ const vtStart = (root, options) => {
   }
   const t = new ViewTransition(TRANSITION);
   const s = { t, root, update, phase: 'pending', updated: vtPromise(), ready: vtPromise(), finished: vtPromise(), items: new Map(), nodes: null, tree: null, held: new Set(), waiting: 0, called: false, whole: root === document.documentElement };
-  s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (transitions.get(root) === t) $.vtActive(root, vtTypes(s.types)); });
+  s.types = new ViewTransitionTypeSet(TRANSITION, types, () => { if (vtRunning.get(root) === t) $.vtActive(root, vtTypes(s.types)); });
   hide(t, TRANSITION, s);
   if (K.hidden || !root.isConnected) { vtSkip(s, new DOMException('Transition was aborted because of invalid state', 'InvalidStateError')); return t; }
-  const before = transitions.get(root);
+  const before = vtRunning.get(root);
   if (before) vtSkip(before[TRANSITION], new DOMException('Transition was skipped', 'AbortError'));
-  transitions.set(root, t);
+  vtRunning.set(root, t);
   $.vtActive(root, vtTypes(types));
   scheduleFrame();
   return t;
@@ -207,7 +207,7 @@ const vtSkipped = el => {
 };
 // Does something inside root keep el's name to itself?
 const vtInner = (el, root) => {
-  for (let p = el; p && p !== root; p = flatUp(p)) if ($.kind(p) === 1 && (transitions.has(p) || COMPUTED.get(p, 'view-transition-scope', '') === 'all')) return true;
+  for (let p = el; p && p !== root; p = flatUp(p)) if ($.kind(p) === 1 && (vtRunning.has(p) || COMPUTED.get(p, 'view-transition-scope', '') === 'all')) return true;
   return false;
 };
 // Can an element have layout containment, and so a transition of its own?
@@ -246,7 +246,7 @@ const vtCaptureOld = s => {
   if (!vtGood(s)) { vtSkip(s, vtInvalid()); return; }
   const list = vtNamed(s);
   if (!list) { vtSkip(s, vtInvalid('Transition was aborted because of duplicate view-transition-name values')); return; }
-  for (const t of transitions.values()) if (t !== s.t && list.some(x => t[TRANSITION].held.has(x.el))) { vtSkip(s, vtInvalid()); return; }
+  for (const t of vtRunning.values()) if (t !== s.t && list.some(x => t[TRANSITION].held.has(x.el))) { vtSkip(s, vtInvalid()); return; }
   s.view = vtView();
   s.nodes = new Map();
   s.tree = vtMake(s.root, '', '');
@@ -436,8 +436,8 @@ const vtTick = s => {
   scheduleFrame();
 };
 const vtClear = s => {
-  if (transitions.get(s.root) !== s.t) return;
-  transitions.delete(s.root);
+  if (vtRunning.get(s.root) !== s.t) return;
+  vtRunning.delete(s.root);
   if (s.timer) clearTimeout(s.timer);
   vtThaw(s);
   vtRelease(s);
@@ -457,13 +457,13 @@ const vtSkip = (s, reason) => {
   if (s.settled) { if (s.settled[0]) s.finished.resolve(); else s.finished.reject(s.settled[1]); }
 };
 K.transitionFrame = () => {
-  for (const t of [...transitions.values()]) {
+  for (const t of [...vtRunning.values()]) {
     const s = t[TRANSITION];
     if (s.phase === 'pending') vtCaptureOld(s);
     else if (s.phase === 'animating') vtTick(s);
   }
 };
-K.transitionsNow = transitions;
+K.transitionsNow = vtRunning;
 
 const vtRootOf = d => d.documentElement;
 for (const [C, rootOf] of [[Document, vtRootOf], [Element, el => el]]) Object.defineProperties(C.prototype, {
@@ -482,6 +482,6 @@ for (const [C, rootOf] of [[Document, vtRootOf], [Element, el => el]]) Object.de
   activeViewTransition: { get() {
     if (!$.isNode(this) || $.kind(this) !== (C === Document ? 9 : 1)) throw new TypeError('Illegal invocation');
     const root = rootOf(this);
-    return root && transitions.get(root) || null;
+    return root && vtRunning.get(root) || null;
   }, configurable: true, enumerable: true },
 });

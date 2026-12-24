@@ -3550,6 +3550,7 @@ const namedTimeline = (target, name, prior, part) => {
   return result;
 };
 const startCssOne = (box, by, name, dur, ease, del, iters, dir, fill, paused, key=name, index=0) => {
+  if (name.includes('\\')) { const T = CSSV.tokenize(name); if (T.length === 1 && T[0].t === 'i') name = T[0].v; }
   const n = boxNode(box), pseudo = boxPseudo(box);
   const timing = { duration: dur, delay: del, iterations: iters, direction: dir, fill };
   const had = by && by.get(key);

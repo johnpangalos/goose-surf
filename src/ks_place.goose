@@ -2266,7 +2266,7 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
                 let extra = lb_leg(es, p);
                 if axis == 0 { y0 -= extra; ch += extra; }
                 else { if axis > 0 { x0 -= extra; } cw += extra; }
-            } else if clips_content(es, cb) && p.node >= 0 { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
+            } else if clips_content(es, cb) && p.node >= 0 && (es.vts.len == 0 || !transition_root(es, es.boxes[c].node as i64)) { x0 -= nd_sx(es, p.node); y0 -= nd_sy(es, p.node); }
         }
     }
     // how far what is between it and what holds it is scrolled says nothing
