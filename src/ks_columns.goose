@@ -2688,7 +2688,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
 }
 // Sizing and placement must use the same set of column fragments.
-fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
+fn positioned_column_root(es: Es&, cb: i64) -> i64 {
     var b = es.boxes[cb].parent;
     while b >= 0 && bx_cr_n(es, b) == 0 { b = es.boxes[b].parent; }
     if b < 0 { return -1; }
@@ -2696,6 +2696,16 @@ fn positioned_column_root(es: const Es&, cb: i64) -> i64 {
     // If the column set is itself fragmented, its run is in the
     // unfragmented coordinate space. Keep the enclosing slices.
     if p.vertical_stack || lb_cr_n(es, p) != 1 || lb_sl_n(es, p) > 1 { return -1; }
+    // An absolute box placed in something around the column set isn't
+    // broken into its columns, and neither is what is placed in that box
+    // or in one that can't be broken.
+    var at = cb;
+    while at != b {
+        if column_monolith(es, at) { return -1; }
+        let holder = if es.boxes[at].out >= 3 { positioned_holder(es, at) } else { es.boxes[at].parent };
+        while at != b && at != holder { at = es.boxes[at].parent; }
+        if at == b && holder != b { return -1; }
+    }
     return b;
 }
 
@@ -2726,7 +2736,7 @@ fn positioned_holder(es: const Es&, c: i64) -> i64 {
     while b >= 0 && !(!fixed && positioned(es, b) || holds_fixed(es, b)) { b = es.boxes[b].parent; }
     return b;
 }
-fn block_column_inset(es: const Es&, c: i64, cb: i64) -> bool {
+fn block_column_inset(es: Es&, c: i64, cb: i64) -> bool {
     let holder = es.boxes[cb];
     let x = es.boxes[c];
     return holder.kind == BX_BLOCK && !holder.anon && !holder.vertical_stack && lb_sl_n(es, holder) > 1 &&
@@ -2737,7 +2747,7 @@ fn block_column_inset(es: const Es&, c: i64, cb: i64) -> bool {
 // Resolve the origin separately from cutting the positioned subtree.
 // Even an indivisible box can start in an earlier column. If it would
 // start before the first column, leave the excess as negative overflow.
-fn earlier_column(es: const Es&, cb: i64, y: f64) -> f64, f64, i64 {
+fn earlier_column(es: Es&, cb: i64, y: f64) -> f64, f64, i64 {
     let holder = es.boxes[cb];
     if holder.ext < 0 || es.b_ext[holder.ext].col_first == 0 { return 0.0, 0.0, 0; }
     let root = positioned_column_root(es, cb);
