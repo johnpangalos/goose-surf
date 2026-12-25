@@ -9,7 +9,7 @@ const resolveRefTarget = (el, pred) => {
     const s = K.shadows && $.kind(cur) === 1 ? $.shadow(cur, false) : null;
     const rt = s?.referenceTarget;
     if (!rt) break;
-    cur = $.query(s, '#' + CSS.escape(rt), false);
+    cur = $.byId(s, rt);
   }
   return null;
 };
@@ -21,7 +21,7 @@ const resolveRefFinal = el => {
     const s = K.shadows && $.kind(cur) === 1 ? $.shadow(cur, false) : null;
     const rt = s?.referenceTarget;
     if (!rt) break;
-    cur = $.query(s, '#' + CSS.escape(rt), false);
+    cur = $.byId(s, rt);
   }
   return cur;
 };
@@ -29,12 +29,12 @@ const isFormEl = f => $.name(f) === 'form' && $.ns(f) === 0;
 const isDatalistEl = d => $.name(d) === 'datalist' && $.ns(d) === 0;
 const formOf = n => {
   const id = $.connected(n) ? $.attr(n, 'form') : null;
-  if (id !== null) { const f = id && $.query($.root(n), '#' + CSS.escape(id), false); return resolveRefTarget(f, isFormEl); }
+  if (id !== null) { const f = id && $.byId($.root(n), id); return resolveRefTarget(f, isFormEl); }
   return $.parserForm(n) || $.closest(n, 'form');
 };
 const labelControl = l => {
   const f = $.attr(l, 'for'), root = $.root(l), any = 'button,input,meter,output,progress,select,textarea,*';
-  if (f !== null) { const c = f ? $.query(root, '#' + CSS.escape(f), false) : null; return resolveRefTarget(c, labelable); }
+  if (f !== null) { const c = f ? $.byId(root, f) : null; return resolveRefTarget(c, labelable); }
   return $.query(l, any, true).find(labelable) || null;
 };
 const labelable = c => $.ns(c) === 0 && (LABELABLE.includes($.name(c)) ? $.name(c) !== 'input' || c.type !== 'hidden' : !!(customs.size && formAssociated(c)));
@@ -493,7 +493,7 @@ el('HTMLInputElement', 'input', 'accept alt autocomplete formTarget:s:formtarget
   },
   get files() { if (this.type !== 'file') return null; const f = this[FILES] || hide(this, FILES, []); return fileList(f); },
   set files(v) { if (this.type !== 'file' || v === null) return; if (!(v instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'."); hide(this, FILES, v); syncControl(this); },
-  get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.query($.root(this), '#' + CSS.escape(id), false) : null; return resolveRefTarget(d, isDatalistEl); },
+  get list() { const t = this.type; if (['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'image', 'reset', 'button'].includes(t)) return null; const id = $.attr(this, 'list'), d = id ? $.byId($.root(this), id) : null; return resolveRefTarget(d, isDatalistEl); },
   get width() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'width')) === null ? this.offsetWidth : leadingInt($.attr(this, 'width')) || 0; }, set width(v) { v = toULong(v); this.setAttribute('width', v > 2147483647 ? 0 : v); },
   get height() { return this.type === 'image' && $.connected(this) && leadingInt($.attr(this, 'height')) === null ? this.offsetHeight : leadingInt($.attr(this, 'height')) || 0; }, set height(v) { v = toULong(v); this.setAttribute('height', v > 2147483647 ? 0 : v); },
   get willValidate() { return validates(this); },

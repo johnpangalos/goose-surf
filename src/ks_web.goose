@@ -250,7 +250,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id >= 1684 && id <= 1688 || id == 1674 || id == 1675 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id >= 1684 && id <= 1689 || id == 1674 || id == 1675 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -731,6 +731,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "partMark", 1686);
     web_fn(es, o, "partInfo", 1687);
     web_fn(es, o, "targetPlaces", 1688);
+    web_fn(es, o, "byId", 1689);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -810,6 +811,8 @@ fn realm_end(es: Es&, r: i64) {
         }
     }
     es.realms[r].gone = true;
+    // Nobody is left to hear of what was rejected here.
+    for p in es.rejects { let rec = es.objs[p].a; if es.promises[rec].realm == r { es.promises[rec].handled = true; } }
     if es.vts.len > 0 || es.vt_shots.len > 0 || es.realms[r].vt_page >= 0 { vt_end(es, r); }
     for i in es.task_head..es.page_tasks.len {
         if es.page_tasks[i].realm == r { es.page_tasks[i].callback = -1; }
@@ -1531,7 +1534,7 @@ fn native_text_inputs(es: Es&, id: i64, ab: i64, argc: i64) {
         1486, 1487, 1497, 1498 => { return; }, // list, count, CDP promise replies
         1400, 1510, 1564, 1611 => { return; }, // wrappers and traced prototypes
         1430, 1431, 1433, 1434, 1435, 1436, 1439, 1442 => { return; }, // node reads, focus and state
-        1424, 1425, 1444 => { return; }, // source traced with the compiled selector
+        1424, 1425, 1444, 1689 => { return; }, // source traced with the compiled selector
         1414, 1482 => { return; }, // attribute lookups keep only the canonical name
         1411, 1583 => { return; }, // gc_text traces text nodes and layout boxes
         1441, 1473 => { return; }, // source copied into the compiler, URL traced by srcs
@@ -1725,6 +1728,19 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let u = str_units(es, s);
         let a = existing_atom(es, u, str_hash_units(u));
         return v_bool(a >= 0 && es.names_used.contains(a)), true;
+    }
+    if id == 1689 {
+        // byId(root, id): the first element below root with exactly this id, or null
+        let n = node_of(es, a0);
+        let u = str_units(es, web_str(es, arg(es, ab, argc, 1)));
+        let k = existing_atom(es, u, str_hash_units(u));
+        if n < 0 || k < 0 || u.len == 0 { return v_null(), true; }
+        var one = id_holder(es, k, n);
+        if one == -2 {
+            one = node_next(es, n, n);
+            while one >= 0 && !(es.nodes[one].kind == NK_ELEMENT && has_id(es, one, k)) { one = node_next(es, one, n); }
+        }
+        return v_node(es, one), true;
     }
     if id == 1599 && a0.k == VK_OBJ {
         // Only used on freshly constructed interface prototypes. Update

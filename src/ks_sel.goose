@@ -1698,7 +1698,7 @@ fn sel_form_owner(es: Es&, n: i64) -> i64 {
         var item = node_next(es, root, root);
         while item >= 0 {
             if es.nodes[item].kind == NK_ELEMENT {
-                let id = attr_get(es, item, A_ID);
+                let id = attr_get_ns0(es, item, A_ID);
                 if id >= 0 && str_eq(es, owner, id) {
                     if es.nodes[item].name == A_FORM { return item; }
                     return -1;
@@ -1854,7 +1854,7 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
             if es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 64) != 0 { return true; }
             let t = dict_or(es.targets, node_realm(es, n), -1);
             if t < 0 { return t == -2 - n; }
-            let v = attr_get(es, n, A_ID);
+            let v = attr_get_ns0(es, n, A_ID);
             return v >= 0 && str_eq(es, v, t);
         },
         PS_DEFINED => { return es.nodes[n].ns != 0 || !has_dash(es, nm) || es.protos.contains(nm); },
@@ -1909,7 +1909,7 @@ fn sel_default(es: Es&, n: i64) -> bool {
     if f < 0 { return false; }
     // A named form can own submitters elsewhere in its tree, including
     // controls inside a different form whose form attribute overrides it.
-    let id = attr_get(es, f, A_ID);
+    let id = attr_get_ns0(es, f, A_ID);
     let root = if id >= 0 && es.strs[id].len > 0 && node_connected(es, f) { node_root(es, f) } else { f };
     var c = node_next(es, root, root);
     while c >= 0 {
@@ -2157,7 +2157,7 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
     let a = es.sel[at + 1];
     match es.sel[at] {
         SK_TAG => { if es.nodes[n].ns == 0 { return es.nodes[n].name == a; } return es.nodes[n].name == es.sel[at + 2]; },
-        SK_ID => { let v = attr_get(es, n, A_ID); return v >= 0 && (v == a || str_eq(es, v, a) || (es.doc_quirks && es.strs[v].len == es.strs[a].len && units_at(es, v, 0, a, true))); },
+        SK_ID => { let v = attr_get_ns0(es, n, A_ID); return v >= 0 && (v == a || str_eq(es, v, a) || (es.doc_quirks && es.strs[v].len == es.strs[a].len && units_at(es, v, 0, a, true))); },
         SK_CLASS => {
             if es.doc_quirks {
                 let animated = svg_motion_class(es, n);
