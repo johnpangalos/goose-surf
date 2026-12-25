@@ -2283,6 +2283,17 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1519 { // registered(name [, syntax, inherits, initial value or null]): the syntax a custom property is registered with
+        // registered(): a number that differs when the registrations do
+        if argc == 0 {
+            if es.realms.len > 1 { show_realm(es, realm_now(es)); }
+            style_update(es);
+            var h: i64 = 0;
+            for i in es.regs.len {
+                let r = es.regs[i];
+                for x in [r.name, r.syntax, r.initial, if r.inherits { 1 } else { 0 }] { h = (h * 31 + x + 2) % 4503599627370449; }
+            }
+            return v_num(h as f64), true;
+        }
         let nm = web_str(es, a0);
         let name = intern(es, nm);
         let a = arg(es, ab, argc, 1);
