@@ -1909,7 +1909,7 @@ const declareShadow = t => {
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.ns(x)) continue; else if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', later: [], written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [], shadows: new Set(), go: () => parse(), sheets: () => K.sheets > 0 };
+const parser = { on: false, constructing: false, updating: false, lines: 0, busy: false, rest: '', later: [], written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [], shadows: new Set(), go: () => parse(), sheets: () => K.sheets > 0 };
 // A stopped parser keeps the nodes it already produced. The current
 // script finishes, but pending scripts and the rest of the input do not.
 let loadGeneration = 0;
@@ -2110,9 +2110,9 @@ const answerParsed = (what, by, written) => {
   // The old content that a <template for> replaces.
   if (what[0] === false) {
     const held = parser.constructing;
-    by.constructing = parser.constructing = true;
+    by.constructing = parser.constructing = parser.updating = true;
     try { for (let i = 1; i < what.length; i++) if ($.parent(what[i])) removeNode(what[i]); }
-    finally { by.constructing = false; parser.constructing = held; }
+    finally { by.constructing = false; parser.constructing = held; parser.updating = false; }
     return null;
   }
   // The start of a declarative shadow root, and its end.

@@ -209,9 +209,10 @@ K.leave = (destroy = false) => {
     if (f.inner) f.inner.leave(destroy);
     if (f.place) $.realmGone(f.place, true);
   }
-  // Removing a frame tells its page too, as in Chromium.
-  if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
-  if (hasWinListener('unload')) fire(G, new Event('unload'));
+  if (!destroy) {
+    if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
+    if (hasWinListener('unload')) fire(G, new Event('unload'));
+  }
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
   // Release the outgoing document's observers without removing a parent
@@ -508,7 +509,8 @@ const discardFrame = f => {
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
   syncFrameIndices();
-  if (f.inner) f.inner.leave(true);
+  // No script runs while a frame is removed, except for an update from the parser.
+  if (f.inner) f.inner.leave(!parser.updating);
   if (f.place) $.realmGone(f.place, true);
   $.post('frameGone', JSON.stringify({ key }));
   if (f.loading) K.settle();
