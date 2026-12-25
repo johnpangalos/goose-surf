@@ -1,0 +1,1596 @@
+From c5092038c4c2dc0a77e7927c27bd203c7ec79ecd Mon Sep 17 00:00:00 2001
+From: John Pangalos <john@pangalos.dev>
+Date: Thu, 24 Dec 2026 08:53:22 +0100
+Subject: [PATCH 1/3] Add asymmetric keys, PBKDF2 and key wrapping to native
+ Web Crypto
+
+The native host can now generate, import, export and use RSA, ECDSA,
+ECDH, Ed25519 and X25519 keys, derive with PBKDF2, and wrap keys with
+AES and RSA-OAEP.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ host/native-crypto.js | 358 ++++++++++++++++++++++++++++---
+ src/native/crypto.c   | 483 +++++++++++++++++++++++++++++++++++++++++-
+ src/web/5-crypto.js   |  11 +-
+ 3 files changed, 821 insertions(+), 31 deletions(-)
+
+diff --git a/host/native-crypto.js b/host/native-crypto.js
+index e26dbe0..516ee0f 100644
+--- a/host/native-crypto.js
++++ b/host/native-crypto.js
+@@ -1,6 +1,7 @@
+ // The page receives a handle and public metadata. The host checks usages
+ // against the original key on every operation, including after cloning.
+-function nativeKeyOperation(context, {method, args}) {
++// `use` is what the key has to permit, where that's not the method itself.
++function nativeKeyOperation(context, {method, args}, use = method) {
+   const fail = (error, message) => ({error, message});
+   const unsupported = fail('NotSupportedError', 'Unsupported native Web Crypto operation');
+   const operation = fail('OperationError', 'Operation failed');
+@@ -10,21 +11,243 @@ function nativeKeyOperation(context, {method, args}) {
+   const jwkAlgorithm = alg => alg.name === 'HMAC' ? 'HS' + alg.hash.name.slice(4) :
+     'A' + alg.length + alg.name.slice(4);
+   const keys = context.keys ??= new Map();
++  const hashOf = alg => {
++    if (alg?.hash === undefined) return {error:fail('TypeError','Missing hash')};
++    const hash = nameOf(alg.hash);
++    return /^SHA-(1|256|384|512)$/.test(hash) ? {hash} : {error:unsupported};
++  };
++  const asymmetricNames = {ECDSA:'ECDSA', ECDH:'ECDH', 'RSASSA-PKCS1-V1_5':'RSASSA-PKCS1-v1_5', 'RSA-PSS':'RSA-PSS',
++    'RSA-OAEP':'RSA-OAEP',
++    ED25519:'Ed25519', X25519:'X25519'};
++  const isEc = name => name === 'ECDSA' || name === 'ECDH';
++  // The curves of RFC 8037, whose keys are 32 bytes and name their own curve.
++  const isOkp = name => name === 'Ed25519' || name === 'X25519';
++  const agrees = name => name === 'ECDH' || name === 'X25519';
++  // What the two halves of a pair may be used for.
++  const usesOf = name => agrees(name) ? {public:[], private:['deriveKey','deriveBits']} :
++    name === 'RSA-OAEP' ? {public:['encrypt','wrapKey'], private:['decrypt','unwrapKey']} :
++    {public:['verify'], private:['sign']};
++  // The "use" that a JWK of this algorithm may carry.
++  const jwkUse = name => agrees(name) || name === 'RSA-OAEP' ? 'enc' : 'sig';
++  const curves = {'P-256':32, 'P-384':48, 'P-521':66};
++  const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
++  const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : isOkp(algorithm.name) ? 'OKP' : 'RSA';
++  const asymmetric = params => {
++    const result = run({method:'asymmetric', ...params});
++    return result && result[0] === '+' ? atob(result.slice(1)) : result;
++  };
++  const toUrl = encoded => encoded.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
++  const fromUrl = text => {
++    if (typeof text !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
++    const base = text.replace(/-/g,'+').replace(/_/g,'/');
++    return atob(base + '='.repeat((4-base.length%4)%4));
++  };
++  const addKey = (bytes, type, algorithm, usages, extractable) => {
++    const k = keys.size + 1;
++    keys.set(k, {bytes, type, usages, algorithm, extractable});
++    return {k, type, algorithm, usages, extractable};
++  };
++  const rsaAlgorithm = (name, hash, info) =>
++    ({name, modulusLength:info.bits, publicExponent:{b:atob(info.e)}, hash:{name:hash}});
++  const rsaJwkName = (name, hash) => name === 'RSA-OAEP' ? (hash === 'SHA-1' ? name : name + '-' + hash.slice(4)) :
++    (name === 'RSA-PSS' ? 'PS' : 'RS') + hash.slice(4);
++
++  function generatePair(alg, name, extractable, usages) {
++    const params = {op:'generate'};
++    let hash;
++    const ec = isEc(name), okp = isOkp(name), uses = usesOf(name);
++    if (ec) {
++      if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
++    } else if (!okp) {
++      if (alg.modulusLength === undefined || typeof alg.publicExponent?.b !== 'string')
++        return fail('TypeError','RSA needs modulusLength and publicExponent');
++      const checked = hashOf(alg);
++      if (checked.error) return checked.error;
++      hash = checked.hash;
++    }
++    if (usages.some(u => !uses.public.includes(u) && !uses.private.includes(u)))
++      return fail('SyntaxError','Invalid key usages');
++    if (ec) {
++      const curve = String(alg.namedCurve);
++      if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
++      params.type = 'EC';
++      params.curve = curve;
++    } else if (okp) {
++      params.type = 'OKP';
++      params.curve = name;
++    } else {
++      const bits = Math.trunc(Number(alg.modulusLength));
++      if (!(bits >= 0 && bits <= 4294967295)) return fail('TypeError','Invalid modulusLength');
++      const e = alg.publicExponent.b.replace(/^\0+/,'');
++      if (bits < 512 || bits > 16384 || bits % 8 || (e !== '\x03' && e !== '\x01\x00\x01')) return operation;
++      Object.assign(params, {type:'RSA', bits, e:btoa(e)});
++    }
++    if (!usages.some(u => uses.private.includes(u))) return fail('SyntaxError','A private key needs a usage');
++    const made = asymmetric(params);
++    if (!made) return operation;
++    const info = JSON.parse(made);
++    const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
++    const only = type => usages.filter(u => uses[type].includes(u));
++    return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
++      privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
++  }
++
++  function importAsymmetric(format, data, alg, name, extractable, usages) {
++    const ec = isEc(name), okp = isOkp(name);
++    let hash, curve;
++    if (ec) {
++      if (alg.namedCurve === undefined) return fail('TypeError','Missing namedCurve');
++      curve = String(alg.namedCurve);
++      if (!Object.hasOwn(curves, curve)) return fail('NotSupportedError','Unrecognized namedCurve');
++    } else if (!okp) {
++      const checked = hashOf(alg);
++      if (checked.error) return checked.error;
++      hash = checked.hash;
++    }
++    const raw = format === 'raw' || format === 'raw-public';
++    if (!['spki','pkcs8','jwk'].includes(format) && !((ec || okp) && raw)) return unsupported;
++    const jwk = format === 'jwk' ? data.j : null;
++    const secret = format === 'pkcs8' || (!!jwk && jwk.d !== undefined);
++    if (usages.some(u => !usesOf(name)[secret ? 'private' : 'public'].includes(u))) return fail('SyntaxError','Invalid key usages');
++    const invalid = fail('DataError','Invalid key data');
++    const params = {op:'import', type:typeOf({name}), private:secret};
++    if (jwk) {
++      const ops = jwk.key_ops;
++      if (jwk.kty !== params.type || (jwk.ext === false && extractable) ||
++          (usages.length && jwk.use !== undefined && jwk.use !== jwkUse(name)) ||
++          (ops !== undefined && (!Array.isArray(ops) || new Set(ops).size !== ops.length ||
++            usages.some(u => !ops.includes(u)) ||
++            (jwk.use === 'sig' && ops.some(u => u !== 'sign' && u !== 'verify')) ||
++            (jwk.use === 'enc' && ops.some(u => u === 'sign' || u === 'verify'))))) return invalid;
++      params.format = 'parts';
++      if (okp) {
++        // RFC 8037 names both; only signature keys have an algorithm.
++        if (jwk.crv !== name || (name === 'Ed25519' && jwk.alg !== undefined &&
++            jwk.alg !== 'Ed25519' && jwk.alg !== 'EdDSA')) return invalid;
++        const x = fromUrl(jwk.x), d = secret ? fromUrl(jwk.d) : '';
++        if (x?.length !== 32 || (secret && d?.length !== 32)) return invalid;
++        Object.assign(params, {curve:name, x:btoa(x), d:btoa(d)});
++      } else if (ec) {
++        if (jwk.crv !== curve || (name === 'ECDSA' && jwk.alg !== undefined &&
++            jwk.alg !== {'P-256':'ES256','P-384':'ES384','P-521':'ES512'}[curve])) return invalid;
++        const x = fromUrl(jwk.x), y = fromUrl(jwk.y), d = secret ? fromUrl(jwk.d) : '';
++        if ([x, y, ...(secret ? [d] : [])].some(v => v?.length !== curves[curve])) return invalid;
++        Object.assign(params, {curve, point:btoa('\x04' + x + y), d:btoa(d)});
++      } else {
++        if ((jwk.alg !== undefined && jwk.alg !== rsaJwkName(name, hash)) || jwk.oth !== undefined) return invalid;
++        for (const part of rsaParts.slice(0, secret ? 8 : 2)) {
++          const value = fromUrl(jwk[part]);
++          if (value === null) return invalid;
++          params[part] = btoa(value);
++        }
++      }
++    } else if (okp && raw) {
++      if (data.b.length !== 32) return invalid;
++      Object.assign(params, {format:'parts', curve:name, x:btoa(data.b)});
++    } else if (raw) {
++      Object.assign(params, {format:'parts', curve, point:btoa(data.b)});
++    } else Object.assign(params, {format, curve:okp ? name : curve, key:btoa(data.b)});
++    const read = asymmetric(params);
++    if (!read) return invalid;
++    const info = JSON.parse(read);
++    if (ec && info.curve !== curve) return invalid;
++    if (secret && !usages.length) return fail('SyntaxError','A private key needs a usage');
++    const algorithm = ec ? {name, namedCurve:curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
++    return {value:addKey(info.key, secret ? 'private' : 'public', algorithm, usages, extractable)};
++  }
++
++  function exportAsymmetric(format, key) {
++    const ec = isEc(key.algorithm.name), okp = isOkp(key.algorithm.name);
++    const raw = format === 'raw' || format === 'raw-public';
++    if (!['spki','pkcs8','jwk'].includes(format) && !((ec || okp) && raw)) return unsupported;
++    if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
++    const secret = key.type === 'private';
++    if (format === 'spki' || format === 'pkcs8') {
++      if (secret !== (format === 'pkcs8')) return fail('InvalidAccessError','Wrong key type for this format');
++      return {value:{b:atob(key.bytes)}};
++    }
++    if (raw && secret) return fail('InvalidAccessError','Wrong key type for this format');
++    const made = asymmetric({op:'export', type:typeOf(key.algorithm), private:secret, key:key.bytes});
++    if (!made) return operation;
++    const parts = JSON.parse(made);
++    if (raw) return {value:{b:okp ? atob(parts.x) : '\x04' + atob(parts.x) + atob(parts.y)}};
++    const jwk = ec ? {kty:'EC', crv:key.algorithm.namedCurve} :
++      okp ? {kty:'OKP', crv:key.algorithm.name, ...(key.algorithm.name === 'Ed25519' && {alg:'Ed25519'})} :
++      {kty:'RSA', alg:rsaJwkName(key.algorithm.name, key.algorithm.hash.name)};
++    for (const part in parts) jwk[part] = toUrl(parts[part]);
++    return {value:{j:{...jwk, key_ops:key.usages, ext:key.extractable}}};
++  }
++
++  // The encodings of Ed25519's points of small order, canonical or not,
++  // without the sign bit: y is 0, 1, -1, p, p+1 or one of two of order eight.
++  function smallOrder(point) {
++    const y = Array.from(point, c => c.charCodeAt(0));
++    y[31] &= 127;
++    const text = y.map(b => (b + 256).toString(16).slice(1)).join('');
++    const near = low => low + 'ff'.repeat(30) + '7f';
++    return ['00'.repeat(32), '01' + '00'.repeat(31), near('ec'), near('ed'), near('ee'),
++      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
++      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'].includes(text);
++  }
++
++  function signOrVerify(alg, key, data, message) {
++    const params = {op:method, type:typeOf(key.algorithm), private:key.type === 'private', key:key.bytes};
++    if (key.algorithm.name === 'Ed25519') {
++      // A key or R of small order verifies nothing.
++      if (method === 'verify') {
++        const made = asymmetric({op:'export', type:'OKP', private:false, key:key.bytes});
++        if (!made) return operation;
++        if (data.b.length !== 64 || smallOrder(atob(JSON.parse(made).x)) || smallOrder(data.b.slice(0, 32)))
++          return {value:false};
++      }
++    } else if (key.algorithm.name === 'ECDSA') {
++      const checked = hashOf(alg);
++      if (checked.error) return checked.error;
++      params.bits = Number(checked.hash.slice(4));
++    } else {
++      params.bits = Number(key.algorithm.hash.name.slice(4));
++      if (key.algorithm.name === 'RSA-PSS') {
++        const salt = Math.trunc(Number(alg.saltLength));
++        if (!(salt >= 0 && salt <= 4294967295)) return fail('TypeError','Missing or invalid saltLength');
++        params.salt = salt;
++      }
++    }
++    params.input = btoa((method === 'verify' ? message : data).b);
++    if (method === 'verify') params.sig = btoa(data.b);
++    const result = run({method:'asymmetric', ...params});
++    if (method === 'verify') return result === 'yes' || result === 'no' ? {value:result === 'yes'} : operation;
++    return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
++  }
++
++  // RSAES-OAEP: the public key encrypts and the private key decrypts.
++  function oaep(alg, key, data) {
++    if (alg.label !== undefined && typeof alg.label?.b !== 'string')
++      return fail('TypeError','The label must be a buffer source');
++    if (key.type !== (method === 'encrypt' ? 'public' : 'private'))
++      return fail('InvalidAccessError','Wrong key type for this operation');
++    const result = run({method:'asymmetric', op:method, type:'RSA', private:key.type === 'private', key:key.bytes,
++      bits:Number(key.algorithm.hash.name.slice(4)), label:btoa(alg.label?.b ?? ''), input:btoa(data.b)});
++    return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
++  }
++
+   if (method === 'generateKey' || method === 'importKey') {
+     const importing = method === 'importKey';
+-    if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
+     const [alg, extractable, usages] = importing ? args.slice(2) : args;
+     const name = nameOf(alg);
+-    if (importing && name === 'HKDF') {
+-      if (args[0] !== 'raw') return unsupported;
++    if (Object.hasOwn(asymmetricNames, name)) {
++      const canonical = asymmetricNames[name], uses = [...new Set(usages)];
++      return importing ? importAsymmetric(args[0], args[1], alg, canonical, extractable, uses) :
++        generatePair(alg, canonical, extractable, uses);
++    }
++    if (importing && (name === 'HKDF' || name === 'PBKDF2')) {
++      if (args[0] !== 'raw' && args[0] !== 'raw-secret') return unsupported;
+       if (extractable || !usages.length || usages.some(u => !['deriveBits','deriveKey'].includes(u)))
+-        return fail('SyntaxError','HKDF requires a non-extractable derivation key');
+-      const k = keys.size + 1, algorithm = {name};
+-      keys.set(k, {bytes:btoa(args[1].b), usages, algorithm, extractable});
+-      return {value:{k, type:'secret', algorithm, usages, extractable}};
++        return fail('SyntaxError', name + ' requires a non-extractable derivation key');
++      return {value:addKey(btoa(args[1].b), 'secret', {name}, [...new Set(usages)], false)};
+     }
++    if (importing && !['raw','jwk'].includes(args[0])) return unsupported;
+     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(name)) return unsupported;
+-    const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt'];
++    const allowed = name === 'HMAC' ? ['sign','verify'] : ['encrypt','decrypt','wrapKey','unwrapKey'];
+     if (!usages.length || usages.some(u => !allowed.includes(u))) return fail('SyntaxError','Invalid key usages');
+     const algorithm = {name};
+     let raw = importing && args[1].b;
+@@ -61,11 +284,29 @@ function nativeKeyOperation(context, {method, args}) {
+     keys.set(k, {bytes:encoded.slice(1), usages, algorithm, extractable});
+     return {value:{k, type:'secret', algorithm, usages, extractable}};
+   }
++  // Wrapping is an export that gets encrypted, unwrapping the way back.
++  if (method === 'wrapKey') {
++    const [format, handle, wrapper, alg] = args;
++    if (!keys.get(wrapper.k)?.usages.includes('wrapKey')) return fail('InvalidAccessError','Key does not permit this operation');
++    const {value, ...failed} = nativeKeyOperation(context, {method:'exportKey', args:[format, handle]});
++    if (!value) return failed;
++    const data = {b:value.j ? $.utf8(JSON.stringify(value.j)) : value.b};
++    return nativeKeyOperation(context, {method:'encrypt', args:[alg, wrapper, data]}, 'wrapKey');
++  }
++  if (method === 'unwrapKey') {
++    const [format, wrapped, wrapper, alg, type, extractable, usages] = args;
++    const {value, ...failed} = nativeKeyOperation(context, {method:'decrypt', args:[alg, wrapper, wrapped]}, 'unwrapKey');
++    if (!value) return failed;
++    let data = value;
++    if (format === 'jwk') try { data = {j:JSON.parse($.unutf8(value.b))}; } catch { return fail('DataError','The wrapped key is not a JSON web key'); }
++    return nativeKeyOperation(context, {method:'importKey', args:[format, data, type, extractable, usages]});
++  }
+   if (!['exportKey','encrypt','decrypt','sign','verify','deriveKey','deriveBits'].includes(method)) return unsupported;
+   const [alg, handle, data, message] = args;
+   const key = keys.get(handle.k);
+   if (!key) return fail('InvalidStateError','Unknown key');
+   if (method === 'exportKey') {
++    if (key.type === 'public' || key.type === 'private') return exportAsymmetric(alg, key);
+     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
+     if (alg === 'jwk') {
+       const k = key.bytes.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+@@ -74,32 +315,97 @@ function nativeKeyOperation(context, {method, args}) {
+     if (alg !== 'raw') return unsupported;
+     return {value:{b:atob(key.bytes)}};
+   }
+-  if (nameOf(alg) !== key.algorithm.name || !key.usages.includes(method))
++  if (nameOf(alg) !== nameOf(key.algorithm) || !key.usages.includes(use))
+     return fail('InvalidAccessError','Key does not permit this operation');
++  // How many bits a derived key takes; null is all that there are.
++  function derivedLength(type) {
++    const target = nameOf(type);
++    if (target === 'HKDF' || target === 'PBKDF2') return {length:null};
++    if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return {error:unsupported};
++    if (target === 'HMAC') {
++      if (!type.hash) return {error:fail('TypeError','Missing hash')};
++      if (type.length === undefined) return {length:['SHA-384','SHA-512'].includes(nameOf(type.hash)) ? 1024 : 512};
++      return Number(type.length) ? {length:Number(type.length)} : {error:fail('TypeError','Invalid length')};
++    }
++    if (typeof type === 'string' || type.length === undefined) return {error:fail('TypeError','Missing length')};
++    const length = Number(type.length);
++    return [128,192,256].includes(length) ? {length} : {error:operation};
++  }
++
++  // The first bits of the shared secret, or the whole of it.
++  function agree(alg, key, length) {
++    if (key.type !== 'private') return {error:fail('InvalidAccessError','The base key is not a private key')};
++    const peer = keys.get(alg.public.k);
++    if (!peer) return {error:fail('InvalidStateError','Unknown key')};
++    if (peer.type !== 'public' || peer.algorithm.name !== key.algorithm.name ||
++        peer.algorithm.namedCurve !== key.algorithm.namedCurve)
++      return {error:fail('InvalidAccessError','The public key does not match the private key')};
++    const secret = asymmetric({op:'derive', type:typeOf(key.algorithm), private:true, key:key.bytes, peer:peer.bytes});
++    if (!secret) return {error:operation};
++    if (length === null) return {bytes:secret};
++    if (length > secret.length * 8) return {error:operation};
++    let bytes = secret.slice(0, Math.ceil(length / 8));
++    if (length % 8) bytes = bytes.slice(0, -1) +
++      String.fromCharCode(bytes.charCodeAt(bytes.length - 1) & (0xff00 >> length % 8));
++    return {bytes};
++  }
++
++  function derived(raw) {
++    if (method === 'deriveBits') return {value:raw};
++    return nativeKeyOperation(context, {method:'importKey', args:['raw', raw, data, args[3], args[4]]});
++  }
++
+   if (method === 'deriveBits' || method === 'deriveKey') {
+-    if (key.algorithm.name !== 'HKDF') return unsupported;
+-    if (!alg.hash || typeof alg.info?.b !== 'string' || typeof alg.salt?.b !== 'string')
+-      return fail('TypeError','HKDF requires hash, info and salt');
+-    const hash = nameOf(alg.hash);
+-    if (!/^SHA-(1|256|384|512)$/.test(hash)) return unsupported;
++    if (agrees(key.algorithm.name)) {
++      if (typeof alg.public?.k !== 'number') return fail('TypeError', key.algorithm.name + ' requires a public key');
++      let length = data;
++      if (method === 'deriveKey') {
++        const wanted = derivedLength(data);
++        if (wanted.error) return wanted.error;
++        length = wanted.length;
++        if (length % 8) return operation;
++      }
++      const {bytes, error} = agree(alg, key, length);
++      return error || derived({b:bytes});
++    }
++    const kdf = key.algorithm.name;
++    if (kdf !== 'HKDF' && kdf !== 'PBKDF2') return unsupported;
++    if (alg.hash === undefined || typeof alg.salt?.b !== 'string' ||
++        (kdf === 'HKDF' ? typeof alg.info?.b !== 'string' : alg.iterations === undefined))
++      return fail('TypeError', kdf === 'HKDF' ? 'HKDF requires hash, info and salt' :
++        'PBKDF2 requires hash, salt and iterations');
++    const {hash, error} = hashOf(alg);
++    if (error) return error;
+     const bits = Number(hash.slice(4));
++    const iterations = kdf === 'PBKDF2' ? Math.trunc(Number(alg.iterations)) : 0;
++    if (kdf === 'PBKDF2' && !(iterations >= 0 && iterations <= 4294967295))
++      return fail('TypeError','Invalid iterations');
+     let length = data;
+     if (method === 'deriveKey') {
+       const target = nameOf(data);
+-      if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return unsupported;
+-      if (target === 'HMAC' && !data.hash) return fail('TypeError','Missing hash');
+-      length = target === 'HMAC' && data.length === undefined ?
+-        (['SHA-384','SHA-512'].includes(nameOf(data.hash)) ? 1024 : 512) : Number(data.length);
+-      if (target !== 'HMAC' && ![128,192,256].includes(length)) return operation;
++      if (kdf === 'PBKDF2' && (target === 'HKDF' || target === 'PBKDF2')) return operation;
++      const wanted = derivedLength(data);
++      if (wanted.error) return wanted.error;
++      length = wanted.length;
++    }
++    const derive = {key:key.bytes, bits, salt:btoa(alg.salt.b)};
++    if (kdf === 'HKDF') {
++      if (!Number.isInteger(length) || length <= 0 || length % 8 || length > 255 * (bits === 1 ? 160 : bits))
++        return operation;
++      derive.info = btoa(alg.info.b);
++    } else {
++      // The host holds the whole result, so a length has a practical limit.
++      if (!Number.isInteger(length) || length < 0 || length % 8 || length > 1 << 27 ||
++          !iterations || iterations > 2147483647) return operation;
++      derive.iterations = iterations;
+     }
+-    if (!Number.isInteger(length) || length <= 0 || length % 8 || length > 255 * (bits === 1 ? 160 : bits))
+-      return operation;
+-    const encoded = run({key:key.bytes, bits, bytes:length/8, salt:btoa(alg.salt.b), info:btoa(alg.info.b)});
++    derive.bytes = length / 8;
++    const encoded = run(derive);
+     if (!encoded || encoded[0] !== '+') return operation;
+-    const raw = {b:atob(encoded.slice(1))};
+-    if (method === 'deriveBits') return {value:raw};
+-    return nativeKeyOperation(context, {method:'importKey', args:['raw', raw, data, args[3], args[4]]});
++    return derived({b:atob(encoded.slice(1))});
+   }
++  if (key.algorithm.name === 'RSA-OAEP' && (method === 'encrypt' || method === 'decrypt')) return oaep(alg, key, data);
++  if (key.type === 'public' || key.type === 'private') return signOrVerify(alg, key, data, message);
+   const params = {key:key.bytes, input:btoa((method === 'verify' ? message : data).b)};
+   if (key.algorithm.name === 'HMAC') {
+     params.bits = Number(key.algorithm.hash.name.slice(4));
+diff --git a/src/native/crypto.c b/src/native/crypto.c
+index 841831b..f18a5f7 100644
+--- a/src/native/crypto.c
++++ b/src/native/crypto.c
+@@ -1,12 +1,18 @@
+-/* Symmetric Web Crypto operations for the native host. Only the host knows
++/* Web Crypto operations for the native host. Only the host knows
+  * the key bytes. The browser context owns the key handle and permissions. */
+ #include <glib.h>
+ #include <json-c/json.h>
++#include <openssl/bn.h>
++#include <openssl/core_names.h>
+ #include <openssl/crypto.h>
++#include <openssl/ecdsa.h>
+ #include <openssl/evp.h>
+ #include <openssl/hmac.h>
+ #include <openssl/kdf.h>
++#include <openssl/param_build.h>
+ #include <openssl/rand.h>
++#include <openssl/rsa.h>
++#include <openssl/x509.h>
+ 
+ static GBytes *binary_result(const unsigned char *data, gsize n) {
+     g_autofree char *encoded = g_base64_encode(data, n);
+@@ -131,6 +137,477 @@ static GBytes *hkdf(json_object *obj, const guchar *key, gsize k) {
+     return result;
+ }
+ 
++static const EVP_MD *digest_of(json_object *obj) {
++    int bits = json_object_get_int(json_object_object_get(obj, "bits"));
++    return bits == 256 ? EVP_sha256() : bits == 384 ? EVP_sha384() :
++           bits == 512 ? EVP_sha512() : bits == 1 ? EVP_sha1() : NULL;
++}
++
++static GBytes *pbkdf2(json_object *obj, const guchar *key, gsize k) {
++    const EVP_MD *hash = digest_of(obj);
++    int64_t iterations = json_object_get_int64(json_object_object_get(obj, "iterations"));
++    int bytes = json_object_get_int(json_object_object_get(obj, "bytes"));
++    if (!hash || iterations <= 0 || iterations > G_MAXINT || bytes < 0 || k > G_MAXINT) return NULL;
++    if (!bytes) return binary_result((const guchar *)"", 0);
++    gsize sn;
++    g_autofree guchar *salt = decode(obj, "salt", &sn);
++    if (sn > G_MAXINT) return NULL;
++    g_autofree guchar *out = g_malloc(bytes);
++    GBytes *result = NULL;
++    if (PKCS5_PBKDF2_HMAC(k ? (const char *)key : "", (int)k, sn ? salt : (const guchar *)"",
++                          (int)sn, (int)iterations, hash, bytes, out) == 1)
++        result = binary_result(out, bytes);
++    OPENSSL_cleanse(out, bytes);
++    return result;
++}
++
++// Asymmetric keys travel as DER: SubjectPublicKeyInfo or PKCS #8.
++static const char *text_of(json_object *obj, const char *name) {
++    const char *s = json_object_get_string(json_object_object_get(obj, name));
++    return s ? s : "";
++}
++
++static void put_bytes(json_object *out, const char *name, const guchar *data, gsize n) {
++    g_autofree char *encoded = g_base64_encode(data, n);
++    json_object_object_add(out, name, json_object_new_string(encoded));
++}
++
++// A width of zero writes the shortest form.
++static gboolean put_number(json_object *out, const char *name, const EVP_PKEY *key,
++                           const char *param, int width) {
++    BIGNUM *n = NULL;
++    if (!EVP_PKEY_get_bn_param(key, param, &n)) return FALSE;
++    if (!width) width = BN_num_bytes(n);
++    g_autofree guchar *buf = g_malloc0(width + 1);
++    gboolean ok = BN_bn2binpad(n, buf, width) == width;
++    if (ok) put_bytes(out, name, buf, width);
++    OPENSSL_cleanse(buf, width);
++    BN_clear_free(n);
++    return ok;
++}
++
++static gboolean put_der(json_object *out, const char *name, EVP_PKEY *key, gboolean secret) {
++    unsigned char *der = NULL;
++    int n = -1;
++    if (secret) {
++        PKCS8_PRIV_KEY_INFO *info = EVP_PKEY2PKCS8(key);
++        if (info) n = i2d_PKCS8_PRIV_KEY_INFO(info, &der);
++        PKCS8_PRIV_KEY_INFO_free(info);
++    } else n = i2d_PUBKEY(key, &der);
++    if (n > 0) put_bytes(out, name, der, n);
++    OPENSSL_clear_free(der, n > 0 ? n : 0);
++    return n > 0;
++}
++
++static EVP_PKEY *read_der(json_object *obj, const char *name, gboolean secret) {
++    gsize n;
++    g_autofree guchar *der = decode(obj, name, &n);
++    if (!n || n > G_MAXINT) return NULL;
++    const unsigned char *p = der;
++    EVP_PKEY *key = NULL;
++    if (secret) {
++        PKCS8_PRIV_KEY_INFO *info = d2i_PKCS8_PRIV_KEY_INFO(NULL, &p, n);
++        if (info && p == der + n) key = EVP_PKCS82PKEY(info);
++        PKCS8_PRIV_KEY_INFO_free(info);
++    } else {
++        key = d2i_PUBKEY(NULL, &p, n);
++        if (key && p != der + n) { EVP_PKEY_free(key); key = NULL; }
++    }
++    OPENSSL_cleanse(der, n);
++    return key;
++}
++
++static const char *curve_of(const EVP_PKEY *key) {
++    char name[64];
++    if (!EVP_PKEY_get_group_name(key, name, sizeof name, NULL)) return "";
++    return !strcmp(name, "prime256v1") ? "P-256" : !strcmp(name, "secp384r1") ? "P-384" :
++           !strcmp(name, "secp521r1") ? "P-521" : "";
++}
++
++static int curve_bytes(const char *curve) {
++    return !strcmp(curve, "P-256") ? 32 : !strcmp(curve, "P-384") ? 48 :
++           !strcmp(curve, "P-521") ? 66 : 0;
++}
++
++static EVP_PKEY *from_parts(json_object *obj, const char *type, gboolean secret) {
++    static const char *const rsa[][2] = {
++        {"n", OSSL_PKEY_PARAM_RSA_N}, {"e", OSSL_PKEY_PARAM_RSA_E}, {"d", OSSL_PKEY_PARAM_RSA_D},
++        {"p", OSSL_PKEY_PARAM_RSA_FACTOR1}, {"q", OSSL_PKEY_PARAM_RSA_FACTOR2},
++        {"dp", OSSL_PKEY_PARAM_RSA_EXPONENT1}, {"dq", OSSL_PKEY_PARAM_RSA_EXPONENT2},
++        {"qi", OSSL_PKEY_PARAM_RSA_COEFFICIENT1}};
++    OSSL_PARAM_BLD *build = OSSL_PARAM_BLD_new();
++    BIGNUM *numbers[8] = {NULL};
++    OSSL_PARAM *params = NULL;
++    EVP_PKEY_CTX *ctx = NULL;
++    EVP_PKEY *key = NULL;
++    gsize pn = 0;
++    g_autofree guchar *point = decode(obj, "point", &pn);
++    gboolean ec = !strcmp(type, "EC");
++    int count = ec ? 0 : secret ? 8 : 2;
++    if (!build) return NULL;
++    for (int i = 0; i < count; ++i) {
++        gsize n;
++        g_autofree guchar *bytes = decode(obj, rsa[i][0], &n);
++        if (!n || n > 4096 || !(numbers[i] = BN_bin2bn(bytes, n, NULL)) ||
++            !OSSL_PARAM_BLD_push_BN(build, rsa[i][1], numbers[i])) goto end;
++    }
++    if (ec) {
++        // Uncompressed or compressed points only, never infinity or hybrid.
++        if (!pn || (point[0] != 2 && point[0] != 3 && point[0] != 4) ||
++            !OSSL_PARAM_BLD_push_utf8_string(build, OSSL_PKEY_PARAM_GROUP_NAME, text_of(obj, "curve"), 0) ||
++            !OSSL_PARAM_BLD_push_octet_string(build, OSSL_PKEY_PARAM_PUB_KEY, point, pn)) goto end;
++        if (secret) {
++            gsize n;
++            g_autofree guchar *bytes = decode(obj, "d", &n);
++            if (!n || n > 66 || !(numbers[0] = BN_bin2bn(bytes, n, NULL)) ||
++                !OSSL_PARAM_BLD_push_BN(build, OSSL_PKEY_PARAM_PRIV_KEY, numbers[0])) goto end;
++        }
++    }
++    params = OSSL_PARAM_BLD_to_param(build);
++    ctx = EVP_PKEY_CTX_new_from_name(NULL, type, NULL);
++    if (!params || !ctx || EVP_PKEY_fromdata_init(ctx) <= 0 ||
++        EVP_PKEY_fromdata(ctx, &key, secret ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params) <= 0)
++        key = NULL;
++end:
++    for (int i = 0; i < 8; ++i) BN_clear_free(numbers[i]);
++    EVP_PKEY_CTX_free(ctx);
++    OSSL_PARAM_free(params);
++    OSSL_PARAM_BLD_free(build);
++    return key;
++}
++
++// The private numbers of an RSA key must agree with each other. This does not
++// test primality, which is slow.
++static gboolean rsa_consistent(const EVP_PKEY *key) {
++    static const char *const names[] = {
++        OSSL_PKEY_PARAM_RSA_N, OSSL_PKEY_PARAM_RSA_E, OSSL_PKEY_PARAM_RSA_D,
++        OSSL_PKEY_PARAM_RSA_FACTOR1, OSSL_PKEY_PARAM_RSA_FACTOR2,
++        OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
++        OSSL_PKEY_PARAM_RSA_COEFFICIENT1};
++    BIGNUM *v[8] = {NULL};
++    BN_CTX *ctx = BN_CTX_new();
++    BIGNUM *r = BN_new(), *m = BN_new();
++    gboolean ok = ctx && r && m;
++    for (int i = 0; ok && i < 8; ++i) ok = EVP_PKEY_get_bn_param(key, names[i], &v[i]);
++    ok = ok && BN_is_odd(v[0]) && BN_is_odd(v[1]) && !BN_is_one(v[1]) &&
++         BN_is_odd(v[3]) && !BN_is_one(v[3]) && BN_is_odd(v[4]) && !BN_is_one(v[4]) &&
++         BN_mul(r, v[3], v[4], ctx) && !BN_cmp(r, v[0]) &&
++         BN_mod_mul(r, v[7], v[4], v[3], ctx) && BN_is_one(r);
++    for (int i = 0; ok && i < 2; ++i)
++        ok = BN_sub(m, v[3 + i], BN_value_one()) && BN_nnmod(r, v[2], m, ctx) &&
++             !BN_cmp(r, v[5 + i]) && BN_mod_mul(r, v[1], v[5 + i], m, ctx) && BN_is_one(r);
++    for (int i = 0; i < 8; ++i) BN_clear_free(v[i]);
++    BN_free(r);
++    BN_free(m);
++    BN_CTX_free(ctx);
++    return ok;
++}
++
++static gboolean key_is_valid(EVP_PKEY *key, const char *type, gboolean secret) {
++    if (!EVP_PKEY_is_a(key, type)) return FALSE;
++    if (!strcmp(type, "RSA")) {
++        if (secret) return rsa_consistent(key);
++        BIGNUM *n = NULL, *e = NULL;
++        gboolean ok = EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_RSA_N, &n) &&
++                      EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_RSA_E, &e) &&
++                      BN_is_odd(n) && BN_is_odd(e) && !BN_is_one(e);
++        BN_free(n);
++        BN_free(e);
++        return ok;
++    }
++    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
++    gboolean ok = ctx && EVP_PKEY_public_check(ctx) == 1 &&
++                  (!secret || EVP_PKEY_pairwise_check(ctx) == 1);
++    EVP_PKEY_CTX_free(ctx);
++    return ok;
++}
++
++static gboolean describe(json_object *out, const EVP_PKEY *key, const char *type) {
++    if (!strcmp(type, "EC")) {
++        json_object_object_add(out, "curve", json_object_new_string(curve_of(key)));
++        return TRUE;
++    }
++    json_object_object_add(out, "bits", json_object_new_int(EVP_PKEY_get_bits(key)));
++    return put_number(out, "e", key, OSSL_PKEY_PARAM_RSA_E, 0);
++}
++
++static EVP_PKEY *generate_pair(json_object *obj, const char *type) {
++    if (!strcmp(type, "EC")) return EVP_PKEY_Q_keygen(NULL, NULL, "EC", text_of(obj, "curve"));
++    int bits = json_object_get_int(json_object_object_get(obj, "bits"));
++    gsize n;
++    g_autofree guchar *bytes = decode(obj, "e", &n);
++    BIGNUM *e = n && n <= 8 ? BN_bin2bn(bytes, n, NULL) : NULL;
++    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
++    EVP_PKEY *key = NULL;
++    if (!e || !ctx || bits < 512 || bits > 16384 || EVP_PKEY_keygen_init(ctx) <= 0 ||
++        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) <= 0 ||
++        EVP_PKEY_CTX_set1_rsa_keygen_pubexp(ctx, e) <= 0 || EVP_PKEY_generate(ctx, &key) <= 0)
++        key = NULL;
++    EVP_PKEY_CTX_free(ctx);
++    BN_free(e);
++    return key;
++}
++
++// ECDSA signatures are r and s side by side, each as wide as the curve.
++static GBytes *signature(json_object *obj, EVP_PKEY *key, gboolean verify,
++                         const guchar *data, gsize n) {
++    const EVP_MD *hash = digest_of(obj);
++    if (!hash) return NULL;
++    gboolean ec = EVP_PKEY_is_a(key, "EC");
++    int width = ec ? curve_bytes(curve_of(key)) : 0;
++    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
++    EVP_PKEY_CTX *pctx = NULL;
++    GBytes *result = NULL;
++    gsize sn = 0;
++    g_autofree guchar *sig = decode(obj, "sig", &sn);
++    unsigned char *der = NULL;
++    int ready = ctx && (verify ? EVP_DigestVerifyInit(ctx, &pctx, hash, NULL, key)
++                               : EVP_DigestSignInit(ctx, &pctx, hash, NULL, key)) > 0;
++    json_object *salt = json_object_object_get(obj, "salt");
++    if (ready && salt) {
++        int64_t length = json_object_get_int64(salt);
++        ready = length >= 0 && length <= G_MAXINT &&
++                EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) > 0 &&
++                EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, (int)length) > 0 &&
++                EVP_PKEY_CTX_set_rsa_mgf1_md(pctx, hash) > 0;
++    }
++    if (verify) {
++        int valid = 0;
++        if (ready && !ec)
++            valid = EVP_DigestVerify(ctx, sig, sn, data, n) == 1;
++        else if (ready && width && sn == 2 * (gsize)width) {
++            ECDSA_SIG *pair = ECDSA_SIG_new();
++            BIGNUM *r = BN_bin2bn(sig, width, NULL), *s = BN_bin2bn(sig + width, width, NULL);
++            if (pair && r && s && ECDSA_SIG_set0(pair, r, s)) {
++                r = s = NULL;
++                int size = i2d_ECDSA_SIG(pair, &der);
++                valid = size > 0 && EVP_DigestVerify(ctx, der, size, data, n) == 1;
++            }
++            BN_free(r);
++            BN_free(s);
++            ECDSA_SIG_free(pair);
++        }
++        // An unusable salt length also means that nothing verifies.
++        result = g_bytes_new_static(valid ? "yes" : "no", valid ? 3 : 2);
++    } else if (ready) {
++        size_t size = 0;
++        if (EVP_DigestSign(ctx, NULL, &size, data, n) > 0) {
++            g_autofree guchar *out = g_malloc(size);
++            if (EVP_DigestSign(ctx, out, &size, data, n) > 0) {
++                if (!ec) result = binary_result(out, size);
++                else {
++                    const unsigned char *p = out;
++                    ECDSA_SIG *pair = d2i_ECDSA_SIG(NULL, &p, size);
++                    guchar fixed[2 * 66];
++                    if (pair && width &&
++                        BN_bn2binpad(ECDSA_SIG_get0_r(pair), fixed, width) == width &&
++                        BN_bn2binpad(ECDSA_SIG_get0_s(pair), fixed + width, width) == width)
++                        result = binary_result(fixed, 2 * width);
++                    ECDSA_SIG_free(pair);
++                }
++            }
++        }
++    }
++    OPENSSL_free(der);
++    EVP_MD_CTX_free(ctx);
++    return result;
++}
++
++// RSAES-OAEP with one digest for the label and for MGF1.
++static GBytes *oaep(json_object *obj, EVP_PKEY *key, gboolean encrypt,
++                    const guchar *data, gsize n) {
++    const EVP_MD *hash = digest_of(obj);
++    int modulus = EVP_PKEY_get_size(key);
++    // A ciphertext is exactly as long as the modulus.
++    if (!hash || !EVP_PKEY_is_a(key, "RSA") || modulus <= 0 || (!encrypt && n != (gsize)modulus))
++        return NULL;
++    gsize ln;
++    g_autofree guchar *label = decode(obj, "label", &ln);
++    if (ln > G_MAXINT) return NULL;
++    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
++    g_autofree guchar *out = g_malloc(modulus);
++    size_t size = modulus;
++    GBytes *result = NULL;
++    if (!ctx || (encrypt ? EVP_PKEY_encrypt_init(ctx) : EVP_PKEY_decrypt_init(ctx)) <= 0 ||
++        EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0 ||
++        EVP_PKEY_CTX_set_rsa_oaep_md(ctx, hash) <= 0 ||
++        EVP_PKEY_CTX_set_rsa_mgf1_md(ctx, hash) <= 0) goto end;
++    if (ln) {
++        // The context takes ownership of the copy.
++        unsigned char *copy = OPENSSL_memdup(label, ln);
++        if (!copy || EVP_PKEY_CTX_set0_rsa_oaep_label(ctx, copy, (int)ln) <= 0) {
++            OPENSSL_free(copy);
++            goto end;
++        }
++    }
++    if (!n) data = (const guchar *)"";
++    if ((encrypt ? EVP_PKEY_encrypt(ctx, out, &size, data, n)
++                 : EVP_PKEY_decrypt(ctx, out, &size, data, n)) > 0)
++        result = binary_result(out, size);
++end:
++    OPENSSL_cleanse(out, modulus);
++    EVP_PKEY_CTX_free(ctx);
++    return result;
++}
++
++// The x coordinate of the shared point, as wide as the curve's field.
++static GBytes *agreement(json_object *obj, EVP_PKEY *key) {
++    EVP_PKEY *peer = read_der(obj, "peer", FALSE);
++    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, key, NULL);
++    unsigned char secret[66];
++    size_t size = sizeof secret;
++    GBytes *result = NULL;
++    if (peer && ctx && EVP_PKEY_derive_init(ctx) > 0 && EVP_PKEY_derive_set_peer(ctx, peer) > 0 &&
++        EVP_PKEY_derive(ctx, secret, &size) > 0)
++        result = binary_result(secret, size);
++    OPENSSL_cleanse(secret, sizeof secret);
++    EVP_PKEY_CTX_free(ctx);
++    EVP_PKEY_free(peer);
++    return result;
++}
++
++// Ed25519 and X25519, whose keys and signatures have one size each.
++static EVP_PKEY *okp_key(json_object *obj, const char *curve, gboolean secret) {
++    const char *op = text_of(obj, "op");
++    if (!strcmp(op, "generate")) return EVP_PKEY_Q_keygen(NULL, NULL, curve);
++    if (strcmp(op, "import") || strcmp(text_of(obj, "format"), "parts"))
++        return read_der(obj, "key", secret);
++    gsize xn, dn;
++    g_autofree guchar *x = decode(obj, "x", &xn);
++    g_autofree guchar *d = decode(obj, "d", &dn);
++    EVP_PKEY *key = NULL;
++    if (!secret) {
++        if (xn == 32) key = EVP_PKEY_new_raw_public_key_ex(NULL, curve, NULL, x, xn);
++    } else if (xn == 32 && dn == 32) {
++        key = EVP_PKEY_new_raw_private_key_ex(NULL, curve, NULL, d, dn);
++        // The two halves must belong together.
++        unsigned char made[32];
++        size_t size = sizeof made;
++        if (key && (!EVP_PKEY_get_raw_public_key(key, made, &size) || size != 32 || memcmp(made, x, 32))) {
++            EVP_PKEY_free(key);
++            key = NULL;
++        }
++    }
++    OPENSSL_cleanse(d, dn);
++    return key;
++}
++
++static GBytes *okp_signature(json_object *obj, EVP_PKEY *key, gboolean verify,
++                             const guchar *data, gsize n) {
++    gsize sn = 0;
++    g_autofree guchar *sig = decode(obj, "sig", &sn);
++    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
++    GBytes *result = NULL;
++    if (ctx && verify) {
++        if (EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) > 0) {
++            int valid = sn == 64 && EVP_DigestVerify(ctx, sig, sn, data, n) == 1;
++            result = g_bytes_new_static(valid ? "yes" : "no", valid ? 3 : 2);
++        }
++    } else if (ctx) {
++        unsigned char out[64];
++        size_t size = sizeof out;
++        if (EVP_DigestSignInit(ctx, NULL, NULL, NULL, key) > 0 &&
++            EVP_DigestSign(ctx, out, &size, data, n) > 0)
++            result = binary_result(out, size);
++    }
++    EVP_MD_CTX_free(ctx);
++    return result;
++}
++
++static GBytes *okp(json_object *obj, const guchar *input, gsize n) {
++    const char *op = text_of(obj, "op");
++    gboolean secret = json_object_get_boolean(json_object_object_get(obj, "private"));
++    gboolean generate = !strcmp(op, "generate"), import = !strcmp(op, "import");
++    // Only generation and import name a curve; other keys were checked then.
++    const char *curve = text_of(obj, "curve");
++    EVP_PKEY *key = okp_key(obj, curve, secret);
++    if (!key) return NULL;
++    GBytes *result = NULL;
++    json_object *out = json_object_new_object();
++    gboolean ok = FALSE;
++    if (generate) {
++        ok = put_der(out, "public", key, FALSE) && put_der(out, "private", key, TRUE);
++    } else if (import) {
++        ok = EVP_PKEY_is_a(key, curve) && put_der(out, "key", key, secret);
++    } else if (!strcmp(op, "export")) {
++        unsigned char bytes[32];
++        size_t size = sizeof bytes;
++        ok = EVP_PKEY_get_raw_public_key(key, bytes, &size) > 0 && size == 32;
++        if (ok) put_bytes(out, "x", bytes, size);
++        if (ok && secret) {
++            size = sizeof bytes;
++            ok = EVP_PKEY_get_raw_private_key(key, bytes, &size) > 0 && size == 32;
++            if (ok) put_bytes(out, "d", bytes, size);
++            OPENSSL_cleanse(bytes, sizeof bytes);
++        }
++    } else if (!strcmp(op, "sign") || !strcmp(op, "verify")) {
++        result = okp_signature(obj, key, !strcmp(op, "verify"), input, n);
++    } else if (!strcmp(op, "derive")) {
++        // OpenSSL refuses an all-zero shared secret, as RFC 7748 allows.
++        result = agreement(obj, key);
++    }
++    if (ok) {
++        const char *text = json_object_to_json_string(out);
++        result = binary_result((const guchar *)text, strlen(text));
++    }
++    json_object_put(out);
++    EVP_PKEY_free(key);
++    return result;
++}
++
++static GBytes *asymmetric(json_object *obj, const guchar *input, gsize n) {
++    if (!strcmp(text_of(obj, "type"), "OKP")) return okp(obj, input, n);
++    const char *op = text_of(obj, "op");
++    const char *type = strcmp(text_of(obj, "type"), "EC") ? "RSA" : "EC";
++    gboolean secret = json_object_get_boolean(json_object_object_get(obj, "private"));
++    gboolean generate = !strcmp(op, "generate"), import = !strcmp(op, "import");
++    EVP_PKEY *key = generate ? generate_pair(obj, type) :
++                    import && !strcmp(text_of(obj, "format"), "parts") ? from_parts(obj, type, secret) :
++                    read_der(obj, "key", secret);
++    if (!key) return NULL;
++    GBytes *result = NULL;
++    json_object *out = json_object_new_object();
++    if (!strcmp(type, "EC"))
++        EVP_PKEY_set_utf8_string_param(key, OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT, "uncompressed");
++    gboolean ok = FALSE;
++    if (generate) {
++        ok = describe(out, key, type) && put_der(out, "public", key, FALSE) &&
++             put_der(out, "private", key, TRUE);
++    } else if (import) {
++        ok = key_is_valid(key, type, secret) && describe(out, key, type) &&
++             put_der(out, "key", key, secret);
++    } else if (!strcmp(op, "export")) {
++        if (!strcmp(type, "EC")) {
++            int width = curve_bytes(curve_of(key));
++            ok = width && put_number(out, "x", key, OSSL_PKEY_PARAM_EC_PUB_X, width) &&
++                 put_number(out, "y", key, OSSL_PKEY_PARAM_EC_PUB_Y, width) &&
++                 (!secret || put_number(out, "d", key, OSSL_PKEY_PARAM_PRIV_KEY, width));
++        } else {
++            ok = put_number(out, "n", key, OSSL_PKEY_PARAM_RSA_N, 0) &&
++                 put_number(out, "e", key, OSSL_PKEY_PARAM_RSA_E, 0) &&
++                 (!secret || (put_number(out, "d", key, OSSL_PKEY_PARAM_RSA_D, 0) &&
++                              put_number(out, "p", key, OSSL_PKEY_PARAM_RSA_FACTOR1, 0) &&
++                              put_number(out, "q", key, OSSL_PKEY_PARAM_RSA_FACTOR2, 0) &&
++                              put_number(out, "dp", key, OSSL_PKEY_PARAM_RSA_EXPONENT1, 0) &&
++                              put_number(out, "dq", key, OSSL_PKEY_PARAM_RSA_EXPONENT2, 0) &&
++                              put_number(out, "qi", key, OSSL_PKEY_PARAM_RSA_COEFFICIENT1, 0)));
++        }
++    } else if (!strcmp(op, "sign") || !strcmp(op, "verify")) {
++        result = signature(obj, key, !strcmp(op, "verify"), input, n);
++    } else if (!strcmp(op, "encrypt") || !strcmp(op, "decrypt")) {
++        result = oaep(obj, key, !strcmp(op, "encrypt"), input, n);
++    } else if (!strcmp(op, "derive") && !strcmp(type, "EC")) {
++        result = agreement(obj, key);
++    }
++    if (ok) {
++        const char *text = json_object_to_json_string(out);
++        result = binary_result((const guchar *)text, strlen(text));
++    }
++    json_object_put(out);
++    EVP_PKEY_free(key);
++    return result;
++}
++
+ GBytes *ks_crypto(const char *data, gsize len) {
+     if (len >= G_MAXINT) return NULL;
+     g_autofree char *text = g_strndup(data, len);
+@@ -142,7 +619,9 @@ GBytes *ks_crypto(const char *data, gsize len) {
+     g_autofree guchar *key = decode(obj, "key", &k);
+     g_autofree guchar *input = decode(obj, "input", &n);
+     if (!g_strcmp0(method, "deriveBits") || !g_strcmp0(method, "deriveKey")) {
+-        result = hkdf(obj, key, k);
++        result = json_object_object_get(obj, "iterations") ? pbkdf2(obj, key, k) : hkdf(obj, key, k);
++    } else if (!g_strcmp0(method, "asymmetric")) {
++        result = asymmetric(obj, input, n);
+     } else if (!g_strcmp0(method, "generateKey")) {
+         int bytes = json_object_get_int(json_object_object_get(obj, "bytes"));
+         if (bytes > 0 && bytes <= 65536) {
+diff --git a/src/web/5-crypto.js b/src/web/5-crypto.js
+index 61a8ff6..f40e60a 100644
+--- a/src/web/5-crypto.js
++++ b/src/web/5-crypto.js
+@@ -103,8 +103,10 @@ const hostSupportsCrypto = (host, op, name) => {
+   if (!host.native) return !!host.methods?.includes(op);
+   if (op === 'digest') return /^SHA-(1|256|384|512)$/.test(name);
+   if (!host.keys) return false;
+-  if (name === 'HKDF') return true;
+-  return nativeSecret(name) && op !== 'wrapKey' && op !== 'unwrapKey';
++  if (name === 'HKDF' || name === 'PBKDF2') return true;
++  if (['ECDSA', 'ECDH', 'ED25519', 'X25519', 'RSASSA-PKCS1-V1_5', 'RSA-PSS'].includes(name)) return op !== 'getPublicKey';
++  if (name === 'RSA-OAEP') return /^(generateKey|importKey|exportKey|encrypt|decrypt|wrapKey|unwrapKey)$/.test(op);
++  return nativeSecret(name) && (name !== 'HMAC' || !/wrapKey$/i.test(op));
+ };
+ class SubtleCrypto {
+   constructor() { illegal(); }
+@@ -241,6 +243,8 @@ class SubtleCrypto {
+           if (!obj) return false;
+           const ml = Number(obj.modulusLength);
+           if (!Number.isInteger(ml) || ml < 4 || !parseHash(obj.hash) || !checkRsaExp(obj.publicExponent, ml)) return false;
++          // The native host makes only the usual sizes and exponents.
++          if (host.native && (ml < 512 || ml > 16384 || ml % 8 || !['\x03', '\x01\x00\x01'].includes(bytesOf(obj.publicExponent).replace(/^\0+/, '')))) return false;
+         } else if (name === 'ECDSA' || name === 'ECDH') {
+           if (!obj || !CURVE_BITS[str(obj.namedCurve ?? '')]) return false;
+         } else if (isAes) {
+@@ -261,6 +265,7 @@ class SubtleCrypto {
+         return true;
+       }
+       if (operationName === 'encrypt' || operationName === 'decrypt') {
++        if (name === 'RSA-OAEP') return obj?.label === undefined || isBuf(obj.label);
+         if (name === 'AES-CBC') return !!obj && isBuf(obj.iv) && bufLen(obj.iv) === 16;
+         if (name === 'AES-CTR') {
+           if (!obj || !isBuf(obj.counter) || bufLen(obj.counter) !== 16) return false;
+@@ -320,7 +325,7 @@ class SubtleCrypto {
+       if (operationName === 'deriveKey') {
+         const dst = norm(ext);
+         if (!dst || !RAW_SECRET.has(dst.name) || !hostSupportsCrypto(cryptoHost(dst.name), 'importKey', dst.name)) return false;
+-        if (host.native && !nativeSecret(dst.name)) return false;
++        if (host.native && !nativeSecret(dst.name) && dst.name !== 'HKDF' && dst.name !== 'PBKDF2') return false;
+         let bits = null;
+         if (dst.name === 'AES-CBC' || dst.name === 'AES-CTR' || dst.name === 'AES-GCM' || dst.name === 'AES-KW') {
+           if (!dst.obj || ![128, 192, 256].includes(Number(dst.obj.length))) return false;
+-- 
+2.43.0
+
+
+From 21bcc689dadb3bbdd2db5341a4dfdc2f0f1757c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 20:13:25 +0000
+Subject: [PATCH 2/3] Run slow native Web Crypto work beside the event loop and
+ correct its errors
+
+RSA key generation and PBKDF2 blocked every page of the native host. They now
+run on up to four threads. Also give the specified error names for wrapping,
+password export, JWK members and unknown hashes, and let supports() deny what
+the host does not derive.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ host/native-crypto.js |  67 ++++++++++++++++++++--------
+ host/native-driver.js |   1 +
+ src/native/host.c     | 100 +++++++++++++++++++++++++++++++++++++++---
+ src/web/5-crypto.js   |   4 +-
+ 4 files changed, 147 insertions(+), 25 deletions(-)
+
+diff --git a/host/native-crypto.js b/host/native-crypto.js
+index 516ee0f..67acb01 100644
+--- a/host/native-crypto.js
++++ b/host/native-crypto.js
+@@ -1,3 +1,9 @@
++// RSA key generation and PBKDF2 can take long. The host does them beside its
++// event loop, so that no other page waits.
++const slowCrypto = new Map();
++let slowCryptoId = 0;
++const slowCryptoDone = (id, text) => { const done = slowCrypto.get(id); slowCrypto.delete(id); done?.(text); };
++
+ // The page receives a handle and public metadata. The host checks usages
+ // against the original key on every operation, including after cloning.
+ // `use` is what the key has to permit, where that's not the method itself.
+@@ -7,6 +13,11 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+   const operation = fail('OperationError', 'Operation failed');
+   const nameOf = a => String(typeof a === 'string' ? a : a?.name).toUpperCase();
+   const run = params => bridge(26, 0, JSON.stringify({method, ...params}));
++  const runSlowly = params => new Promise(done => {
++    const id = slowCryptoId = slowCryptoId % 0x7fffffff + 1;
++    slowCrypto.set(id, done);
++    if (bridge(41, id, JSON.stringify({method, ...params})) < 0) slowCryptoDone(id, '');
++  });
+   if (!bridge(26)) return unsupported;
+   const jwkAlgorithm = alg => alg.name === 'HMAC' ? 'HS' + alg.hash.name.slice(4) :
+     'A' + alg.length + alg.name.slice(4);
+@@ -32,10 +43,8 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+   const curves = {'P-256':32, 'P-384':48, 'P-521':66};
+   const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
+   const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : isOkp(algorithm.name) ? 'OKP' : 'RSA';
+-  const asymmetric = params => {
+-    const result = run({method:'asymmetric', ...params});
+-    return result && result[0] === '+' ? atob(result.slice(1)) : result;
+-  };
++  const plain = result => result && result[0] === '+' ? atob(result.slice(1)) : result;
++  const asymmetric = params => plain(run({method:'asymmetric', ...params}));
+   const toUrl = encoded => encoded.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+   const fromUrl = text => {
+     if (typeof text !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
+@@ -83,13 +92,16 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+       Object.assign(params, {type:'RSA', bits, e:btoa(e)});
+     }
+     if (!usages.some(u => uses.private.includes(u))) return fail('SyntaxError','A private key needs a usage');
+-    const made = asymmetric(params);
+-    if (!made) return operation;
+-    const info = JSON.parse(made);
+-    const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
+-    const only = type => usages.filter(u => uses[type].includes(u));
+-    return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
+-      privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
++    const finish = made => {
++      if (!made) return operation;
++      const info = JSON.parse(made);
++      const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
++      const only = type => usages.filter(u => uses[type].includes(u));
++      return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
++        privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
++    };
++    return ec || okp ? finish(asymmetric(params)) :
++      runSlowly({method:'asymmetric', ...params}).then(result => finish(plain(result)));
+   }
+ 
+   function importAsymmetric(format, data, alg, name, extractable, usages) {
+@@ -230,6 +242,22 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+     return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
+   }
+ 
++  // What the dictionaries of AES need before a key is looked at.
++  const incomplete = alg => {
++    const name = nameOf(alg);
++    return name === 'AES-CTR' ? typeof alg.counter?.b !== 'string' || alg.length === undefined :
++      name !== 'RSA-OAEP' && typeof alg.iv?.b !== 'string';
++  };
++  if (method === 'wrapKey' || method === 'unwrapKey') {
++    const alg = args[3];
++    if (!['AES-GCM','AES-CBC','AES-CTR','RSA-OAEP'].includes(nameOf(alg))) return unsupported;
++    if (incomplete(alg)) return fail('TypeError','Missing algorithm parameters');
++  }
++  if (method === 'importKey' && args[0] === 'jwk') {
++    const jwk = args[1].j;
++    if (jwk?.key_ops !== undefined && !Array.isArray(jwk.key_ops)) return fail('TypeError','key_ops is not a sequence');
++    if (jwk?.ext !== undefined) jwk.ext = !!jwk.ext;
++  }
+   if (method === 'generateKey' || method === 'importKey') {
+     const importing = method === 'importKey';
+     const [alg, extractable, usages] = importing ? args.slice(2) : args;
+@@ -287,7 +315,7 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+   // Wrapping is an export that gets encrypted, unwrapping the way back.
+   if (method === 'wrapKey') {
+     const [format, handle, wrapper, alg] = args;
+-    if (!keys.get(wrapper.k)?.usages.includes('wrapKey')) return fail('InvalidAccessError','Key does not permit this operation');
++    if (nameOf(alg) !== nameOf(keys.get(wrapper.k)?.algorithm) || !keys.get(wrapper.k).usages.includes('wrapKey')) return fail('InvalidAccessError','Key does not permit this operation');
+     const {value, ...failed} = nativeKeyOperation(context, {method:'exportKey', args:[format, handle]});
+     if (!value) return failed;
+     const data = {b:value.j ? $.utf8(JSON.stringify(value.j)) : value.b};
+@@ -307,6 +335,7 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+   if (!key) return fail('InvalidStateError','Unknown key');
+   if (method === 'exportKey') {
+     if (key.type === 'public' || key.type === 'private') return exportAsymmetric(alg, key);
++    if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(key.algorithm.name)) return unsupported;
+     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
+     if (alg === 'jwk') {
+       const k = key.bytes.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+@@ -323,7 +352,10 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+     if (target === 'HKDF' || target === 'PBKDF2') return {length:null};
+     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return {error:unsupported};
+     if (target === 'HMAC') {
+-      if (!type.hash) return {error:fail('TypeError','Missing hash')};
++      const checked = hashOf(type);
++      if (checked.error) return checked;
++      // Keys are whole bytes here, and at most 64 KiB.
++      if (Number(type.length) % 8 || Number(type.length) > 524288) return {error:unsupported};
+       if (type.length === undefined) return {length:['SHA-384','SHA-512'].includes(nameOf(type.hash)) ? 1024 : 512};
+       return Number(type.length) ? {length:Number(type.length)} : {error:fail('TypeError','Invalid length')};
+     }
+@@ -395,14 +427,13 @@ function nativeKeyOperation(context, {method, args}, use = method) {
+       derive.info = btoa(alg.info.b);
+     } else {
+       // The host holds the whole result, so a length has a practical limit.
+-      if (!Number.isInteger(length) || length < 0 || length % 8 || length > 1 << 27 ||
+-          !iterations || iterations > 2147483647) return operation;
++      if (!Number.isInteger(length) || length < 0 || length % 8 || !iterations) return operation;
++      if (length > 1 << 27 || iterations > 2147483647) return unsupported;
+       derive.iterations = iterations;
+     }
+     derive.bytes = length / 8;
+-    const encoded = run(derive);
+-    if (!encoded || encoded[0] !== '+') return operation;
+-    return derived({b:atob(encoded.slice(1))});
++    const finish = encoded => encoded && encoded[0] === '+' ? derived({b:atob(encoded.slice(1))}) : operation;
++    return kdf === 'PBKDF2' ? runSlowly(derive).then(finish) : finish(run(derive));
+   }
+   if (key.algorithm.name === 'RSA-OAEP' && (method === 'encrypt' || method === 'decrypt')) return oaep(alg, key, data);
+   if (key.type === 'public' || key.type === 'private') return signOrVerify(alg, key, data, message);
+diff --git a/host/native-driver.js b/host/native-driver.js
+index f9c9abf..b38d5d9 100644
+--- a/host/native-driver.js
++++ b/host/native-driver.js
+@@ -40,6 +40,7 @@ globalThis.dispatch = (kind, id, text) => {
+     case 16: engines.get(id)?.data({id:Number(text), result:new StringReply(id)}); break;
+     case 5: engines.get(id)?.exit(); engines.delete(id); break;
+     case 6: case 7: case 14: case 15: case 17: fetched(kind, id, text); break;
++    case 18: slowCryptoDone(id, text); break;
+     case 9: case 10: case 11: case 12: case 13: channels.get(id)?.dispatch(kind, text); break;
+   }
+ };
+diff --git a/src/native/host.c b/src/native/host.c
+index 60bcdd5..fa2725f 100644
+--- a/src/native/host.c
++++ b/src/native/host.c
+@@ -624,6 +624,8 @@ static int exe_module_path(const char *file, char *out, size_t cap) {
+     return w > 0 && (size_t)w < cap;
+ }
+ 
++typedef void *(*JsonService)(const char *, size_t);
++
+ typedef struct {
+     int tried;
+     void *entry;
+@@ -1961,6 +1963,83 @@ static int open_page(int from_reserved) {
+     return p->id;
+ }
+ 
++/* ----------------------------------------------------------- slow crypto */
++#ifdef KS_CRYPTO
++/* Making an RSA key or stretching a password can take seconds. Those run on
++ * threads of their own, and the event loop reports the answer. Only a thread
++ * that runs touches its job; the queue belongs to the main thread. */
++enum { CRYPTO_THREADS = 4 };
++typedef struct CryptoJob {
++    struct CryptoJob *next;
++    int id;
++    char *data;
++    size_t len;
++    void *result;
++} CryptoJob;
++static GBytesService crypto_mod;
++static CryptoJob *crypto_head, *crypto_tail;
++static int crypto_running, crypto_pipe[2] = { -1, -1 };
++
++static JsonService crypto_service(void) {
++    return (JsonService)load_gbytes_service(&crypto_mod, "crypto.so", "ks_crypto");
++}
++
++static void *crypto_thread(void *arg) {
++    CryptoJob *job = arg;
++    job->result = ((JsonService)crypto_mod.entry)(job->data, job->len);
++    ssize_t n;
++    do { n = write(crypto_pipe[1], &job, sizeof job); } while (n < 0 && errno == EINTR);
++    return NULL;
++}
++
++static void crypto_finish(CryptoJob *job) {
++    size_t len = 0;
++    const void *text = job->result ? crypto_mod.bytes_data(job->result, &len) : NULL;
++    post_event(18, job->id, text, len);
++    if (job->result) crypto_mod.bytes_unref(job->result);
++    explicit_bzero(job->data, job->len);
++    free(job->data);
++    free(job);
++}
++
++static void crypto_start(void) {
++    while (crypto_head && crypto_running < CRYPTO_THREADS) {
++        CryptoJob *job = crypto_head;
++        crypto_head = job->next;
++        if (!crypto_head) crypto_tail = NULL;
++        pthread_t tid;
++        if (pthread_create(&tid, NULL, crypto_thread, job) == 0) {
++            pthread_detach(tid);
++            crypto_running++;
++        } else crypto_finish(job);
++    }
++}
++
++static int crypto_queue(int id, Slice data) {
++    if (!crypto_service() || (crypto_pipe[0] < 0 && pipe2(crypto_pipe, O_CLOEXEC) < 0)) return -1;
++    CryptoJob *job = calloc(1, sizeof *job);
++    if (!job || !(job->data = malloc((size_t)data.len + 1))) _exit(70);
++    memcpy(job->data, data.data, (size_t)data.len);
++    job->len = (size_t)data.len;
++    job->id = id;
++    if (crypto_tail) crypto_tail->next = job;
++    else crypto_head = job;
++    crypto_tail = job;
++    crypto_start();
++    return 0;
++}
++
++static void crypto_read(void) {
++    CryptoJob *job;
++    ssize_t n;
++    do { n = read(crypto_pipe[0], &job, sizeof job); } while (n < 0 && errno == EINTR);
++    if (n != (ssize_t)sizeof job) return;
++    crypto_running--;
++    crypto_finish(job);
++    crypto_start();
++}
++#endif
++
+ /* ----------------------------------------------------------- event loop */
+ static int poll_event(int64_t due) {
+     static struct pollfd *pfds;
+@@ -1983,7 +2062,7 @@ static int poll_event(int64_t due) {
+         }
+ 
+         int h1_need = http1_poll_count();
+-        int needed = 2 + (int)pages_count + h1_need + 64;
++        int needed = 3 + (int)pages_count + h1_need + 64;
+         for (Client *c = clients_head; c; c = c->next) needed++;
+         if (needed > pfds_cap) {
+             pfds_cap = needed + 64;
+@@ -1997,6 +2076,13 @@ static int poll_event(int64_t due) {
+             srv_idx = idx;
+             pfds[idx++] = (struct pollfd){ .fd = server_fd, .events = POLLIN, .revents = 0 };
+         }
++#ifdef KS_CRYPTO
++        int crypto_idx = -1;
++        if (crypto_running) {
++            crypto_idx = idx;
++            pfds[idx++] = (struct pollfd){ .fd = crypto_pipe[0], .events = POLLIN, .revents = 0 };
++        }
++#endif
+         int cli_start = idx;
+         for (Client *c = clients_head; c; c = c->next) {
+             short ev = POLLIN;
+@@ -2037,6 +2123,9 @@ static int poll_event(int64_t due) {
+ #endif
+ 
+         if (srv_idx >= 0 && (pfds[srv_idx].revents & POLLIN)) accept_clients();
++#ifdef KS_CRYPTO
++        if (crypto_idx >= 0 && (pfds[crypto_idx].revents & POLLIN)) crypto_read();
++#endif
+ 
+         for (int i = cli_start; i < cli_end; i++) {
+             short rev = pfds[i].revents;
+@@ -2450,7 +2539,6 @@ fail:
+ }
+ 
+ /* ----------------------------------------------------------- transport entry */
+-typedef void *(*JsonService)(const char *, size_t);
+ typedef void *(*FontService)(int64_t, int, int, int);
+ typedef void *(*DomainService)(const char *, size_t, int);
+ 
+@@ -2839,15 +2927,17 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
+     }
+     if (op == 26) {
+ #ifdef KS_CRYPTO
+-        static GBytesService crypto;
+-        JsonService run = (JsonService)load_gbytes_service(&crypto, "crypto.so", "ks_crypto");
++        JsonService run = crypto_service();
+         if (!data.len) return run != NULL;
+-        if (run) take_gbytes(&crypto, run((const char *)data.data, (size_t)data.len));
++        if (run) take_gbytes(&crypto_mod, run((const char *)data.data, (size_t)data.len));
+ #else
+         if (!data.len) return 0;
+ #endif
+         return -2;
+     }
++#ifdef KS_CRYPTO
++    if (op == 41) return crypto_queue(id, data);
++#endif
+     if (op == 25) {
+ #ifdef KS_ICU
+         static GBytesService intl;
+diff --git a/src/web/5-crypto.js b/src/web/5-crypto.js
+index f40e60a..6d66dfe 100644
+--- a/src/web/5-crypto.js
++++ b/src/web/5-crypto.js
+@@ -318,7 +318,7 @@ class SubtleCrypto {
+           if (!obj || len === null || len % 8 !== 0) return false;
+           if (!parseHash(obj.hash) || !isBuf(obj.salt)) return false;
+           const it = Number(obj.iterations);
+-          return Number.isInteger(it) && it > 0;
++          return Number.isInteger(it) && it > 0 && !(host.native && (it > 2147483647 || len > 1 << 27));
+         }
+         return false;
+       }
+@@ -337,7 +337,7 @@ class SubtleCrypto {
+           const h = parseHash(dst.obj.hash);
+           if (!h) return false;
+           bits = dst.obj.length !== undefined ? Number(dst.obj.length) : HASH_BLOCK[h];
+-          if (!Number.isInteger(bits) || bits <= 0) return false;
++          if (!Number.isInteger(bits) || bits <= 0 || (host.native && (bits % 8 || bits > 524288))) return false;
+         }
+         return check('deriveBits', algVal, bits);
+       }
+-- 
+2.43.0
+
+
+From a07dbee0b9affac964dd8c503be08f17fbe29b34 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 20:13:25 +0000
+Subject: [PATCH 3/3] Test native Web Crypto with known answers and document
+ what it supports
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/native.md            |  17 +++-
+ test/webcrypto-native.mjs | 209 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 223 insertions(+), 3 deletions(-)
+ create mode 100644 test/webcrypto-native.mjs
+
+diff --git a/docs/native.md b/docs/native.md
+index 297570d..edf3e22 100644
+--- a/docs/native.md
++++ b/docs/native.md
+@@ -368,9 +368,20 @@ The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
+ and SHA-512 digests. With libcrypto it supports raw and symmetric JWK
+ import and export, key generation, AES-GCM, AES-CTR and AES-CBC encryption
+ and decryption, and HMAC signing and verification. Non-extractable raw
+-HKDF keys support deriveBits and deriveKey with the SHA hashes above and
+-AES or HMAC targets.
+-
++HKDF and PBKDF2 keys support deriveBits and deriveKey with the SHA hashes
++above and AES or HMAC targets.
++
++It also supports RSASSA-PKCS1-v1_5, RSA-PSS and RSA-OAEP, ECDSA and ECDH
++on P-256, P-384 and P-521, Ed25519 and X25519. Their keys can be generated,
++and imported and exported as SPKI, PKCS #8 and JWK, public keys other than
++RSA also as raw bytes. Generated RSA keys have 512 to 16,384 bits in whole
++bytes and the public exponent 3 or 65537. AES-GCM, AES-CBC, AES-CTR and
++RSA-OAEP wrap and unwrap keys. PBKDF2 gives at most 16 MiB and takes at
++most 2,147,483,647 iterations. RSA key generation and PBKDF2 run on up to
++four threads beside the event loop; everything else runs on it. AES-KW,
++getPublicKey and the modern algorithms report `NotSupportedError`.
++
++The [known-answer checks](../test/webcrypto-native.mjs) run on either host.
+ The [Web Crypto checks](../test/webcrypto-contracts.mjs) compare the page
+ and a dedicated worker on trusted loopback. They cover the 65,536-byte
+ view limit for all nine integer array types, receiver checks, an ordinary
+diff --git a/test/webcrypto-native.mjs b/test/webcrypto-native.mjs
+new file mode 100644
+index 0000000..aa4f409
+--- /dev/null
++++ b/test/webcrypto-native.mjs
+@@ -0,0 +1,209 @@
++// Web Crypto with asymmetric keys, PBKDF2 and key wrapping: known answers, the
++// attributes of keys, the names of errors, and that slow work stops no other page.
++// KS_HOST names a native host; COMPARE_CHROMIUM a browser to compare with; without
++// either the Node host runs.
++import {spawn} from 'node:child_process';
++import {once} from 'node:events';
++import {createServer} from 'node:http';
++import {createRequire} from 'node:module';
++import {fileURLToPath} from 'node:url';
++
++const {chromium} = createRequire(process.env.KITESURF_TEST_DEPS ? process.env.KITESURF_TEST_DEPS + '/' : new URL('../examples/', import.meta.url))('playwright-core');
++let host, browser, passed = 0, failed = 0;
++const check = (name, got, want) => {
++  if (JSON.stringify(got) === JSON.stringify(want)) { passed++; return; }
++  failed++; console.log(`${name}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
++};
++// Only a secure context has crypto.subtle, and 127.0.0.1 is one.
++const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>crypto</title>'); }).listen(0, '127.0.0.1');
++await once(server, 'listening');
++
++// Runs in the page. It gives [name, got, want] for each check.
++async function answers() {
++  const s = crypto.subtle, out = [];
++  const bytes = hex => Uint8Array.from(hex.match(/../g) ?? [], h => parseInt(h, 16));
++  const hex = data => Array.from(new Uint8Array(data), b => (b + 256).toString(16).slice(1)).join('');
++  const url = h => btoa(String.fromCharCode(...bytes(h))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
++  const text = t => new TextEncoder().encode(t);
++  const same = async (name, run, want) => {
++    let got;
++    try { got = await run(); } catch (e) { got = e.name; }
++    out.push([name, got, want]);
++  };
++  const EC = name => ({name, namedCurve: 'P-256'});
++  const rsa = (name, hash = 'SHA-256') => ({name, hash});
++
++  // PBKDF2: RFC 6070 for SHA-1, RFC 7914 section 11 for SHA-256.
++  const stretch = async (password, salt, iterations, hash, length) => hex(await s.deriveBits({name: 'PBKDF2', hash, salt: text(salt), iterations},
++    await s.importKey('raw', text(password), 'PBKDF2', false, ['deriveBits']), length));
++  await same('PBKDF2 with SHA-1', () => stretch('password', 'salt', 4096, 'SHA-1', 160), '4b007901b765489abead49d926f721d065a429c1');
++  await same('PBKDF2 with SHA-256', () => stretch('passwd', 'salt', 1, 'SHA-256', 512),
++    '55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783');
++  await same('PBKDF2 without iterations', () => stretch('passwd', 'salt', 0, 'SHA-256', 512), 'OperationError');
++
++  // ECDSA: RFC 6979 A.2.5, P-256 with SHA-256 and the message "sample".
++  const point = {kty: 'EC', crv: 'P-256', x: url('60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6'), y: url('7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299')};
++  const ecSignature = bytes('efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8');
++  const ecVerify = async message => s.verify(rsa('ECDSA'), await s.importKey('jwk', point, EC('ECDSA'), true, ['verify']), ecSignature, text(message));
++  await same('ECDSA verifies', () => ecVerify('sample'), true);
++  await same('ECDSA refuses another message', () => ecVerify('simple'), false);
++  await same('a generated ECDSA pair', async () => {
++    const pair = await s.generateKey(EC('ECDSA'), false, ['sign', 'verify']);
++    const made = await s.sign(rsa('ECDSA'), pair.privateKey, text('x'));
++    return [pair.privateKey.extractable, pair.publicKey.extractable, pair.privateKey.usages, pair.publicKey.usages, made.byteLength,
++      await s.verify(rsa('ECDSA'), pair.publicKey, made, text('x'))];
++  }, [false, true, ['sign'], ['verify'], 64, true]);
++
++  // ECDH: RFC 5903 section 8.1.
++  const initiator = {kty: 'EC', crv: 'P-256', x: url('dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c3772581180'), y: url('5271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3'), d: url('c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433')};
++  const responder = '04d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf6356fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab';
++  const agree = async length => hex(await s.deriveBits({name: 'ECDH', public: await s.importKey('raw', bytes(responder), EC('ECDH'), true, [])},
++    await s.importKey('jwk', initiator, EC('ECDH'), true, ['deriveBits']), length));
++  await same('ECDH', () => agree(256), 'd6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de');
++  await same('ECDH gives no more bits than there are', () => agree(264), 'OperationError');
++  await same('a point that is off the curve', () => s.importKey('raw', bytes(responder.slice(0, -2) + '00'), EC('ECDH'), true, []), 'DataError');
++
++  // Ed25519: RFC 8032 section 7.1, test 2.
++  const edPublic = '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c';
++  const edSignature = '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00';
++  const ed = {kty: 'OKP', crv: 'Ed25519', x: url(edPublic), d: url('4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb')};
++  await same('Ed25519 signs', async () => hex(await s.sign('Ed25519', await s.importKey('jwk', ed, 'Ed25519', false, ['sign']), bytes('72'))), edSignature);
++  await same('Ed25519 verifies', async () => {
++    const key = await s.importKey('raw', bytes(edPublic), 'Ed25519', true, ['verify']);
++    return [await s.verify('Ed25519', key, bytes(edSignature), bytes('72')), await s.verify('Ed25519', key, bytes(edSignature), bytes('73'))];
++  }, [true, false]);
++
++  // X25519: RFC 7748 section 6.1.
++  await same('X25519', async () => {
++    const key = await s.importKey('jwk', {kty: 'OKP', crv: 'X25519', d: url('5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb'),
++      x: url('de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f')}, 'X25519', false, ['deriveBits']);
++    const peer = await s.importKey('raw', bytes('8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a'), 'X25519', true, []);
++    return hex(await s.deriveBits({name: 'X25519', public: peer}, key, 256));
++  }, '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742');
++
++  // RSA: the key and the RS256 signature of RFC 7515 A.2. The other two were
++  // made with the same key by OpenSSL.
++  const key = {
++      kty: 'RSA',
++      n: 'ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ',
++      e: 'AQAB',
++      d: 'Eq5xpGnNCivDflJsRQBXHx1hdR1k6Ulwe2JZD50LpXyWPEAeP88vLNO97IjlA7_GQ5sLKMgvfTeXZx9SE-7YwVol2NXOoAJe46sui395IW_GO-pWJ1O0BkTGoVEn2bKVRUCgu-GjBVaYLU6f3l9kJfFNS3E0QbVdxzubSu3Mkqzjkn439X0M_V51gfpRLI9JYanrC4D4qAdGcopV_0ZHHzQlBjudU2QvXt4ehNYTCBr6XCLQUShb1juUO1ZdiYoFaFQT5Tw8bGUl_x_jTj3ccPDVZFD9pIuhLhBOneufuBiB4cS98l2SR_RQyGWSeWjnczT0QU91p1DhOVRuOopznQ',
++      p: '4BzEEOtIpmVdVEZNCqS7baC4crd0pqnRH_5IB3jw3bcxGn6QLvnEtfdUdiYrqBdss1l58BQ3KhooKeQTa9AB0Hw_Py5PJdTJNPY8cQn7ouZ2KKDcmnPGBY5t7yLc1QlQ5xHdwW1VhvKn-nXqhJTBgIPgtldC-KDV5z-y2XDwGUc',
++      q: 'uQPEfgmVtjL0Uyyx88GZFF1fOunH3-7cepKmtH4pxhtCoHqpWmT8YAmZxaewHgHAjLYsp1ZSe7zFYHj7C6ul7TjeLQeZD_YwD66t62wDmpe_HlB-TnBA-njbglfIsRLtXlnDzQkv5dTltRJ11BKBBypeeF6689rjcJIDEz9RWdc',
++      dp: 'BwKfV3Akq5_MFZDFZCnW-wzl-CCo83WoZvnLQwCTeDv8uzluRSnm71I3QCLdhrqE2e9YkxvuxdBfpT_PI7Yz-FOKnu1R6HsJeDCjn12Sk3vmAktV2zb34MCdy7cpdTh_YVr7tss2u6vneTwrA86rZtu5Mbr1C1XsmvkxHQAdYo0',
++      dq: 'h_96-mK1R_7glhsum81dZxjTnYynPbZpHziZjeeHcXYsXaaMwkOlODsWa7I9xXDoRwbKgB719rrmI2oKr6N3Do9U0ajaHF-NKJnwgjMd2w9cjz3_-kyNlxAr2v4IKhGNpmM5iIgOS1VZnOZ68m6_pbLBSp3nssTdlqvd0tIiTHU',
++      qi: 'IYd7DHOhrWvxkwPQsRM2tOgrjbcrfvtQJipd-DlcxyVuuM9sQLdgjVk2oy26F0EmpScGLq2MowX7fhd_QJQ3ydy5cY7YIBi87w93IKLEdfnbJtoOPLUW0ITrJReOgo1cq9SbsxYawBgfp_gh6A5603k2-ZQwVK0JKSHuLFkuQ3U',
++    };
++  const pub = {kty: 'RSA', n: key.n, e: key.e};
++  const jws = 'eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ';
++  const PKCS1 = 'RSASSA-PKCS1-v1_5';
++  await same(PKCS1, async () => url(hex(await s.sign(PKCS1, await s.importKey('jwk', key, rsa(PKCS1), true, ['sign']), text(jws)))),
++    'cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw');
++  await same('RSA-PSS without a salt', async () => hex(await s.sign({name: 'RSA-PSS', saltLength: 0}, await s.importKey('jwk', key, rsa('RSA-PSS'), true, ['sign']), text('goose'))),
++    '05cdcee271ca92f1db6748f905b2ee4431ecb9eb63899d2f5f6724cf8b422f2a6798d02328204d32acfce126359bcae244834f239369044493f893edc2223b898bbfdc7b78bcd7709de1ccd91302d513c9e6c3e2cc9d2f815c50f88dd968a62e865351f62465fd6828ca580c971c3975c51576824b1e95de6e42d4594b2ab3e7a6bb88ea66f56aad1820a0424567fff1ba42f2fc0dfdbe4fa43795e65e8c893a06401e11d21f5130bc3690ce7bef7fa93bf420bcbf1f3320c9d14d321e4ee75a5182a9cec211b8b87e2c4c37ce46b24394470d9907bc20467e9e0af3e4b61147ca11c9c1186c3f2e5c4562615726d35446ec6846e9f515733ca368d45662c623');
++  await same('RSA-OAEP with a label', async () => {
++    const secret = await s.importKey('jwk', key, rsa('RSA-OAEP'), true, ['decrypt']);
++    return new TextDecoder().decode(await s.decrypt({name: 'RSA-OAEP', label: text('label')}, secret, bytes('4f4bfefd0f140af4d5c591e9c632800d2ec2d6f847b5d9756bdfb9d74ca1cfdf77c4a78b94b7b9bf049616f982bc04633f53ad639f3da70d3248b8b2924f77a58269941e261c043da62537c7585f08496e726143e107f1519b47fb52a83f8995622ce5fedcd8f46a9d80f500b61bfd639867df5907e6f8f16296b492a219f89363005be95b4b8ec5114d289a9fdfe1f887a9c091f8ed466ec8e92810c70a3e16f3d80f8e231c9424b78309b8d511ade84f9ab46635272a1f5bb6f2597fb520651e18c4b464ab9f1a6552cda7b75de7b41207dc85ed971929c6ad2fb3509cd61bd70cd514f353ea752b32e1a385d33aca468397f2fa315ae3b5de43b900235e7d')));
++  }, 'goose');
++  await same('an RSA key goes through every format', async () => {
++    const seen = [];
++    for (const [format, data, usages] of [['pkcs8', key, ['sign']], ['spki', pub, ['verify']]]) {
++      const first = await s.importKey('jwk', data, rsa(PKCS1), true, usages);
++      const again = await s.importKey(format, await s.exportKey(format, first), rsa(PKCS1), true, usages);
++      const {alg, ext, key_ops, ...parts} = await s.exportKey('jwk', again);
++      seen.push([Object.keys(data).every(k => parts[k] === data[k]), alg, ext, key_ops, again.algorithm.modulusLength, hex(again.algorithm.publicExponent)]);
++    }
++    return seen;
++  }, [[true, 'RS256', true, ['sign'], 2048, '010001'], [true, 'RS256', true, ['verify'], 2048, '010001']]);
++  await same('a damaged SubjectPublicKeyInfo', async () => {
++    const der = new Uint8Array(await s.exportKey('spki', await s.importKey('jwk', pub, rsa(PKCS1), true, ['verify'])));
++    return s.importKey('spki', der.slice(0, -9), rsa(PKCS1), true, ['verify']);
++  }, 'DataError');
++  await same('a generated RSA pair', async () => {
++    const pair = await s.generateKey({...rsa('RSA-OAEP'), modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1])}, true, ['wrapKey', 'unwrapKey']);
++    return [pair.privateKey.type, pair.privateKey.usages, pair.publicKey.usages, pair.publicKey.algorithm.modulusLength, pair.publicKey.algorithm.hash.name];
++  }, ['private', ['unwrapKey'], ['wrapKey'], 2048, 'SHA-256']);
++
++  // Wrapping is encryption of what export gives.
++  const iv = new Uint8Array(12), GCM = {name: 'AES-GCM', iv}, raw = new Uint8Array(16).fill(7);
++  const wrapper = await s.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'wrapKey', 'unwrapKey']);
++  await same('AES-GCM wraps and unwraps', async () => {
++    const wrapped = await s.wrapKey('raw', wrapper, wrapper, GCM);
++    const back = await s.unwrapKey('raw', wrapped, wrapper, GCM, {name: 'HMAC', hash: 'SHA-256'}, true, ['sign']);
++    return [hex(wrapped) === hex(await s.encrypt(GCM, wrapper, raw)), hex(await s.exportKey('raw', back)), back.algorithm.name, back.usages];
++  }, [true, hex(raw), 'HMAC', ['sign']]);
++
++  // The names of errors.
++  const password = await s.importKey('raw', raw, 'PBKDF2', false, ['deriveBits']).catch(() => wrapper);
++  const mac = await s.importKey('raw', raw, {name: 'HMAC', hash: 'SHA-1'}, true, ['sign']);
++  const kept = await s.importKey('raw', raw, 'AES-CBC', false, ['encrypt']);
++  await same('a password is never exported', () => s.exportKey('raw', password), 'NotSupportedError');
++  await same('HMAC wraps nothing', () => s.wrapKey('raw', wrapper, mac, 'HMAC'), 'NotSupportedError');
++  await same('nor does ECDSA', () => s.wrapKey('raw', wrapper, wrapper, 'ECDSA'), 'NotSupportedError');
++  await same('a password is not wrapped', () => s.wrapKey('raw', password, wrapper, GCM), 'NotSupportedError');
++  await same('a missing iv comes before the key', () => s.wrapKey('raw', kept, wrapper, 'AES-GCM'), 'TypeError');
++  await same('a key that is not extractable', () => s.exportKey('raw', kept).then(() => 'given away', () => 'refused'), 'refused');
++  const edJwk = {kty: 'OKP', crv: 'Ed25519', x: url(edPublic)};
++  await same('ext is a boolean', () => s.importKey('jwk', {...edJwk, ext: 0}, 'Ed25519', true, ['verify']), 'DataError');
++  await same('key_ops is a sequence', () => s.importKey('jwk', {...edJwk, key_ops: 5}, 'Ed25519', true, ['verify']), 'TypeError');
++  await same('a derived HMAC key needs a known hash', async () => {
++    const pair = await s.generateKey('X25519', false, ['deriveKey']);
++    return s.deriveKey({name: 'X25519', public: pair.publicKey}, pair.privateKey, {name: 'HMAC', hash: 'MD5'}, true, ['sign']);
++  }, 'NotSupportedError');
++
++  // What supports() promises has to work, and what it denies is not supported.
++  const source = await s.importKey('raw', raw, 'PBKDF2', false, ['deriveBits', 'deriveKey']).catch(() => wrapper);
++  const PBKDF2 = {name: 'PBKDF2', hash: 'SHA-1', salt: iv, iterations: 1};
++  const agrees = (name, op, alg, wanted, run) => same(`supports() agrees: ${name}`, async () => {
++    const result = await run().then(() => 'works', e => e.name);
++    return result === (SubtleCrypto.supports(op, alg, wanted) ? 'works' : 'NotSupportedError');
++  }, true);
++  const long = {name: 'HMAC', hash: 'SHA-1', length: 600000}, many = {...PBKDF2, iterations: 2 ** 31}, large = 2 ** 27 + 8;
++  await agrees('a short key', 'deriveKey', PBKDF2, {...long, length: 512}, () => s.deriveKey(PBKDF2, source, {...long, length: 512}, true, ['sign']));
++  await agrees('a long key', 'deriveKey', PBKDF2, long, () => s.deriveKey(PBKDF2, source, long, true, ['sign']));
++  await agrees('many iterations', 'deriveBits', many, 0, () => s.deriveBits(many, source, 0));
++  await agrees('many bits', 'deriveBits', PBKDF2, large, () => s.deriveBits(PBKDF2, source, large));
++  return out;
++}
++
++try {
++  if (process.env.COMPARE_CHROMIUM) browser = await chromium.launch({executablePath: process.env.COMPARE_CHROMIUM, args: ['--no-sandbox']});
++  else {
++    const native = process.env.KS_HOST;
++    host = spawn(native || process.execPath, [...(native ? [] : [fileURLToPath(new URL('../host/ks-serve.mjs', import.meta.url))]), '--port', '0'], {stdio: ['ignore', 'pipe', 'inherit']});
++    const [line] = await once(host.stdout, 'data');
++    browser = await chromium.connectOverCDP(/ws:\S+/.exec(String(line))[0]);
++  }
++  const open = async () => {
++    const page = await (await browser.newContext()).newPage();
++    page.setDefaultTimeout(20000);
++    await page.goto(`http://127.0.0.1:${server.address().port}/`);
++    return page;
++  };
++  const page = await open(), other = await open();
++  for (const [name, got, want] of await page.evaluate(answers)) check(name, got, want);
++
++  // Another page goes on while one waits for a slow answer.
++  const slow = {
++    'PBKDF2': async () => {
++      const base = await crypto.subtle.importKey('raw', new Uint8Array(8), 'PBKDF2', false, ['deriveBits']);
++      return () => crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(8), iterations: 5000000}, base, 256);
++    },
++    'RSA keys': () => () => Promise.all(Array.from({length: 6}, () => crypto.subtle.generateKey({name: 'RSA-PSS', hash: 'SHA-256', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1])}, true, ['sign']))),
++  };
++  for (const [name, start] of Object.entries(slow)) {
++    await page.evaluate(`(async () => { window.state = 'working'; const run = await (${start})(); run().then(() => state = 'done', e => state = e.name); })()`);
++    await other.evaluate(() => 1);
++    check(`${name}: another page goes on`, await page.evaluate(() => state), 'working');
++    await page.waitForFunction(() => state !== 'working', null, {timeout: 60000});
++    check(`${name}: the answer comes`, await page.evaluate(() => state), 'done');
++  }
++  console.log(`${passed} passed, ${failed} failed`);
++} catch (e) {
++  failed++; console.log(e.message);
++} finally {
++  await browser?.close();
++  host?.kill();
++  server.close();
++}
++process.exitCode = failed ? 1 : 0;
+-- 
+2.43.0
+
