@@ -2344,7 +2344,7 @@ fn re_replace_plain(es: Es&, prog: i64, s: i64, rs: i64, m0: i64, global: bool, 
     if next_pos < slen { out_u.append(es.units[s_start + next_pos..s_start + slen]); }
     let u0 = es.units.len;
     es.units.append(out_u[..]);
-    return str_from_tail(es, u0), end_e;
+    return js_tail(es, u0), end_e;
 }
 
 recursive fn regexp_replace(es: Es&, re: i64, s: i64, rep: Val) -> Val, bool {

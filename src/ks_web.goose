@@ -545,7 +545,7 @@ fn utf8_of(es: Es&, t: i64) -> i64 {
     str_utf8(es, t, b);
     let start = es.units.len;
     for c in b { es.units.push(c as u16); }
-    return str_from_tail(es, start);
+    return js_tail(es, start);
 }
 // These native functions read the calling realm. Allocate them once
 // before gc_init, alongside the shared language builtins. The prelude

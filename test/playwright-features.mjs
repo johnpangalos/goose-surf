@@ -1235,6 +1235,41 @@ T.motionLifetime = async ({page,context}) => {
   await c.detach();
 };
 
+// Results that a page no longer holds can go, and those it holds must
+// keep their text while freed entries are written over.
+T.resultLifetime = async ({page,context}) => {
+  await page.evaluate(() => {
+    window.kept=[];
+    const text=i=>'A'.repeat(200)+i;
+    const make={
+      join:s=>[s,'x'].join('-'), replace:s=>s.replace('A','xy'),
+      encode:s=>encodeURIComponent(s+'\u00e9'), base64:s=>atob(btoa(s)),
+      escape:s=>escape(s+' '), wellFormed:s=>(s+'\ud800').toWellFormed(),
+      codes:s=>String.fromCharCode(...s.slice(0,150).split('').map(c=>c.charCodeAt(0)),65+s.length%26),
+    };
+    window.go=start=>{
+      for (const name in make) {
+        for (let i=start;i<start+64;i++) make[name](text(i));
+        kept.push([name,start,make[name](text(start))]);
+      }
+    };
+    window.wrong=()=>kept.filter(([name,i,s])=>make[name](text(i))!==s).length;
+  });
+  const c=await context.newCDPSession(page);
+  const targetId=real ? null : (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const samples=[];
+  for (let start=0;start<1280;start+=64) {
+    await page.evaluate(i=>go(i),start);
+    await c.send('HeapProfiler.collectGarbage');
+    if (!real) samples.push((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes);
+  }
+  assert.equal(await page.evaluate(()=>wrong()),0);
+  // Short text that compiled code joins or cuts itself still stays, about
+  // 40 KB a round with the Clang engine. Keeping the results took 250 KB.
+  if (!real) assert.ok(samples.at(-1)-samples[9]<800000,JSON.stringify(samples));
+  await c.detach();
+};
+
 T.motionTiming = async ({ page }) => {
   const values = await page.evaluate(() => {
     const t = document.body.animate({opacity:[0, 1]}, {duration:100, delay:20, endDelay:30, iterations:2});

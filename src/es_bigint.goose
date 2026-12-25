@@ -349,7 +349,7 @@ fn big_text(es: Es&, a: i64, radix: i64) -> i64 {
         if d < 10 { es.units.push((48 + d) as! u16); } else { es.units.push((87 + d) as! u16); }
         i -= 1;
     }
-    return str_from_tail(es, u0);
+    return js_tail(es, u0);
 }
 // StringToBigInt; the atom, or -1 when the text is not one.
 fn big_parse(es: Es&, s: i64) -> i64 {

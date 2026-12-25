@@ -2207,6 +2207,11 @@ fn js_tail(es: Es&, start: i64) -> i64 {
     if es.gc_floor == 0 { return js_text(es, id); }
     return manage_result(es, id);
 }
+fn js_units(es: Es&, u: const u16[:]) -> i64 {
+    let start = es.units.len;
+    es.units.append(u);
+    return js_tail(es, start);
+}
 // Short repeated text (property names, CSS units and animation values)
 // would otherwise keep another Str and UTF-16 range after every frame.
 // Only discard units owned by this append. Concatenation can share a prefix.

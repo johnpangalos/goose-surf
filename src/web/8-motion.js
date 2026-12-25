@@ -1004,7 +1004,7 @@ const pathPlan = (from, to, add = false) => {
       const [cmd, args] = samples[i], x = a.segments[i][1], y = b.segments[i][1];
       for (let j = 0; j < args.length; j++) {
         const value = add ? x[j] + y[j] : lerp(x[j], y[j], t);
-        args[j] = cmd === 'A' && (j === 3 || j === 4) ? +(value > 0) : value;
+        args[j] = cmd === 'A' && (j === 3 || j === 4) ? +(value >= 0.5) : value;
       }
     }
     return CSSP.pathValue({segments:samples, fill:a.fill, box:a.box});

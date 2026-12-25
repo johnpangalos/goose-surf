@@ -392,6 +392,7 @@ recursive fn handle(es: Es&, line: const u8[:]) -> bool {
         if stats || str_eq_ascii(es, m, "HeapProfiler.collectGarbage") {
             // Nothing from the parsed message may be read past this point.
             let before = heap_used(es);
+            es.gc_finish = true;   // text too, however little there is
             if !gc_collect(es) { reply_error(es, id, "Cannot collect while running script"); return false; }
             if !stats { reply_empty(es, id); return false; }
             let after = heap_used(es);
