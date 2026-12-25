@@ -624,6 +624,8 @@ static int exe_module_path(const char *file, char *out, size_t cap) {
     return w > 0 && (size_t)w < cap;
 }
 
+typedef void *(*JsonService)(const char *, size_t);
+
 typedef struct {
     int tried;
     void *entry;
@@ -1961,6 +1963,83 @@ static int open_page(int from_reserved) {
     return p->id;
 }
 
+/* ----------------------------------------------------------- slow crypto */
+#ifdef KS_CRYPTO
+/* Making an RSA key or stretching a password can take seconds. Those run on
+ * threads of their own, and the event loop reports the answer. Only a thread
+ * that runs touches its job; the queue belongs to the main thread. */
+enum { CRYPTO_THREADS = 4 };
+typedef struct CryptoJob {
+    struct CryptoJob *next;
+    int id;
+    char *data;
+    size_t len;
+    void *result;
+} CryptoJob;
+static GBytesService crypto_mod;
+static CryptoJob *crypto_head, *crypto_tail;
+static int crypto_running, crypto_pipe[2] = { -1, -1 };
+
+static JsonService crypto_service(void) {
+    return (JsonService)load_gbytes_service(&crypto_mod, "crypto.so", "ks_crypto");
+}
+
+static void *crypto_thread(void *arg) {
+    CryptoJob *job = arg;
+    job->result = ((JsonService)crypto_mod.entry)(job->data, job->len);
+    ssize_t n;
+    do { n = write(crypto_pipe[1], &job, sizeof job); } while (n < 0 && errno == EINTR);
+    return NULL;
+}
+
+static void crypto_finish(CryptoJob *job) {
+    size_t len = 0;
+    const void *text = job->result ? crypto_mod.bytes_data(job->result, &len) : NULL;
+    post_event(18, job->id, text, len);
+    if (job->result) crypto_mod.bytes_unref(job->result);
+    explicit_bzero(job->data, job->len);
+    free(job->data);
+    free(job);
+}
+
+static void crypto_start(void) {
+    while (crypto_head && crypto_running < CRYPTO_THREADS) {
+        CryptoJob *job = crypto_head;
+        crypto_head = job->next;
+        if (!crypto_head) crypto_tail = NULL;
+        pthread_t tid;
+        if (pthread_create(&tid, NULL, crypto_thread, job) == 0) {
+            pthread_detach(tid);
+            crypto_running++;
+        } else crypto_finish(job);
+    }
+}
+
+static int crypto_queue(int id, Slice data) {
+    if (!crypto_service() || (crypto_pipe[0] < 0 && pipe2(crypto_pipe, O_CLOEXEC) < 0)) return -1;
+    CryptoJob *job = calloc(1, sizeof *job);
+    if (!job || !(job->data = malloc((size_t)data.len + 1))) _exit(70);
+    memcpy(job->data, data.data, (size_t)data.len);
+    job->len = (size_t)data.len;
+    job->id = id;
+    if (crypto_tail) crypto_tail->next = job;
+    else crypto_head = job;
+    crypto_tail = job;
+    crypto_start();
+    return 0;
+}
+
+static void crypto_read(void) {
+    CryptoJob *job;
+    ssize_t n;
+    do { n = read(crypto_pipe[0], &job, sizeof job); } while (n < 0 && errno == EINTR);
+    if (n != (ssize_t)sizeof job) return;
+    crypto_running--;
+    crypto_finish(job);
+    crypto_start();
+}
+#endif
+
 /* ----------------------------------------------------------- event loop */
 static int poll_event(int64_t due) {
     static struct pollfd *pfds;
@@ -1983,7 +2062,7 @@ static int poll_event(int64_t due) {
         }
 
         int h1_need = http1_poll_count();
-        int needed = 2 + (int)pages_count + h1_need + 64;
+        int needed = 3 + (int)pages_count + h1_need + 64;
         for (Client *c = clients_head; c; c = c->next) needed++;
         if (needed > pfds_cap) {
             pfds_cap = needed + 64;
@@ -1997,6 +2076,13 @@ static int poll_event(int64_t due) {
             srv_idx = idx;
             pfds[idx++] = (struct pollfd){ .fd = server_fd, .events = POLLIN, .revents = 0 };
         }
+#ifdef KS_CRYPTO
+        int crypto_idx = -1;
+        if (crypto_running) {
+            crypto_idx = idx;
+            pfds[idx++] = (struct pollfd){ .fd = crypto_pipe[0], .events = POLLIN, .revents = 0 };
+        }
+#endif
         int cli_start = idx;
         for (Client *c = clients_head; c; c = c->next) {
             short ev = POLLIN;
@@ -2037,6 +2123,9 @@ static int poll_event(int64_t due) {
 #endif
 
         if (srv_idx >= 0 && (pfds[srv_idx].revents & POLLIN)) accept_clients();
+#ifdef KS_CRYPTO
+        if (crypto_idx >= 0 && (pfds[crypto_idx].revents & POLLIN)) crypto_read();
+#endif
 
         for (int i = cli_start; i < cli_end; i++) {
             short rev = pfds[i].revents;
@@ -2450,7 +2539,6 @@ fail:
 }
 
 /* ----------------------------------------------------------- transport entry */
-typedef void *(*JsonService)(const char *, size_t);
 typedef void *(*FontService)(int64_t, int, int, int);
 typedef void *(*DomainService)(const char *, size_t, int);
 
@@ -2839,15 +2927,17 @@ int64_t transport(int64_t op, int64_t id, Slice data) {
     }
     if (op == 26) {
 #ifdef KS_CRYPTO
-        static GBytesService crypto;
-        JsonService run = (JsonService)load_gbytes_service(&crypto, "crypto.so", "ks_crypto");
+        JsonService run = crypto_service();
         if (!data.len) return run != NULL;
-        if (run) take_gbytes(&crypto, run((const char *)data.data, (size_t)data.len));
+        if (run) take_gbytes(&crypto_mod, run((const char *)data.data, (size_t)data.len));
 #else
         if (!data.len) return 0;
 #endif
         return -2;
     }
+#ifdef KS_CRYPTO
+    if (op == 41) return crypto_queue(id, data);
+#endif
     if (op == 25) {
 #ifdef KS_ICU
         static GBytesService intl;

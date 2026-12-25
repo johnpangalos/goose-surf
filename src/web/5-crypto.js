@@ -318,7 +318,7 @@ class SubtleCrypto {
           if (!obj || len === null || len % 8 !== 0) return false;
           if (!parseHash(obj.hash) || !isBuf(obj.salt)) return false;
           const it = Number(obj.iterations);
-          return Number.isInteger(it) && it > 0;
+          return Number.isInteger(it) && it > 0 && !(host.native && (it > 2147483647 || len > 1 << 27));
         }
         return false;
       }
@@ -337,7 +337,7 @@ class SubtleCrypto {
           const h = parseHash(dst.obj.hash);
           if (!h) return false;
           bits = dst.obj.length !== undefined ? Number(dst.obj.length) : HASH_BLOCK[h];
-          if (!Number.isInteger(bits) || bits <= 0) return false;
+          if (!Number.isInteger(bits) || bits <= 0 || (host.native && (bits % 8 || bits > 524288))) return false;
         }
         return check('deriveBits', algVal, bits);
       }

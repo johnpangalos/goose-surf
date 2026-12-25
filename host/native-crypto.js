@@ -1,3 +1,9 @@
+// RSA key generation and PBKDF2 can take long. The host does them beside its
+// event loop, so that no other page waits.
+const slowCrypto = new Map();
+let slowCryptoId = 0;
+const slowCryptoDone = (id, text) => { const done = slowCrypto.get(id); slowCrypto.delete(id); done?.(text); };
+
 // The page receives a handle and public metadata. The host checks usages
 // against the original key on every operation, including after cloning.
 // `use` is what the key has to permit, where that's not the method itself.
@@ -7,6 +13,11 @@ function nativeKeyOperation(context, {method, args}, use = method) {
   const operation = fail('OperationError', 'Operation failed');
   const nameOf = a => String(typeof a === 'string' ? a : a?.name).toUpperCase();
   const run = params => bridge(26, 0, JSON.stringify({method, ...params}));
+  const runSlowly = params => new Promise(done => {
+    const id = slowCryptoId = slowCryptoId % 0x7fffffff + 1;
+    slowCrypto.set(id, done);
+    if (bridge(41, id, JSON.stringify({method, ...params})) < 0) slowCryptoDone(id, '');
+  });
   if (!bridge(26)) return unsupported;
   const jwkAlgorithm = alg => alg.name === 'HMAC' ? 'HS' + alg.hash.name.slice(4) :
     'A' + alg.length + alg.name.slice(4);
@@ -32,10 +43,8 @@ function nativeKeyOperation(context, {method, args}, use = method) {
   const curves = {'P-256':32, 'P-384':48, 'P-521':66};
   const rsaParts = ['n','e','d','p','q','dp','dq','qi'];
   const typeOf = algorithm => isEc(algorithm.name) ? 'EC' : isOkp(algorithm.name) ? 'OKP' : 'RSA';
-  const asymmetric = params => {
-    const result = run({method:'asymmetric', ...params});
-    return result && result[0] === '+' ? atob(result.slice(1)) : result;
-  };
+  const plain = result => result && result[0] === '+' ? atob(result.slice(1)) : result;
+  const asymmetric = params => plain(run({method:'asymmetric', ...params}));
   const toUrl = encoded => encoded.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   const fromUrl = text => {
     if (typeof text !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(text) || text.length % 4 === 1) return null;
@@ -83,13 +92,16 @@ function nativeKeyOperation(context, {method, args}, use = method) {
       Object.assign(params, {type:'RSA', bits, e:btoa(e)});
     }
     if (!usages.some(u => uses.private.includes(u))) return fail('SyntaxError','A private key needs a usage');
-    const made = asymmetric(params);
-    if (!made) return operation;
-    const info = JSON.parse(made);
-    const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
-    const only = type => usages.filter(u => uses[type].includes(u));
-    return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
-      privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
+    const finish = made => {
+      if (!made) return operation;
+      const info = JSON.parse(made);
+      const algorithm = () => ec ? {name, namedCurve:params.curve} : okp ? {name} : rsaAlgorithm(name, hash, info);
+      const only = type => usages.filter(u => uses[type].includes(u));
+      return {value:{publicKey:addKey(info.public, 'public', algorithm(), only('public'), true),
+        privateKey:addKey(info.private, 'private', algorithm(), only('private'), extractable)}};
+    };
+    return ec || okp ? finish(asymmetric(params)) :
+      runSlowly({method:'asymmetric', ...params}).then(result => finish(plain(result)));
   }
 
   function importAsymmetric(format, data, alg, name, extractable, usages) {
@@ -230,6 +242,22 @@ function nativeKeyOperation(context, {method, args}, use = method) {
     return result && result[0] === '+' ? {value:{b:atob(result.slice(1))}} : operation;
   }
 
+  // What the dictionaries of AES need before a key is looked at.
+  const incomplete = alg => {
+    const name = nameOf(alg);
+    return name === 'AES-CTR' ? typeof alg.counter?.b !== 'string' || alg.length === undefined :
+      name !== 'RSA-OAEP' && typeof alg.iv?.b !== 'string';
+  };
+  if (method === 'wrapKey' || method === 'unwrapKey') {
+    const alg = args[3];
+    if (!['AES-GCM','AES-CBC','AES-CTR','RSA-OAEP'].includes(nameOf(alg))) return unsupported;
+    if (incomplete(alg)) return fail('TypeError','Missing algorithm parameters');
+  }
+  if (method === 'importKey' && args[0] === 'jwk') {
+    const jwk = args[1].j;
+    if (jwk?.key_ops !== undefined && !Array.isArray(jwk.key_ops)) return fail('TypeError','key_ops is not a sequence');
+    if (jwk?.ext !== undefined) jwk.ext = !!jwk.ext;
+  }
   if (method === 'generateKey' || method === 'importKey') {
     const importing = method === 'importKey';
     const [alg, extractable, usages] = importing ? args.slice(2) : args;
@@ -287,7 +315,7 @@ function nativeKeyOperation(context, {method, args}, use = method) {
   // Wrapping is an export that gets encrypted, unwrapping the way back.
   if (method === 'wrapKey') {
     const [format, handle, wrapper, alg] = args;
-    if (!keys.get(wrapper.k)?.usages.includes('wrapKey')) return fail('InvalidAccessError','Key does not permit this operation');
+    if (nameOf(alg) !== nameOf(keys.get(wrapper.k)?.algorithm) || !keys.get(wrapper.k).usages.includes('wrapKey')) return fail('InvalidAccessError','Key does not permit this operation');
     const {value, ...failed} = nativeKeyOperation(context, {method:'exportKey', args:[format, handle]});
     if (!value) return failed;
     const data = {b:value.j ? $.utf8(JSON.stringify(value.j)) : value.b};
@@ -307,6 +335,7 @@ function nativeKeyOperation(context, {method, args}, use = method) {
   if (!key) return fail('InvalidStateError','Unknown key');
   if (method === 'exportKey') {
     if (key.type === 'public' || key.type === 'private') return exportAsymmetric(alg, key);
+    if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(key.algorithm.name)) return unsupported;
     if (!key.extractable) return fail('InvalidAccessError','Key is not extractable');
     if (alg === 'jwk') {
       const k = key.bytes.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -323,7 +352,10 @@ function nativeKeyOperation(context, {method, args}, use = method) {
     if (target === 'HKDF' || target === 'PBKDF2') return {length:null};
     if (!['AES-GCM','AES-CBC','AES-CTR','HMAC'].includes(target)) return {error:unsupported};
     if (target === 'HMAC') {
-      if (!type.hash) return {error:fail('TypeError','Missing hash')};
+      const checked = hashOf(type);
+      if (checked.error) return checked;
+      // Keys are whole bytes here, and at most 64 KiB.
+      if (Number(type.length) % 8 || Number(type.length) > 524288) return {error:unsupported};
       if (type.length === undefined) return {length:['SHA-384','SHA-512'].includes(nameOf(type.hash)) ? 1024 : 512};
       return Number(type.length) ? {length:Number(type.length)} : {error:fail('TypeError','Invalid length')};
     }
@@ -395,14 +427,13 @@ function nativeKeyOperation(context, {method, args}, use = method) {
       derive.info = btoa(alg.info.b);
     } else {
       // The host holds the whole result, so a length has a practical limit.
-      if (!Number.isInteger(length) || length < 0 || length % 8 || length > 1 << 27 ||
-          !iterations || iterations > 2147483647) return operation;
+      if (!Number.isInteger(length) || length < 0 || length % 8 || !iterations) return operation;
+      if (length > 1 << 27 || iterations > 2147483647) return unsupported;
       derive.iterations = iterations;
     }
     derive.bytes = length / 8;
-    const encoded = run(derive);
-    if (!encoded || encoded[0] !== '+') return operation;
-    return derived({b:atob(encoded.slice(1))});
+    const finish = encoded => encoded && encoded[0] === '+' ? derived({b:atob(encoded.slice(1))}) : operation;
+    return kdf === 'PBKDF2' ? runSlowly(derive).then(finish) : finish(run(derive));
   }
   if (key.algorithm.name === 'RSA-OAEP' && (method === 'encrypt' || method === 'decrypt')) return oaep(alg, key, data);
   if (key.type === 'public' || key.type === 'private') return signOrVerify(alg, key, data, message);
