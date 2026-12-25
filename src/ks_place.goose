@@ -5838,9 +5838,10 @@ fn native_computed(es: Es&, a0: Val, a1: Val, a2: Val) -> Val, bool {
             }
         }
         let vars = es.styles[st].plain_vars;
-        if vars >= 0 && id < 0 {
+        if vars != -2 && id < 0 {
             let value = css_var_value(es, vars, intern(es, s));
-            if value >= 0 { return v_str(value), true; }
+            // Without one below, the overlay's own value isn't the answer.
+            return v_str(if value >= 0 { value } else { A_EMPTY }), true;
         }
         return v_undef(), true;
     }

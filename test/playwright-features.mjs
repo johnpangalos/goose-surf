@@ -1355,6 +1355,64 @@ T.fixedDigits = async ({page}) => {
   assert.deepEqual(await page.evaluate(digits),digits());
 };
 
+// A style read between starts must only work on what changed: with all earlier
+// animations sampled again each time, this ran out of memory.
+T.manyAnimations = async ({page}) => {
+  const result=await page.evaluate(()=>{
+    const kinds=[[{width:'10px'},{width:'2em'}],[{'--many':'1px'},{'--many':'3px'}],[{opacity:'1'},{opacity:'0'}],[{marginLeft:'4px'}],[{color:'red'},{color:'currentcolor'}]];
+    const seen=new Set();
+    for (let i=0;i<3000;i++) {
+      const el=document.createElement('div'), frames=kinds[i%5];
+      el.style.cssText='color:rgb(0, 0, 200);font-size:10px;margin-left:0;width:90px;--many:0px';
+      document.body.append(el);
+      for (let k=0;k<1+i%3;k++) { const a=el.animate(frames,1e7); if (i%2) { a.pause(); a.currentTime=5e6; } }
+      const css=getComputedStyle(el);
+      seen.add([i%5,i%2,css.width,css.getPropertyValue('--many'),css.opacity,css.marginLeft,css.color].join('|'));
+      el.remove();
+    }
+    return [...seen].sort();
+  });
+  assert.deepEqual(result,[
+    '0|0|10px|0px|1|0px|rgb(0, 0, 200)','0|1|15px|0px|1|0px|rgb(0, 0, 200)',
+    '1|0|90px|1px|1|0px|rgb(0, 0, 200)','1|1|90px|3px|1|0px|rgb(0, 0, 200)',
+    '2|0|90px|0px|1|0px|rgb(0, 0, 200)','2|1|90px|0px|0.5|0px|rgb(0, 0, 200)',
+    '3|0|90px|0px|1|0px|rgb(0, 0, 200)','3|1|90px|0px|1|2px|rgb(0, 0, 200)',
+    '3|1|90px|0px|1|3.5px|rgb(0, 0, 200)','3|1|90px|0px|1|3px|rgb(0, 0, 200)',
+    '4|0|90px|0px|1|0px|rgb(255, 0, 0)','4|1|90px|0px|1|0px|rgb(128, 0, 0)']);
+};
+
+// Several effects on one element, changed one by one within one task.
+T.animationSteps = async ({page}) => {
+  const result=await page.evaluate(()=>{
+    document.body.innerHTML='<p id=a style="width:20px;opacity:1"></p><p id=b style="width:30px;font-size:10px"></p>';
+    const a=document.getElementById('a'), b=document.getElementById('b'), out=[];
+    const read=()=>out.push([a,b].map(e=>{ const c=getComputedStyle(e); return [c.width,c.opacity,c.getPropertyValue('--step'),e.getAnimations().length].join(' '); }).join(', '));
+    const hold=(e,frames)=>{ const x=e.animate(frames,1000); x.pause(); x.currentTime=500; return x; };
+    const low=hold(a,{opacity:[0,0.4]}); read();
+    const high=hold(a,{opacity:[0.8,1]}); read();
+    const wide=hold(b,{width:['1em','3em']}); read();
+    high.cancel(); read();                         // the lower one shows again
+    high.play(); high.pause(); high.currentTime=0; read();
+    low.effect.target=b; read();
+    b.style.fontSize='20px'; read();
+    b.remove(); read();
+    b.style.fontSize='10px'; document.body.append(b); read();
+    wide.effect=null; read();
+    const custom=hold(b,[{'--step':'10px',composite:'add'},{'--step':'20px',composite:'add'}]); read();
+    CSS.registerProperty({name:'--step',syntax:'<length>',inherits:false,initialValue:'5px'}); read();
+    custom.currentTime=0; read();
+    b.remove(); out.push(document.getAnimations().length);
+    for (const x of [low,high,custom]) x.cancel();
+    document.body.append(b); read();
+    return out;
+  });
+  assert.deepEqual(result,[
+    '20px 0.2  1, 30px 1  0','20px 0.9  2, 30px 1  0','20px 0.9  2, 20px 1  1','20px 0.2  1, 20px 1  1',
+    '20px 0.8  2, 20px 1  1','20px 0.8  1, 20px 0.2  2','20px 0.8  1, 40px 0.2  2','20px 0.8  1,    0',
+    '20px 0.8  1, 20px 0.2  2','20px 0.8  1, 30px 0.2  1','20px 0.8  1, 30px 0.2 20px 2',
+    '20px 0.8 5px 1, 30px 0.2 20px 2','20px 0.8 5px 1, 30px 0.2 15px 2',1,'20px 1 5px 0, 30px 1 5px 0']);
+};
+
 // Compiled code takes a long loop over while it runs. The locals, operands
 // and handlers of that moment must come along, in every kind of function.
 T.runningLoops = async ({page,context}) => {
