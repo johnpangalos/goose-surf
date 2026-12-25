@@ -185,6 +185,14 @@ fn throw_not_defined(es: Es&, name: i64) -> bool {
     b.append(" is not defined");
     return throw_ref(es, b[..]);
 }
+fn throw_tdz(es: Es&, name: i64) -> bool {
+    if name == A_THIS_PSEUDO { return throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
+    var b: u8[>..] = [];
+    b.append("Cannot access '");
+    str_utf8(es, name, b);
+    b.append("' before initialization");
+    return throw_ref(es, b[..]);
+}
 fn describe_for_error(es: Es&, v: Val, out: u8[>..]&) {
     if v.k == VK_STR { out.push('"'); str_utf8(es, v.r, out); out.push('"'); return; }
     if v.k == VK_UNDEF { out.append("undefined"); return; }
@@ -664,6 +672,12 @@ fn own(es: Es&, o: i64, key: i64) -> i64 {
 
 // A world's key in Es.global_lex.
 fn lex_key(world: i64, name: i64) -> i64 { return (world << 40) + name; }
+// Can code assign to the global lexical binding in `slot` now? Throws if not.
+fn lex_writable(es: Es&, lk: i64, slot: i64, name: i64) -> bool {
+    if es.env_vals[slot] == PV_TDZ { return throw_tdz(es, name); }
+    if es.global_const.contains(lk) { return throw_type(es, "Assignment to constant variable."); }
+    return true;
+}
 // The property holding global `name` for code of a world, or -1.
 fn world_prop(es: Es&, w: i64, name: i64) -> i64 {
     if world_off(w) == 0 { return -1; }
@@ -1142,6 +1156,7 @@ recursive fn delete_prop(es: Es&, obj: i64, key: i64) -> bool {
         let idx = str_index(es, key);
         if idx >= 0 && el_get(es, obj, idx).k != VK_HOLE {
             if pv_k(es.objs[obj].pv) == VK_BOOL { return false; }
+            unshare_arg(es, obj, idx, el_get(es, obj, idx));
             el_set(es, obj, idx, v_hole());
             return true;
         }
@@ -2797,6 +2812,32 @@ fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
     if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop { host_script_event(es, file, world, false); }
     return t;
 }
+// Where in es.els the value of parameter `i` of a sloppy function is, or -1
+// when it is only in its variable. An arguments object has in `a` the mask of
+// the parameters it was made with, in `b` those that share an element still,
+// and in `c` an array for the values of the others.
+fn shared_arg(es: const Es&, o: i64, i: i64) -> i64 {
+    let ob = es.objs[o];
+    if ob.a <= 0 || (ob.a >> i & 1) == 0 { return -1; }
+    let from = if (ob.b >> i & 1) != 0 { o } else { ob.c };
+    if from < 0 || i >= es.objs[from].el_len || es.objs[from].el_len > es.objs[from].el_cap { return -1; }
+    return (es.objs[from].el_start as i64) + i;
+}
+// Element `i` of an arguments object is deleted or no longer plain data. Its
+// parameter keeps the value.
+fn unshare_arg(es: Es&, o: i64, i: i64, v: Val) {
+    let ob = es.objs[o];
+    if ob.cls != OC_ARGUMENTS || ob.a <= 0 || ob.b <= 0 || i < 0 || i > 30 || (ob.b >> i & 1) == 0 { return; }
+    var kept: i64 = ob.c;
+    if kept < 0 {
+        var none: Val[>..] = [];
+        for _k in 31 { none.push(v_undef()); }
+        kept = array_from_vals(es, none[..]);
+        es.objs[o].c = kept;
+    }
+    el_set(es, kept, i, v);
+    es.objs[o].b = ob.b & ~((1 as i64) << i);
+}
 // Out-of-line cold opcodes so run_loop stays compact in L1 I-cache and registers.
 recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_base: i64) -> i64, bool {
     var pc = pc_in;
@@ -3218,10 +3259,32 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             pc += 1;
             ok = throw_type(es, "Assignment to constant variable.");
         },
-        OP_THROW_REF => {
+        OP_ARG_MAP => {
+            let start: i64 = es.envs[env].start;
+            let o = val_unpack(es.env_vals[start + code_operand(es, pc)]);
+            if o.k == VK_OBJ && es.objs[o.r].cls == OC_ARGUMENTS {
+                let argc = min(es.objs[o.r].el_len as i64, 31);
+                es.objs[o.r].a = code_operand(es, pc + 2) & (((1 as i64) << argc) - 1);
+                es.objs[o.r].b = es.objs[o.r].a;
+            }
+            es.env_vals[start + code_operand(es, pc + 1)] = val_pack(o);
+            pc += 3;
+        },
+        OP_ARG_LOAD, OP_ARG_SYNC => {
+            var e = env;
+            for _h in code_operand(es, pc) { e = es.envs[e].parent; }
+            let o = val_unpack(es.env_vals[(es.envs[e].start as i64) + code_operand(es, pc + 1)]);
+            let at = if o.k == VK_OBJ { shared_arg(es, o.r, code_operand(es, pc + 2)) } else { -1 };
+            if at >= 0 {
+                if op == OP_ARG_LOAD { es.stack[es.sp - 1] = val_unpack(es.els[at]); }
+                else { es.els[at] = val_pack(es.stack[es.sp - 1]); }
+            }
+            pc += 3;
+        },
+        OP_THROW_TDZ => {
             let name = code_operand(es, pc);
             pc += 1;
-            ok = throw_not_defined(es, name);
+            ok = throw_tdz(es, name);
         },
         OP_ASYNC_ITER_STEP => {
             es.frames[fi].pc = pc;
@@ -3475,7 +3538,8 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             }
             else if gl {
                 let v = val_unpack(es.env_vals[gl]);
-                push(es, v_str(typeof_atom(es, v)));
+                if v.k == VK_TDZ { ok = throw_tdz(es, name); }
+                else { push(es, v_str(typeof_atom(es, v))); }
             } else {
                 es.frames[fi].pc = pc;
                 let v, ok2 = get_from(es, global, name, v_obj(global));
@@ -3495,11 +3559,15 @@ recursive fn exec_cold_op(es: Es&, op: i64, fi: i64, pc_in: i64, env: i64, code_
             }
         },
         OP_DECL_GLEX => {
-            let name = code_operand(es, pc);
+            var name = code_operand(es, pc);
             pc += 1;
+            let constant = (name & 1) != 0;
+            name = name >> 1;
             let v = pop(es);
             let world = es.frames[fi].world;
             let lk = lex_key(world, name);
+            es.global_const.remove(lk);
+            if constant { es.global_const.insert(lk, true); }
             if !es.global_lex.contains(lk) {
                 var slot: i64 = 0;
                 if es.jit_live_env_vals >= 0 && es.jit_live_env_vals < es.env_vals.len {
@@ -3789,6 +3857,7 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     }
     if gl_slot >= 0 {
         let u = es.env_vals[gl_slot];
+        if u == PV_TDZ { return throw_tdz(es, name); }
         if world_off(world) == 0 { global_ic_fill(es, at, world, global, name, 1, gl_slot); }
         push(es, val_unpack(u));
         if for_call { push(es, v_undef()); }
@@ -5394,8 +5463,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     es.env_vals[slot] = u;
                 }
                 if u == PV_TDZ {
-                    if code_operand(es, pc + 2) == A_THIS_PSEUDO { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
-                    else { ok = throw_ref(es, "Cannot access variable before initialization"); }
+                    ok = throw_tdz(es, code_operand(es, pc + 2));
                 } else { push(es, val_unpack(u)); }
                 pc += 3;
             },
@@ -5417,7 +5485,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     } else { put_prop(es, alone, name, v, PF_DEFAULT); }
                 } else if gl {
                     let slot: i64 = gl;
-                    es.env_vals[slot] = val_pack(v);
+                    if mode == 1 || lex_writable(es, lk, slot, name) { es.env_vals[slot] = val_pack(v); } else { ok = false; }
                 } else if mode == 2 {
                     put_prop(es, global, name, v, PF_ENUM | PF_WRITE);
                 } else {

@@ -87,7 +87,7 @@ const OP_DUP2: i64 = 74;
 const OP_SWAP: i64 = 75;
 const OP_ROT3: i64 = 76;        // a b c -> c a b
 const OP_GET_VAR_CHK: i64 = 77; // hops slot atom
-const OP_SET_GLOBAL: i64 = 78;  // atom strict
+const OP_SET_GLOBAL: i64 = 78;  // atom, 1 initializes a lexical binding, 2 declares a function
 const OP_COPY_ENV: i64 = 79;
 const OP_SHL: i64 = 80;
 const OP_SAR: i64 = 81;
@@ -130,7 +130,7 @@ const OP_PICK: i64 = 114;        // n: push copy of stack[sp-1-n]
 const OP_INIT_THIS: i64 = 115;    // hops slot: like SET_VAR but errors if already init
 const OP_TYPEOF_GLOBAL: i64 = 116; // atom
 const OP_DECL_GVAR: i64 = 117;   // atom
-const OP_DECL_GLEX: i64 = 118;   // atom (pops value)
+const OP_DECL_GLEX: i64 = 118;   // atom * 2 + is a const (pops value)
 const OP_DEL_VAR: i64 = 119;
 const OP_THIS_GLOBAL: i64 = 120;
 const OP_GET_ELEM_KEEP: i64 = 121; // obj key -> obj val
@@ -178,7 +178,7 @@ const OP_INIT_FIELDS: i64 = 162;  // fn this -> (pops)
 const OP_GET_SUPER: i64 = 163;    // home this key -> val
 const OP_SET_SUPER: i64 = 164;    // home this key val -> val
 const OP_THROW_CONST: i64 = 165;  // atom
-const OP_THROW_REF: i64 = 166;    // atom: ReferenceError
+const OP_THROW_TDZ: i64 = 166;    // atom: ReferenceError, its binding has no value yet
 const OP_DEBUGGER: i64 = 167;
 const OP_SET_FN_NAME: i64 = 168;  // fn key -> fn key  (sets name if anonymous)
 const OP_SET_HOME_OBJ: i64 = 169;   // obj fn -> obj fn (home = obj)
@@ -200,6 +200,11 @@ const OP_DISPOSE_CALL: i64 = 184; // val method kind -> res need_await
 const OP_DISPOSE_SUPPRESS: i64 = 185; // err flag arr new_err -> err flag arr
 const OP_DISPOSE_FINISH: i64 = 186; // err flag arr ->
 const OP_BREAK: i64 = 187; // patched breakpoint placeholder
+// Sloppy functions share their simple parameters with the arguments object.
+// See arg_uses. Only functions that could tell have these.
+const OP_ARG_MAP: i64 = 188;  // args slot, slot to keep it in, mask of the shared elements
+const OP_ARG_LOAD: i64 = 189; // hops slot index: replace the parameter's value with the element
+const OP_ARG_SYNC: i64 = 190; // hops slot index: copy the value to the element, keep it
 
 // Binding kinds.
 const BK_VAR: i64 = 0;
@@ -212,7 +217,20 @@ const BK_PSEUDO: i64 = 6;
 const BK_CATCH: i64 = 7;
 const BK_IMPORT: i64 = 8; // the slot holds a module namespace
 
-struct Binding { resource: bool = false, name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1 }
+// What a declaration means for later ones of the same name.
+const BS_HARD: u8 = 0;
+const BS_ARGS: u8 = 1;   // the arguments object: a declaration of the program comes before it
+const BS_SELF: u8 = 2;   // a function expression's own name, which is in a scope outside
+const BS_ANNEX: u8 = 3;  // for a function in a block, only if nothing else has the name
+const BS_CATCH: u8 = 4;  // `catch (e)`: a var in the handler can have the name too
+// Whether a lexical binding has its value yet, where the compiler is now.
+const TDZ_DONE: u8 = 0;
+const TDZ_BEFORE: u8 = 1; // no. Closures compiled here may still run after its declaration
+const TDZ_MAYBE: u8 = 2;  // depends on the way here: a later case of a switch
+const TDZ_NEVER: u8 = 3;  // the names of a for-of statement, while its iterable is evaluated
+struct Binding { resource: bool = false, name: i64, slot: i64, kind: i64, scope: i64, imported: i64 = -1, next_bind: i64 = -1, plain: bool = false, soft: u8 = BS_HARD, tdz: u8 = TDZ_DONE,
+    arg: i32 = -1,          // its element in the arguments object, when they are shared
+    hidden: bool = false }  // declared in a function's body, while its parameters are compiled
 struct Scope {
     parent: i64,
     is_fn: bool,
@@ -238,6 +256,11 @@ struct Scope {
     debug_count: i32 = 0,
     debug_catch: bool = false,
     debug_idx: i32 = -1,
+    body_binds: i32 = 0,     // bindings before this one are parameters
+    arg_slot: i32 = -1,      // keeps the arguments object for parameters shared with it
+    arg_load: bool = false,  // something can change its elements
+    tdz_at: i32 = -1,        // code that marks the lexical bindings as not there yet
+    tdz_used: bool = false,  // something looks at the marks
 }
 struct Target {
     label: i64,       // atom or -1
@@ -286,10 +309,18 @@ root struct Cs {
     global_code: bool = true,
     fin_stack: i64[>..] = [],
     withs: i64 = 0,          // with statements around
+    trusted: bool = false,   // the engine's own scripts don't read names too early
+    tdz_const: i64 = -1,
+    let_atom: i64 = -1,
+    catch_scope: i64 = -1,   // the parameter's scope, for the handler that is next
+    once: bool = false, // left out a name that this world has already
+    lex_scope: i64 = -1,     // the global lexical names of the script
     with_jumps: i64[>..] = [],
     base: i64 = 0,
     mark_pc: i64[>..] = [],  // places in code, and where they come from
     mark_pos: i64[>..] = [],
+    block_names: dictionary<i64, i64> = dictionary<i64, i64> {},
+    block_list: i64[>..] = [],
     num_consts: dictionary<u64, i32> = dictionary<u64, i32> {},
 }
 
@@ -546,6 +577,17 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let ex = scope_find(c, s, name);
     if ex >= 0 {
         if c.binds[ex].resource { cs_error(c, "Identifier has already been declared"); }
+        if c.binds[ex].soft == BS_SELF && kind != BK_PSEUDO {
+            // The program's own binding hides it.
+            let host = if c.scopes[s].slot_host >= 0 { c.scopes[s].slot_host } else { s };
+            c.binds[ex].slot = c.scopes[host].nslots;
+            c.scopes[host].nslots += 1;
+            c.binds[ex].kind = kind;
+            c.binds[ex].soft = BS_HARD;
+            c.scopes[s].debug_start = -1;
+            return ex;
+        }
+        if kind == BK_VAR || kind == BK_FUNC || kind == BK_PARAM { c.binds[ex].soft = BS_HARD; }
         if kind == BK_FUNC && c.binds[ex].kind != BK_PSEUDO && c.binds[ex].kind != BK_FUNC {
             c.binds[ex].kind = BK_FUNC;
             c.scopes[s].debug_start = -1;
@@ -558,6 +600,120 @@ fn declare(c: Cs&, s: i64, name: i64, kind: i64) -> i64 {
     let id = add_bind(c, s, Binding { name: name, slot: slot, kind: kind, scope: s });
     bind_map_note(c, s, name, id);
     return id;
+}
+fn already(c: Cs&, es: const Es&, name: i64) {
+    if c.err { return; }
+    var b: u8[>..] = [];
+    b.append("Identifier '");
+    str_utf8(es, name, b);
+    b.append("' has already been declared");
+    cs_error(c, b[..]);
+}
+fn strict_here(c: const Cs&, es: const Es&) -> bool {
+    return c.fctx.len > 0 && (es.tmpls[c.fctx[c.fctx.len - 1].tmpl].flags & TF_STRICT) != 0;
+}
+// A name that strict code can't bind.
+fn check_name(c: Cs&, es: const Es&, name: i64) {
+    if (name == A_ARGUMENTS || name == A_EVAL) && strict_here(c, es) { cs_error(c, "Unexpected eval or arguments in strict mode"); }
+}
+// Declare a let, const or class. Nothing else in the scope can have its name.
+fn declare_lexical(c: Cs&, es: const Es&, s: i64, name: i64, kind: i64) {
+    check_name(c, es, name);
+    if name == c.let_atom { cs_error(c, "let is disallowed as a lexically bound name"); }
+    let ex = scope_find(c, s, name);
+    if ex >= 0 {
+        let soft = c.binds[ex].soft;
+        if soft == BS_HARD || soft == BS_CATCH { already(c, es, name); return; }
+        c.binds[ex].soft = BS_SELF; // a slot of its own
+    }
+    let b = declare(c, s, name, kind);
+    c.binds[b].tdz = TDZ_BEFORE;
+}
+// Declare a function in a block or function. In a block of sloppy code two
+// ordinary functions can have the same name.
+fn declare_function(c: Cs&, es: const Es&, s: i64, name: i64, flags: i64) {
+    let ex = scope_find(c, s, name);
+    if ex >= 0 {
+        let k = c.binds[ex].kind;
+        if k == BK_LET || k == BK_CONST || k == BK_CLASS || k == BK_IMPORT { already(c, es, name); return; }
+        if !c.scopes[s].is_fn && c.binds[ex].soft != BS_ANNEX {
+            if (flags & (FN_ASYNC | FN_GEN)) != 0 || strict_here(c, es) || !c.binds[ex].plain { already(c, es, name); return; }
+        }
+    }
+    let b = declare(c, s, name, BK_FUNC);
+    c.binds[b].plain = (flags & (FN_ASYNC | FN_GEN)) == 0;
+}
+// A var belongs to the function, but can't pass a lexical binding of its name
+// on the way there.
+recursive fn check_var(c: Cs&, p: const Ps&, es: const Es&, id: i64) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+    match n.k {
+        N_IDENT => {
+            check_name(c, es, n.a);
+            var s = c.cur_scope;
+            while s >= 0 && !c.scopes[s].is_fn {
+                let b = scope_find(c, s, n.a);
+                if b >= 0 && c.binds[b].soft != BS_CATCH { already(c, es, n.a); return; }
+                s = c.scopes[s].parent;
+            }
+        },
+        N_ASSIGN_PAT, N_REST => { check_var(c, p, es, n.a); },
+        N_ARRAY_PAT => { for i in n.b { check_var(c, p, es, p.lists[n.a + i]); } },
+        N_OBJ_PAT => { for i in n.b { check_var(c, p, es, p.nodes[p.lists[n.a + i]].b); } },
+        _ => {},
+    }
+}
+// Reads of a binding of this scope can come before its declaration has run.
+// Reserve the code that marks them; tdz_end turns it on when there are any.
+fn tdz_begin(c: Cs&, es: Es&, s: i64) {
+    if c.trusted || !c.scopes[s].materialized || c.scopes[s].flat_ok { return; }
+    var b = c.scopes[s].first_bind;
+    while b >= 0 {
+        if c.binds[b].tdz == TDZ_BEFORE {
+            if c.tdz_const < 0 { c.tdz_const = es.consts.len; es.consts.push(PV_TDZ); }
+            if c.scopes[s].tdz_at < 0 { let at = emit_jump(c, OP_JMP); c.scopes[s].tdz_at = at as i32; }
+            emit1(c, OP_CONST, c.tdz_const);
+            emit1(c, OP_SET_LOCAL_POP, c.binds[b].slot);
+        }
+        b = c.binds[b].next_bind;
+    }
+    if c.scopes[s].tdz_at >= 0 { patch(c, c.scopes[s].tdz_at as i64); }
+}
+fn tdz_end(c: Cs&, s: i64) {
+    let at = c.scopes[s].tdz_at as i64;
+    if at >= 0 && c.scopes[s].tdz_used { c.code[at] = at + 1 - fn_start(c); }
+}
+// What a use of binding `b` has to do here: TDZ_DONE nothing, TDZ_BEFORE throw,
+// TDZ_MAYBE look at the mark.
+fn tdz_here(c: Cs&, b: i64) -> u8 {
+    let t = c.binds[b].tdz;
+    if t == TDZ_DONE || c.trusted { return TDZ_DONE; }
+    if t == TDZ_NEVER { return TDZ_BEFORE; }
+    let s = c.binds[b].scope;
+    if t == TDZ_BEFORE && c.scopes[s].fctx == c.scopes[c.cur_scope].fctx { return t; }
+    if c.scopes[s].tdz_at < 0 { return TDZ_DONE; }
+    c.scopes[s].tdz_used = true;
+    return TDZ_MAYBE;
+}
+// Default values of parameters don't see the names that the body declares.
+fn hide_body(c: Cs&, s: i64, first: i64, on: bool) {
+    var b = c.scopes[s].first_bind;
+    while b >= 0 {
+        c.binds[b].hidden = on && b >= first;
+        b = c.binds[b].next_bind;
+    }
+}
+fn tdz_params_done(c: Cs&, s: i64) {
+    var b = c.scopes[s].first_bind;
+    while b >= 0 { if c.binds[b].kind == BK_PARAM { c.binds[b].tdz = TDZ_DONE; } b = c.binds[b].next_bind; }
+}
+fn tdz_set(c: Cs&, s: i64, from: u8, to: u8) {
+    var b = c.scopes[s].first_bind;
+    while b >= 0 {
+        if c.binds[b].tdz == from && !c.binds[b].resource && (c.binds[b].kind == BK_LET || c.binds[b].kind == BK_CONST || c.binds[b].kind == BK_CLASS) { c.binds[b].tdz = to; }
+        b = c.binds[b].next_bind;
+    }
 }
 // Nearest materialized enclosing scope that owns no closures and can host
 // flattened lexical bindings without extending their lifetime.
@@ -584,8 +740,9 @@ recursive fn node_captures(p: const Ps&, id: i64) -> bool {
     if id < 0 { return false; }
     let n = p.nodes[id];
     match n.k {
-        N_NUM, N_STR, N_REGEX, N_IDENT, N_THIS, N_SUPER, N_NEW_TARGET, N_NULL, N_TRUE, N_FALSE,
+        N_NUM, N_STR, N_REGEX, N_THIS, N_SUPER, N_NEW_TARGET, N_NULL, N_TRUE, N_FALSE,
         N_UNDEF_LIT, N_IMPORT_META, N_EMPTY, N_DEBUGGER, N_BREAK, N_CONTINUE => { return false; },
+        N_IDENT => { return n.a == A_EVAL; }, // the text can make functions
         N_FUNC, N_FUNC_DECL, N_CLASS, N_CLASS_DECL, N_WITH, N_AWAIT, N_YIELD => { return true; },
         N_TEMPLATE => {
             for i in n.d { if node_captures(p, p.lists[n.c + i]) { return true; } }
@@ -649,7 +806,7 @@ fn resolve(c: const Cs&, name: i64) -> i64, i64, i64 {
     var hops = 0;
     while s >= 0 {
         let b = scope_find(c, s, name);
-        if b >= 0 {
+        if b >= 0 && !c.binds[b].hidden {
             if c.scopes[s].script { return 0, 0, -1; }
             return hops, c.binds[b].slot, b;
         }
@@ -659,11 +816,67 @@ fn resolve(c: const Cs&, name: i64) -> i64, i64, i64 {
     return 0, 0, -1;
 }
 
+fn name_blocks(c: const Cs&, name: i64) -> i64 {
+    let hit = c.block_names.get(name);
+    if hit { return hit; }
+    return 0;
+}
+// Lexical names of the blocks around the one that collect_vars is in. A
+// function in a block has no second binding when one of them has its name,
+// unless that is a function too: Chromium allows it.
+fn blocks_annex(c: const Cs&, name: i64) -> bool {
+    return name_blocks(c, name) > 0;
+}
+fn enter_name(c: Cs&, name: i64) {
+    if name < 0 { return; }
+    c.block_list.push(name);
+    c.block_names.insert(name, name_blocks(c, name) + 1);
+}
+recursive fn enter_pattern(c: Cs&, p: const Ps&, id: i64) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+    match n.k {
+        N_IDENT => { enter_name(c, n.a); },
+        N_ASSIGN_PAT, N_REST => { enter_pattern(c, p, n.a); },
+        N_ARRAY_PAT => { for i in n.b { enter_pattern(c, p, p.lists[n.a + i]); } },
+        N_OBJ_PAT => { for i in n.b { enter_pattern(c, p, p.nodes[p.lists[n.a + i]].b); } },
+        _ => {},
+    }
+}
+fn enter_statement(c: Cs&, p: const Ps&, id: i64) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+    match n.k {
+        N_VAR => { if n.a != 0 { for i in n.c { enter_pattern(c, p, p.nodes[p.lists[n.b + i]].a); } } },
+        N_CLASS_DECL => { enter_name(c, p.nodes[n.a].a); },
+        _ => {},
+    }
+}
+fn leave_names(c: Cs&, mark: i64) {
+    while c.block_list.len > mark {
+        let name = c.block_list.pop();
+        c.block_names.insert(name, name_blocks(c, name) - 1);
+    }
+}
 // Annex B gives only ordinary functions in non-strict code a second
 // binding outside their block. Collection and assignment must agree.
 fn annex_block_function(c: const Cs&, es: const Es&, flags: i64) -> bool {
     let enclosing = c.fctx[c.fctx.len - 1].tmpl;
     return (flags & (FN_ASYNC | FN_GEN)) == 0 && (es.tmpls[enclosing].flags & TF_STRICT) == 0;
+}
+fn declare_annex(c: Cs&, s: i64, name: i64) {
+    if name < 0 || blocks_annex(c, name) { return; }
+    let ex = scope_find(c, s, name);
+    if ex >= 0 && c.binds[ex].soft != BS_SELF { return; }
+    let b = declare(c, s, name, BK_VAR);
+    c.binds[b].soft = BS_ANNEX;
+}
+// A function directly in a block is also a var of the function around it.
+fn block_function(c: Cs&, p: const Ps&, es: const Es&, id: i64, s: i64) {
+    let st = unlabel(p, id);
+    if p.nodes[st].k != N_FUNC_DECL { return; }
+    let fr = p.funcs[p.nodes[st].a];
+    if annex_block_function(c, es, fr.flags) { declare_annex(c, s, fr.name); }
 }
 // Collect var-declared names (and function declarations at nested blocks
 // for Annex B) in a statement list without entering nested functions.
@@ -675,57 +888,80 @@ recursive fn collect_vars(c: Cs&, p: const Ps&, es: Es&, id: i64, s: i64) {
             if n.a == 0 {
                 for i in n.c {
                     let d = p.lists[n.b + i];
-                    collect_pattern_names(c, p, p.nodes[d].a, s, BK_VAR);
+                    collect_pattern_names(c, p, es, p.nodes[d].a, s, BK_VAR);
                 }
             }
         },
         N_IF => { collect_vars(c, p, es, n.b, s); collect_vars(c, p, es, n.c, s); },
-        N_FOR => { collect_vars(c, p, es, n.a, s); collect_vars(c, p, es, n.d, s); },
-        N_FOR_IN, N_FOR_OF => { collect_vars(c, p, es, n.a, s); collect_vars(c, p, es, n.c, s); },
+        N_FOR => {
+            collect_vars(c, p, es, n.a, s);
+            let mark = c.block_list.len;
+            enter_statement(c, p, n.a);
+            collect_vars(c, p, es, n.d, s);
+            leave_names(c, mark);
+        },
+        N_FOR_IN, N_FOR_OF => {
+            collect_vars(c, p, es, n.a, s);
+            let mark = c.block_list.len;
+            enter_statement(c, p, n.a);
+            collect_vars(c, p, es, n.c, s);
+            leave_names(c, mark);
+        },
         N_WHILE, N_WITH => { collect_vars(c, p, es, n.b, s); },
         N_DO => { collect_vars(c, p, es, n.a, s); },
         N_BLOCK => {
-            for i in n.b {
-                let st = p.lists[n.a + i];
-                collect_vars(c, p, es, st, s);
-                if p.nodes[st].k == N_FUNC_DECL {
-                    // Annex B: also var-declare in function scope
-                    let fr = p.funcs[p.nodes[st].a];
-                    if fr.name >= 0 && annex_block_function(c, es, fr.flags) { declare(c, s, fr.name, BK_VAR); }
-                }
-            }
+            let mark = c.block_list.len;
+            for i in n.b { block_function(c, p, es, p.lists[n.a + i], s); }
+            for i in n.b { enter_statement(c, p, unlabel(p, p.lists[n.a + i])); }
+            for i in n.b { collect_vars(c, p, es, unlabel(p, p.lists[n.a + i]), s); }
+            leave_names(c, mark);
         },
-        N_TRY => { collect_vars(c, p, es, n.a, s); collect_vars(c, p, es, n.c, s); collect_vars(c, p, es, n.d, s); },
+        N_TRY => {
+            collect_vars(c, p, es, n.a, s);
+            let mark = c.block_list.len;
+            if n.b >= 0 && p.nodes[n.b].k != N_IDENT { enter_pattern(c, p, n.b); }
+            collect_vars(c, p, es, n.c, s);
+            leave_names(c, mark);
+            collect_vars(c, p, es, n.d, s);
+        },
         N_SWITCH => {
-            for i in n.c {
-                let cs = p.lists[n.b + i];
-                let cn = p.nodes[cs];
+            let mark = c.block_list.len;
+            for step in 3 { for i in n.c {
+                let cn = p.nodes[p.lists[n.b + i]];
                 for j in cn.c {
                     let st = p.lists[cn.b + j];
-                    collect_vars(c, p, es, st, s);
-                    if p.nodes[st].k == N_FUNC_DECL {
-                        let fr = p.funcs[p.nodes[st].a];
-                        if fr.name >= 0 && annex_block_function(c, es, fr.flags) { declare(c, s, fr.name, BK_VAR); }
-                    }
+                    if step == 0 { block_function(c, p, es, st, s); }
+                    if step == 1 { enter_statement(c, p, unlabel(p, st)); }
+                    if step == 2 { collect_vars(c, p, es, unlabel(p, st), s); }
                 }
-            }
+            } }
+            leave_names(c, mark);
         },
         N_LABELED => { collect_vars(c, p, es, n.b, s); },
         _ => {},
     }
 }
-recursive fn collect_pattern_names(c: Cs&, p: const Ps&, id: i64, s: i64, kind: i64) {
+recursive fn collect_pattern_names(c: Cs&, p: const Ps&, es: const Es&, id: i64, s: i64, kind: i64) {
     if id < 0 { return; }
     let n = p.nodes[id];
     match n.k {
-        N_IDENT => { declare(c, s, n.a, kind); },
-        N_ASSIGN_PAT => { collect_pattern_names(c, p, n.a, s, kind); },
-        N_REST => { collect_pattern_names(c, p, n.a, s, kind); },
-        N_ARRAY_PAT => { for i in n.b { collect_pattern_names(c, p, p.lists[n.a + i], s, kind); } },
+        N_IDENT => {
+            if kind == BK_LET || kind == BK_CONST { declare_lexical(c, es, s, n.a, kind); }
+            else {
+                if kind == BK_CATCH {
+                    check_name(c, es, n.a);
+                    if scope_find(c, s, n.a) >= 0 { already(c, es, n.a); }
+                }
+                declare(c, s, n.a, kind);
+            }
+        },
+        N_ASSIGN_PAT => { collect_pattern_names(c, p, es, n.a, s, kind); },
+        N_REST => { collect_pattern_names(c, p, es, n.a, s, kind); },
+        N_ARRAY_PAT => { for i in n.b { collect_pattern_names(c, p, es, p.lists[n.a + i], s, kind); } },
         N_OBJ_PAT => {
             for i in n.b {
                 let pr = p.lists[n.a + i];
-                collect_pattern_names(c, p, p.nodes[pr].b, s, kind);
+                collect_pattern_names(c, p, es, p.nodes[pr].b, s, kind);
             }
         },
         _ => {},
@@ -754,9 +990,9 @@ fn init_resources(c: Cs&, es: Es&, s: i64) {
     }
 }
 // Lexical declarations directly in a statement list.
-fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include_funcs: bool) {
+fn collect_lexical(c: Cs&, p: const Ps&, es: const Es&, start: i64, count: i64, s: i64, include_funcs: bool) {
     for i in count {
-        let st = p.lists[start + i];
+        let st = unlabel(p, p.lists[start + i]);
         let n = p.nodes[st];
         if n.k == N_VAR && n.a != 0 {
             var kind = BK_LET;
@@ -764,20 +1000,34 @@ fn collect_lexical(c: Cs&, p: const Ps&, start: i64, count: i64, s: i64, include
             for j in n.c {
                 let d = p.lists[n.b + j];
                 if n.a == 3 || n.a == 4 { declare_resource(c, s, p.nodes[p.nodes[d].a].a); }
-                else { collect_pattern_names(c, p, p.nodes[d].a, s, kind); }
+                else { collect_pattern_names(c, p, es, p.nodes[d].a, s, kind); }
             }
         } else if n.k == N_CLASS_DECL {
             let cn = p.nodes[n.a];
-            if cn.a >= 0 { declare(c, s, cn.a, BK_CLASS); }
+            if cn.a >= 0 { declare_lexical(c, es, s, cn.a, BK_CLASS); }
         } else if n.k == N_FUNC_DECL && include_funcs {
             let fr = p.funcs[n.a];
-            if fr.name >= 0 { declare(c, s, fr.name, BK_FUNC); }
+            if fr.name >= 0 { declare_function(c, es, s, fr.name, fr.flags); }
         }
     }
 }
-fn has_lexical(p: const Ps&, start: i64, count: i64) -> bool {
+// A function declaration can have labels. They mean nothing.
+fn unlabel(p: const Ps&, id: i64) -> i64 {
+    if id < 0 || p.nodes[id].k != N_LABELED { return id; }
+    var x = id;
+    while p.nodes[x].k == N_LABELED { x = p.nodes[x].b as i64; }
+    return if p.nodes[x].k == N_FUNC_DECL { x } else { id };
+}
+fn has_let(p: const Ps&, start: i64, count: i64) -> bool {
     for i in count {
         let n = p.nodes[p.lists[start + i]];
+        if (n.k == N_VAR && n.a != 0) || n.k == N_CLASS_DECL { return true; }
+    }
+    return false;
+}
+fn has_lexical(p: const Ps&, start: i64, count: i64) -> bool {
+    for i in count {
+        let n = p.nodes[unlabel(p, p.lists[start + i])];
         if (n.k == N_VAR && n.a != 0) || n.k == N_CLASS_DECL || n.k == N_FUNC_DECL { return true; }
     }
     return false;
@@ -807,7 +1057,7 @@ fn find_dispose(c: const Cs&) -> i64, i64 {
 // Instantiate function declarations of a statement list into scope s.
 recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) {
     for i in count {
-        let st = p.lists[start + i];
+        let st = unlabel(p, p.lists[start + i]);
         if p.nodes[st].k != N_FUNC_DECL { continue; }
         let fi = p.nodes[st].a;
         let name = p.funcs[fi].name;
@@ -815,23 +1065,34 @@ recursive fn hoist_functions(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i
         let t = compile_function(c, p, es, fi);
         emit1(c, OP_CLOSURE, t);
         emit_store_name(c, es, name, true);
-        // Annex B: also assign to the function-level var binding.
-        let s = c.cur_scope;
-        if !c.scopes[s].is_fn && !c.scopes[s].script && annex_block_function(c, es, p.funcs[fi].flags) {
-            let fs = fn_scope(c, c.scopes[s].parent);
-            if fs >= 0 {
-                let b = scope_find(c, fs, name);
-                if b >= 0 && c.binds[b].kind == BK_VAR {
-                    // compute hops from current scope to fs
-                    var hops = 0;
-                    var x = s;
-                    while x != fs { if c.scopes[x].materialized { hops += 1; } x = c.scopes[x].parent; }
-                    emit_set_var(c, hops, c.binds[b].slot);
-                } else if c.scopes[fs].script {
-                    emit2(c, OP_SET_GLOBAL, name, 0);
-                }
-            }
-        }
+        emit(c, OP_POP);
+    }
+}
+// Where a function stands in a block, the var of its name gets its value.
+fn assign_annex(c: Cs&, es: const Es&, name: i64, flags: i64) {
+    let s = c.cur_scope;
+    if name < 0 || c.scopes[s].is_fn || c.scopes[s].script || !annex_block_function(c, es, flags) { return; }
+    let fs = fn_scope(c, c.scopes[s].parent);
+    if fs < 0 { return; }
+    let own = scope_find(c, s, name);
+    if own < 0 { return; }
+    var hops = if c.scopes[s].materialized { 1 } else { 0 };
+    var up = c.scopes[s].parent;
+    while up != fs {
+        let o = scope_find(c, up, name);
+        if o >= 0 && c.binds[o].kind != BK_FUNC && c.binds[o].soft != BS_CATCH { return; }
+        if c.scopes[up].materialized { hops += 1; }
+        up = c.scopes[up].parent;
+    }
+    let b = scope_find(c, fs, name);
+    if b >= 0 && b < c.scopes[fs].body_binds && c.binds[b].soft != BS_ARGS { return; }
+    if b >= 0 && (c.binds[b].kind == BK_VAR || c.binds[b].kind == BK_FUNC) && c.binds[b].soft != BS_SELF {
+        emit_get_var(c, 0, c.binds[own].slot);
+        emit_set_var(c, hops, c.binds[b].slot);
+        emit(c, OP_POP);
+    } else if b < 0 && c.scopes[fs].script && (c.lex_scope < 0 || scope_find(c, c.lex_scope, name) < 0) {
+        emit_get_var(c, 0, c.binds[own].slot);
+        emit2(c, OP_SET_GLOBAL, name, 0);
         emit(c, OP_POP);
     }
 }
@@ -875,17 +1136,23 @@ fn with_end(c: Cs&, mark: i64) {
 fn emit_store_name(c: Cs&, es: Es&, name: i64, init: bool) {
     if c.withs > 0 && !init {
         let mark = with_try(c, name, WITH_STORE);
-        store_plain(c, name, init);
+        store_plain(c, es, name, init);
         with_end(c, mark);
         return;
     }
-    store_plain(c, name, init);
+    store_plain(c, es, name, init);
 }
-fn store_plain(c: Cs&, name: i64, init: bool) {
+fn store_plain(c: Cs&, es: const Es&, name: i64, init: bool) {
     let hops, slot, b = resolve(c, name);
     if b < 0 {
-        emit2(c, OP_SET_GLOBAL, name, 0);
+        emit2(c, OP_SET_GLOBAL, name, if init { 1 } else { 0 });
         return;
+    }
+    if init { c.binds[b].tdz = TDZ_DONE; }
+    else {
+        let t = tdz_here(c, b);
+        if t == TDZ_BEFORE { emit1(c, OP_THROW_TDZ, name); return; }
+        if t == TDZ_MAYBE { emit3(c, OP_GET_VAR_CHK, hops, slot, name); emit(c, OP_POP); }
     }
     if !init && (c.binds[b].kind == BK_CONST || c.binds[b].kind == BK_IMPORT) {
         // An assignment before initialization must throw ReferenceError
@@ -894,7 +1161,13 @@ fn store_plain(c: Cs&, name: i64, init: bool) {
         emit1(c, OP_THROW_CONST, name);
         return;
     }
+    if !init && c.binds[b].soft == BS_SELF {
+        // Assigning to a function expression's own name does nothing.
+        if strict_here(c, es) { emit1(c, OP_THROW_CONST, name); }
+        return;
+    }
     emit_set_var(c, hops, slot);
+    if c.binds[b].arg >= 0 { emit3(c, OP_ARG_SYNC, hops, c.scopes[c.binds[b].scope].arg_slot as i64, c.binds[b].arg as i64); }
 }
 fn emit_load_name(c: Cs&, es: Es&, name: i64) {
     if c.withs > 0 {
@@ -918,11 +1191,15 @@ fn load_plain(c: Cs&, name: i64) {
         return;
     }
     let k = c.binds[b].kind;
-    if c.binds[b].resource || (k == BK_PSEUDO && name == A_THIS_PSEUDO) {
+    let t = tdz_here(c, b);
+    if t == TDZ_BEFORE { emit1(c, OP_THROW_TDZ, name); emit(c, OP_UNDEF); return; }
+    if t == TDZ_MAYBE || c.binds[b].resource || (k == BK_PSEUDO && name == A_THIS_PSEUDO) {
         emit3(c, OP_GET_VAR_CHK, hops, slot, name);
         return;
     }
     emit_get_var(c, hops, slot);
+    let s = c.binds[b].scope;
+    if c.binds[b].arg >= 0 && c.scopes[s].arg_load { emit3(c, OP_ARG_LOAD, hops, c.scopes[s].arg_slot as i64, c.binds[b].arg as i64); }
     if k == BK_IMPORT && c.binds[b].imported >= 0 { emit1(c, OP_GET_PROP, c.binds[b].imported); }
 }
 
@@ -931,6 +1208,10 @@ var A_NEWTARGET_PSEUDO: i64 = -1;
 var A_HOME_PSEUDO: i64 = -1;
 var A_FN_PSEUDO: i64 = -1;
 
+fn init_checks(c: Cs&, es: Es&) {
+    c.trusted = es.loading_prelude || es.gc_floor == 0;
+    c.let_atom = atom(es, "let");
+    }
 fn init_compiler_atoms(es: Es&) {
     if A_THIS_PSEUDO >= 0 { return; }
     A_THIS_PSEUDO = atom(es, "this");
@@ -958,7 +1239,7 @@ fn direct_local_slot(c: const Cs&, p: const Ps&, id: i64) -> i64 {
         let hops, slot, b = resolve(c, n.a);
         if b < 0 || hops != 0 { return -1; }
         let k = c.binds[b].kind;
-        if c.binds[b].resource || k == BK_IMPORT || (k == BK_PSEUDO && n.a == A_THIS_PSEUDO) { return -1; }
+        if c.binds[b].resource || c.binds[b].tdz != TDZ_DONE || (c.binds[b].arg >= 0 && c.scopes[c.binds[b].scope].arg_load) || k == BK_IMPORT || (k == BK_PSEUDO && n.a == A_THIS_PSEUDO) { return -1; }
         return slot;
     }
     if n.k == N_THIS {
@@ -976,7 +1257,7 @@ fn direct_mut_local_slot(c: const Cs&, p: const Ps&, id: i64) -> i64 {
     let hops, slot, b = resolve(c, n.a);
     if b < 0 || hops != 0 { return -1; }
     let k = c.binds[b].kind;
-    if k == BK_CONST || k == BK_IMPORT || k == BK_PSEUDO { return -1; }
+    if k == BK_CONST || k == BK_IMPORT || k == BK_PSEUDO || c.binds[b].tdz != TDZ_DONE || c.binds[b].arg >= 0 || c.binds[b].soft == BS_SELF { return -1; }
     return slot;
 }
 
@@ -1140,6 +1421,7 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     if p.nodes[callee].k == N_DOT { mark_at(c, p.nodes[callee].end - es.strs[p.nodes[callee].b].len); } else { mark_at(c, n.pos); }
     if !spread && n.f == 0 && p.nodes[callee].k == N_IDENT && str_eq_ascii(es, p.nodes[callee].a, "eval") {
         let site = record_eval_site(c, es, n.d == FN_STRICT);
+        c.nfns += 1; // the text can make functions that keep the scopes around it
         emit2(c, OP_DIRECT_EVAL, n.c, site);
         return;
     }
@@ -1147,7 +1429,7 @@ recursive fn compile_call(c: Cs&, p: const Ps&, es: Es&, id: i64) {
 }
 
 // Capture the visible lexical bindings at a direct eval() call site.
-fn record_eval_site(c: const Cs&, es: Es&, strict: bool) -> i64 {
+fn record_eval_site(c: Cs&, es: Es&, strict: bool) -> i64 {
     let start = es.eval_binds.len;
     var max_hops: i64 = -1;
     var hops: i64 = 0;
@@ -1156,12 +1438,16 @@ fn record_eval_site(c: const Cs&, es: Es&, strict: bool) -> i64 {
     while s >= 0 && !c.scopes[s].script {
         for bi in c.binds.len {
             let b = c.binds[bi];
-            if b.scope != s { continue; }
+            if b.scope != s || b.hidden { continue; }
             if seen.contains(b.name) { continue; }
             seen.insert(b.name, true);
+            var early = false;
+            if b.tdz != TDZ_DONE && c.scopes[s].tdz_at >= 0 && !c.trusted { early = true; c.scopes[s].tdz_used = true; }
             es.eval_binds.push(EvalBind {
                 name: b.name as i32, hops: hops as i32, slot: b.slot as i32,
-                kind: b.kind as i32, imported: b.imported as i32,
+                kind: b.kind as i32, imported: b.imported as i32, tdz: early,
+                arg: if b.arg >= 0 { b.arg } else { -1 }, arg_slot: c.scopes[s].arg_slot, arg_load: c.scopes[s].arg_load,
+                never: b.tdz == TDZ_NEVER && !c.trusted,
             });
             if hops > max_hops { max_hops = hops; }
         }
@@ -1697,7 +1983,8 @@ recursive fn compile_pattern(c: Cs&, p: const Ps&, es: Es&, pat: i64, mode: i64)
     if n.k == N_IDENT {
         if c.withs == 0 {
             let hops, slot, b = resolve(c, n.a);
-            if b >= 0 && hops == 0 && (mode != 0 || (c.binds[b].kind != BK_CONST && c.binds[b].kind != BK_IMPORT)) {
+            if b >= 0 && hops == 0 && c.binds[b].arg < 0 && (mode != 0 || (c.binds[b].soft != BS_SELF && (c.binds[b].kind != BK_CONST && c.binds[b].kind != BK_IMPORT && c.binds[b].tdz == TDZ_DONE))) {
+                c.binds[b].tdz = TDZ_DONE;
                 emit1(c, OP_SET_LOCAL_POP, slot);
                 return;
             }
@@ -1943,13 +2230,23 @@ fn find_continue(c: const Cs&, label: i64) -> i64 {
 recursive fn compile_block_list(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) {
     for i in count {
         let st = p.lists[start + i];
-        if p.nodes[st].k == N_FUNC_DECL { continue; } // hoisted
         compile_stmt(c, p, es, st);
     }
 }
 
+// The handler of a try statement can't declare the names of its parameter.
+fn check_catch(c: Cs&, es: const Es&, outer: i64, s: i64) {
+    if outer < 0 { return; }
+    var b = c.scopes[s].first_bind;
+    while b >= 0 {
+        if scope_find(c, outer, c.binds[b].name) >= 0 { already(c, es, c.binds[b].name); return; }
+        b = c.binds[b].next_bind;
+    }
+}
 // Enter a block scope for a statement list; returns true if env pushed.
 recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) -> bool {
+    let catch_scope = c.catch_scope;
+    c.catch_scope = -1;
     if !has_lexical(p, start, count) {
         push_scope(c, false, false);
         return false;
@@ -1959,11 +2256,13 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     if host >= 0 {
         let s = push_scope(c, false, false);
         c.scopes[s].slot_host = host;
-        collect_lexical(c, p, start, count, s, true);
+        collect_lexical(c, p, es, start, count, s, true);
+        check_catch(c, es, catch_scope, s);
         return false;
     }
     let s = push_scope(c, false, true);
-    collect_lexical(c, p, start, count, s, true);
+    collect_lexical(c, p, es, start, count, s, true);
+    check_catch(c, es, catch_scope, s);
     if has_u {
         let dslot = c.scopes[s].nslots;
         c.scopes[s].nslots += 1;
@@ -1977,6 +2276,7 @@ recursive fn enter_block(c: Cs&, p: const Ps&, es: Es&, start: i64, count: i64) 
     c.names.push(c.nfns);
     c.names.push(at);
     c.names.push(s);
+    tdz_begin(c, es, s);
     hoist_functions(c, p, es, start, count);
     if has_u { begin_dispose(c, es, s); }
     return true;
@@ -1991,6 +2291,7 @@ fn leave_block(c: Cs&, pushed: bool) {
         // without functions in the block nothing can hold on to its variables
         if c.names.pop() == c.nfns { emit(c, OP_DROP_ENV); } else { emit(c, OP_POP_ENV); }
         c.code[at] = c.scopes[s].nslots;
+        tdz_end(c, s);
     }
     pop_scope(c);
 }
@@ -2175,7 +2476,7 @@ recursive fn compile_stmt(c: Cs&, p: const Ps&, es: Es&, id: i64) {
             emit(c, OP_COMPLETION);
         },
         N_VAR => { compile_var(c, p, es, id); },
-        N_FUNC_DECL => {},
+        N_FUNC_DECL => { assign_annex(c, es, p.funcs[n.a].name, p.funcs[n.a].flags); }, // made on entry
         N_CLASS_DECL => {
             let cn = p.nodes[n.a];
             compile_class(c, p, es, n.a, cn.a);
@@ -2288,7 +2589,9 @@ recursive fn compile_var(c: Cs&, p: const Ps&, es: Es&, id: i64) {
                 cs_error(c, "Identifier has already been declared");
             }
         }
+        if n.a == 0 { check_var(c, p, es, dn.a); }
         if dn.b < 0 {
+            if n.a == 2 || p.nodes[dn.a].k != N_IDENT { cs_error(c, "Missing initializer in declaration"); }
             if n.a == 0 { continue; } // var x;
             emit(c, OP_UNDEF);
         } else {
@@ -2310,6 +2613,9 @@ recursive fn compile_labeled(c: Cs&, p: const Ps&, es: Es&, id: i64) {
     let n = p.nodes[id];
     let body = n.b;
     let bk = p.nodes[body].k;
+    for i in c.fctx[c.fctx.len - 1].targets_mark..c.targets.len {
+        if c.targets[i].label == n.a { cs_error(c, "Label has already been declared"); }
+    }
     if bk == N_WHILE || bk == N_DO || bk == N_FOR || bk == N_FOR_IN || bk == N_FOR_OF || bk == N_SWITCH {
         begin_result(c, bk);
     }
@@ -2676,7 +2982,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             for i in in_.c {
                 var kind = BK_LET;
                 if in_.a == 2 { kind = BK_CONST; }
-                collect_pattern_names(c, p, p.nodes[p.lists[in_.b + i]].a, s, kind);
+                collect_pattern_names(c, p, es, p.nodes[p.lists[in_.b + i]].a, s, kind);
             }
             scoped = true;
         } else {
@@ -2688,7 +2994,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
                 if in_.a == 2 { kind = BK_CONST; }
                 let target = p.nodes[p.lists[in_.b + i]].a;
                 if is_using { declare_resource(c, s, p.nodes[target].a); }
-                else { collect_pattern_names(c, p, target, s, kind); }
+                else { collect_pattern_names(c, p, es, target, s, kind); }
             }
             if is_using {
                 let dslot = c.scopes[s].nslots;
@@ -2700,6 +3006,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             env_at = c.code.len - 1;
             push_target(c, -1, 4, false);
             if is_using { begin_dispose(c, es, s); }
+            tdz_begin(c, es, s);
             pushed = true;
             scoped = true;
         }
@@ -2733,7 +3040,7 @@ recursive fn compile_for(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) {
             let ref = p.nodes[unparen(p, update.b)];
             if ref.k == N_IDENT {
                 let hops, slot, binding = resolve(c, ref.a);
-                if binding >= 0 && c.binds[binding].kind != BK_CONST && c.binds[binding].kind != BK_IMPORT {
+                if binding >= 0 && c.binds[binding].tdz == TDZ_DONE && c.binds[binding].arg < 0 && c.binds[binding].soft != BS_SELF && c.binds[binding].kind != BK_CONST && c.binds[binding].kind != BK_IMPORT {
                     down = update.a == P_DEC;
                     if !down && jf >= 0 {
                         plan = lower_reduction(c, es, top, jf, hops, slot);
@@ -2831,6 +3138,12 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         compile_expr(c, p, es, n.b);
         emit(c, OP_POP_ENV);
         pop_scope(c);
+    } else if lexical && !c.trusted {
+        let head = push_scope(c, false, false);
+        collect_pattern_names(c, p, es, p.nodes[p.lists[p.nodes[left].b]].a, head, BK_LET);
+        tdz_set(c, head, TDZ_BEFORE, TDZ_NEVER);
+        compile_expr(c, p, es, n.b);
+        pop_scope(c);
     } else { compile_expr(c, p, es, n.b); }
     if is_of {
         if is_await { emit(c, OP_GET_ASYNC_ITER); } else { emit(c, OP_GET_ITER); }
@@ -2875,13 +3188,13 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
         if host >= 0 {
             let s = push_scope(c, false, false);
             c.scopes[s].slot_host = host;
-            collect_pattern_names(c, p, p.nodes[p.lists[ln.b]].a, s, bk);
+            collect_pattern_names(c, p, es, p.nodes[p.lists[ln.b]].a, s, bk);
             scoped = true;
         } else {
             let s = push_scope(c, false, true);
             let target = p.nodes[p.lists[ln.b]].a;
             if is_using { declare_resource(c, s, p.nodes[target].a); }
-            else { collect_pattern_names(c, p, target, s, bk); }
+            else { collect_pattern_names(c, p, es, target, s, bk); }
             if is_using {
                 let dslot = c.scopes[s].nslots;
                 c.scopes[s].nslots += 1;
@@ -2902,6 +3215,7 @@ recursive fn compile_for_in_of(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i6
     if p.nodes[left].k == N_VAR {
         let ln = p.nodes[left];
         let d = p.lists[ln.b];
+        if decl_kind == 0 { check_var(c, p, es, p.nodes[d].a); }
         if is_using {
             emit_get_var(c, 0, c.scopes[c.cur_scope].disp_slot);
             emit1(c, OP_USING_ADD, if decl_kind == 4 { 1 } else { 0 });
@@ -2981,7 +3295,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
         let s = push_scope(c, false, true);
         for i in n.c {
             let cn = p.nodes[p.lists[n.b + i]];
-            collect_lexical(c, p, cn.b, cn.c, s, true);
+            collect_lexical(c, p, es, cn.b, cn.c, s, true);
         }
         if has_u {
             let dslot = c.scopes[s].nslots;
@@ -2992,6 +3306,7 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
         emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
         push_target(c, -1, 4, false);
         pushed = true;
+        tdz_begin(c, es, s);
         for i in n.c {
             let cn = p.nodes[p.lists[n.b + i]];
             hoist_functions(c, p, es, cn.b, cn.c);
@@ -3023,8 +3338,10 @@ recursive fn compile_switch(c: Cs&, p: const Ps&, es: Es&, id: i64, label: i64) 
         let cn = p.nodes[p.lists[n.b + i]];
         if c.jstack[jb + i] >= 0 { let j = c.jstack[jb + i]; patch(c, j); }
         if i == default_idx { patch(c, jdefault); }
+        if i > 0 && pushed { tdz_set(c, c.cur_scope, TDZ_DONE, TDZ_MAYBE); }
         compile_block_list(c, p, es, cn.b, cn.c);
     }
+    if pushed { tdz_end(c, c.cur_scope); }
     if default_idx < 0 { patch(c, jdefault); }
     c.jstack.resize(jb);
     plist_patch(c, c.targets[t].brk, here(c));
@@ -3065,11 +3382,14 @@ recursive fn compile_try(c: Cs&, p: const Ps&, es: Es&, id: i64) {
         begin_result(c, N_TRY);
         if param >= 0 {
             let s = push_scope(c, false, true);
-            collect_pattern_names(c, p, param, s, BK_CATCH);
+            collect_pattern_names(c, p, es, param, s, BK_CATCH);
             emit1(c, OP_PUSH_ENV, c.scopes[s].nslots);
             push_target(c, -1, 4, false);
             compile_pattern(c, p, es, param, 1);
+            if p.nodes[param].k == N_IDENT { c.binds[c.scopes[s].first_bind].soft = BS_CATCH; }
+            c.catch_scope = s;
             compile_stmt(c, p, es, handler);
+            c.catch_scope = -1;
             emit(c, OP_POP_ENV);
             c.targets.pop();
             pop_scope(c);
@@ -3244,6 +3564,7 @@ recursive fn scan_fn_node(p: const Ps&, id: i64, arg_name: i64, want: i64, acc: 
     var m = acc;
     if n.k == N_IDENT {
         if (want & 2) != 0 && n.a == arg_name { m = m | 2; }
+        if n.a == A_EVAL { m = m | (want & 3); }
         return m;
     }
     if n.k == N_FUNC || n.k == N_FUNC_DECL {
@@ -3351,6 +3672,164 @@ fn fn_scan_info(p: const Ps&, fi: i64, arg_name: i64, want: i64) -> i64 {
     return m;
 }
 
+recursive fn declare_params(c: Cs&, p: const Ps&, es: const Es&, id: i64, s: i64, once: bool) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+    match n.k {
+        N_IDENT => {
+            check_name(c, es, n.a);
+            let ex = scope_find(c, s, n.a);
+            if once && ex >= 0 && c.binds[ex].kind == BK_PARAM { cs_error(c, "Duplicate parameter name not allowed in this context"); }
+            let b = declare(c, s, n.a, BK_PARAM);
+            c.binds[b].kind = BK_PARAM;
+            if once { c.binds[b].tdz = TDZ_BEFORE; }
+        },
+        N_ASSIGN_PAT, N_REST => { declare_params(c, p, es, n.a, s, once); },
+        N_ARRAY_PAT => { for i in n.b { declare_params(c, p, es, p.lists[n.a + i], s, once); } },
+        N_OBJ_PAT => { for i in n.b { declare_params(c, p, es, p.nodes[p.lists[n.a + i]].b, s, once); } },
+        _ => {},
+    }
+}
+// What a function does with its arguments object and its parameters, `names`:
+const AU_PARAM: i64 = 1; // assigns to a parameter
+const AU_READ: i64 = 2;  // reads elements
+const AU_WRITE: i64 = 4; // writes them, or hands the object to code that could
+recursive fn arg_uses(p: const Ps&, es: const Es&, id: i64, names: const dictionary<i64, bool>&, inner: bool) -> i64 {
+    if id < 0 { return 0; }
+    let n = p.nodes[id];
+    var m: i64 = 0;
+    match n.k {
+        N_IDENT => { return if n.a == A_ARGUMENTS && !inner { AU_WRITE } else { 0 }; },
+        N_NUM, N_STR, N_REGEX, N_THIS, N_SUPER, N_NEW_TARGET, N_NULL, N_TRUE, N_FALSE, N_UNDEF_LIT, N_IMPORT_META, N_EMPTY, N_DEBUGGER, N_BREAK, N_CONTINUE => { return 0; },
+        N_FUNC, N_FUNC_DECL => {
+            let fr = p.funcs[n.a];
+            if n.k == N_FUNC_DECL && names.contains(fr.name) { m = AU_PARAM; }
+            let own = inner || (fr.flags & FN_ARROW) == 0;
+            for i in fr.nparams { m = m | arg_uses(p, es, p.lists[fr.params + i], names, own); }
+            m = m | arg_uses(p, es, fr.expr, names, own);
+            for i in fr.nbody { m = m | arg_uses(p, es, p.lists[fr.body + i], names, own); }
+            return m;
+        },
+        N_CLASS, N_CLASS_DECL => {
+            let cn = if n.k == N_CLASS { n } else { p.nodes[n.a] };
+            m = arg_uses(p, es, cn.b, names, inner);
+            for i in cn.d {
+                let cm = p.nodes[p.lists[cn.c + i]];
+                m = m | arg_uses(p, es, cm.a, names, inner) | arg_uses(p, es, cm.b, names, true);
+            }
+            return m;
+        },
+        N_DOT => {
+            if !inner && n.b == A_LENGTH && p.nodes[n.a].k == N_IDENT { return 0; }
+            return arg_uses(p, es, n.a, names, inner);
+        },
+        N_INDEX => {
+            m = arg_uses(p, es, n.b, names, inner);
+            if !inner && p.nodes[n.a].k == N_IDENT && p.nodes[n.a].a == A_ARGUMENTS { return m | AU_READ; }
+            return m | arg_uses(p, es, n.a, names, inner);
+        },
+        N_SPREAD => {
+            if !inner && p.nodes[n.a].k == N_IDENT && p.nodes[n.a].a == A_ARGUMENTS { return AU_READ; }
+            return arg_uses(p, es, n.a, names, inner);
+        },
+        N_CALL, N_NEW => {
+            m = arg_uses(p, es, n.a, names, inner);
+            let f = p.nodes[n.a];
+            // f.apply(x, arguments) and a.slice.call(arguments) only read it.
+            var reads: i64 = -1;
+            if n.k == N_CALL && f.k == N_DOT {
+                if str_eq_ascii(es, f.b, "apply") { reads = 1; }
+                let g = p.nodes[f.a];
+                if str_eq_ascii(es, f.b, "call") && g.k == N_DOT && str_eq_ascii(es, g.b, "slice") { reads = 0; }
+            }
+            if f.k == N_IDENT && f.a == A_EVAL { m = m | AU_PARAM | AU_WRITE; }
+            for i in n.c {
+                let u = arg_uses(p, es, p.lists[n.b + i], names, inner);
+                m = m | (if i == reads && p.nodes[p.lists[n.b + i]].k == N_IDENT && u != 0 { AU_READ } else { u });
+            }
+            return m;
+        },
+        N_ASSIGN => { return arg_target(p, es, n.b, names, inner) | arg_uses(p, es, n.c, names, inner); },
+        N_UPDATE => { return arg_target(p, es, n.b, names, inner); },
+        N_UNARY => { return if n.a == 202 { arg_target(p, es, n.b, names, inner) } else { arg_uses(p, es, n.b, names, inner) }; },
+        N_DECL => { return (if n.b >= 0 || p.nodes[n.a].k != N_IDENT { arg_target(p, es, n.a, names, inner) } else { 0 }) | arg_uses(p, es, n.b, names, inner); },
+        N_FOR_IN, N_FOR_OF => {
+            if p.nodes[n.a].k == N_VAR {
+                let v = p.nodes[n.a];
+                for i in v.c { m = m | arg_target(p, es, p.nodes[p.lists[v.b + i]].a, names, inner); }
+            } else { m = arg_target(p, es, n.a, names, inner); }
+            return m | arg_uses(p, es, n.b, names, inner) | arg_uses(p, es, n.c, names, inner);
+        },
+        N_TEMPLATE => { for i in n.d { m = m | arg_uses(p, es, p.lists[n.c + i], names, inner); } return m; },
+        N_ARRAY, N_SEQ, N_OBJECT, N_BLOCK => { for i in n.b { m = m | arg_uses(p, es, p.lists[n.a + i], names, inner); } return m; },
+        N_ARRAY_PAT, N_OBJ_PAT => { return arg_target(p, es, id, names, inner); },
+        N_PROP => { return arg_uses(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner) | (if n.c == PK_SHORTHAND_INIT { arg_uses(p, es, n.d, names, inner) } else { 0 }); },
+        N_VAR => { for i in n.c { m = m | arg_uses(p, es, p.lists[n.b + i], names, inner); } return m; },
+        N_SWITCH, N_CASE => {
+            m = arg_uses(p, es, n.a, names, inner);
+            for i in n.c { m = m | arg_uses(p, es, p.lists[n.b + i], names, inner); }
+            return m;
+        },
+        N_LABELED => { return arg_uses(p, es, n.b, names, inner); },
+        N_BINARY, N_LOGICAL => { return arg_uses(p, es, n.b, names, inner) | arg_uses(p, es, n.c, names, inner); },
+        N_TAGGED, N_WHILE, N_DO, N_ASSIGN_PAT => { return arg_uses(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner); },
+        N_CHAIN, N_PAREN, N_REST, N_RETURN, N_THROW, N_EXPR, N_AWAIT, N_YIELD => { return arg_uses(p, es, n.a, names, inner); },
+        N_IF, N_COND => { return arg_uses(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner) | arg_uses(p, es, n.c, names, inner); },
+        N_FOR, N_TRY => {
+            return arg_uses(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner) | arg_uses(p, es, n.c, names, inner) | arg_uses(p, es, n.d, names, inner);
+        },
+        // with, and anything else: the names in it can be anything.
+        _ => { return AU_PARAM | AU_WRITE; },
+    }
+}
+// The same for something that is assigned to.
+recursive fn arg_target(p: const Ps&, es: const Es&, id: i64, names: const dictionary<i64, bool>&, inner: bool) -> i64 {
+    if id < 0 { return 0; }
+    let n = p.nodes[id];
+    var m: i64 = 0;
+    match n.k {
+        N_IDENT => { return (if names.contains(n.a) { AU_PARAM } else { 0 }) | (if n.a == A_ARGUMENTS && !inner { AU_WRITE } else { 0 }); },
+        N_PAREN, N_REST, N_SPREAD => { return arg_target(p, es, n.a, names, inner); },
+        N_ASSIGN_PAT => { return arg_target(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner); },
+        N_ARRAY_PAT => { for i in n.b { m = m | arg_target(p, es, p.lists[n.a + i], names, inner); } return m; },
+        N_OBJ_PAT => {
+            for i in n.b {
+                let pr = p.nodes[p.lists[n.a + i]];
+                m = m | arg_uses(p, es, pr.a, names, inner) | arg_target(p, es, pr.b, names, inner);
+            }
+            return m;
+        },
+        N_DOT => { return arg_uses(p, es, n.a, names, inner); },
+        N_INDEX => { return arg_uses(p, es, n.a, names, inner) | arg_uses(p, es, n.b, names, inner); },
+        _ => { return AU_PARAM | AU_WRITE; },
+    }
+}
+// Share the parameters of a sloppy function with its arguments object. An
+// assignment to a parameter also goes to its element, and where the elements
+// can change, they are what the parameters read.
+fn share_args(c: Cs&, p: const Ps&, es: Es&, fi: i64, t: i64, s: i64) {
+    let fr = p.funcs[fi];
+    if fr.nparams == 0 || fr.nparams > 30 { return; }
+    var names = dictionary<i64, bool> {};
+    for i in fr.nparams { names.insert(p.nodes[p.lists[fr.params + i]].a, true); }
+    var m: i64 = 0;
+    for i in fr.nbody { m = m | arg_uses(p, es, p.lists[fr.body + i], names, false); }
+    if (m & AU_WRITE) == 0 && (m & (AU_PARAM | AU_READ)) != (AU_PARAM | AU_READ) { return; }
+    let slot = c.scopes[s].nslots;
+    c.scopes[s].nslots += 1;
+    c.scopes[s].arg_slot = slot as i32;
+    c.scopes[s].arg_load = (m & AU_WRITE) != 0;
+    var mask: i64 = 0;
+    for i in fr.nparams {
+        // Of two parameters with one name, the last is the variable.
+        let b = scope_find(c, s, p.nodes[p.lists[fr.params + i]].a);
+        if b < 0 || c.binds[b].soft != BS_HARD { continue; }
+        if c.binds[b].arg >= 0 { mask = mask & ~((1 as i64) << c.binds[b].arg); }
+        c.binds[b].arg = i as i32;
+        mask = mask | ((1 as i64) << i);
+    }
+    emit3(c, OP_ARG_MAP, es.tmpls[t].args_slot as i64, slot, mask);
+}
 // Compile a function record into a template; returns template id.
 recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     let fr = p.funcs[fi];
@@ -3396,22 +3875,26 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         es.tmpls[t].func_slot = c.binds[b_fn].slot as i16;
         if (finfo & 2) != 0 {
             let b_args = declare(c, s, A_ARGUMENTS, BK_VAR);
+            c.binds[b_args].soft = BS_ARGS;
             es.tmpls[t].args_slot = c.binds[b_args].slot as i32;
         }
     }
     // self-name for named function expressions
     if (fr.flags & FN_EXPR) != 0 && fr.name >= 0 {
         let b_self = declare(c, s, fr.name, BK_FUNC);
+        c.binds[b_self].soft = BS_SELF;
         es.tmpls[t].self_slot = c.binds[b_self].slot as i16;
     }
     // Distinct simple parameters occupy a consecutive range. A duplicate
     // name or a collision with a pseudo binding must keep the normal prologue.
     let first_param = c.scopes[s].nslots;
     var direct = fr.nparams == fr.length;
+    var params_once = arrow || (tf & (TF_STRICT | TF_METHOD)) != 0;
+    for i in fr.nparams { if p.nodes[p.lists[fr.params + i]].k != N_IDENT { params_once = true; } }
     for i in fr.nparams {
         let x = p.lists[fr.params + i];
         if p.nodes[x].k != N_IDENT { direct = false; }
-        collect_pattern_names(c, p, x, s, BK_PARAM);
+        declare_params(c, p, es, x, s, params_once);
     }
     // The arguments object's callee descriptor depends on the parameter
     // syntax even when duplicate bindings need the bytecode prologue.
@@ -3419,13 +3902,16 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     if c.scopes[s].nslots - first_param != fr.nparams { direct = false; }
     if direct { es.tmpls[t].param_start = first_param as i16; }
     // vars & function-level lexicals
+    let body_binds = c.binds.len;
+    c.scopes[s].body_binds = body_binds as i32;
     if !mod_body {
         if (finfo & 4) != 0 {
             for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
         }
-        collect_lexical(c, p, fr.body, fr.nbody, s, true);
+        collect_lexical(c, p, es, fr.body, fr.nbody, s, true);
     }
     // Destructuring, defaults, rest or aliased slots need bytecode.
+    if !direct { hide_body(c, s, body_binds, true); }
     if !direct { for i in fr.nparams {
         let x = p.lists[fr.params + i];
         if p.nodes[x].k == N_REST {
@@ -3436,13 +3922,17 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
             compile_pattern(c, p, es, x, 1);
         }
     } }
+    if (es.tmpls[t].flags & TF_SIMPLE_PARAMS) != 0 && !arrow && (finfo & 2) != 0 && !strict_here(c, es) { share_args(c, p, es, fi, t, s); }
     if (fr.flags & FN_CTOR) != 0 && (fr.flags & FN_DERIVED) == 0 && c.fctx.len >= 1 {
         // base constructor: initialize fields
         emit_load_name(c, es, A_FN_PSEUDO);
         emit_this(c, es);
         emit(c, OP_INIT_FIELDS);
     }
+    if !direct { hide_body(c, s, body_binds, false); }
+    tdz_params_done(c, s);
     if (fr.flags & FN_GEN) != 0 { emit(c, OP_GEN_START); }
+    tdz_begin(c, es, s);
     if !mod_body && (finfo & 4) != 0 { hoist_functions(c, p, es, fr.body, fr.nbody); }
     if fr.expr >= 0 {
         compile_expr(c, p, es, fr.expr);
@@ -3460,6 +3950,7 @@ recursive fn compile_function(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         if has_u { end_dispose(c, s); }
         emit(c, OP_RET_UNDEF);
     }
+    tdz_end(c, s);
     record_debug_scopes(c, es, t, s);
     pop_scope(c);
     // move code into es.code
@@ -3487,7 +3978,11 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
     let slots = c.code.len - 1;
     push_target(c, -1, 4, false);
     // The heritage expression can still see an enclosing class's names.
-    if n.b >= 0 { compile_expr(c, p, es, n.b); }
+    if n.b >= 0 {
+        if inner_name >= 0 { c.binds[inner_name].tdz = TDZ_BEFORE; }
+        compile_expr(c, p, es, n.b);
+        if inner_name >= 0 { c.binds[inner_name].tdz = TDZ_DONE; }
+    }
     // Reserve all slots before compiling any member, including forward
     // references. A getter and its setter use the same private name.
     for i in n.d {
@@ -3552,7 +4047,11 @@ recursive fn compile_class(c: Cs&, p: const Ps&, es: Es&, id: i64, name: i64) {
             continue;
         }
         if (m.f & 4) != 0 { load_plain(c, p.nodes[m.a].a); }
-        else { compile_key(c, p, es, m.a, computed); }
+        else {
+            if computed && inner_name >= 0 { c.binds[inner_name].tdz = TDZ_BEFORE; }
+            compile_key(c, p, es, m.a, computed);
+            if inner_name >= 0 { c.binds[inner_name].tdz = TDZ_DONE; }
+        }
         if m.c == CM_FIELD {
             if m.b >= 0 {
                 let t = compile_function(c, p, es, p.nodes[m.b].a);
@@ -3602,9 +4101,48 @@ fn default_ctor(c: Cs&, es: Es&, derived: bool, has_fields: bool) -> i64 {
 
 
 // Compile a whole script (global code). Returns template id.
+fn fixed_global(es: Es&, world: i64, name: i64) -> bool {
+    let owner = if world_off(world) != 0 { world_iso(es, world) } else { realm_global(es, world) };
+    let pr = if owner < 0 { -1 } else { own(es, owner, name) };
+    return pr >= 0 && (es.props[pr].flags & PF_CONF) == 0;
+}
+// Whether the script of template `t`, compiled for another world, can declare
+// its names in this one. They are at the start of its code.
+fn script_fits(es: Es&, t: i64, world: i64) -> bool {
+    var pc: i64 = es.tmpls[t].code_start;
+    loop {
+        match es.code[pc] as i64 {
+            OP_DECL_GVAR => {
+                if es.global_lex.contains(lex_key(world, code_operand(es, pc + 1))) { return false; }
+                pc += 2;
+            },
+            OP_CONST => {
+                if es.code[pc + 2] as i64 != OP_DECL_GLEX { return true; }
+                let name = code_operand(es, pc + 3) >> 1;
+                if es.global_lex.contains(lex_key(world, name)) || fixed_global(es, world, name) { return false; }
+                pc += 4;
+            },
+            OP_CLOSURE => {
+                if es.code[pc + 2] as i64 != OP_SET_GLOBAL || code_operand(es, pc + 4) != 2 { return true; }
+                if es.global_lex.contains(lex_key(world, code_operand(es, pc + 3))) { return false; }
+                pc += 6;
+            },
+            _ => { return true; },
+        }
+    }
+    return true;
+}
+// Whether eval of the same text would keep some of its names to itself.
+fn script_owns_names(es: const Es&, t: i64) -> bool {
+    if (es.tmpls[t].flags & TF_STRICT) != 0 { return true; }
+    var pc: i64 = es.tmpls[t].code_start;
+    while es.code[pc] as i64 == OP_DECL_GVAR { pc += 2; }
+    return es.code[pc] as i64 == OP_CONST && es.code[pc + 2] as i64 == OP_DECL_GLEX;
+}
 fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i64 {
     c.base = p.base;
     init_compiler_atoms(es);
+    init_checks(c, es);
     let fr = p.funcs[fi];
     let t = es.tmpls.len;
     es.tmpls.push(Tmpl { world: es.compile_world as i32 });
@@ -3625,21 +4163,47 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
     for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], tmp_s); }
     let gmark = c.names.len;
     var bi = c.scopes[tmp_s].first_bind;
-    while bi >= 0 { c.names.push(c.binds[bi].name); bi = c.binds[bi].next_bind; }
-    for gi in gmark..c.names.len { emit1(c, OP_DECL_GVAR, c.names[gi]); }
-    c.names.resize(gmark, 0);
     // lexical top-level declarations become global lexical bindings
     let lex_s = push_scope(c, true, false);
-    collect_lexical(c, p, fr.body, fr.nbody, lex_s, false);
-    bi = c.scopes[lex_s].first_bind;
-    while bi >= 0 { c.names.push(c.binds[bi].name); bi = c.binds[bi].next_bind; }
-    for gi in gmark..c.names.len { emit(c, OP_UNDEF); emit1(c, OP_DECL_GLEX, c.names[gi]); }
+    collect_lexical(c, p, es, fr.body, fr.nbody, lex_s, true);
+    c.lex_scope = lex_s;
+    let world = es.compile_world;
+    while bi >= 0 {
+        let b = c.binds[bi];
+        bi = b.next_bind;
+        let x = scope_find(c, lex_s, b.name);
+        if x >= 0 && c.binds[x].kind != BK_FUNC {
+            if b.soft != BS_ANNEX { already(c, es, b.name); }
+            continue;
+        }
+        if !es.redeclare && es.global_lex.contains(lex_key(world, b.name)) {
+            if b.soft != BS_ANNEX { already(c, es, b.name); }
+            c.once = true;
+            continue;
+        }
+        c.names.push(b.name);
+    }
+    for gi in gmark..c.names.len { emit1(c, OP_DECL_GVAR, c.names[gi]); }
     c.names.resize(gmark, 0);
+    bi = c.scopes[lex_s].first_bind;
+    while bi >= 0 {
+        let b = c.binds[bi];
+        bi = b.next_bind;
+        if !es.redeclare && es.global_lex.contains(lex_key(world, b.name)) { already(c, es, b.name); }
+        if b.kind == BK_FUNC { continue; }
+        if !c.trusted && fixed_global(es, world, b.name) { already(c, es, b.name); }
+        if c.trusted { emit(c, OP_UNDEF); }
+        else {
+            if c.tdz_const < 0 { c.tdz_const = es.consts.len; es.consts.push(PV_TDZ); }
+            emit1(c, OP_CONST, c.tdz_const);
+        }
+        emit1(c, OP_DECL_GLEX, b.name * 2 + (if b.kind == BK_CONST && !c.trusted { 1 } else { 0 }));
+    }
     pop_scope(c);
     pop_scope(c);
     // function declarations
     for i in fr.nbody {
-        let st = p.lists[fr.body + i];
+        let st = unlabel(p, p.lists[fr.body + i]);
         if p.nodes[st].k != N_FUNC_DECL { continue; }
         let f = p.nodes[st].a;
         let tt = compile_function(c, p, es, f);
@@ -3680,7 +4244,8 @@ fn compile_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, eval_mode: bool) -> i6
 fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> i64 {
     c.base = p.base;
     init_compiler_atoms(es);
-    let site = es.eval_sites[site_id];
+    init_checks(c, es);
+    let site = if site_id < 0 { EvalSite { start: 0, count: 0, max_hops: -1, strict: false } } else { es.eval_sites[site_id] };
     let fr = p.funcs[fi];
     let strict = site.strict || (fr.flags & FN_STRICT) != 0;
     let t = es.tmpls.len;
@@ -3701,18 +4266,26 @@ fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> 
         for k in site.start..(site.start + site.count) {
             let eb = es.eval_binds[k];
             let target_s = base_s + (site.max_hops - eb.hops);
-            let bid = add_bind(c, target_s, Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported });
+            let bid = add_bind(c, target_s, Binding { name: eb.name, slot: eb.slot, kind: eb.kind, scope: target_s, imported: eb.imported, tdz: if eb.tdz { TDZ_MAYBE } else { TDZ_DONE } });
+            if eb.tdz { c.scopes[target_s].tdz_at = 0; }
+            if eb.never { c.binds[bid].tdz = TDZ_NEVER; }
+            if eb.arg >= 0 {
+                c.binds[bid].arg = eb.arg;
+                c.scopes[target_s].arg_slot = eb.arg_slot;
+                c.scopes[target_s].arg_load = eb.arg_load;
+            }
             bind_map_note(c, target_s, eb.name, bid);
         }
     }
     let frame_s = push_scope(c, strict, true);
     if strict {
         for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], frame_s); }
-        collect_lexical(c, p, fr.body, fr.nbody, frame_s, true);
+        collect_lexical(c, p, es, fr.body, fr.nbody, frame_s, true);
     } else {
-        collect_lexical(c, p, fr.body, fr.nbody, frame_s, false);
+        collect_lexical(c, p, es, fr.body, fr.nbody, frame_s, false);
     }
     c.fctx[c.fctx.len - 1].scope = frame_s;
+    tdz_begin(c, es, frame_s);
     if !strict {
         let tmp_s = push_scope(c, true, false);
         for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], tmp_s); }
@@ -3722,13 +4295,14 @@ fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> 
         for g in gnames {
             let _h, _sl, ex = resolve(c, g);
             if ex < 0 { emit1(c, OP_DECL_GVAR, g); }
+            else if c.binds[ex].kind == BK_LET || c.binds[ex].kind == BK_CONST || c.binds[ex].kind == BK_CLASS { already(c, es, g); }
         }
     }
     if strict {
         hoist_functions(c, p, es, fr.body, fr.nbody);
     } else {
         for i in fr.nbody {
-            let st = p.lists[fr.body + i];
+            let st = unlabel(p, p.lists[fr.body + i]);
             if p.nodes[st].k != N_FUNC_DECL { continue; }
             let f = p.nodes[st].a;
             let tt = compile_function(c, p, es, f);
@@ -3752,6 +4326,7 @@ fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> 
     }
     emit(c, OP_RETURN);
     es.tmpls[t].nslots = c.scopes[frame_s].nslots as i32;
+    tdz_end(c, frame_s);
     pop_scope(c);
     for _h in nhops { pop_scope(c); }
     pop_scope(c);
@@ -3771,6 +4346,7 @@ fn compile_eval_script(c: Cs&, p: const Ps&, es: Es&, fi: i64, site_id: i64) -> 
 fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
     c.base = p.base;
     init_compiler_atoms(es);
+    init_checks(c, es);
     let fr = p.funcs[fi];
     let t = es.tmpls.len;
     es.tmpls.push(Tmpl { world: es.compile_world as i32 });
@@ -3804,13 +4380,16 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         bind_map_note(c, s, m.local, id);
     }
     for i in fr.nbody { collect_vars(c, p, es, p.lists[fr.body + i], s); }
-    collect_lexical(c, p, fr.body, fr.nbody, s, true);
+    collect_lexical(c, p, es, fr.body, fr.nbody, s, true);
     init_resources(c, es, s);
+    tdz_begin(c, es, s);
     hoist_functions(c, p, es, fr.body, fr.nbody);
     emit(c, OP_NEW_ARRAY);
     let body = compile_function(c, p, es, p.funcs.len - 1);
     emit1(c, OP_CLOSURE, body);
     emit(c, OP_ARRAY_PUSH);
+    // Another module can read an export before the body has run.
+    tdz_set(c, s, TDZ_DONE, TDZ_MAYBE);
     for x in p.exps {
         if x.get < 0 { continue; }
         let g = compile_function(c, p, es, x.get);
@@ -3818,6 +4397,7 @@ fn compile_module(c: Cs&, p: const Ps&, es: Es&, fi: i64) -> i64 {
         emit(c, OP_ARRAY_PUSH);
     }
     emit(c, OP_RETURN);
+    tdz_end(c, s);
     pop_scope(c);
     let start = code_done(c, es, mark, marks);
     c.fctx.pop();

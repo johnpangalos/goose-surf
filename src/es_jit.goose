@@ -1356,7 +1356,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                         if ok { res_pv = val_pack(v); }
                     } else if gl_slot >= 0 {
                         let u = es.env_vals[gl_slot];
-                        if u == PV_TDZ { ok = throw_ref(es, "Cannot access variable before initialization"); }
+                        if u == PV_TDZ { ok = throw_tdz(es, name); }
                         else { res_pv = u; }
                     } else {
                         let found, ok2 = has_property(es, global, name);
@@ -1370,7 +1370,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                     }
                 } else if gl_slot >= 0 {
                     let u = es.env_vals[gl_slot];
-                    if u == PV_TDZ { ok = throw_ref(es, "Cannot access variable before initialization"); }
+                    if u == PV_TDZ { ok = throw_tdz(es, name); }
                     else {
                         res_pv = u;
                         ic_kind = 1;
@@ -1439,8 +1439,8 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                         ok = set_on(es, alone, name, v, v_obj(alone));
                     } else { put_prop(es, alone, name, v, PF_DEFAULT); }
                 } else if gl_slot >= 0 {
-                    es.env_vals[gl_slot] = val_pack(v);
-                    if world_off(w) == 0 {
+                    if mode == 1 || lex_writable(es, lk, gl_slot, name) { es.env_vals[gl_slot] = val_pack(v); } else { ok = false; }
+                    if ok && world_off(w) == 0 {
                         ic_kind = 1;
                         ic_idx = gl_slot;
                     }
@@ -1594,12 +1594,10 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 let kind = req[1];
                 if kind == 0 { ok = throw_range(es, "Maximum call stack size exceeded"); }
                 else if kind == 1 {
-                    if req[2] == A_THIS_PSEUDO { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
-                    else { ok = throw_ref(es, "Cannot access variable before initialization"); }
+                    ok = throw_tdz(es, req[2]);
                 }
                 else if kind == 2 { ok = throw_ref(es, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"); }
                 else if kind == 3 { ok = throw_type(es, "Assignment to constant variable."); }
-                else if kind == 4 { ok = throw_not_defined(es, req[2]); }
                 else { ok = throw_type(es, "TypeError"); }
             },
             JIT_REQ_DEFINE_FIELD => {
@@ -1721,13 +1719,13 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 if own(es, global, name) < 0 { add_prop(es, global, name, v_undef(), PF_ENUM | PF_WRITE); }
             },
             JIT_REQ_DECL_GLEX => {
-                let name = req[1];
+                let name = req[1] >> 1;
                 let v = val_unpack(req[2] as! u64);
                 let w = req[3];
                 let lk = lex_key(w, name);
-                let existing = es.global_lex.get(lk);
-                if existing { es.env_vals[existing] = val_pack(v); }
-                else {
+                es.global_const.remove(lk);
+                if (req[1] & 1) != 0 { es.global_const.insert(lk, true); }
+                if !es.global_lex.contains(lk) {
                     var slot: i64 = 0;
                     if es.jit_live_env_vals >= 0 && es.jit_live_env_vals < es.env_vals.len {
                         slot = es.jit_live_env_vals;
@@ -1814,7 +1812,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 if ok && !found {
                     if gl_slot >= 0 {
                         let u = es.env_vals[gl_slot];
-                        if u == PV_TDZ { ok = throw_ref(es, "Cannot access variable before initialization"); }
+                        if u == PV_TDZ { ok = throw_tdz(es, name); }
                         else { v = val_unpack(u); }
                     } else {
                         let has, ok2 = has_property(es, global, name);

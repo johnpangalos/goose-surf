@@ -1690,7 +1690,9 @@ recursive fn eval_str(es: Es&, sid: i64, pre: const u8[:], post: const u8[:]) ->
     return eval_command(es, v_undef(), sid, pre, post);
 }
 recursive fn eval_command(es: Es&, request: Val, sid: i64, pre: const u8[:], post: const u8[:]) -> Val, bool {
+    es.redeclare = request.k == VK_OBJ && param_true(es, request, "replMode");
     let t = compile_str(es, sid, pre, post, false);
+    es.redeclare = false;
     if t < 0 { return v_undef(), false; }
     return run_template(es, request, t);
 }

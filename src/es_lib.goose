@@ -118,6 +118,7 @@ fn es_init(es: Es&) {
     A_SYMBOL = atom(es, "symbol");
     A_BIGINT = atom(es, "bigint");
     A_ARGUMENTS = atom(es, "arguments");
+    A_EVAL = atom(es, "eval");
     A_CALLEE = atom(es, "callee");
     A_INDEX = atom(es, "index");
     A_INPUT = atom(es, "input");
@@ -1010,6 +1011,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
         var sf: i64 = if d[5].k == VK_OBJ { d[5].r } else { -1 };
         if el_existing {
             // convert element into a named accessor: rare; store as named prop
+            unshare_arg(es, o, index, el_get(es, o, index));
             el_set(es, o, str_index(es, key), v_hole());
         }
         var p = own(es, o, key);
@@ -1040,7 +1042,7 @@ recursive fn apply_descriptor(es: Es&, o: i64, key: i64, d: Val[6]) -> bool, boo
             el_set(es, o, index, v);
             return true, true;
         }
-        if el_existing { el_set(es, o, index, v_hole()); }
+        if el_existing { unshare_arg(es, o, index, v); el_set(es, o, index, v_hole()); }
     }
     let p = own(es, o, key);
     if p >= 0 {
@@ -1076,6 +1078,7 @@ fn freeze_obj(es: Es&, o: i64, freeze: bool) {
         es.props[p].flags = fl as u8;
         p = es.props[p].next;
     }
+    if freeze && es.objs[o].cls == OC_ARGUMENTS { for i in min(es.objs[o].el_len as i64, 31) { unshare_arg(es, o, i, el_get(es, o, i)); } }
     if freeze && has_elements(es, o) { es.objs[o].pv = pv_tag(VK_BOOL, 0); }
 }
 fn is_frozen(es: Es&, o: i64, check_write: bool) -> bool {

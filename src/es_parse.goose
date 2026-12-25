@@ -1260,7 +1260,7 @@ fn binding_ident(p: Ps&, es: Es&) -> i64 {
     next(p, es);
     let id = node(p, N_IDENT, pos);
     p.nodes[id].a = a as i32;
-    if a == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
+    note_name(p, a);
     return id;
 }
 
@@ -2462,7 +2462,7 @@ recursive fn parse_primary(p: Ps&, es: Es&) -> i64 {
         next(p, es);
         let id = node(p, N_IDENT, pos);
         p.nodes[id].a = a as i32;
-        if a == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
+        note_name(p, a);
         return id;
     }
     if t == T_EOF { ps_error(p, "Unexpected end of input"); }
@@ -2555,6 +2555,39 @@ recursive fn parse_block_body(p: Ps&, es: Es&) -> i64, i64 {
     return take_list(p, mark);
 }
 
+// The statement of an if, loop, with or label, which can't be a declaration.
+recursive fn parse_substatement(p: Ps&, es: Es&, function: bool) -> i64 {
+    if p.tok.t == T_IDENT && !p.tok.escaped {
+        let kw = p.tok.kw;
+        if kw == KW_LET && let_starts_decl(p, es) {
+            let pos = p.tok.start;
+            let st = save(p);
+            next(p, es);
+            let name = p.tok.nl && !is_p(p, P_LBRACK);
+            restore(p, st);
+            if name {
+                let e = parse_expression(p, es);
+                semicolon(p, es);
+                return node2(p, N_EXPR, pos, e, -1);
+            }
+        }
+        if kw == KW_CONST || kw == KW_CLASS || kw == KW_LET && let_starts_decl(p, es) || (kw == KW_FUNCTION && !function) {
+            ps_error(p, "Lexical declaration cannot appear in a single-statement context");
+        } else if kw == KW_ASYNC {
+            let st = save(p);
+            next(p, es);
+            if is_kw_code(p, KW_FUNCTION) && !p.tok.nl { ps_error(p, "Async functions can only be declared at the top level or inside a block."); }
+            else { restore(p, st); }
+        }
+    }
+    let pos = p.tok.start;
+    let s = parse_statement(p, es);
+    if s < 0 || p.nodes[s].k != N_FUNC_DECL { return s; }
+    // As if it was in a block.
+    p.stk.push(s);
+    let list, n = take_list(p, p.stk.len - 1);
+    return node2(p, N_BLOCK, pos, list, n);
+}
 recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
     let allow_using = p.allow_using;
     p.allow_using = false;
@@ -2606,9 +2639,9 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 expect(p, es, P_LPAREN);
                 let test = parse_expression(p, es);
                 expect(p, es, P_RPAREN);
-                let cons = parse_statement(p, es);
+                let cons = parse_substatement(p, es, !p.strict);
                 var alt: i64 = -1;
-                if is_kw_code(p, KW_ELSE) { next(p, es); alt = parse_statement(p, es); }
+                if is_kw_code(p, KW_ELSE) { next(p, es); alt = parse_substatement(p, es, !p.strict); }
                 return node3(p, N_IF, pos, test, cons, alt);
             }
             if kw == KW_RETURN {
@@ -2623,12 +2656,12 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 expect(p, es, P_LPAREN);
                 let test = parse_expression(p, es);
                 expect(p, es, P_RPAREN);
-                let body = parse_statement(p, es);
+                let body = parse_substatement(p, es, false);
                 return node2(p, N_WHILE, pos, test, body);
             }
             if kw == KW_DO {
                 next(p, es);
-                let body = parse_statement(p, es);
+                let body = parse_substatement(p, es, false);
                 expect_kw_code(p, es, KW_WHILE);
                 expect(p, es, P_LPAREN);
                 let test = parse_expression(p, es);
@@ -2720,7 +2753,7 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
                 expect(p, es, P_LPAREN);
                 let obj = parse_expression(p, es);
                 expect(p, es, P_RPAREN);
-                let body = parse_statement(p, es);
+                let body = parse_substatement(p, es, false);
                 p.fn_scan = p.fn_scan | 1;
                 return node2(p, N_WITH, pos, obj, body);
             }
@@ -2745,7 +2778,11 @@ recursive fn parse_statement(p: Ps&, es: Es&) -> i64 {
             next(p, es);
             if is_p(p, P_COLON) {
                 next(p, es);
-                let body = parse_statement(p, es);
+                if is_kw_code(p, KW_FUNCTION) && !p.strict {
+                    let f = parse_statement(p, es);
+                    return node2(p, N_LABELED, pos, a, f);
+                }
+                let body = parse_substatement(p, es, false);
                 return node2(p, N_LABELED, pos, a, body);
             }
             restore(p, st);
@@ -2789,13 +2826,19 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
             else if p.nodes[init].c != 1 { ps_error(p, "Invalid left-hand side in for-of loop: Must have a single binding."); }
             else if p.nodes[p.lists[p.nodes[init].b]].b >= 0 { ps_error(p, "for-of loop variable declaration may not have an initializer."); }
         }
+        if init >= 0 && p.nodes[init].k == N_VAR && !init_is_using {
+            let decl = p.nodes[init];
+            let first = p.nodes[p.lists[decl.b]];
+            if decl.c != 1 { ps_error(p, "Invalid left-hand side in for-loop: Must have a single binding."); }
+            else if first.b >= 0 && (is_of || p.strict || decl.a != 0 || p.nodes[first.a].k != N_IDENT) { ps_error(p, "for-loop variable declaration may not have an initializer."); }
+        }
         next(p, es);
         var left = init;
         if p.nodes[init].k != N_VAR { left = to_pattern(p, init, false); }
         var right: i64 = -1;
         if is_of { right = parse_assign(p, es); } else { right = parse_expression(p, es); }
         expect(p, es, P_RPAREN);
-        let body = parse_statement(p, es);
+        let body = parse_substatement(p, es, false);
         var k = N_FOR_IN;
         if is_of { k = N_FOR_OF; }
         let id = node3(p, k, pos, left, right, body);
@@ -2815,7 +2858,7 @@ recursive fn parse_for(p: Ps&, es: Es&, pos: i64) -> i64 {
     var update: i64 = -1;
     if !is_p(p, P_RPAREN) { update = parse_expression(p, es); }
     expect(p, es, P_RPAREN);
-    let body = parse_statement(p, es);
+    let body = parse_substatement(p, es, false);
     let id = node3(p, N_FOR, pos, init, test, update);
     p.nodes[id].d = body as i32;
     return id;
@@ -2915,6 +2958,11 @@ fn parse_import(p: Ps&, es: Es&) {
     semicolon(p, es);
 }
 fn A_DEFAULT_NAME(es: Es&) -> i64 { return atom(es, "default"); }
+// Text given to eval can use the function's arguments object and make closures.
+fn note_name(p: Ps&, a: i64) {
+    if a == A_ARGUMENTS { p.fn_scan = p.fn_scan | 2; }
+    if a == A_EVAL { p.fn_scan = p.fn_scan | 3; }
+}
 // Export the local binding `local` as `name`.
 fn export_local(p: Ps&, name: i64, local: i64, pos: i64) {
     let x = node(p, N_IDENT, pos);

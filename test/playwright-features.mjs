@@ -1538,6 +1538,55 @@ T.textInTask = async ({page}) => {
   assert.deepEqual(got, [4388890, 5177780, 600000, 0, true]);
 };
 
+// Names that clash are syntax errors, also between two scripts of a page.
+T.nameClashes = async ({page}) => {
+  const got = await page.evaluate(() => {
+    const parse = s => { try { Function(s); return 'ok'; } catch (e) { return e.name; } };
+    const bad = ['let a;let a', 'let a;var a', 'var a;const a=1', 'let a;{var a}', 'try{}catch(z){let z}', 'try{}catch([z]){var z}',
+      'switch(1){case 0:let a;case 1:let a}', 'for(let a;;){var a}', '(function(a){let a})', '(a,a)=>1', 'class a{}let a',
+      'if(1)let a', 'L:L:;', '"use strict";{function a(){}function a(){}}'];
+    const good = ['var a;var a', 'try{}catch(z){var z}', 'try{}catch(z){{let z}}', '{function a(){}function a(){}}', 'let a;{let a}',
+      '(function(a,a){var a;function a(){}})', 'switch(1){case 0:let a;case 1:{let a}}', 'let a;(function(){var a})', 'var arguments'];
+    const script = s => {
+      let r = 'ok'; const h = e => { r = e.error?.name ?? e.message; e.preventDefault(); };
+      addEventListener('error', h); const e = document.createElement('script'); e.textContent = s; document.body.append(e);
+      removeEventListener('error', h); return r;
+    };
+    return [bad.filter(s => parse(s) !== 'SyntaxError'), good.filter(s => parse(s) !== 'ok'),
+      ['let n1=1;const n2=2;var n3', 'let n1', 'var n2', 'let n3', 'n2=3', 'n1=4;var n4=1;let n4', 'globalThis.seen=[n1,n2,typeof n4]'].map(script), globalThis.seen];
+  });
+  assert.deepEqual(got, [[], [], ['ok', 'SyntaxError', 'SyntaxError', 'SyntaxError', 'TypeError', 'SyntaxError', 'ok'], [1, 2, 'undefined']]);
+};
+
+// Reading a let, const or class before its line throws, cold and in compiled code.
+T.earlyReads = async ({page}) => {
+  const got = await page.evaluate(() => {
+    const programs = ['a;let a=1', 'typeof a;let a', 'a=1;let a', 'let a=a', 'const f=()=>a;f();let a=1', '{(()=>a)();const a=1}',
+      'switch(1){case 0:let a;case 1:a}', 'for(const a of [a]);', 'class A extends A{}', 'eval("a");let a', '(function(x=y,y){})()',
+      'let f;for(let i=0;i<3000;i++){if(i===2999)f=1;if(f)a;let a=i}', 'const f=()=>a;for(let i=0;i<3000;i++)try{f()}catch(e){if(i===2999)throw e}let a=1'];
+    const fine = ['let a;return a', 'const f=()=>a;let a=2;return f()', 'let s=0;const f=()=>a;let a=1;for(let i=0;i<3000;i++)s+=f();return s',
+      'return typeof nothing', 'class A{static b=A.name}return A.b', 'let r=[];for(let i=0;i<3;i++)r.push(()=>i);return r.map(f=>f()).join()'];
+    const run = s => { try { return String(Function(s)()); } catch (e) { return e.name; } };
+    return [programs.filter(s => run(s) !== 'ReferenceError'), fine.map(run)];
+  });
+  assert.deepEqual(got, [[], ['undefined', '2', '3000', 'undefined', 'A', '0,1,2']]);
+};
+
+// Sloppy functions share their simple parameters with `arguments`.
+T.sharedArguments = async ({page}) => {
+  const got = await page.evaluate(() => {
+    const run = s => { try { return JSON.stringify(Function(s)()); } catch (e) { return e.name; } };
+    return ['return (function(a,b){arguments[0]=5;b=6;return [a,arguments[1]]})(1,2)', 'return (function(a,b){b=6;return [arguments.length,arguments[1]??0]})(1)',
+      'return (function(a){"use strict";arguments[0]=5;return a})(1)', 'return (function(a,b=1){arguments[0]=5;return a})(1)',
+      'return (function(a){delete arguments[0];arguments[0]=5;return a})(1)', 'return (function(a){const f=()=>{a++;return arguments[0]};return [f(),f()]})(1)',
+      'return (function(a){Object.defineProperty(arguments,"0",{value:7,writable:false});a=8;return [a,arguments[0]]})(1)',
+      'return (function(a){const o=arguments;arguments=[9];o[0]=4;return [a,arguments[0]]})(1)', 'return (function(a){eval("arguments[0]=3");return a})(1)',
+      'return (function(a){for(let i=0;i<3000;i++){arguments[0]+=1;a+=1}return [a,arguments[0]]})(0)', 'return (function(a,a){a=8;return [...arguments]})(1,2)',
+      'return (function f(){f=1;return typeof f})()', '"use strict";return (function f(){f=1})()'].map(run);
+  });
+  assert.deepEqual(got, ['[5,6]', '[1,0]', '1', '1', '1', '[2,3]', '[8,7]', '[4,9]', '3', '[6000,6000]', '[1,8]', '"function"', 'TypeError']);
+};
+
 // The same for functions that are called again and again, or call themselves.
 T.garbageInCalls = async ({page}) => {
   const parts=[
