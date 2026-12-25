@@ -1907,8 +1907,10 @@ jobs:
           KS_HOST=out/ks-serve timeout 60s node test/many-frames.mjs
           timeout 60s node test/focus-order.mjs
           timeout 60s node test/details.mjs
+          timeout 60s node test/modules.mjs
           KS_HOST=out/ks-serve timeout 60s node test/focus-order.mjs
           KS_HOST=out/ks-serve timeout 60s node test/details.mjs
+          KS_HOST=out/ks-serve timeout 60s node test/modules.mjs
           timeout 60s node test/view-transitions.mjs
           KS_HOST=out/ks-serve timeout 60s node test/view-transitions.mjs
           timeout 60s node test/base-select.mjs

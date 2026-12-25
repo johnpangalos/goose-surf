@@ -465,14 +465,19 @@ const errorPlace = e => {
   try { m = e && typeof e === 'object' && typeof e.stack === 'string' && /^\s+at (?:[^\n]* \()?([^\n(]*):(\d+):(\d+)\)?$/m.exec(e.stack); } catch {}
   return m ? [m[1] === '<anonymous>' ? '' : m[1], +m[2], +m[3]] : $.thrownAt() || ['', 0, 0];
 };
-const report = (e, explicit = false) => {
+// Scripts of other sites that ran without their leave to read them.
+const mutedURLs = new Set();
+const report = (e, explicit = false, place = null) => {
   if (K.reporting) return;
   K.reporting = true;
   try {
-    const at = explicit ? $.thrownAt(e, true) : errorPlace(e);
+    // What went wrong in another site's script is not for the page to know.
+    const from = place || (explicit ? $.thrownAt(e, true) : errorPlace(e));
+    const muted = !explicit && !place && ($.scriptHost(true) & 1 || mutedURLs.has(from[0]));
+    const at = muted ? ['', 0, 0] : from;
     const message = explicit ? (at[3] ?? String(e)) :
       e && e.message !== undefined ? (e.name || 'Error') + ': ' + e.message : String(e);
-    const ev = new ErrorEvent('error', { cancelable: true, message: 'Uncaught ' + message, filename: at[0] || K.url || '', lineno: at[1], colno: at[2], error: e });
+    const ev = new ErrorEvent('error', { cancelable: true, message: muted ? 'Script error.' : 'Uncaught ' + message, filename: muted ? '' : at[0] || K.url || '', lineno: at[1], colno: at[2], error: muted ? null : e });
     ev[EV].trusted = true;
     ev[EV].deferCheckpoint = true;
     dispatch(G, ev);
@@ -505,6 +510,7 @@ const inlineHandler = (node, type) => {
 };
 const inlineFunction = (node, type, src) => {
   const body = type === 'error' && (node === G || /^(body|frameset)$/.test($.name(node)));
+  $.scriptHost(0); // it belongs to the document
   const f = (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`);
   const form = node === G ? null : formOf(node);
   return f(document, form || {}, node === G ? {} : node);

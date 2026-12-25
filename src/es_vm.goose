@@ -80,6 +80,38 @@ fn source_place(es: Es&, pos: i64) -> i64, i64, i64 {
     if col < 4096 { col = 0; for i in from..pos { let b = es.src[i] as i64; if (b & 0xC0) != 0x80 { col += 1; if b >= 0xF0 { col += 1; } } } }
     return k, s.line + a, col + 1;
 }
+// The page's number for the script that a place in es.src belongs to. The
+// page keeps what an import() there needs to know, see scriptHost in
+// 4-modules.js. 0 is a script with nothing special to it.
+fn host_at(es: const Es&, pos: i64) -> i64 {
+    if pos < 0 { return 0; }
+    var lo: i64 = 0;
+    var hi = es.srcs.len;
+    while lo < hi { let m = (lo + hi) / 2; if es.srcs[m].start <= pos { lo = m + 1; } else { hi = m; } }
+    if lo == 0 || pos > es.srcs[lo - 1].end { return 0; }
+    return es.srcs[lo - 1].host;
+}
+// The number of the script that is running, past the page's own natives.
+// Each realm has its own numbers.
+fn running_host(es: const Es&, world: i64) -> i64 {
+    var i = es.fp - 1;
+    while i >= 0 {
+        let f = es.frames[i];
+        if !is_prelude(es, f.tmpl) {
+            if world_realm(f.world) != world_realm(world) { return 0; }
+            return host_at(es, code_pos(es, f.tmpl, f.pc));
+        }
+        i -= 1;
+    }
+    return 0;
+}
+// The number for source about to be compiled: what the page said, or that
+// of the script which asks (eval and Function).
+fn script_host(es: Es&, world: i64) -> i64 {
+    let said = es.src_host;
+    es.src_host = -1;
+    return if said >= 0 { said } else { running_host(es, world) };
+}
 // "url:line:column" of a place in es.src.
 fn push_place(es: Es&, out: u16[>..]&, pos: i64) {
     let k, line, col = source_place(es, pos);
@@ -2724,7 +2756,7 @@ fn compile_direct_eval(es: Es&, s_id: i64, site: i64, world: i64) -> i64 {
     es.src_url = -1;
     let url = source_url(es, start, es.src.len);
     es.src_url = prev_url;
-    es.srcs.push(Src { start: start, end: es.src.len, url: url, line: 1 });
+    es.srcs.push(Src { start: start, end: es.src.len, host: script_host(es, world), url: url, line: 1 });
     if p.err {
         es.script_literals.resize(unit.literals);
         es.thrown_pos = start + p.err_pos;
@@ -3711,6 +3743,7 @@ recursive fn slow_cond_jf(es: Es&, op: i64, s1: i64, s2: i64, fi: i64, pc: i64) 
     return if truthy(es, r) { 0 } else { 1 }, true;
 }
 recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i64, fi: i64, pc: i64, for_call: bool) -> bool {
+    es.frames[fi].pc = pc; // an error's stack reads it
     // Classic scripts lower dynamic import to a compiler-only identifier.
     // Look it up on this realm's prelude hooks, never on the Window or
     // worker object. Module code already captures its own base-URL binding.
@@ -3727,7 +3760,6 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     let wp = world_prop(es, world, name);
     if wp >= 0 {
         if (es.props[wp].flags & PF_ACCESSOR) != 0 {
-            es.frames[fi].pc = pc;
             let v, read = get(es, v_obj(world_iso(es, world)), name);
             if !read { return false; }
             push(es, v);
@@ -3770,7 +3802,6 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     let found, ok2 = has_property(es, global, name);
     if !ok2 { return false; }
     if !found { return throw_not_defined(es, name); }
-    es.frames[fi].pc = pc;
     let v, ok3 = get_from(es, global, name, v_obj(global));
     if !ok3 { return false; }
     push(es, v);

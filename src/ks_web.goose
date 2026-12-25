@@ -684,6 +684,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "cells", 1677);
     web_fn(es, o, "tabStops", 1678);
     web_fn(es, o, "openedDetails", 1679);
+    web_fn(es, o, "scriptHost", 1680);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -2546,7 +2547,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1473 {
-        // module(source): [function, requests, imports, exports, async], see
+        // module(source, url, line, notify, host): [function, requests, imports, exports, async], see
         // compile_module_source
         let sid = web_str(es, a0);
         let start = es.src.len;
@@ -2554,6 +2555,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
+        let host = arg(es, ab, argc, 4);
+        if host.k == VK_NUM { es.src_host = host.n as! i64; }
         let file = es.srcs.len;
         let world = world_make(realm_now(es), 0);
         es.compile_world = world;
@@ -2705,6 +2708,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             el_push(es, l, v_str(message));
         }
         return v_obj(l), true;
+    }
+    if id == 1680 {
+        // scriptHost(): the number of the running script. scriptHost(true):
+        // of the one that threw last. scriptHost(n): the source compiled next
+        // belongs to script n.
+        if a0.k == VK_NUM { es.src_host = a0.n as! i64; return v_undef(), true; }
+        return v_int(if truthy(es, a0) { host_at(es, es.thrown_pos) } else { running_host(es, world_make(realm_now(es), 0)) }), true;
     }
     if id == 1572 { // top(node, on, source): update the top layer and optional popover invoker
         let n = node_of(es, a0);
@@ -2994,13 +3004,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1438 { return v_bool(node_of(es, a0) >= 0), true; }
     if id == 1440 { host_post(es, web_str(es, a0), web_str(es, a1)); return v_undef(), true; }
     if id == 1441 {
-        // run(source): evaluate as a global script
+        // run(source, url, line, notify, host): evaluate as a global script
         let sid = web_str(es, a0);
         let start = es.src.len;
         let su = es.strs[sid];
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
+        let host = arg(es, ab, argc, 4);
+        if host.k == VK_NUM { es.src_host = host.n as! i64; }
         let file = es.srcs.len;
         let script, world = compile_global(es, start, end);
         if script < 0 {

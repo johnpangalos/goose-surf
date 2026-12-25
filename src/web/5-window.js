@@ -1231,7 +1231,7 @@ K.link = (n, parsed) => {
     let url;
     try { url = new URL(h, K.baseURL()).href; } catch { return; }
     if (!allowed(n, 'script', url)) { setTimeout(() => fireSimple(n, 'error'), 0); return; }
-    const m = K.fetchModule(url);
+    const m = K.fetchModule(url, undefined, scriptOptions(n), $.attr(n, 'integrity') ?? undefined);
     if (m.loaded) m.loaded.then(() => {
       if ($.connected(n) && n[PRELOADED] === sig) fireSimple(n, m.failure ? 'error' : 'load');
     });
@@ -1708,7 +1708,7 @@ const allowed = (n, kind, url) => {
     const list = p.get(name), nonce = n && $.attr(n, 'nonce');
     if (!n && list.some(s => /^'(nonce-.*|strict-dynamic)'$/.test(s))) continue;
     if (nonce && list.includes(`'nonce-${nonce}'`)) continue;
-    if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text: $.text(n) }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
+    if (url === undefined && list.some(s => { const m = /^'sha(256|384|512)-(.+)'$/.exec(s); return m && K.ask('hash', { bits: m[1], text: kind === 'script' ? childText(n) : $.text(n) }).hash === m[2].replace(/-/g, '+').replace(/_/g, '/'); })) continue;
     const strict = list.some(s => /^'(nonce|sha\d+)-/.test(s));
     if (url === undefined ? list.includes("'unsafe-inline'") && !strict : list.some(s => sourceAllows(s, new URL(url)))) continue;
     const what = url === undefined ? (kind === 'script' ? 'execute inline script' : 'apply inline style') : `load the ${kind === 'script' ? 'script' : 'stylesheet'} '${url}'`;
@@ -1751,6 +1751,13 @@ let importSeq = 0;
 // ------------------------------------------------------------ scripts
 K.pending = 0;
 const LINE = $.symbol('line');
+const trimmed = v => lc(v.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''));
+// An old way to say when a script runs. Only what comes to "now" still does.
+const forLater = n => {
+  if ($.ns(n)) return false;
+  const target = $.attr(n, 'for'), event = $.attr(n, 'event');
+  return target !== null && event !== null && (trimmed(target) !== 'window' || !/^onload(\(\))?$/.test(trimmed(event)));
+};
 const isClassic = n => {
   const type = $.attr(n, 'type');
   if (type === null) {
@@ -1760,22 +1767,34 @@ const isClassic = n => {
     return isJsMime('text/' + lc(lang));
   }
   if (type === '') return true;
-  return isJsMime(lc(type.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')));
+  return isJsMime(trimmed(type));
 };
 const isModule = n => lc($.attr(n, 'type') || '') === 'module';
 const isImportMap = n => lc($.attr(n, 'type') || '') === 'importmap';
+// The URL of an external script, or null if what it says is not one.
+const scriptURL = n => { const src = scriptSource(n); if (src) try { return new URL(src, K.baseURL()).href; } catch {} return null; };
 const scriptSource = n => $.ns(n) === 1 ? $.attr(n, 'href') ?? $.attr(n, 'xlink:href') : $.attr(n, 'src');
-const runScript = (n, text, quiet) => {
+// How a script element's request is made. What the script imports goes the
+// same way, except that it always needs the other site's leave.
+const scriptOptions = n => {
+  const co = $.attr(n, 'crossorigin');
+  return { mode: co === null ? 'no-cors' : 'cors', credentials: co !== null && lc(co) === 'use-credentials' ? 'include' : 'same-origin', policy: referrerPolicy($.attr(n, 'referrerpolicy')) };
+};
+// Runs a classic script. For one from a URL, `r` is the response and
+// `options` how it was asked for.
+const runScript = (n, text, quiet, r, options) => {
   if (K.scriptsDisabled) return;
-  const src = scriptSource(n), line = src ? 1 : n[LINE] || 1;
-  let url = K.url;
-  if (src) try { url = new URL(src, K.baseURL()).href; } catch {}
+  const line = r ? 1 : n[LINE] || 1, base = K.baseURL();
+  const url = r ? r.asked : K.url;
   const prev = K.currentScript, q = K.quiet;
   K.currentScript = $.kind($.root(n)) === 11 ? null : n;
   K.quiet = quiet;
-  try { $.run(text, url, line, rememberScript); }
+  if (r?.muted) mutedURLs.add(url);
+  else if (mutedURLs.size) mutedURLs.delete(url);
+  try { $.run(text, url, line, rememberScript, scriptHost(r ? r.redirected && r.url || url : base, options || scriptOptions(n), !!r?.muted)); }
   catch (e) { report(e); }
   finally { K.currentScript = prev; K.quiet = q; }
+  if (r) $.checkpoint(); // its load event comes after the jobs it queued
 };
 // A script is prepared for a particular document. Removing it from the
 // tree alone does not cancel it, but adoption into a different document
@@ -1787,28 +1806,32 @@ const scriptJob = (n, job) => {
 // Loads a module script's graph; run() gets a function that evaluates it.
 const moduleScript = (n, run) => {
   const src = scriptSource(n);
-  const owner = document;
-  let url;
-  // Ordered and deferred scripts wait for this one, so it still takes its turn.
-  if (src !== null) try { url = new URL(src, K.baseURL()).href; } catch { setTimeout(() => run(scriptJob(n, () => fireSimple(n, 'error'))), 0); return; }
+  const url = src === null ? undefined : scriptURL(n);
   if (!allowed(n, 'script', url)) { run(scriptJob(n, () => fireSimple(n, 'error'))); return; }
   K.pending++;
-  const failed = f => { if (f.fetch) fireSimple(n, 'error'); else report(f.e || f); };
-  (async () => {
-    let go = () => {};
-    try {
-      const m = src === null ? inlineModule($.text(n), n[LINE] || 1) : fetchModule(url);
-      await loadGraph(m);
-      go = () => {
-        const done = () => { if (src !== null) fireSimple(n, 'load'); };
-        try { const wait = runModule(m); if (wait) wait.then(done, e => { report(e); done(); }); else done(); } catch (e) { report(e); done(); }
-      };
-    } catch (f) { go = () => failed(f); }
-    run(() => { if (docOf(n) === owner) go(); });
-    K.settle();
-  })();
+  const m = src === null ? inlineModule(childText(n), n[LINE] || 1, scriptOptions(n)) : fetchModule(url, undefined, scriptOptions(n), $.attr(n, 'integrity') ?? undefined);
+  const ran = () => { $.checkpoint(); if (src !== null) fireSimple(n, 'load'); };
+  // The jobs it queued before it failed come first.
+  const failed = e => { const place = errorPlace(e); Promise.reject(e).catch(() => report(e, false, place)); };
+  // In a task of its own, whether or not there was anything to wait for.
+  const ready = job => queueTask(() => { run(scriptJob(n, job)); K.settle(); });
+  loadGraph(m).then(() => ready(() => {
+    // The load event does not wait for a top-level await.
+    try { evalModule(m)?.catch(e => report(e)); } catch (e) { failed(e); }
+    ran();
+  }), f => ready(() => { if (f.fetch) fireSimple(n, 'error'); else { report(f.e, false, f.at); ran(); } }));
 };
-const fetchScript = (n, cb) => { let url; try { url = new URL(scriptSource(n), K.baseURL()).href; } catch { setTimeout(() => cb(null), 0); return; } if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; } K.pending++; const done = r => { cb(!r.error && r.status < 400 ? r.body || '' : null); K.settle(); }, e = early.get(url); if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; } const mode = $.attr(n, 'crossorigin') === null ? 'no-cors' : 'cors'; const integrity = $.attr(n, 'integrity') || ''; loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode, integrity }, done); };
+// Gives cb the text of a classic script and the response, or null.
+const fetchScript = (n, options, cb) => {
+  const url = scriptURL(n);
+  if (!allowed(n, 'script', url)) { setTimeout(() => cb(null), 0); return; }
+  K.pending++;
+  const done = r => { r.asked = url; if (!r.error && r.status < 400) cb(r.body || '', r); else cb(null); K.settle(); };
+  const integrity = $.attr(n, 'integrity') || '', charset = $.attr(n, 'charset') || undefined;
+  const e = options.mode === 'no-cors' && !options.policy && !integrity && !charset && early.get(url);
+  if (e) { early.delete(url); if (e.result) Promise.resolve().then(() => done(e.result)); else e.then = done; return; }
+  loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, ...options, integrity, charset }, done);
+};
 // Scripts a page adds with async set to false run in the order it added them.
 let scriptOrder = [];
 const inOrder = () => {
@@ -1825,23 +1848,23 @@ K.script = n => {
   if (K.scriptsDisabled) return;
   const st = $.state(n);
   if (st & 16 || !$.connected(n) || docOf(n) !== document) return;
-  if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, st | 16); if (allowed(n, 'script')) K.importMap(childText(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
-  const src = scriptSource(n);
-  if (src === null && !$.text(n)) return;
+  const src = scriptSource(n), text = src === null ? childText(n) : '';
+  if (src === null && !text) return;
   hide(n, FORCE_ASYNC, forcedAsync(n));
   const ordered = $.name(n) === 'script' && !$.ns(n) && !n.async;
   $.setState(n, st | 16);
-  if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+  if (!isModule(n) && ($.attr(n, 'nomodule') !== null || forLater(n))) return;
+  if (src !== null && scriptURL(n) === null) { queueTask(() => fireSimple(n, 'error')); return; }
   if (isModule(n)) { moduleScript(n, ordered ? inOrder() : go => go()); return; }
-  if ($.attr(n, 'nomodule') !== null) return;
-  if (src === null) { if (allowed(n, 'script')) runScript(n, $.text(n)); return; }
+  if (src === null) { if (allowed(n, 'script')) runScript(n, text); return; }
   const owner = document;
-  const turn = ordered ? inOrder() : go => go();
-  fetchScript(n, t => turn(() => {
+  const turn = ordered ? inOrder() : go => go(), options = scriptOptions(n);
+  fetchScript(n, options, (t, r) => turn(() => {
     if (docOf(n) !== owner) return;
     if (t === null) { fireSimple(n, 'error'); return; }
-    runScript(n, t, true);
+    runScript(n, t, true, r, options);
     fireSimple(n, 'load');
   }));
 };
@@ -1951,15 +1974,16 @@ const settleParsed = () => {
 const parsedScript = n => {
   if (K.scriptsDisabled) return;
   if ($.state(n) & 16 || !$.connected(n)) return;
-  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap($.text(n)); return; }
+  if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap(childText(n)); return; }
   if (!isClassic(n) && !isModule(n)) return;
-  const src = scriptSource(n), later = $.attr(n, 'async') !== null;
-  if (src === null && !$.text(n)) return;
+  const src = scriptSource(n), later = $.attr(n, 'async') !== null, text = src === null ? childText(n) : '';
+  if (src === null && !text) return;
   $.setState(n, $.state(n) | 16);
   // A parser can still have an open element that another document
   // adopted before this script arrived.
   if (docOf(n) !== document) return;
-  if (src === '') { setTimeout(() => fireSimple(n, 'error'), 0); return; }
+  if (!isModule(n) && ($.attr(n, 'nomodule') !== null || forLater(n))) return;
+  if (src !== null && scriptURL(n) === null) { queueTask(() => fireSimple(n, 'error')); return; }
   if (isModule(n)) {
     if (later) { moduleScript(n, go => go()); return; }
     const job = { run: null };
@@ -1967,29 +1991,28 @@ const parsedScript = n => {
     moduleScript(n, go => { job.run = go; parse(); });
     return;
   }
-  if ($.attr(n, 'nomodule') !== null) return;
   if (src === null) {
     if (!allowed(n, 'script')) return;
-    const run = scriptJob(n, () => runScript(n, $.text(n)));
+    const run = scriptJob(n, () => runScript(n, text));
     if (K.sheets > 0) parser.wait = { get run() { return K.sheets > 0 ? null : run; } };
     else run();
     return;
   }
   const job = { run: null };
-  const owner = document;
-  const ready = t => () => {
+  const owner = document, options = scriptOptions(n);
+  const ready = (t, r) => () => {
     if (docOf(n) !== owner) return;
     if (t === null) fireSimple(n, 'error');
-    else { runScript(n, t, later); fireSimple(n, 'load'); }
+    else { runScript(n, t, later, r, options); fireSimple(n, 'load'); }
   };
   if (later) {
     awaitedScripts.add(n);
-    fetchScript(n, t => { awaitedScripts.delete(n); ready(t)(); });
+    fetchScript(n, options, (t, r) => { awaitedScripts.delete(n); ready(t, r)(); });
     return;
   }
   if ($.attr(n, 'defer') !== null) parser.deferred.push(job);
   else parser.wait = { get run() { return K.sheets > 0 ? null : job.run; } };
-  fetchScript(n, t => { job.run = ready(t); parse(); });
+  fetchScript(n, options, (t, r) => { job.run = ready(t, r); parse(); });
 };
 const runParsed = f => {
   const outer = parser.written;
@@ -2134,6 +2157,8 @@ K.documentChunk = r => {
 };
 // Scripts, stylesheets, and modulepreload links the page is sure to ask for are fetched side by side.
 const early = new Map(); // URL -> {result} or {then}
+// Attributes that change how a script is asked for.
+const ownRequest = /\b(integrity|crossorigin|referrerpolicy)\b/i;
 const fetchAhead = html => {
   if (policies.length || html.length < 32) return;
   const headRaw = html.length > 32768 ? html.slice(0, 32768) : html;
@@ -2172,7 +2197,7 @@ const fetchAhead = html => {
       } else if (!K.scriptsDisabled && !hasImportMap && rels.includes('modulepreload')) {
         const asM = /\bas\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attrs);
         const as = asM ? lc(asM[1] || asM[2] || asM[3]) : 'script';
-        if (as === 'script' || as === '') modUrls.push(url);
+        if ((as === 'script' || as === '') && !ownRequest.test(attrs)) modUrls.push(url);
       }
     }
     for (const url of modUrls) K.fetchModule(url);
@@ -2190,14 +2215,14 @@ const fetchAhead = html => {
     let url;
     try { url = new URL(src[1] || src[2] || src[3], base).href; } catch { continue; }
     if (/\btype\s*=\s*(?:"module"|'module'|module(?:\s|$))/i.test(m[1])) {
-      if (!hasImportMap && !/\bintegrity\b/i.test(m[1])) K.fetchModule(url);
+      if (!hasImportMap && !ownRequest.test(m[1])) K.fetchModule(url);
       continue;
     }
-    if (/\s(type|nomodule|async|integrity)\b/i.test(m[1])) continue;
+    if (/\s(type|nomodule|async|charset)\b/i.test(m[1]) || ownRequest.test(m[1])) continue;
     urls.add(url);
   }
   if (urls.size < 2) return;
-  for (const url of urls) { const e = { result: null, then: null }; early.set(url, e); loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null }, r => { if (e.then) e.then(r); else e.result = r; }); }
+  for (const url of urls) { const e = { result: null, then: null }; early.set(url, e); loadURL({ kind: 'script', url, method: 'GET', headers: [], body: null, mode: 'no-cors' }, r => { if (e.then) e.then(r); else e.result = r; }); }
 };
 // document.open, write and close.
 const clearDocumentListeners = (d, keepWindow = false) => {
@@ -2250,7 +2275,7 @@ K.open = (d, keepWindow = false) => {
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
-  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.openParsed(); K.showChoices(d); return; }
+  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.openParsed(); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); K.showChoices(d); return; }
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);

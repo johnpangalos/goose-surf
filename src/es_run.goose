@@ -12,7 +12,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
     if async_top { flags = FN_ASYNC; }
     let fi = parse_script(p, es, flags);
     es.scripts.push(unit);
-    es.srcs.push(Src { start: start, end: end, url: source_url(es, start, end), line: es.src_line });
+    es.srcs.push(Src { start: start, end: end, host: script_host(es, es.compile_world), url: source_url(es, start, end), line: es.src_line });
     es.src_url = -1;
     es.src_line = 1;
     if p.err {
@@ -43,6 +43,8 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
 // execution creates a fresh closure bound to the calling world.
 fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
     if es.hosted && end == es.src.len {
+        let host = script_host(es, es.compile_world);
+        es.src_host = host;
         var i = es.scripts.len;
         let lo = max(0, i - 32);
         while i > lo {
@@ -50,13 +52,14 @@ fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
             let unit = es.scripts[i];
             if unit.entry < 0 { continue; }
             let file = es.srcs[unit.files];
-            if file.end - file.start != end - start || file.line != es.src_line { continue; }
+            if file.end - file.start != end - start || file.line != es.src_line || file.host != host { continue; }
             if es.src[file.start..file.end] != es.src[start..end] { continue; }
             let url = source_url(es, start, end);
             if file.url != url && (file.url < 0 || url < 0 || !str_eq(es, file.url, url)) { continue; }
             es.src.resize(start);
             es.src_url = -1;
             es.src_line = 1;
+            es.src_host = -1;
             return unit.entry;
         }
     }
@@ -77,7 +80,7 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
     p.base = start;
     p.s.append(es.src[start..end]);
     let fi = parse_script(p, es, FN_ASYNC | FN_MODULE | FN_STRICT);
-    es.srcs.push(Src { start: start, end: end, url: source_url(es, start, end), line: es.src_line });
+    es.srcs.push(Src { start: start, end: end, host: script_host(es, es.compile_world), url: source_url(es, start, end), line: es.src_line });
     es.src_url = -1;
     es.src_line = 1;
     if p.err {
@@ -91,7 +94,7 @@ fn compile_module_source(es: Es&, start: i64, end: i64) -> i64 {
     var fl = FN_ARROW | FN_STRICT | FN_MODULE_BODY;
     if p.tla { fl = fl | FN_ASYNC; }
     let outer = p.funcs[fi];
-    p.funcs.push(FnRec { body: outer.body, nbody: outer.nbody, flags: fl, src_start: start, src_end: end });
+    p.funcs.push(FnRec { body: outer.body, nbody: outer.nbody, flags: fl, src_start: start, src_end: end, scan: outer.scan });
     var c = Cs {};
     let t = compile_module(c, p, es, fi);
     if c.err {

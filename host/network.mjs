@@ -695,7 +695,7 @@ export class PageNetwork {
   }
 
   // Loads a URL for a frame. Resolves to {error} or {status, statusText, headers, url, bytes, type}.
-  async load(frame, { kind, url, navigation, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = kind === 'stylesheet' ? 'no-cors' : 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false, freshFont = false }) {
+  async load(frame, { kind, url, navigation, method = 'GET', headers = [], body = null, redirect = 'follow', credentials = 'same-origin', mode = kind === 'stylesheet' ? 'no-cors' : 'cors', cache = 'default', integrity = '', referer, referrer, policy, loaderId, requestId, control = new AbortController(), part, progress, stream = false, bypassWorkers = false, sourceSite, keepalive = false, bodySourceNull = false, freshFont = false, dest }) {
     const page = this.#page;
     const id = requestId ?? `${page.id}.${++this.#nextId}`;
     const critical = ['document','stylesheet','image','script','module','font'].includes(kind);
@@ -733,8 +733,8 @@ export class PageNetwork {
     // Both adapters track cancellation here, including when a native
     // transport reports only that the connection closed.
     const failed = (e, beforeHeaders = false) => fail(control.signal.aborted ? 'net::ERR_ABORTED' : errorText(e, beforeHeaders));
-    const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource' ||
-      ((kind === 'media' || kind === 'image' || kind === 'font' || kind === 'stylesheet') && mode === 'cors');
+    const script = kind === 'fetch' || kind === 'xhr' || kind === 'eventsource' || kind === 'module' ||
+      ((kind === 'script' || kind === 'media' || kind === 'image' || kind === 'font' || kind === 'stylesheet') && mode === 'cors');
     const origin = frame.origin;
     const refuse = (hop, why) => {
       frame.console('error', `Access to ${kind === 'xhr' ? 'XMLHttpRequest' : kind} at '${hop}' from origin '${origin}' has been blocked by CORS policy: ${why}`);
@@ -813,7 +813,7 @@ export class PageNetwork {
         if ((script || kind === 'font') && tainted && mode !== 'no-cors' && !h.has('origin')) h.set('origin', sent);
         if (referer) h.set('referer', referer);
         if (/^https?:$/.test(target.protocol) && isTrustworthy(target)) {
-          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : kind === 'media' ? 'video' : ['fetch','xhr','eventsource'].includes(kind) ? 'empty' : kind);
+          h.set('sec-fetch-dest', kind === 'document' ? (frame.main ? 'document' : 'iframe') : kind === 'stylesheet' ? 'style' : kind === 'media' ? 'video' : kind === 'module' ? dest ?? 'script' : ['fetch','xhr','eventsource'].includes(kind) ? 'empty' : kind);
           h.set('sec-fetch-mode', kind === 'document' ? 'navigate' : (script || kind === 'font') ? mode : kind === 'worker' ? 'same-origin' : 'no-cors');
           h.set('sec-fetch-site', fetchSite);
         }
@@ -1329,7 +1329,7 @@ export class PageNetwork {
           'the server responded with a status of ' + response.status + ' (' + response.statusText + ')');
         let bytes = response.bytes;
         const cleanHeaders = response._entry ? response.headers : response.headers.filter(([k]) => !/^set-cookie/i.test(k));
-        const last = { status: response.status, statusText: response.statusText, headers: cleanHeaders, url: hop, bytes, type: meta ? meta.contentType : get('content-type'), mime, disposition: meta ? meta.disposition : get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors' };
+        const last = { status: response.status, statusText: response.statusText, headers: cleanHeaders, url: hop, bytes, type: meta ? meta.contentType : get('content-type'), mime, disposition: meta ? meta.disposition : get('content-disposition'), redirected: hop !== url, crossed, cors: script && tainted && mode !== 'no-cors', opaque: script && tainted && mode === 'no-cors', muted: kind === 'script' && tainted && mode === 'no-cors' };
         // Once the response is a download, enforce the active sandbox
         // before consuming any of the attachment body or caching it.
         if (kind === 'document' && !displayable(last) && !frame.allows('downloads')) {
@@ -1460,7 +1460,7 @@ export class PageNetwork {
     if (r.error) return { error: r.error };
     if (frame.serviceWorker && o.kind === 'worker' && !javascriptMime(r.mime)) return {error:'Unsupported script MIME type'};
     if (o.stream) return { end: true };
-    const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
+    const out = { status: r.status, statusText: r.statusText, decodedLength:r.bytes.length, headers: r.headers, url: r.url, redirected: r.redirected, cors: r.cors, muted: r.muted, body: '', cookies: this.#page.context.cookies.forScript(frame.site) };
     if (r.opaque) return { opaque: true };
     if (o.kind === 'image') {
       out.mime = r.mime;

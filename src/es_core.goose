@@ -309,7 +309,7 @@ struct EvalBind { name: i32, hops: i32, slot: i32, kind: i32, imported: i32 }
 struct EvalSite { start: i32, count: i32, max_hops: i32, strict: bool }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
-struct Src { start: i64, end: i64, script_id: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
+struct Src { start: i64, end: i64, script_id: i64 = 0, host: i64 = 0, url: i64 = -1, line: i64 = 1, l0: i64 = -1, ln: i64 = 0 }
 // Interpreter frames grow on demand. Leave room for JS serializers
 // which use multiple calls per level before CDP applies its wire limit.
 const MAX_JS_FRAMES: i64 = 4096;
@@ -1125,6 +1125,7 @@ root struct Es {
     src_line: i64 = 1,
     syntax_error: i64 = -1,   // what was thrown over the last script that didn't parse
     thrown_pos: i64 = -1,     // of what was thrown last
+    src_host: i64 = -1,       // which script the source compiled next belongs to, see script_host
 
     // Map/Set
     maptabs: MapTab[>..] = [],

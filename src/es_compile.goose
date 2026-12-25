@@ -1099,7 +1099,7 @@ recursive fn compile_callee(c: Cs&, p: const Ps&, es: Es&, callee: i64) {
     }
     if n.k == N_IDENT && c.withs == 0 && n.a != A_UNDEFINED {
         let _, _, b = resolve(c, n.a);
-        if b < 0 { emit1(c, OP_GET_GLOBAL_CALL, n.a); return; }
+        if b < 0 { mark_at(c, n.pos); emit1(c, OP_GET_GLOBAL_CALL, n.a); return; }
     }
     compile_expr(c, p, es, callee);
     emit(c, OP_UNDEF);
