@@ -1,7 +1,7 @@
 // ------------------------------------------------------------ ES modules
 // $.module(text) compiles one; see compile_module_source for what it returns.
 const moduleMap = new Map(); // type and URL -> module
-const importMap = { imports: [], scopes: [] };
+const importMap = { imports: [], scopes: [], integrity: new Map() };
 // Mappings of an earlier map stand; the longest comes first.
 const addMappings = (list, more) => { for (const m of more) if (!list.some(([k]) => k === m[0])) list.push(m); list.sort((a, b) => b[0].length - a[0].length); };
 K.importMap = text => {
@@ -15,6 +15,10 @@ K.importMap = text => {
       let scope = importMap.scopes.find(s => s[0] === prefix);
       if (!scope) importMap.scopes.push(scope = [prefix, []]);
       addMappings(scope[1], entries(v));
+    }
+    for (const [k, v] of Object.entries(m.integrity || {})) {
+      const url = /^(\/|\.\.?\/)/.test(k) || parseURL(k) ? new URL(k, base).href : null;
+      if (url && !importMap.integrity.has(url)) importMap.integrity.set(url, str(v));
     }
     importMap.scopes.sort(([a], [b]) => (a < b ? 1 : -1));
   } catch (e) { report(e); }
@@ -66,7 +70,21 @@ const rememberScript = (text, url, line, isModule = false) => {
   if (watchingScripts) $.post('script', JSON.stringify(entry));
   return entry.serial;
 };
-const newModule = url => ({ url, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
+// What an import from a script needs to know of it: its base URL, which is
+// also the referrer, and the credentials and referrer policy it was fetched
+// with. A module's own record does for that. The engine keeps the number of
+// each script, twice its place here, plus one if its errors are muted.
+const scriptHosts = [null];
+const hostNumbers = new Map(); // the same, of classic scripts, by its text
+const scriptHost = (url, { credentials, policy }, muted = false) => {
+  const key = `${credentials} ${policy || ''} ${url}`;
+  let at = hostNumbers.get(key);
+  if (at === undefined) hostNumbers.set(key, at = scriptHosts.push({ url, credentials, policy }) - 1);
+  return 2 * at + (muted ? 1 : 0);
+};
+const PLAIN = { credentials: 'same-origin', policy: undefined };
+const runningScript = () => scriptHosts[$.scriptHost() >> 1] || { url: K.baseURL(), ...PLAIN };
+const newModule = (url, { credentials, policy } = PLAIN) => ({ url, credentials, policy, ready: false, threw: null, ns: Object.create(null, { [Symbol.toStringTag]: { value: 'Module' } }), reqs: [], deps: [], imports: [], exports: [], body: null, async: false, linked: false, ran: false, failure: null, waiting: undefined, loaded: undefined });
 const isJsMime = e => /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/.test(e);
 const mimeEssence = headers => mimeOf({ list: lowerHeaders(headers || []) })?.essence || '';
 const moduleMimeOk = (headers, type) => {
@@ -130,44 +148,73 @@ const fillModule = (m, text, type, essence = '') => {
       m.reqs = depOrder.map(spec => [spec, undefined]);
       m.imports = imps.map(imp => [depIdx.get(imp.module), imp.name]);
       m.exports = exps.map(exp => [exp.name, -1, null]);
-      m.deps = depOrder.map(spec => fetchModule(resolveModule(spec, m.url), undefined));
+      m.deps = depOrder.map(spec => fetchModule(resolveModule(spec, m.url), undefined, m));
       return;
     }
-    if (type === 'json') { const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    if (type === 'json') { m.at = [m.url, 1, 1]; const v = JSON.parse(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
     if (type === 'text') { m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => text]; return; }
-    if (type === 'css') { const v = new G.CSSStyleSheet(); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
-    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1, (s, u, l) => rememberScript(s, u, l, true));
-    m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t));
-  } catch (e) { m.failure = { e }; }
+    if (type === 'css') { const v = new G.CSSStyleSheet({ baseURL: m.url }); v.replaceSync(text); m.exports = [['default', -1, null]]; m.make = () => [() => {}, () => v]; return; }
+    [m.make, m.reqs, m.imports, m.exports, m.async] = $.module(text, m.url, m.line || 1, (s, u, l) => rememberScript(s, u, l, true), 2 * (scriptHosts.push(m) - 1));
+    m.deps = m.reqs.map(([spec, t]) => fetchModule(resolveModule(spec, m.url), t, m));
+  } catch (e) { m.failure = { e, at: m.at }; }
 };
-const fetchModule = (url, type) => {
+const MODULE_ACCEPT = { json: 'application/json,*/*;q=0.5', css: 'text/css,*/*;q=0.1', text: 'text/plain,*/*;q=0.5' };
+const MODULE_DEST = { json: 'json', css: 'style', text: 'text' };
+// The last policy a response names that there is.
+const policyOf = headers => {
+  let policy;
+  for (const [k, v] of headers || []) if (lc(k) === 'referrer-policy') for (const p of v.split(',')) if (referrerPolicy(p.trim())) policy = lc(p.trim());
+  return policy;
+};
+// `by` is the module or script that asks for it, or for one that a script
+// element names, the options of that. Only those have an integrity of their own.
+const fetchModule = (url, type, by = PLAIN, integrity = importMap.integrity.get(url)) => {
   type = type ?? undefined;
   if (type !== undefined && type !== '%source' && type !== 'json' && type !== 'text' && (type !== 'css' || !G.CSSStyleSheet)) throw new TypeError(`'${type}' is not a valid module type.`);
   const key = (type || '') + ' ' + url;
   let m = moduleMap.get(key);
   if (m) return m;
-  if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; return m; }
-  moduleMap.set(key, m = newModule(url));
-  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers: [], body: null }, r => {
+  const failure = () => ({ e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true });
+  if (!allowed(null, 'script', url)) { m = newModule(url); m.failure = failure(); return m; }
+  moduleMap.set(key, m = newModule(url, by));
+  const headers = MODULE_ACCEPT[type] ? [['accept', MODULE_ACCEPT[type]]] : [];
+  m.loaded = new Promise(done => loadURL({ kind: 'module', url, method: 'GET', headers, body: null, mode: 'cors', credentials: by.credentials, policy: by.policy, referrer: by.url && /^https?:/.test(by.url) ? by.url : undefined, integrity: integrity || '', dest: MODULE_DEST[type] || 'script' }, r => {
     const essence = mimeEssence(r.headers);
-    if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = { e: new TypeError(`Failed to fetch dynamically imported module: ${url}`), fetch: true }; moduleMap.delete(key); } else fillModule(m, r.body || '', type, essence);
+    if (r.error || r.status >= 400 || !moduleMimeOk(r.headers, type)) { m.failure = failure(); moduleMap.delete(key); }
+    else {
+      if (r.redirected && r.url) m.url = r.url;
+      m.policy = policyOf(r.headers) || m.policy;
+      fillModule(m, r.body || '', type, essence);
+    }
     done();
   }));
   return m;
 };
-const inlineModule = (text, line) => { const m = newModule(K.baseURL()); m.line = line; fillModule(m, text); return m; };
-// Waits for a module and everything it imports, then links them.
+const inlineModule = (text, line, options) => { const m = newModule(K.baseURL(), options); m.line = line; fillModule(m, text); return m; };
+// Waits for a module and everything it imports, then links them. What went
+// wrong is thrown as {e}, with `fetch` if some of it could not be had. That
+// comes before any mistake in the source, and that before a missing export.
 const loadGraph = async m => {
+  if (m.ready) return;
   const all = new Set();
   const walk = async x => {
-    if (all.has(x)) return;
+    if (x.ready || all.has(x)) return;
     all.add(x);
     if (x.loaded) await x.loaded;
-    if (x.failure) throw x.failure;
+    if (x.failure?.fetch) throw x.failure;
     await Promise.all(x.deps.map(walk));
   };
   await walk(m);
-  const fresh = [...all].filter(x => !x.linked && !x.sourcePhase);
+  const order = [], seen = new Set(); // each after what it imports
+  const visit = x => {
+    if (x.ready || seen.has(x)) return;
+    seen.add(x);
+    if (x.failure) throw x.failure;
+    x.deps.forEach(visit);
+    order.push(x);
+  };
+  visit(m);
+  const fresh = order.filter(x => !x.linked);
   for (const x of fresh) {
     x.linked = true;
     if (x.isWasm) {
@@ -198,7 +245,7 @@ const loadGraph = async m => {
     const at = x.url, make = x.make, meta = Object.create(null);
     meta.url = at;
     meta.resolve = { resolve(s) { return resolveModule(str(s), at); } }.resolve;
-    const [body, ...getters] = make(meta, importer(() => at), sourceImporter(() => at), ...x.deps.map(d => d.ns));
+    const [body, ...getters] = make(meta, importer(() => x), sourceImporter(() => x), ...x.deps.map(d => d.ns));
     x.body = body;
     let g = 0;
     x.names = new Map(); // what each export reads
@@ -209,6 +256,7 @@ const loadGraph = async m => {
     for (const [name, dep, imported] of x.exports) {
       if (name === null || dep < 0 || imported === null) continue;
       const orig = exportOrigin(x.deps[dep], imported);
+      if (!orig && !x.deps[dep].sourcePhase) x.names.delete(name); // see below
       if (orig && orig[1] !== null && orig[0].names) {
         const leaf = orig[0].names.get(orig[1]);
         if (leaf) x.names.set(name, leaf);
@@ -228,14 +276,20 @@ const loadGraph = async m => {
     }
     for (const [name, get] of [...x.names].sort((a, b) => (a[0] < b[0] ? -1 : 1))) Object.defineProperty(x.ns, name, { get, enumerable: true });
   }
-  for (const x of fresh) {
-    for (const [dep, name] of [...x.imports, ...x.exports.filter(e => e[1] >= 0 && e[0] !== null).map(e => [e[1], e[2]])]) if (name !== null && !(name in x.deps[dep].ns)) { x.failure = { e: new SyntaxError(`The requested module '${x.reqs[dep][0]}' does not provide an export named '${name}'`) }; throw x.failure; }
-    Object.preventExtensions(x.ns);
+  for (const x of fresh) Object.preventExtensions(x.ns);
+  for (const x of order) for (const [dep, name] of [...x.exports.filter(e => e[1] >= 0 && e[0] !== null).map(e => [e[1], e[2]]), ...x.imports]) {
+    if (name === null || name in x.deps[dep].ns) continue;
+    const from = `The requested module '${x.reqs[dep][0]}' `;
+    throw { e: new SyntaxError(from + (resolveExport(x.deps[dep], name) === CLASH ? `contains conflicting star exports for name '${name}'` : `does not provide an export named '${name}'`)) };
   }
+  for (const x of order) x.ready = true;
 };
-// A named re-export may itself refer to a star export. Track both the
-// module and requested name, since an alias can revisit the same module.
-const exportOrigin = (m, name, seen = new Map()) => {
+// Where a name that a module exports is from: [module, name], with null for
+// all of that module. null if there is none, and CLASH if two `export *`
+// disagree. A named re-export may itself refer to a star export, so this
+// remembers both the module and the name: an alias can come back to a module.
+const CLASH = {};
+const resolveExport = (m, name, seen = new Map()) => {
   let names = seen.get(m);
   if (!names) seen.set(m, names = new Set());
   if (names.has(name)) return null;
@@ -244,16 +298,19 @@ const exportOrigin = (m, name, seen = new Map()) => {
     if (n !== name) continue;
     if (dep < 0) return [m, name];
     if (imported === null) return [m.deps[dep], null];
-    return exportOrigin(m.deps[dep], imported, seen);
+    return resolveExport(m.deps[dep], imported, seen);
   }
+  let found = null;
   if (name !== 'default') for (const [n, dep] of m.exports) {
     if (n !== null) continue;
-    const origin = exportOrigin(m.deps[dep], name, seen);
-    // The exporting module checks ambiguity separately when it links.
-    if (origin) return origin;
+    const origin = resolveExport(m.deps[dep], name, seen);
+    if (origin === CLASH) return CLASH;
+    if (origin && found && (origin[0] !== found[0] || origin[1] !== found[1])) return CLASH;
+    found ||= origin;
   }
-  return null;
+  return found;
 };
+const exportOrigin = (m, name) => { const r = resolveExport(m, name); return r === CLASH ? null : r; };
 // [name, directDep, origMod, origName] of everything `export *` brings in.
 const starNames = (m, seen) => {
   const out = [];
@@ -273,9 +330,9 @@ const starNames = (m, seen) => {
 // Runs a linked module after those it imports. Returns a promise when any of
 // them awaits at its top level.
 const evalModule = m => {
-  if (m.ran) { if (m.failure) throw m.failure.e; return m.waiting; }
+  if (m.ran) { if (m.threw) throw m.threw.e; return m.waiting; }
   m.ran = true;
-  const failed = e => { m.failure = { e }; m.waiting = undefined; throw e; };
+  const failed = e => { m.threw = { e }; m.waiting = undefined; throw e; };
   try {
     const waits = [];
     for (const d of m.deps) {
@@ -289,11 +346,13 @@ const evalModule = m => {
   } catch (e) { failed(e); }
 };
 const runModule = m => { try { return evalModule(m); } catch (e) { return Promise.reject(e); } };
-// import() for code whose URL is base().
+// import() for the code of a script.
 const writeless = f => { const q = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = q; } };
 // Cached evaluation failures wrap the original thrown value, even 0 or null.
-const rethrowModuleFailure = f => { throw f && Object.hasOwn(f, 'e') ? f.e : f; };
-const importer = base => async (spec, o) => {
+// A failed request is a different error for each import().
+const rethrowModuleFailure = f => { throw f?.fetch ? new TypeError(f.e.message) : f && Object.hasOwn(f, 'e') ? f.e : f; };
+const importer = script => async (spec, o) => {
+  const by = script();
   spec = str(spec);
   const objectLike = v => v !== null && (typeof v === 'object' || typeof v === 'function');
   if (o !== undefined && !objectLike(o)) throw new TypeError('The second argument of import() must be an object');
@@ -316,18 +375,19 @@ const importer = base => async (spec, o) => {
   }
   // Coercion and attribute access precede the host check. Never start a load.
   if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
-  const m = fetchModule(resolveModule(spec, base()), type);
+  const m = fetchModule(resolveModule(spec, by.url), type, by);
   await loadGraph(m).catch(rethrowModuleFailure);
   await runModule(m);
   return m.ns;
 };
-const sourceImporter = base => async spec => {
+const sourceImporter = script => async spec => {
+  const by = script();
   if (K.inServiceWorker) throw new TypeError('Dynamic import is disallowed in service workers');
   spec = str(spec);
-  const m = fetchModule(resolveModule(spec, base()), '%source');
+  const m = fetchModule(resolveModule(spec, by.url), '%source', by);
   await loadGraph(m).catch(rethrowModuleFailure);
   return m.ns;
 };
-Object.defineProperty(K, '%import', { value: importer(() => K.baseURL()) });
-Object.defineProperty(K, '%import_source', { value: sourceImporter(() => K.baseURL()) });
+Object.defineProperty(K, '%import', { value: importer(runningScript) });
+Object.defineProperty(K, '%import_source', { value: sourceImporter(runningScript) });
 K.fetchModule = fetchModule;

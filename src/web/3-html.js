@@ -153,7 +153,7 @@ K.templateOwner = doc => {
   if (doc[DOC]?.template) return doc;
   return cached(doc, 'templateOwner', () => {
     const xml = isXML(doc);
-    return newDocument(xml ? Document.prototype : HTMLDocument.prototype, {
+    return newDocument(Document.prototype, {
       template: true, xml, type: xml ? 'application/xml' : 'text/html', url: 'about:blank'
     });
   });
@@ -198,7 +198,14 @@ el('HTMLDialogElement', 'dialog', 'open:b');
 el('HTMLIFrameElement', 'iframe', 'src:u srcdoc name width height allow loading', { get contentDocument() { return K.frameDocument(this); }, get contentWindow() { return K.frameWindow(this); }, getSVGDocument() { return this.contentDocument; } });
 el('HTMLStyleElement', 'style', 'media type', { get sheet() { return sheetOf(this); }, get disabled() { const s = sheetOf(this); return !!s && s.disabled; }, set disabled(v) { const s = sheetOf(this); if (s) s.disabled = v; } });
 el('HTMLLinkElement', 'link', 'href:u rel type media as crossOrigin:s:crossorigin integrity hreflang', { get sheet() { return sheetOf(this); }, get disabled() { return this.hasAttribute('disabled'); }, set disabled(v) { if (!v && this.hasAttribute('disabled')) hide(this, K.ENABLED, true); this.toggleAttribute('disabled', !!v); } });
-el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return $.text(this); }, set text(v) { this.textContent = v; }, get async() { return $.attr(this, 'async') !== null || forcedAsync(this); }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
+el('HTMLScriptElement', 'script', 'src:u type defer:b charset crossOrigin:s:crossorigin integrity noModule:b', { get text() { return childText(this); }, set text(v) { this.textContent = str(v); }, get async() { return $.attr(this, 'async') !== null || forcedAsync(this); }, set async(v) { hide(this, FORCE_ASYNC, false); this.toggleAttribute('async', !!v); } });
+Object.defineProperty(G.HTMLScriptElement, 'supports', { value: { supports(type) { need(1, arguments, "'supports' on 'HTMLScriptElement'"); return ['classic', 'module', 'importmap'].includes(str(type)); } }.supports, writable: true, enumerable: true, configurable: true });
+// The text right inside an element, which is all that a script runs.
+const childText = n => {
+  let text = '';
+  for (const k of $.kids(n, false)) if ($.kind(k) === 3 || $.kind(k) === 4) text += $.data(k);
+  return text;
+};
 const FORCE_ASYNC = $.symbol('force async');
 // Scripts a page makes are async until told otherwise. The parser's are not,
 // apart from empty ones, which it leaves for the page to fill.
@@ -1009,9 +1016,10 @@ class Range extends AbstractRange {
     let c = this[R].sc;
     if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
     if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(this[R].sc));
-    const f = fragmentFrom(c, str(h));
-    for (const s of $.query(f, 'script', true)) $.setState(s, $.state(s) & ~16);
-    return f;
+    h = str(h);
+    // A script without an end tag never runs.
+    if (/<script/i.test(h) && !isXML(docOf(c))) return markupInto(fragmentIn(docOf(c)), c, h, null, true);
+    return fragmentFrom(c, h);
   }
   getClientRects() { return rectList(rangeRects(this)); }
   getBoundingClientRect() {

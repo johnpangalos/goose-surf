@@ -1189,8 +1189,10 @@ class CSSStyleSheet extends StyleSheet {
 }
 hide(CSSStyleSheet.prototype, '_replace', CSSStyleSheet.prototype._replace);
 tag(CSSStyleSheet, 'CSSStyleSheet');
+// A style element that is still being streamed.
+K.UNFINISHED = $.symbol('unfinished');
 const sheetOf = n => {
-  if (!$.connected(n)) return null;
+  if (!$.connected(n) || n[K.UNFINISHED]) return null;
   if ($.name(n) === 'link' && (!lc($.attr(n, 'rel') || '').split(/\s+/).includes('stylesheet') || $.value(n) === null || $.attr(n, 'disabled') !== null)) return null;
   if ($.name(n) === 'style') { const t = lc(($.attr(n, 'type') || '').trim()); if (t !== '' && t !== 'text/css') return null; }
   let s = n[SHEETED];

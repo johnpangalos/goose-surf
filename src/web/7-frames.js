@@ -509,7 +509,8 @@ const discardFrame = f => {
   if (lazyFrames.delete(f.el)) lazyWatch.unobserve(f.el);
   frames.delete(key);
   syncFrameIndices();
-  if (f.inner) f.inner.leave(true);
+  // No script runs while a frame is removed, except for an update from the parser.
+  if (f.inner) f.inner.leave(!parser.updating);
   if (f.place) $.realmGone(f.place, true);
   $.post('frameGone', JSON.stringify({ key }));
   if (f.loading) K.settle();
@@ -1044,7 +1045,7 @@ K.enterWorker = o => {
       if (url.startsWith('data:')) r = dataURL(url); else if (url.startsWith('blob:')) r = blobResponse(url, 'GET'); else r = K.ask('load', { kind: 'worker', url });
       if (!r || r.error || r.status >= 300) bad();
       if (/^https?:/i.test(url)) K.recordResource('other', url, startTime, r);
-      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url, 1, rememberScript);
+      $.run(/^(data|blob):/.test(url) ? unbom(r.body) : r.body, url, 1, rememberScript, scriptHost(r.redirected && r.url || url, PLAIN));
     }
   });
   $.immutableProto(G);

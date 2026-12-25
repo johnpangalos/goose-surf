@@ -43,11 +43,13 @@ fn show_realm(es: Es&, r: i64) {
     // its parser's stacks make room
     es.realms[o].h = es.h;
     es.realms[o].h_at = es.parsers.len;
-    es.realms[o].h_stack = es.hp_stack.len; es.realms[o].h_fmt = es.hp_fmt.len; es.realms[o].h_options = es.hp_options.len; es.realms[o].h_tmodes = es.hp_tmodes.len;
+    es.realms[o].h_stack = es.hp_stack.len; es.realms[o].h_fmt = es.hp_fmt.len; es.realms[o].h_options = es.hp_options.len; es.realms[o].h_tmodes = es.hp_tmodes.len; es.realms[o].h_into = es.hp_into.len;
     for x in es.hp_stack { es.parsers.push(x); }
     for x in es.hp_fmt { es.parsers.push(x); }
     for x in es.hp_options { es.parsers.push(x); }
     for x in es.hp_tmodes { es.parsers.push(x); }
+    for x in es.hp_into { es.parsers.push(x.node); es.parsers.push(x.parent); es.parsers.push(x.start); es.parsers.push(x.end); es.parsers.push(x.kind); es.parsers.push(x.ns); }
+    es.hp_into.clear();
     es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_options.clear(); es.hp_tmodes.clear();
     let n = es.realms[r];
     es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
@@ -64,7 +66,12 @@ fn show_realm(es: Es&, r: i64) {
     for i in n.h_options { es.hp_options.push(es.parsers[at + i]); }
     at += n.h_options;
     for i in n.h_tmodes { es.hp_tmodes.push(es.parsers[at + i]); }
-    if n.h_at + n.h_stack + n.h_fmt + n.h_options + n.h_tmodes == es.parsers.len { es.parsers.resize(n.h_at, 0); }
+    at += n.h_tmodes;
+    for i in n.h_into {
+        let k = at + i * 6;
+        es.hp_into.push(Into { node: es.parsers[k], parent: es.parsers[k + 1], start: es.parsers[k + 2], end: es.parsers[k + 3], kind: es.parsers[k + 4], ns: es.parsers[k + 5] });
+    }
+    if at + n.h_into * 6 == es.parsers.len { es.parsers.resize(n.h_at, 0); }
     es.style_ver = -1;
     es.raster_ver = -1;
     es.sd_full = true;     // the styles there are of the other document
@@ -345,6 +352,37 @@ fn node_of(es: const Es&, v: Val) -> i64 {
     if v.k == VK_OBJ && es.objs[v.r].cls == OC_NODE { return es.objs[v.r].a; }
     return -1;
 }
+// Why the parser stopped, for the page's code: null for the end of the source,
+// a script, true for a new element, the name and attributes of a custom
+// element to make, and lists that start with what they are about.
+fn feed_answer(es: Es&, s: i64, records: Val, slots: Val) -> Val {
+    es.hp_custom = false;
+    es.hp_prebuilt = -1;
+    finish_parse_changes(es, records, slots);
+    if s == HP_INSERTED { return v_bool(true); }
+    if s >= -1 { return v_node(es, s); }
+    let l = array_new(es);
+    if s == HP_CONSTRUCT || s == HP_JUDGE {
+        if s == HP_JUDGE { el_push(es, l, v_int(es.hp_tag_ns)); }
+        el_push(es, l, v_str(es.hp_tag));
+        for i in es.hp_an.len {
+            el_push(es, l, v_str(es.hp_an[i]));
+            el_push(es, l, v_str(es.hp_av[i]));
+        }
+        return v_obj(l);
+    }
+    if s == HP_SHADOW { el_push(es, l, v_bool(true)); }
+    else if s == HP_SHADOW_END { el_push(es, l, v_null()); }
+    else {
+        el_push(es, l, v_bool(false));
+        var n = es.hp_event[0];
+        while n >= 0 && n != es.hp_event[1] { el_push(es, l, v_node(es, n)); n = es.nodes[n].next; }
+        return v_obj(l);
+    }
+    el_push(es, l, v_node(es, es.hp_event[0]));
+    if s == HP_SHADOW { el_push(es, l, v_node(es, es.hp_event[1])); }
+    return v_obj(l);
+}
 // Only the synchronous HTML parser writes this buffer. Deliver the
 // changes in tree-edit order before the parser runs another script.
 // The JS layer routes each record through the normal observer queue.
@@ -366,7 +404,7 @@ fn finish_parse_changes(es: Es&, list: Val, slots: Val) {
         if list.k != VK_OBJ { continue; }
         el_push(es, list.r, v_node(es, c.parent));
         el_push(es, list.r, v_node(es, c.node));
-        el_push(es, list.r, v_node(es, c.prev));
+        if c.node < 0 { el_push(es, list.r, v_str_or_null(c.prev)); } else { el_push(es, list.r, v_node(es, c.prev)); }
         el_push(es, list.r, v_node(es, c.next));
         el_push(es, list.r, v_bool(c.added));
     }
@@ -684,6 +722,10 @@ fn web_init(es: Es&) {
     web_fn(es, o, "cells", 1677);
     web_fn(es, o, "tabStops", 1678);
     web_fn(es, o, "openedDetails", 1679);
+    web_fn(es, o, "scriptHost", 1680);
+    web_fn(es, o, "streamOpen", 1681);
+    web_fn(es, o, "streamFeed", 1682);
+    web_fn(es, o, "piAttrs", 1683);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -2546,7 +2588,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_undef(), true;
     }
     if id == 1473 {
-        // module(source): [function, requests, imports, exports, async], see
+        // module(source, url, line, notify, host): [function, requests, imports, exports, async], see
         // compile_module_source
         let sid = web_str(es, a0);
         let start = es.src.len;
@@ -2554,6 +2596,8 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
+        let host = arg(es, ab, argc, 4);
+        if host.k == VK_NUM { es.src_host = host.n as! i64; }
         let file = es.srcs.len;
         let world = world_make(realm_now(es), 0);
         es.compile_world = world;
@@ -2631,21 +2675,55 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         es.hp_observe = records.k == VK_OBJ;
         es.hp_custom = truthy(es, arg(es, ab, argc, 3));
         es.hp_prebuilt = node_of(es, arg(es, ab, argc, 4));
+        if es.h.pending >= 0 { h_shadow_made(es, es.hp_prebuilt); es.hp_prebuilt = -1; }
+        es.hp_simple = truthy(es, arg(es, ab, argc, 6));
         let s = html_feed(es, web_str(es, a0), truthy(es, a1));
-        es.hp_custom = false;
-        es.hp_prebuilt = -1;
-        finish_parse_changes(es, records, slots);
-        if s == HP_CONSTRUCT {
-            let tag = array_new(es);
-            el_push(es, tag, v_str(es.hp_tag));
-            for i in es.hp_an.len {
-                el_push(es, tag, v_str(es.hp_an[i]));
-                el_push(es, tag, v_str(es.hp_av[i]));
-            }
-            return v_obj(tag), true;
+        es.hp_simple = false;
+        if s == HP_SHADOW { es.hp_event[0] = es.h.pending; es.hp_event[1] = es.hp_stack[es.hp_stack.len - 2]; }
+        else if s == HP_PATCH { h_patch_event(es); }
+        else if s == HP_SHADOW_END { es.hp_event[0] = es.h.closed; es.h.closed = -1; }
+        return feed_answer(es, s, records, slots), true;
+    }
+    if id == 1683 {
+        // piAttrs(pi): the names and values in its data. piAttrs(string, name):
+        // can an attribute have that value, or that name?
+        if a0.k == VK_STR { return v_bool(xml_fits(es, a0.r, truthy(es, a1))), true; }
+        let l = array_new(es);
+        var list: i64[>..] = [];
+        pi_attributes(es, es.nodes[node_of(es, a0)].data, list);
+        for x in list { el_push(es, l, v_str(x)); }
+        return v_obj(l), true;
+    }
+    if id == 1681 {
+        // streamOpen(target, before, context name or null, its namespace, quirks, scripting, runs scripts, form):
+        // the state of a new stream's parser
+        let ctx = a2;
+        return v_obj(stream_open(es, node_of(es, a0), node_of(es, a1), if ctx.k == VK_STR { intern(es, ctx.r) } else { -1 }, arg(es, ab, argc, 3).n as! i64,
+            truthy(es, arg(es, ab, argc, 4)), truthy(es, arg(es, ab, argc, 5)), truthy(es, arg(es, ab, argc, 6)), node_of(es, arg(es, ab, argc, 7)))), true;
+    }
+    if id == 1682 {
+        // streamFeed(state, html or null for the end, final, records, hasDefinitions, prepared, slots, rules, keep, simple)
+        let records = arg(es, ab, argc, 3);
+        let slots = arg(es, ab, argc, 6);
+        let rules = arg(es, ab, argc, 7);
+        let keep = arg(es, ab, argc, 8);
+        es.hp_slots = slots.k == VK_OBJ;
+        es.hp_observe = records.k == VK_OBJ;
+        es.hp_custom = truthy(es, arg(es, ab, argc, 4));
+        es.hp_prebuilt = node_of(es, arg(es, ab, argc, 5));
+        if rules.k == VK_OBJ { es.hp_rules = rules.r; }
+        if keep.k == VK_OBJ {
+            es.hp_judged = true;
+            for i in es.objs[keep.r].el_len { es.hp_keep.push(if truthy(es, el_get(es, keep.r, i)) { 1 } else { 0 }); }
         }
-        if s == HP_INSERTED { return v_bool(true), true; }
-        return v_node(es, s), true;
+        es.hp_simple = truthy(es, arg(es, ab, argc, 9));
+        let ends = a1.k != VK_STR;
+        let s = stream_feed(es, a0.r, if ends { A_EMPTY } else { a1.r }, truthy(es, a2), es.hp_prebuilt, ends);
+        es.hp_rules = -1;
+        es.hp_judged = false;
+        es.hp_keep.clear();
+        es.hp_simple = false;
+        return feed_answer(es, s, records, slots), true;
     }
     if id == 1447 { // rest(): the source feed left
         if es.h.end == es.h.pos { return v_str(A_EMPTY), true; }
@@ -2705,6 +2783,13 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             el_push(es, l, v_str(message));
         }
         return v_obj(l), true;
+    }
+    if id == 1680 {
+        // scriptHost(): the number of the running script. scriptHost(true):
+        // of the one that threw last. scriptHost(n): the source compiled next
+        // belongs to script n.
+        if a0.k == VK_NUM { es.src_host = a0.n as! i64; return v_undef(), true; }
+        return v_int(if truthy(es, a0) { host_at(es, es.thrown_pos) } else { running_host(es, world_make(realm_now(es), 0)) }), true;
     }
     if id == 1572 { // top(node, on, source): update the top layer and optional popover invoker
         let n = node_of(es, a0);
@@ -2994,13 +3079,15 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1438 { return v_bool(node_of(es, a0) >= 0), true; }
     if id == 1440 { host_post(es, web_str(es, a0), web_str(es, a1)); return v_undef(), true; }
     if id == 1441 {
-        // run(source): evaluate as a global script
+        // run(source, url, line, notify, host): evaluate as a global script
         let sid = web_str(es, a0);
         let start = es.src.len;
         let su = es.strs[sid];
         units_to_utf8(es.src, es.units[su.start..su.start + su.len]);
         let end = es.src.len;
         source_is(es, a1, arg(es, ab, argc, 2));
+        let host = arg(es, ab, argc, 4);
+        if host.k == VK_NUM { es.src_host = host.n as! i64; }
         let file = es.srcs.len;
         let script, world = compile_global(es, start, end);
         if script < 0 {
