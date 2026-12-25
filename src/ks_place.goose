@@ -3653,15 +3653,31 @@ fn display_list(es: Es&) {
     dl_has_layer = true;
     dl_has_float = true;
 }
+// Do the styles of a page make this inert? A scroll marker is as its group is.
+fn inert_style(es: Es&, style: i64) -> bool {
+    var st = style;
+    if st < 0 { return false; }
+    let n = es.styles[st].node as i64;
+    if n >= 0 && (es.nodes[n].ns == NS_MARKER || es.nodes[n].ns == NS_COLUMN) {
+        let g = group_of(es, n);
+        if g >= 0 { st = es.nodes[g].style as i64; }
+    }
+    if st < 0 { return false; }
+    let said, _which = kept_of(es, st, "interactivity", "", "", true);
+    return said >= 0 && str_eq_ascii(es, said, "inert");
+}
 // Is box b of something inert, or outside of the dialog that is modal?
 fn inert_at(es: Es&, b: i64) -> bool {
     let name = atom(es, "inert");
+    if es.has_interactivity && inert_style(es, es.boxes[b].st) { return true; }
     var modal: i64 = -1;
     for t in es.tops { if (es.nodes[t].state & 512) != 0 { modal = t; } }
     var i = b;
     while i >= 0 {
         let n = es.boxes[i].node;
         if n >= 0 && n == modal { return false; }
+        // What is shown next to a scroll container is as inert as that.
+        if n >= 0 && (es.nodes[n].ns == NS_MARKERS || es.nodes[n].ns == NS_BUTTON) && attr_has(es, es.nodes[n].parent, name) { return true; }
         if n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 && attr_has(es, n, name) { return true; }
         // what is in the top layer has its box elsewhere
         if bx_top(es, i) > 0 && n >= 0 {
@@ -3726,6 +3742,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     var x = vx + es.doc_sx;
     var y = vy + es.doc_sy;
     if es.realms[es.shown].layout_off { return rough_hit(es, x, y), 0; }
+    es.hit_part = -1;
     let node, pseudo = hit_range(es, vx, vy, 0);
     // Of a transition's pseudo-elements it is the element they are in that is hit.
     if node >= 0 && es.nodes[node].ns == NS_VT {
@@ -3736,6 +3753,7 @@ fn hit_test(es: Es&, vx: f64, vy: f64) -> i64, i64 {
     if node >= 0 && es.nodes[node].ns == NS_PICKER { return es.nodes[node].parent as i64, 4; }
     if node >= 0 && es.nodes[node].ns == NS_DETAILS { return es.nodes[node].parent as i64, 6; }
     if node >= 0 && es.nodes[node].ns == NS_LABEL { return es.nodes[node].parent as i64, 5; }
+    if node >= 0 && is_part(es, node) { es.hit_part = node; return es.nodes[node].parent as i64, 7; }
     if node >= 0 && es.uses_active {
         // The button in a select is there for its looks.
         var c = node;
@@ -3880,6 +3898,8 @@ recursive fn hit_range(es: Es&, vx: f64, vy: f64, start: i64) -> i64, i64 {
         }
         var n: i64 = q.node;
         var p: i64 = q.parent;
+        // The text of a marker without a box of its own is still the marker's.
+        if es.any_parts && n < 0 && q.st >= 0 && es.styles[q.st].node >= 0 && is_part(es, es.styles[q.st].node) { n = es.styles[q.st].node; }
         if inert_at(es, b) || outside_clip_path(es, b, vx + es.doc_sx, vy + es.doc_sy) { continue; }
         if q.kind == BX_REPL && n >= 0 && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 1 {
             let s = svg_hit(es, n, b, x, y);
@@ -5734,7 +5754,7 @@ fn computed(es: Es&, n: i64, name: i64, pe: i64) -> i64 {
     }
     let a = intern(es, name);
     let id = dict_or(es.css_ids, a, -1);
-    if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL && !has_ascii_end(es, pe, "marker") { return W_NONE; }
+    if ps && id == X_CONTENT && s_kw(es, st, X_CONTENT) == W_NORMAL && !has_ascii_end(es, pe, "marker") && !part_named(es, pe) { return W_NONE; }
     if id >= 0 { return resolved(es, n, st, id, ps); }
     if a == W_PERSPECTIVE || a == W_WEBKIT_PERSPECTIVE { return perspective_value(es, st); }
     if str_eq_ascii(es, a, "margin") { return join_sides(es, n, st, X_MARGIN_TOP, X_MARGIN_RIGHT, X_MARGIN_BOTTOM, X_MARGIN_LEFT, ps); }
@@ -5896,6 +5916,7 @@ fn style_of(es: Es&, n: i64, pe: i64) -> i64 {
             if pick >= 0 { return es.nodes[pick].style; }
             return if is_list(es, n) { -1 } else { cached_pseudo_style(es, st, n, atom(es, "picker")) };
         }
+        if part_named(es, pe) { return part_style(es, n, st, pe); }
         if is_details(es, n) && has_ascii_end(es, pe, "details-content") { return es.nodes[nd_picker(es, n)].style; }
         if pe_starts(es, pe, "highlight(") || str_eq_ascii(es, pe, "selection") || str_eq_ascii(es, pe, "target-text") || str_eq_ascii(es, pe, "search-text") || str_eq_ascii(es, pe, "spelling-error") || str_eq_ascii(es, pe, "grammar-error") {
             var name = if str_eq_ascii(es, pe, "target-text") { atom(es, "target-text") }

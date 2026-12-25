@@ -1,5 +1,6 @@
 // Container queries, and @supports.
 import ks_css;
+import ks_markers;
 
 // What of its size an element's descendants may ask: 1 its width, 2 its
 // height, 3 both.
@@ -268,16 +269,17 @@ fn cq_measure(es: Es&) -> bool {
 }
 // Does container condition c, and those around it, hold for element n (or a
 // pseudo-element of its)?
-recursive fn cq_holds(es: Es&, n: i64, c: i64, own: bool) -> bool {
+// A pseudo-element `beside` it is not in its size container.
+recursive fn cq_holds(es: Es&, n: i64, c: i64, own: bool, beside: bool) -> bool {
     es.cq_used = true;
     let k = es.conts[c];
-    if k.up >= 0 && !cq_holds(es, n, k.up, own) { return false; }
+    if k.up >= 0 && !cq_holds(es, n, k.up, own, beside) { return false; }
     let s = es.strs[k.text];
     var p = s.start;
     let hi = s.start + s.len;
     loop {
         let e = css_scan(es, p, hi, ',', -1, -1);
-        if cq_one(es, n, p, e, own) { return true; }
+        if cq_one(es, n, p, e, own, beside) { return true; }
         if e >= hi { return false; }
         p = e + 1;
     }
@@ -293,7 +295,7 @@ fn units_have(es: const Es&, lo: i64, hi: i64, w: const u8[:]) -> bool {
     }
     return false;
 }
-recursive fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
+recursive fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool, beside: bool) -> bool {
     var sp = SelP { pos: lo, end: hi };
     sp_ws(es, sp);
     let save = sp.pos;
@@ -329,7 +331,7 @@ recursive fn cq_one(es: Es&, n: i64, lo: i64, hi: i64, own: bool) -> bool {
             if need_block || (!vert && need_h) || (vert && need_w) { need |= 2; }
         }
         let anc_ok = !wants_anchored || s_word(es, st, X_CONTAINER_TYPE, w_anchored);
-        if (name < 0 || s_word(es, st, X_CONTAINER_NAME, name)) && cq_type(es, st) & need == need && anc_ok { break; }
+        if (name < 0 || s_word(es, st, X_CONTAINER_NAME, name)) && cq_type(es, st) & need == need && anc_ok && !(beside && p == n && need != 0 && style_parent(es, n) >= 0) { break; }
         p = flat_up(es, p);
     }
     if sp.pos >= hi { return true; }

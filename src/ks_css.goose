@@ -161,6 +161,9 @@ fn ua_css(b: u8[>..]&) {
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-inline-size:min-content}\n");
     b.append("details::details-content{display:block;content-visibility:hidden}details[open]::details-content{content-visibility:visible}\n");
+    b.append("::scroll-marker-group{display:block;contain:size layout}::scroll-marker,::column::scroll-marker{color:linktext;text-decoration:underline;cursor:pointer}\n");
+    b.append("::scroll-button(*){display:inline-block;appearance:auto;box-sizing:border-box;padding-block:1px;padding-inline:6px;border:2px outset buttonborder;background-color:buttonface;color:buttontext;font:10pt sans-serif;letter-spacing:normal;word-spacing:normal;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:center;cursor:default}\n");
+    b.append("::scroll-button(*):disabled{color:rgba(16,16,16,.3);border-color:rgba(118,118,118,.3);background-color:rgba(239,239,239,.3)}::scroll-button(*):focus-visible,::scroll-marker:focus-visible,::column::scroll-marker:focus-visible{outline:2px auto #101010}\n");
     b.append("details::-internal-summary{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]::-internal-summary{list-style-type:disclosure-open}details::-internal-summary:focus-visible{outline:2px auto #101010}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");
@@ -225,6 +228,7 @@ fn css_init(es: Es&) {
     // The initial values and the browser's own sheet say nothing of the page.
     let sizes = es.has_intrinsic_sizes;
     let flow = es.has_reading_flow;
+    let parts = es.any_parts;
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
@@ -246,6 +250,8 @@ fn css_init(es: Es&) {
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
     es.keep_bits.insert(atom(es, "scroll-snap-type"), 9);
+    es.keep_bits.insert(atom(es, "interactivity"), 23);
+    for w in ["scroll-marker-group", "scroll-target-group"] { es.keep_bits.insert(atom(es, w), 22); }
     for w in ["contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-block-size", "contain-intrinsic-size"] {
         es.keep_bits.insert(atom(es, w), 10);
     }
@@ -357,6 +363,7 @@ fn css_init(es: Es&) {
     es.ua_sheet = css_sheet(es, ua, 0);
     es.has_intrinsic_sizes = sizes;
     es.has_reading_flow = flow;
+    es.any_parts = parts;
     var mb: u8[>..] = [];
     ua_math_css(mb);
     math_tags(es);
@@ -4692,6 +4699,7 @@ fn style_update(es: Es&) {
             es.styles.len < es.sd_styles * 3 + extra &&
             es.cvals.len < es.sd_cvals * cval_mult + extra_rows * NX {
             style_partial(es, prev_style_ver == es.layout_ver);
+            if es.any_parts { groups_changed(es); }
             return;
         }
     }
@@ -4818,7 +4826,7 @@ fn style_update(es: Es&) {
     let sh_base = !sweep_images && !tag_rf_over && !cls_rf_over &&
         !es.doc_quirks && es.hover < 0 && es.pressed < 0 && es.forced_pseudo.count == 0 &&
         es.tops.len == 0 && !es.pseudo_motion && !es.cq_used && es.funcs.count == 0 &&
-        es.ua_sheet >= 0 && es.act.len > 0;
+        es.ua_sheet >= 0 && es.act.len > 0 && !es.any_parts;
     el_sh_active = sh_base;
     el_sh_mode = if sh_base { 2 } else { 0 };
     psig_next = 2;
@@ -4854,6 +4862,7 @@ fn style_update(es: Es&) {
     es.cx_lh = -1;
     es.cx_zoom = 1.0;
     es.realms[es.shown].styled_ver = max(es.render_all, es.realms[es.shown].render_ver);
+    if es.any_parts { groups_changed(es); }
 }
 // Styles that may depend on the sizes of containers.
 fn style_now(es: Es&) { if es.cq_used { layout_update(es); } style_update(es); if es.cq_used { layout_update(es); } }
@@ -6300,6 +6309,13 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
         }
         if c != sel { return; }
     }
+    if es.any_parts && es.nodes[c].ns == 0 {
+        var part = nd_parts(es, c);
+        while part >= 0 {
+            if part_shown(es, part) { style_branch(es, part, recurse_forced); }
+            part = nd_parts(es, part);
+        }
+    }
     if is_details(es, c) {
         // All but the summary inherits from the ::details-content.
         let inside = nd_picker(es, c);
@@ -6469,7 +6485,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                         style_under(es, c, parent_st);
                         let impure_hit = es.sh_impure_hit;
                         es.sh_track_impure = false;
-                        if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
+                        if es.cq_used || es.any_parts { el_sh_active = false; el_sh_mode = 0; }
                         else if empty_slot >= 0 && !impure_hit && !es.matched_starting && es.css_moving.len == m0_c && es.css_easing.len == e0_c {
                             let st = es.nodes[c].style;
                             if st >= 0 && !es.node_dependent && es.hints.len == 0 {
@@ -6489,7 +6505,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                     }
                 } else {
                     style_under(es, c, parent_st);
-                    if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
+                    if es.cq_used || es.any_parts { el_sh_active = false; el_sh_mode = 0; }
                 }
             } else {
                 style_element(es, c);
@@ -6503,7 +6519,8 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                     let label = nd_picker(es, inside);
                     style_element(es, label);
                 }
-                if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
+                if es.any_parts && es.nodes[c].ns == 0 { parts_style(es, c); }
+                if es.cq_used || es.any_parts { el_sh_active = false; el_sh_mode = 0; }
             }
             if csh >= 0 {
                 let prev_root = cur_style_root;
@@ -7155,7 +7172,7 @@ fn pseudo_content_rule_matches(es: Es&, n: i64, part: i64) -> bool {
         if sel_complex(es, n, r.sel, 0, match_scope) {
             if r.cont >= 0 {
                 if es.sh_track_impure { es.sh_impure_hit = true; }
-                if !cq_holds(es, n, r.cont, true) { continue; }
+                if !cq_holds(es, n, r.cont, true, false) { continue; }
             }
             return true;
         }
@@ -7514,6 +7531,15 @@ fn own_name(es: Es&, ns: i64) -> i64 { return if ns == NS_PICKER { atom(es, "pic
 // name the select, then its picker and perhaps more.
 fn css_match_part(es: Es&, n: i64, pe: i64) {
     let ns = es.nodes[n].ns;
+    if is_part(es, n) {
+        if pe >= 0 { return; }
+        let owner = es.nodes[n].parent as i64;
+        es.part_owner = owner; es.part_now = n; es.part_side = if ns == NS_BUTTON { nd_side(es, n) } else { -1 };
+        let name = part_name(es, ns);
+        css_match_collect(es, owner, name);
+        es.part_owner = -1; es.part_now = -1; es.part_side = -1;
+        return;
+    }
     if ns > NS_PICKER || ns < NS_LABEL { css_match_collect(es, n, pe); return; }
     var name = own_name(es, ns);
     if pe >= 0 {
@@ -7834,7 +7860,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         if sel_complex(es, n, r.sel, 0, match_scope) {
             if r.cont >= 0 {
                 if es.sh_track_impure { es.sh_impure_hit = true; }
-                if !cq_holds(es, n, r.cont, pe >= 0) { continue; }
+                if !cq_holds(es, n, r.cont, pe >= 0, pe >= 0 && es.part_owner >= 0 && beside_scroller(es, pe)) { continue; }
             }
             if es.starting_rules.count > 0 && es.starting_rules.contains(ar.rule) {
                 if !es.include_starting { continue; }
@@ -8035,6 +8061,7 @@ recursive fn style_under(es: Es&, n: i64, parent: i64) {
         }
     }
     if is_details(es, n) { details_make(es, n); }
+    if es.any_parts && es.nodes[n].ns == 0 { parts_make(es, n, es.nodes[n].style); }
     var mb_base: i64 = -1;
     var mb_imp: i64 = 0;
     var mb_moving = false;
@@ -9576,6 +9603,11 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_scroll_snap = true; }
             return;
         }
+        if bits == 23 { es.has_interactivity = true; return; }
+        if bits == 22 {
+            if text >= 0 && !str_eq_ascii(es, text, "none") { es.any_parts = true; }
+            return;
+        }
         if bits == 10 {
             es.styles[st].has_intrinsic = true;
             return;
@@ -9765,7 +9797,7 @@ fn in_url(es: const Es&, lo: i64, at: i64) -> bool {
 }
 // The text attr(lo..hi) stands for, without what it falls back on; -1 for none.
 // A part of an element has the attributes of that element.
-fn attrs_of(es: const Es&, n: i64) -> i64 { return if es.nodes[n].ns <= NS_PICKER && es.nodes[n].ns >= NS_LABEL { es.nodes[n].parent as i64 } else { n }; }
+fn attrs_of(es: const Es&, n: i64) -> i64 { return if es.nodes[n].ns <= NS_PICKER && es.nodes[n].ns >= NS_COLUMN { es.nodes[n].parent as i64 } else { n }; }
 recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -> i64 {
     es.node_dependent = true;
     if es.sub_node < 0 || es.sub_deep > 24 { return -1; }
@@ -10300,7 +10332,7 @@ recursive fn css_fn_collect_body(es: Es&, fidx: i64, lo: i64, hi: i64, vars: i64
                     while cp < b {
                         let comma = css_scan(es, cp, b, ',', -1, -1);
                         let c0 = css_skip(es, cp, comma);
-                        if c0 < comma && cq_one(es, es.sub_node, c0, comma, false) { ok = true; break; }
+                        if c0 < comma && cq_one(es, es.sub_node, c0, comma, false, false) { ok = true; break; }
                         cp = comma + 1;
                     }
                     es.fn_frame = saved_frame;
@@ -11425,6 +11457,12 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     if es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) { permission_style(es, st); }
     let at = es.styles[st].values;
     let shown = es.cvals[at + X_DISPLAY].s;
+    if es.nodes[n].ns == NS_MARKERS {
+        // Its size doesn't depend on its markers, whatever a page asks for.
+        let pos = s_kw(es, st, X_POSITION);
+        let hold = atom(es, if pos == W_ABSOLUTE || pos == W_FIXED { "layout" } else { "size layout" });
+        es.cvals[at + X_CONTAIN] = CVal { k: CV_STR, s: hold as i32 };
+    }
     if shown == W_MATH || shown == W_BLOCK_MATH {
         // Math layout is only for MathML elements.
         let up = es.styles[st].parent;
@@ -11498,6 +11536,7 @@ fn style_fix(es: Es&, st: i64, n: i64) {
     }
     else {
         var up = es.styles[st].parent;
+        if is_part(es, n) && es.nodes[n].style == st { up = part_layout_parent(es, n, up) as i32; }
         while es.styles[up].parent >= 0 && s_kw(es, up, X_DISPLAY) == W_CONTENTS { up = es.styles[up].parent; }
         let pd = s_kw(es, up, X_DISPLAY);
         if pd == W_MATH || pd == W_BLOCK_MATH { es.cvals[at + X_FLOAT] = cv_kw(W_NONE); }
