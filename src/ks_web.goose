@@ -725,6 +725,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "scriptHost", 1680);
     web_fn(es, o, "streamOpen", 1681);
     web_fn(es, o, "streamFeed", 1682);
+    web_fn(es, o, "piAttrs", 1683);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -2682,6 +2683,16 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if s == HP_PATCH { h_patch_event(es); }
         else if s == HP_SHADOW_END { es.hp_event[0] = es.h.closed; es.h.closed = -1; }
         return feed_answer(es, s, records, slots), true;
+    }
+    if id == 1683 {
+        // piAttrs(pi): the names and values in its data. piAttrs(string, name):
+        // can an attribute have that value, or that name?
+        if a0.k == VK_STR { return v_bool(xml_fits(es, a0.r, truthy(es, a1))), true; }
+        let l = array_new(es);
+        var list: i64[>..] = [];
+        pi_attributes(es, es.nodes[node_of(es, a0)].data, list);
+        for x in list { el_push(es, l, v_str(x)); }
+        return v_obj(l), true;
     }
     if id == 1681 {
         // streamOpen(target, before, context name or null, its namespace, quirks, scripting, runs scripts, form):

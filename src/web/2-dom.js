@@ -558,17 +558,8 @@ tag(CDATASection, 'CDATASection');
 class Comment extends CharacterData { constructor(d = '') { const n = $.create(8); $.setData(n, str(d)); return Object.setPrototypeOf(n, new.target.prototype); } }
 tag(Comment, 'Comment');
 const piAttrs = pi => {
-  const map = new Map(), data = $.data(pi);
-  if (data === '') return map;
-  // An element's start tag has the same syntax, apart from the names' case.
-  const re = /[^\t\n\f\r \/][^\t\n\f\r \/=]*(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"?|'([^']*)'?|([^\t\n\f\r ]*)))?/g;
-  for (let m; (m = re.exec(data)); ) {
-    const name = /^.[^\t\n\f\r \/=]*/s.exec(m[0])[0], raw = m[1] ?? m[2] ?? m[3] ?? '';
-    if (map.has(name)) continue;
-    let value = raw;
-    if (raw.includes('&')) { const t = $.create(1, 'div'); setHTML(t, t, `<i a="${raw.replace(/"/g, '&quot;')}">`); value = $.attr($.first(t), 'a'); }
-    map.set(name, value);
-  }
+  const map = new Map(), list = $.piAttrs(pi);
+  for (let i = 0; i < list.length; i += 2) map.set(list[i], list[i + 1]);
   return map;
 };
 const writePiAttrs = (pi, map) => { pi.data = [...map].map(([name, value]) => `${name}="${value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}"`).join(' '); };
@@ -583,7 +574,8 @@ class ProcessingInstruction extends CharacterData {
   setAttribute(name, value) {
     need(2, arguments, "'setAttribute' on 'ProcessingInstruction'");
     name = str(name); value = str(value);
-    if (!okAttrName(name)) badChar(`Failed to execute 'setAttribute' on 'ProcessingInstruction': '${name}' is not a valid attribute name.`);
+    if (!$.piAttrs(name, true)) badChar(`Failed to execute 'setAttribute' on 'ProcessingInstruction': '${name}' is not a valid attribute name.`);
+    if (!$.piAttrs(value, false)) badChar(`Failed to execute 'setAttribute' on 'ProcessingInstruction': The value has characters that XML doesn't allow.`);
     const map = piAttrs(this);
     map.set(name, value);
     writePiAttrs(this, map);
@@ -592,7 +584,7 @@ class ProcessingInstruction extends CharacterData {
   toggleAttribute(name, force = undefined) {
     need(1, arguments, "'toggleAttribute' on 'ProcessingInstruction'");
     name = str(name);
-    if (!okAttrName(name)) badChar(`Failed to execute 'toggleAttribute' on 'ProcessingInstruction': '${name}' is not a valid attribute name.`);
+    if (!$.piAttrs(name, true)) badChar(`Failed to execute 'toggleAttribute' on 'ProcessingInstruction': '${name}' is not a valid attribute name.`);
     const map = piAttrs(this), has = map.has(name), on = force === undefined ? !has : !!force;
     if (on !== has) { if (on) map.set(name, ''); else map.delete(name); writePiAttrs(this, map); }
     return on;

@@ -13,7 +13,7 @@ const openMarkup = (target, before, ctx, config, runs, live) => {
     list: $.streamOpen(target, before, name, ctx ? $.ns(ctx) : 0, d.compatMode === 'BackCompat', !!ctx && !info && K.may('scripts'), runs, form),
     // Whether comments stay, whether the targets listed are the only ones,
     // the targets, and then the elements seen so far (h_rule).
-    config, rules,
+    config, rules, implied: rules ? rules.length : 0, places: new Map(),
     // The definitions of a registry that isn't the page's own are for later.
     defined: registry === defaultRegistry && customs.size > 0, scoped: registry && registry !== defaultRegistry ? registry : null,
     text: '', later: [], more: true, final: false, over: false, cr: false, busy: false, gone: false,
@@ -21,10 +21,14 @@ const openMarkup = (target, before, ctx, config, runs, live) => {
   };
 };
 const judgeMarkup = (st, tag) => {
-  const ns = tag[0], name = tag[1], rules = st.rules;
-  let i = 3;
-  while (i < rules.length && !(rules[i] === name && rules[i + 1] === ns)) i += 3;
-  if (i >= rules.length) rules.push(name, ns, sanAction(st.config, name, NS[ns]));
+  const ns = tag[0], name = tag[1], rules = st.rules, key = ns + name;
+  let i = st.places.get(key);
+  if (i === undefined) {
+    // The rules for the elements that a parser adds by itself are there already.
+    for (i = 3; i < st.implied && !(rules[i] === name && rules[i + 1] === ns); ) i += 3;
+    if (i >= st.implied) { i = rules.length; rules.push(name, ns, sanAction(st.config, name, NS[ns])); }
+    st.places.set(key, i);
+  }
   return rules[i + 2] ? [] : sanJudge(st.config, tag);
 };
 const settleMarkup = st => {

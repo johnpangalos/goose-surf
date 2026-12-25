@@ -1069,38 +1069,145 @@ fn h_inert(es: Es&) -> bool {
     }
     return false;
 }
-// The `name` of a processing instruction, or -1. Its data has attributes like
-// those of a start tag, but with names in the case they are written in.
-fn h_marker_name(es: Es&, data: i64) -> i64 {
-    if data < 0 { return -1; }
+// XML's characters, and those of its names.
+fn xml_char(c: i64) -> bool { return c == 9 || c == 10 || c == 13 || (c >= 0x20 && c < 0xD800) || (c >= 0xE000 && c < 0xFFFE) || (c >= 0x10000 && c < 0x110000); }
+fn xml_name_char(c: i64, first: bool) -> bool {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':' { return true; }
+    if c < 0xC0 { return !first && (c == '-' || c == '.' || (c >= '0' && c <= '9') || c == 0xB7); }
+    if c >= 0x300 && c < 0x370 { return !first; }
+    if c == 0x203F || c == 0x2040 { return !first; }
+    return (c < 0x2000 && c != 0xD7 && c != 0xF7 && c != 0x37E) || c == 0x200C || c == 0x200D || (c >= 0x2070 && c < 0x2190) || (c >= 0x2C00 && c < 0x2FF0) ||
+        (c >= 0x3001 && c < 0xD800) || (c >= 0xF900 && c < 0xFDD0) || (c >= 0xFDF0 && c < 0xFFFE) || (c >= 0x10000 && c < 0xF0000);
+}
+fn xml_space(c: i64) -> bool { return c == 9 || c == 10 || c == 13 || c == 32; }
+fn code_at(es: const Es&, p: i64, end: i64) -> i64 {
+    let c = es.units[p] as i64;
+    if c >= 0xD800 && c < 0xDC00 && p + 1 < end {
+        let low = es.units[p + 1] as i64;
+        if low >= 0xDC00 && low < 0xE000 { return 0x10000 + (c - 0xD800) * 1024 + low - 0xDC00; }
+    }
+    return c;
+}
+fn units_are(es: const Es&, from: i64, to: i64, w: const u8[:]) -> bool {
+    if to - from != w.len { return false; }
+    for i in w.len { if es.units[from + i] as i64 != w[i] as i64 { return false; } }
+    return true;
+}
+// Is all of a string made of XML's characters, or a name of XML?
+fn xml_fits(es: const Es&, id: i64, name: bool) -> bool {
+    let s = es.strs[id];
+    let end = s.start + s.len;
+    var p: i64 = s.start;
+    if name && s.len == 0 { return false; }
+    while p < end {
+        let c = code_at(es, p, end);
+        if if name { !xml_name_char(c, p == s.start) } else { !xml_char(c) } { return false; }
+        p += if c >= 0x10000 { 2 } else { 1 };
+    }
+    return true;
+}
+// A reference in an attribute's value: its end, or -1 if it isn't one.
+fn xml_reference(es: Es&, at: i64, end: i64) -> i64 {
+    var p = at + 1;
+    var code: i64 = 0;
+    if p < end && es.units[p] == '#' {
+        p += 1;
+        let hex = p < end && es.units[p] == 'x';
+        if hex { p += 1; }
+        let first = p;
+        while p < end && es.units[p] != ';' {
+            let c = es.units[p] as i64;
+            var digit: i64 = -1;
+            if c >= '0' && c <= '9' { digit = c - '0'; }
+            else if hex && c >= 'a' && c <= 'f' { digit = c - 'a' + 10; }
+            else if hex && c >= 'A' && c <= 'F' { digit = c - 'A' + 10; }
+            if digit < 0 { return -1; }
+            code = min(code * (if hex { 16 } else { 10 }) + digit, 0x110000);
+            p += 1;
+        }
+        if p == first || p >= end || !xml_char(code) { return -1; }
+    } else {
+        while p < end && es.units[p] != ';' { p += 1; }
+        if p >= end { return -1; }
+        if units_are(es, at, p + 1, "&amp;") { code = '&'; }
+        else if units_are(es, at, p + 1, "&lt;") { code = '<'; }
+        else if units_are(es, at, p + 1, "&gt;") { code = '>'; }
+        else if units_are(es, at, p + 1, "&quot;") { code = '"'; }
+        else if units_are(es, at, p + 1, "&apos;") { code = '\''; }
+        else { return -1; }
+    }
+    if code >= 0x10000 {
+        es.hp_vb.push((0xD800 + (code - 0x10000) / 1024) as u16);
+        es.hp_vb.push((0xDC00 + (code - 0x10000) % 1024) as u16);
+    } else { es.hp_vb.push(code as u16); }
+    return p + 1;
+}
+// The next attribute in the data of a processing instruction, which has the
+// syntax of XML: where it ends and its name's place, with the value in hp_vb.
+// The end is -1 if the data is malformed, and the name's -1 if none is left.
+fn pi_attribute(es: Es&, at: i64, end: i64, first: bool) -> i64, i64, i64 {
+    var p = at;
+    while p < end && xml_space(es.units[p] as i64) { p += 1; }
+    if p >= end { return p, -1, -1; }
+    if p == at && !first { return -1, -1, -1; }
+    let name = p;
+    while p < end {
+        let c = code_at(es, p, end);
+        if !xml_name_char(c, p == name) { break; }
+        p += if c >= 0x10000 { 2 } else { 1 };
+    }
+    let name_end = p;
+    while p < end && xml_space(es.units[p] as i64) { p += 1; }
+    if name_end == name || p >= end || es.units[p] != '=' { return -1, -1, -1; }
+    p += 1;
+    while p < end && xml_space(es.units[p] as i64) { p += 1; }
+    if p >= end || (es.units[p] != '"' && es.units[p] != '\'') { return -1, -1, -1; }
+    let quote = es.units[p];
+    p += 1;
+    es.hp_vb.clear();
+    while p < end && es.units[p] != quote {
+        if es.units[p] == '&' {
+            p = xml_reference(es, p, end);
+            if p < 0 { return -1, -1, -1; }
+            continue;
+        }
+        let c = code_at(es, p, end);
+        if c == '<' || !xml_char(c) { return -1, -1, -1; }
+        es.hp_vb.push(es.units[p]);
+        p += 1;
+        if c >= 0x10000 { es.hp_vb.push(es.units[p]); p += 1; }
+    }
+    if p >= end { return -1, -1, -1; }
+    return p + 1, name, name_end;
+}
+// The attributes in the data of a processing instruction: each name and its
+// value, or none if the data is malformed.
+fn pi_attributes(es: Es&, data: i64, into: i64[>..]&) {
+    if data < 0 { return; }
     let s = es.strs[data];
     let end = s.start + s.len;
     var p: i64 = s.start;
-    while p < end {
-        while p < end && (is_html_ws(es.units[p]) || es.units[p] == '/') { p += 1; }
-        let first = p;
-        while p < end && !is_html_ws(es.units[p]) && es.units[p] != '/' && (es.units[p] != '=' || p == first) { p += 1; }
-        let is_name = p - first == 4 && es.units[first] == 'n' && es.units[first + 1] == 'a' && es.units[first + 2] == 'm' && es.units[first + 3] == 'e';
-        while p < end && is_html_ws(es.units[p]) { p += 1; }
-        es.hp_vb.clear();
-        if p < end && es.units[p] == '=' {
-            p += 1;
-            while p < end && is_html_ws(es.units[p]) { p += 1; }
-            if p < end && (es.units[p] == '"' || es.units[p] == '\'') {
-                let q = es.units[p];
-                p += 1;
-                while p < end && es.units[p] != q { p = h_value_unit(es, p, end); }
-                p += 1;
-            } else {
-                while p < end && !is_html_ws(es.units[p]) { p = h_value_unit(es, p, end); }
-            }
-        }
-        if is_name {
-            let start = es.units.len;
-            for u in es.hp_vb { es.units.push(u); }
-            return intern(es, str_from_tail(es, start));
-        }
+    loop {
+        let next, name, name_end = pi_attribute(es, p, end, p == s.start);
+        if next >= 0 && name < 0 { return; }
+        var known = next < 0;
+        let key = if known { -1 } else { atom_units(es, es.units[name..name_end]) };
+        var i: i64 = 0;
+        while i < into.len && !known { known = into[i] == key; i += 2; }
+        if known { into.clear(); return; }
+        let start = es.units.len;
+        for u in es.hp_vb { es.units.push(u); }
+        into.push(key);
+        into.push(intern(es, str_from_tail(es, start)));
+        p = next;
     }
+}
+// The `name` of a marker, or -1.
+fn h_marker_name(es: Es&, data: i64) -> i64 {
+    var list: i64[>..] = [];
+    pi_attributes(es, data, list);
+    var i: i64 = 0;
+    while i < list.len { if str_eq_ascii(es, list[i], "name") { return list[i + 1]; } i += 2; }
     return -1;
 }
 // Lists the markers inside `scope` in tree order, for as long as only this

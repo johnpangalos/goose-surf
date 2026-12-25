@@ -70,6 +70,9 @@ try {
   // Updates of what a marker names.
   check('update a range', await run(`a.innerHTML = '<?start name="p">old<i>w</i><?end><?marker name="m">'; a.appendHTMLUnsafe('<template for=m>M</template>'); a.setHTMLUnsafe('<?start name="p">old<?end>|<?marker name="m">|<template for="p"><b>new</b></template><template for=m>M</template><template for=no>x</template>'); return show(a)`),
     '<b>new</b>|M|<template for="no">x</template>');
+  check('markers need quotes', await run(`a.setHTMLUnsafe('<?marker name=p>1<?marker name="p"x="y">2<?marker x="&no;" name="p">3<?marker name="p">4<template for=p>x</template>'); return a.textContent`), '123x4');
+  check('attributes of instructions', await run(`const p = document.createProcessingInstruction('t', \`a='1' b = "&#x41;&lt;"\`), got = [p.getAttributeNames().join(), p.getAttribute('b')]; p.setAttribute('a', '"'); got.push(p.data);
+    p.data = 'a="1" a="2"'; got.push(p.hasAttributes()); try { p.setAttribute('1', 'x'); } catch (e) { got.push(e.name); } return got`), ['a,b', 'A<', 'a="&quot;" b="A&lt;"', false, 'InvalidCharacterError']);
   check('update from a stream', await run(`const seen = [], w = a.streamHTMLUnsafe().getWriter(); for (const p of ['<p><?start name="p">wait<?end></p>', '<template for="p"><b>ne', 'w</b>', '</template>.']) { await w.write(p); seen.push(a.textContent); } await w.close(); return seen`),
     ['wait', 'ne', 'new', 'new.']);
   check('observers hear of updates', await run(`const got = [], m = new MutationObserver(l => got.push(...l)); a.innerHTML = '<?start name="p">old<i>w</i><?end>'; m.observe(a, {childList: true, subtree: true}); await 0;
@@ -96,6 +99,9 @@ try {
   check('long tokens', await run(`${LONG} const text = 'ab\\u00e9 '.repeat(60000), odd = 'x < y <z '.repeat(20000);
     d.open(); d.write('<title>' + text + '</title><textarea>' + odd + '</textarea><!--' + odd + '--><p title="' + odd + '">' + text + '</p><pre>\\n' + '\\r\\n'.repeat(70000) + '</pre>'); d.close();
     const p = d.querySelector('p'); return [d.querySelector('title').text === text, d.querySelector('textarea').value === odd, d.querySelector('textarea').nextSibling.data === odd, p.title === odd, p.childNodes.length, p.textContent === text, d.querySelector('pre').textContent.length, ${quick}]`), [true, true, true, true, 1, true, 70000, true]);
+  const STYLE = `'<style>@font-face { font-family: w; src: url(data:,x) } /*' + 'x'.repeat(100000) + '*/ i { color: red }</style><i>i</i>'`;
+  check('a long style', await run(`${LONG} const s = ${STYLE}, got = []; for (const parts of [[s], [s.slice(0, 9), s.slice(9, 200), s.slice(200)]]) {
+      d.open(); for (const p of parts) d.write(p); d.close(); got.push(d.fonts.size, f.contentWindow.getComputedStyle(d.querySelector('i')).color); } return got`), [1, 'rgb(255, 0, 0)', 1, 'rgb(255, 0, 0)']);
   check('a long stream', await run(`await stream(a.streamHTMLUnsafe(), '<p>' + '<x-e></x-e>t'.repeat(9000), '</p><i>end</i>'); return [a.querySelectorAll('x-e').length, a.textContent.length, a.lastChild.textContent, log.length]`), [9000, 9003, 'end', 18000]);
   check('unfinished end', await run(`a.setHTMLUnsafe('<p>x</p>'.repeat(20000) + '<b>y'); return [a.childNodes.length, a.lastChild.outerHTML]`), [20001, '<b>y</b>']);
 } finally {

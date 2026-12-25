@@ -1909,7 +1909,7 @@ const declareShadow = t => {
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.ns(x)) continue; else if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, constructing: false, updating: false, lines: 0, busy: false, rest: '', later: [], written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [], shadows: new Set(), go: () => parse(), sheets: () => K.sheets > 0 };
+const parser = { on: false, constructing: false, updating: false, lines: 0, busy: false, rest: '', later: [], written: '', closed: true, level: 0, wait: null, style: null, deferred: [], xml: null, seen: [], shadows: new Set(), go: () => parse(), sheets: () => K.sheets > 0 };
 // A stopped parser keeps the nodes it already produced. The current
 // script finishes, but pending scripts and the rest of the input do not.
 let loadGeneration = 0;
@@ -1921,7 +1921,7 @@ const stopParsing = () => {
   parser.network = null;
   parser.rest = parser.written = '';
   parser.later = [];
-  parser.wait = null;
+  parser.wait = parser.style = null;
   parser.deferred.length = 0;
   parser.shadows.clear();
   early.clear();
@@ -1949,6 +1949,12 @@ K.stopLoading = () => {
 // the document's scripts.
 const settleParsed = (by = parser, list = by === parser && parser.xml ? parser.seen.splice(0) : $.seen()) => {
   const own = by === parser;
+  if (own) {
+    // A style element whose text is still to come counts once it is there.
+    if (parser.style) { list = [parser.style, ...list]; parser.style = null; }
+    const last = list[list.length - 1];
+    if (last && parser.on && $.name(last) === 'style' && !$.first(last)) { parser.style = last; list = list.slice(0, -1); }
+  }
   for (const n of list) {
     if (!$.connected(n)) continue;
     const name = $.name(n);
@@ -2346,7 +2352,7 @@ K.open = (d, keepWindow = false) => {
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', later: [], written: '', closed: false, network: null, wait: null, deferred: [], shadows: new Set() });
+  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', later: [], written: '', closed: false, network: null, wait: null, style: null, deferred: [], shadows: new Set() });
   $.parseOpen(d, replacing, K.srcdoc);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
