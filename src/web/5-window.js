@@ -2017,6 +2017,7 @@ const parseHTML = (html, final, prepared) => {
   // inserted any light children. Reassign only roots whose host changed.
   const slots = K.shadows ? [] : null;
   const script = html === null ? $.parseEnd(records, slots) : $.feed(html, final, records, customs.size, prepared, slots);
+  K.openParsed();
   if (slots?.length) for (const root of new Set(slots)) assignSlots(root);
   if (records) for (let i=0; i<records.length; i+=5) {
     const parent=records[i], n=records[i+1], prev=records[i+2], next=records[i+3];
@@ -2249,7 +2250,7 @@ K.open = (d, keepWindow = false) => {
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
-  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.showChoices(d); return; }
+  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.openParsed(); K.showChoices(d); return; }
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);

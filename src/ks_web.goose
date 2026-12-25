@@ -683,6 +683,7 @@ fn web_init(es: Es&) {
     web_fn(es, o, "stir", 1676);
     web_fn(es, o, "cells", 1677);
     web_fn(es, o, "tabStops", 1678);
+    web_fn(es, o, "openedDetails", 1679);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -1133,7 +1134,8 @@ fn can_append(es: Es&, parent: i64, child: i64) -> bool {
             if es.nodes[n].kind == NK_ELEMENT {
                 let tag = es.nodes[n].name;
                 if es.nodes[n].ns != 0 || (es.nodes[n].state & (NS_CHECKED as u16)) != 0 || permission_control(tag) || tag == A_SCRIPT || tag == A_STYLE || tag == A_LINK ||
-                    tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META || attr_has(es, n, es.hp_autofocus) { return false; }
+                    tag == A_IMG || tag == A_IFRAME || tag == A_FRAME || tag == A_OBJECT || tag == A_META ||
+                    tag == A_DETAILS && attr_has(es, n, A_OPEN) && attr_has(es, n, A_NAME_ATTR) || attr_has(es, n, es.hp_autofocus) { return false; }
             }
             n = node_next(es, n, child);
         }
@@ -2832,7 +2834,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     if id == 1667 { // press(what a pointer went down on, the same, or null)
         let h = node_of(es, a0);
         es.pressed = h;
-        es.pressed_end = if h >= 0 { pointer_end(es, h, truthy(es, a1)) } else { -1 };
+        es.pressed_end = if h < 0 { -1 } else if a1.k == VK_NUM { IN_DETAILS } else { pointer_end(es, h, truthy(es, a1)) };
         if es.uses_active { touch_shown(es); }
         return v_undef(), true;
     }
@@ -2840,9 +2842,25 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         let n = node_of(es, a0);
         if n < 0 { return v_null(), true; }
         style_now(es);
+        if is_details(es, n) {
+            let inside = nd_picker(es, n);
+            return if inside >= 0 { v_node(es, inside) } else { v_null() }, true;
+        }
         let pick = picker_of(es, n);
         if pick < 0 || !base_control(es, n) || es.nodes[pick].state & (SELECT_BASE as u16) == 0 { return v_null(), true; }
         return v_node(es, pick), true;
+    }
+    if id == 1679 {
+        // openedDetails(): the details elements that the parser made open
+        // since the last time, or null.
+        if es.parser_opened.len == 0 { return v_null(), true; }
+        let l = array_new(es);
+        for i in es.parser_opened.len {
+            let n = es.parser_opened[i];
+            if n < es.nodes.len && is_details(es, n) { el_push(es, l, v_node(es, n)); }
+        }
+        es.parser_opened.clear();
+        return v_obj(l), true;
     }
     if id == 1669 {
         // contents(select): its <selectedcontent> elements that show the option
@@ -2950,7 +2968,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     }
     if id == 1436 { // hover(what the pointer is on, whether it's on the select's picker)
         let h = node_of(es, a0);
-        let end = if h >= 0 { pointer_end(es, h, truthy(es, a1)) } else { -1 };
+        let end = if h < 0 { -1 } else if a1.k == VK_NUM { IN_DETAILS } else { pointer_end(es, h, truthy(es, a1)) };
         if h != es.hover || end != es.hover_end { es.hover = h; es.hover_end = end; touch_shown(es); }
         return v_undef(), true;
     }

@@ -106,7 +106,7 @@ const isNegative = n => parseInt($.attr(n, 'tabindex')) < 0;
 const isTabStop = n => {
   const at = parseInt($.attr(n, 'tabindex'));
   if (at < 0) return false;
-  if (Number.isNaN(at) && !K.naturallyFocusable(n)) return false;
+  if (Number.isNaN(at) && !K.naturallyFocusable(n) && !labelStop(n)) return false;
   return ($.name(n) !== 'option' || listStop(n)) && !(isSlot(n) && $.style(n, 'display') === 'contents') && focusable(n);
 };
 const orderedTabStops = stops => {

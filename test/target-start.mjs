@@ -321,10 +321,13 @@ async function checkTabs(send, until) {
   const b = await create();
   assert.equal(a.windowId,b.windowId);
   assert.deepEqual(await a.evaluate(state),['hidden',false,'INPUT']);
-  assert.deepEqual(await a.evaluate('events.splice(0)'),[
-    ['blur','INPUT','visible',false],['focusout','INPUT','visible',false],
-    ['blur','window','visible',false],['visibilitychange','#document','hidden',false]
-  ]);
+  // Chrome tells a page about its focus and its visibility separately, and now
+  // and then the visibility comes first. Either order is right for it.
+  const left = await a.evaluate('events.splice(0)');
+  const shown = reference && left[0]?.[0] === 'visibilitychange' ? 'hidden' : 'visible';
+  const hidden = ['visibilitychange','#document','hidden',false];
+  const blurred = [['blur','INPUT',shown,false],['focusout','INPUT',shown,false],['blur','window',shown,false]];
+  assert.deepEqual(left,shown === 'hidden' ? [hidden,...blurred] : [...blurred,hidden]);
   assert.deepEqual(await a.evaluate("document.querySelector('button').focus();events.splice(0)"),[]);
   await a.call('Page.bringToFront');
   await until(() => a.evaluate('!document.hidden && document.hasFocus()'));

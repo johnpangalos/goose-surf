@@ -239,18 +239,19 @@ const inclusive = node => ($.kind(node) === 1 ? [node, ...$.query(node, '*', tru
 const guarded = f => { try { f(); } catch (e) { report(e); } };
 // Post-connection steps for an element subtree.
 const inserted = (list,batch,moving) => {
-  let last = null, radios = null;
+  let last = null, radios = null, opened = null;
   const contents = $.contents(), since = choices.made;
   for (const node of list) {
     if ($.kind(node) !== 1) continue;
     const all = batch || K.shadows || contents ? customTree(node) :
-        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname],input:checked', true)] : [node];
+        $.first(node) ? [node, ...$.query(node, 'script,style,link,img,image,video,audio,animate,animateMotion,animateTransform,set,iframe,frame,object,embed,meta,geolocation,usermedia,install,[autofocus],form[toolname],input:checked,details[open][name]', true)] : [node];
     for (const el of all) {
       const n = $.name(el);
       if ($.attr(el,'autofocus')!==null) K.offerAutofocus(el);
       // Scripts run and frames load once the rest is in place.
       if (n === 'script' || n === 'iframe' || n === 'frame' || n === 'object' || (n === 'embed' && K.isEmbedFrame(el)) || contents && (n === 'option' || n === 'selectedcontent')) (last ||= []).push(el);
       else if (n === 'input' && $.state(el) & 1 && isRadio(el)) (radios ||= []).push(el);
+      else if (n === 'details' && $.attr(el, 'open') !== null && $.attr(el, 'name')) (opened ||= []).push(el);
       else nowIn(el, n);
       if (batch) {
         if (el[UP]) {
@@ -261,6 +262,7 @@ const inserted = (list,batch,moving) => {
     }
   }
   if (radios) oneOfEach(radios);
+  if (opened) oneOpen(opened);
   if (batch && faceReactions) for (const node of list) {
     const parent = $.parent(node);
     if (!parent) continue;
@@ -847,6 +849,7 @@ const fragmentFrom = (ctxEl, html) => {
     const info = docInfo(d);
     const scripts = !(name === 'template' && ns === 0) && !info && K.may('scripts');
     $.parse(f, name, html, ns, scripts, info ? !!info.quirks : undefined);
+    K.openParsed();
     K.showChoices(f);
   }
   if (ctxEl && K.scoped) {
@@ -1208,8 +1211,7 @@ class Element extends Node {
   scrollIntoView(opts = undefined) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.reveal(this, opts) || Promise.resolve({interrupted:false}); }
   scrollIntoViewIfNeeded() { K.reveal(this, { block: 'center', inline: 'center', ifNeeded: true }); }
   checkVisibility(o = undefined) {
-    if (!$.connected(this)) return false;
-    if (!$.rects(this).length) return false;
+    if (!$.connected(this) || $.locked(this, false) || !$.rects(this).length) return false;
     const checkOp = !!(o && (o.checkOpacity || o.opacityProperty));
     const checkVis = !!(o && (o.checkVisibilityCSS || o.visibilityProperty));
     const checkCVA = !!(o && o.contentVisibilityAuto);
@@ -1321,6 +1323,7 @@ const attrChanged = (el, n, old, v, ns) => {
     else if (t === 'script' && n === 'src' && v !== null && $.ns(el) === 0) K.script(el);
     else if (t === 'link' && (n === 'href' || n === 'rel' || n === 'disabled' || n === 'as')) K.link(el);
     else if (n === 'open') { if (t === 'dialog') { if ((old === null) !== (v === null)) K.dialogChanged(el, v); } else if (t === 'details' && (old === null) !== (v === null)) K.detailsToggled(el, v !== null); }
+    else if (n === 'name' && t === 'details' && v && $.attr(el, 'open') !== null && $.ns(el) === 0) oneOpen([el]);
     if (n === 'inert' && v !== null) K.inertChanged();
     if (n === 'popover' && $.ns(el) === 0) K.popoverChanged(el, old, v);
     if (K.shadows) { if (n === 'slot') { const p = $.parent(el), sr = p && $.kind(p) === 1 ? $.shadow(p, false) : null; if (sr) assignSlots(sr); } else if (n === 'name' && t === 'slot') assignSlots($.root(el)); }
@@ -1752,7 +1755,7 @@ K.draggable = el => {
 };
 const FOCUS_IN = $.symbol('focus in'), BLUR_IN = $.symbol('blur in');
 K.FOCUS_IN = FOCUS_IN; K.BLUR_IN = BLUR_IN;
-const focusNode = (el, opts) => { const d = docOf(el); (d && d[FOCUS_IN] ? d[FOCUS_IN] : K.focus)(el, opts); };
+const focusNode = (el, opts) => { if (labelStop(el)) return; const d = docOf(el); (d && d[FOCUS_IN] ? d[FOCUS_IN] : K.focus)(el, opts); };
 const blurNode = el => { const d = docOf(el); if (d && d[BLUR_IN]) d[BLUR_IN](el); else if ($.focus() === el) K.focus(null); };
 class HTMLElement extends Element {
   constructor() {

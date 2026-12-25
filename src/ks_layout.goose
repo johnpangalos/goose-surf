@@ -738,6 +738,16 @@ recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
     }
     var c: i64 = es.nodes[root].first;
     if pb >= 0 && is_el(es, n, A_DETAILS) && root == n { build_details(es, n, pb, st); c = -1; }
+    if es.nodes[n].ns == NS_LABEL { text_box(es, pb, -1, st, atom(es, "Details")); }
+    if es.nodes[n].ns == NS_DETAILS {
+        let owner = es.nodes[n].parent as i64;
+        let sum = details_summary(es, owner);
+        if !details_shut(es, n) { c = es.nodes[owner].first; }
+        while c >= 0 {
+            if c != sum { build_node(es, c, pb, st); }
+            c = es.nodes[c].next;
+        }
+    }
     if is_el(es, n, A_SELECT) || es.nodes[n].ns == NS_PICKER {
         let sel = if es.nodes[n].ns == NS_PICKER { es.nodes[n].parent as i64 } else { n };
         let pick = picker_of(es, sel);
@@ -1272,30 +1282,14 @@ fn list_rows(es: Es&, n: i64) -> i64 {
     if size == 1 { return 0; }
     return 4;
 }
-// What a details element shows: its summary, or one made up for it, and the
-// rest only when it's open.
+// What a details element shows: its summary, or one made up for it, and what
+// it opens.
 recursive fn build_details(es: Es&, n: i64, pb: i64, st: i64) {
-    let open = attr_has(es, n, A_OPEN);
-    var sum = es.nodes[n].first;
-    while sum >= 0 && !is_el(es, sum, A_SUMMARY) { sum = es.nodes[sum].next; }
+    let sum = details_summary(es, n);
+    let inside = nd_picker(es, n);
     if sum >= 0 { build_node(es, sum, pb, st); }
-    else {
-        let b = box_new(es, pb, -1, st, BX_BLOCK);
-        es.boxes[b].anon = true;
-        var k: i64 = 4;
-        if open { k = 5; }
-        mark_box(es, b, st, k);
-        let t = box_new(es, b, -1, st, BX_TEXT);
-        es.boxes[t].txt = atom(es, "Details") as i32;
-        es.boxes[t].inl = true;
-        es.boxes[t].anon = true;
-        box_fixup(es, b);
-    }
-    var c = es.nodes[n].first;
-    while c >= 0 && open {
-        if c != sum { build_node(es, c, pb, st); }
-        c = es.nodes[c].next;
-    }
+    else if inside >= 0 { build_node(es, nd_picker(es, inside), pb, st); }
+    if inside >= 0 { build_node(es, inside, pb, st); }
 }
 const MARK_IMAGE: i64 = -1;
 const MARK_FALLBACK: i64 = -2;

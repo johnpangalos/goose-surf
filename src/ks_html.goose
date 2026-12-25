@@ -399,6 +399,7 @@ fn h_create(es: Es&, name: i64) -> i64 {
     let c = tag_code(es, name);
     if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | (NS_CHECKED as u16); }
     if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | (NS_SELECTED as u16); }
+    if name == A_DETAILS && attr_has(es, n, A_OPEN) { es.parser_opened.push(n); }
     if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
     h_seen(es, n, c, name);
     return n;

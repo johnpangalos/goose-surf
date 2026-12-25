@@ -25,7 +25,7 @@ const effectBox = s => {
 // A pseudo-element of a view transition, or a select's picker, is animated as
 // the node it has, when it is there. Pages see the element it is in, and its
 // name.
-const ownNode = n => $.ns(n) === VT_NS || $.ns(n) === PICKER_NS;
+const ownNode = n => $.ns(n) === VT_NS || $.ns(n) === PICKER_NS || $.ns(n) === DETAILS_NS;
 const effectTarget = (target, pseudo) => {
   if (target && ownNode(target)) [target, pseudo] = publicEffect({ target, pseudo });
   const node = target && pseudo && pseudo.startsWith('::view-transition') && vtNode(target, pseudo);
@@ -33,6 +33,10 @@ const effectTarget = (target, pseudo) => {
   if (target && pseudo && pseudo.startsWith('::picker(')) {
     const picker = $.name(target) === 'select' && $.ns(target) === 0 && $.picker(target);
     if (picker) return [picker, pseudo.slice(16) || null];
+  }
+  if (target && pseudo && pseudo.startsWith('::details-content')) {
+    const inside = $.name(target) === 'details' && $.ns(target) === 0 && $.picker(target);
+    if (inside) return [inside, pseudo.slice(17) || null];
   }
   return [target, pseudo];
 };

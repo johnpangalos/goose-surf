@@ -160,7 +160,8 @@ fn ua_css(b: u8[>..]&) {
     b.append("audio:not([controls]){display:none}\n");
     b.append("iframe{border:2px inset}\n");
     b.append("fieldset{margin-inline:2px;border:2px groove rgb(239,239,239);padding:.35em .75em .625em;min-inline-size:min-content}\n");
-    b.append("details:not([open])>:not(summary:first-of-type){display:none}\n");
+    b.append("details::details-content{display:block;content-visibility:hidden}details[open]::details-content{content-visibility:visible}\n");
+    b.append("details::-internal-summary{display:list-item;counter-increment:list-item 0;list-style:disclosure-closed inside}details[open]::-internal-summary{list-style-type:disclosure-open}details::-internal-summary:focus-visible{outline:2px auto #101010}\n");
     b.append("dialog{position:absolute;inset-inline:0;width:fit-content;height:fit-content;margin:auto;border:3px solid;padding:1em;background-color:canvas;color:canvastext}\n");
     b.append("dialog:not([open]):not(:popover-open){display:none}\n");
     b.append("dialog:modal{position:fixed;visibility:visible;inset-block:0;max-width:calc(100% - 2em - 6px);max-height:calc(100% - 2em - 6px);overflow:auto}\n");
@@ -6299,6 +6300,19 @@ recursive fn style_branch(es: Es&, c: i64, forced: bool) {
         }
         if c != sel { return; }
     }
+    if is_details(es, c) {
+        // All but the summary inherits from the ::details-content.
+        let inside = nd_picker(es, c);
+        style_branch(es, inside, recurse_forced);
+        let label = nd_picker(es, inside);
+        style_branch(es, label, recurse_forced);
+        var k = es.nodes[c].first;
+        while k >= 0 {
+            if es.nodes[k].kind == NK_ELEMENT { style_branch(es, k, recurse_forced); }
+            k = es.nodes[k].next;
+        }
+        return;
+    }
     if !recurse_forced && style_targeted { return; }
     let csh = nd_shadow(es, c);
     if csh >= 0 {
@@ -6392,7 +6406,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             var c_cls_atom: i64 = -1;
             let csh = nd_shadow(es, c);
             if c == qbody {}
-            else if el_sh_active && parent_sig > 0 && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 &&
+            else if el_sh_active && parent_sig > 0 && !is_details(es, c) && es.nodes[c].ns == 0 && es.nodes[c].state == 0 && csh < 0 &&
                     c != es.focus && (es.css_over.count == 0 || !es.css_over.contains(c)) && !is_disableable(es, c) {
                 let nm = es.nodes[c].name;
                 var ok_attr = false;
@@ -6483,6 +6497,12 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
                     let pick = picker_of(es, c);
                     if pick >= 0 { style_element(es, pick); }
                 }
+                if is_details(es, c) {
+                    let inside = nd_picker(es, c);
+                    style_element(es, inside);
+                    let label = nd_picker(es, inside);
+                    style_element(es, label);
+                }
                 if es.cq_used { el_sh_active = false; el_sh_mode = 0; }
             }
             if csh >= 0 {
@@ -6494,7 +6514,7 @@ recursive fn style_tree_sig(es: Es&, n: i64, parent_sig: i64) {
             let f = es.nodes[c].first;
             if f >= 0 && (es.nodes[f].kind == NK_ELEMENT || es.nodes[f].next >= 0) {
                 var csig: i64 = 0;
-                if el_sh_active && csh < 0 {
+                if el_sh_active && csh < 0 && !is_details(es, c) {
                     if hit_csig > 0 { csig = hit_csig; }
                     else {
                         let base_sig = if parent_sig > 0 { parent_sig } else if es.nodes[n].kind == NK_DOCUMENT { 1 } else { 0 };
@@ -7389,10 +7409,11 @@ fn css_index(es: Es&) {
         } else if kind == 5 {
             bit = bit | (1 << (8 + what));
         }
-        if r.pe >= 0 && pe_starts(es, r.pe, "picker::") {
+        let inner: i64 = if r.pe < 0 { 0 } else if pe_starts(es, r.pe, "picker::") { 8 } else if pe_starts(es, r.pe, "details-content::") { 17 } else { 0 };
+        if inner > 0 {
             // Also a rule for that part of any element, as the quick checks see it.
             let s = es.strs[r.pe];
-            let part = intern(es, str_slice(es, r.pe, 8, s.len));
+            let part = intern(es, str_slice(es, r.pe, inner, s.len));
             let had = dict_or(es.rule_pes, part, 0);
             es.rule_pes.insert(part, had | bit);
             if str_eq_ascii(es, part, "first-line") { pe_line = part; }
@@ -7488,14 +7509,17 @@ fn css_match_rules(es: Es&, n: i64, pe: i64) {
     css_match_part(es, n, pe);
     css_match_finish(es);
 }
+fn own_name(es: Es&, ns: i64) -> i64 { return if ns == NS_PICKER { atom(es, "picker") } else if ns == NS_DETAILS { atom(es, "details-content") } else { atom(es, "-internal-summary") }; }
 // Collect the rules for a part of an element, or of a select's picker: those
 // name the select, then its picker and perhaps more.
 fn css_match_part(es: Es&, n: i64, pe: i64) {
-    if es.nodes[n].ns != NS_PICKER { css_match_collect(es, n, pe); return; }
-    var name = atom(es, "picker");
+    let ns = es.nodes[n].ns;
+    if ns > NS_PICKER || ns < NS_LABEL { css_match_collect(es, n, pe); return; }
+    var name = own_name(es, ns);
     if pe >= 0 {
         let u0 = es.units.len;
-        units_ascii(es, "picker::");
+        units_add(es, name);
+        units_ascii(es, "::");
         units_add(es, pe);
         name = intern(es, str_from_tail(es, u0));
     }
@@ -8010,6 +8034,7 @@ recursive fn style_under(es: Es&, n: i64, parent: i64) {
             return;
         }
     }
+    if is_details(es, n) { details_make(es, n); }
     var mb_base: i64 = -1;
     var mb_imp: i64 = 0;
     var mb_moving = false;
@@ -8040,14 +8065,14 @@ recursive fn style_under(es: Es&, n: i64, parent: i64) {
            can_match_pseudo_content(es, n, nm, 1, pe_b_c_any, pe_b_c_has_tag, pe_b_c_has_cls, pe_b_c_has_attr, pe_b_c_tag[..], pe_b_c_cls[..], pe_b_c_attr[..]) {
             b = style_pseudo(es, st, n, W_BEFORE, false);
         }
-        if es.nodes[n].ns == NS_PICKER { b = style_pseudo(es, st, n, W_BEFORE, false); }
+        if es.nodes[n].ns == NS_PICKER || es.nodes[n].ns == NS_DETAILS { b = style_pseudo(es, st, n, W_BEFORE, false); }
         st_set_before(es, st, b);
         var a: i64 = -1;
         if pe_after_mask != 0 && (pe_after_tag < 0 || nm == pe_after_tag) &&
            can_match_pseudo_content(es, n, nm, 2, pe_a_c_any, pe_a_c_has_tag, pe_a_c_has_cls, pe_a_c_has_attr, pe_a_c_tag[..], pe_a_c_cls[..], pe_a_c_attr[..]) {
             a = style_pseudo(es, st, n, W_AFTER, false);
         }
-        if es.nodes[n].ns == NS_PICKER { a = style_pseudo(es, st, n, W_AFTER, false); }
+        if es.nodes[n].ns == NS_PICKER || es.nodes[n].ns == NS_DETAILS { a = style_pseudo(es, st, n, W_AFTER, false); }
         st_set_after(es, st, a);
         if pe_line >= 0 {
             let line = style_pseudo(es, st, n, pe_line, false);
@@ -9739,6 +9764,8 @@ fn in_url(es: const Es&, lo: i64, at: i64) -> bool {
     return false;
 }
 // The text attr(lo..hi) stands for, without what it falls back on; -1 for none.
+// A part of an element has the attributes of that element.
+fn attrs_of(es: const Es&, n: i64) -> i64 { return if es.nodes[n].ns <= NS_PICKER && es.nodes[n].ns >= NS_LABEL { es.nodes[n].parent as i64 } else { n }; }
 recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -> i64 {
     es.node_dependent = true;
     if es.sub_node < 0 || es.sub_deep > 24 { return -1; }
@@ -9765,7 +9792,7 @@ recursive fn css_attr(es: Es&, text: i64, vars: i64, known: bool, falls: bool) -
     for active, i in es.attr_chain {
         if active == key { es.attr_cycle = i; return -1; }
     }
-    let a = attr_get_ns0(es, es.sub_node, name);
+    let a = attr_get_ns0(es, attrs_of(es, es.sub_node), name);
     // what kind of thing it is
     var kind: i64 = 0;   // 0 a string, 1 a number, 2 one with a unit, 3 of some syntax
     var rest = sp.pos;
@@ -11616,7 +11643,7 @@ fn css_content(es: Es&, st: i64, n: i64) -> i64 {
             var sp = SelP { pos: t.lo, end: t.hi };
             sp_ws(es, sp);
             let a = sp_ident(es, sp, true);
-            if a >= 0 { let x = attr_get_ns0(es, n, a); if x >= 0 { parts.push(x); } }
+            if a >= 0 { let x = attr_get_ns0(es, attrs_of(es, n), a); if x >= 0 { parts.push(x); } }
         }
         else if t.t == VT_FUNC && (str_eq_ascii(es, t.s, "counter") || str_eq_ascii(es, t.s, "counters")) { let x = cnt_text(es, t); parts.push(x); }
         else if t.t == VT_IDENT { let x = css_quote(es, st, t.s); if x >= 0 { parts.push(x); } }

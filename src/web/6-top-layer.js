@@ -25,9 +25,33 @@ const tellToggle = (n, from, to, source, TOLD = TOLDPOP) => {
   const was = n[TOLD];
   if (was) { was.gone = true; from = was.from; }
   const now = hide(n, TOLD, { from, gone: false });
-  queueTask(() => { if (now.gone) return; hide(n, TOLD, null); fire(n, new ToggleEvent('toggle', { oldState: from, newState: to, source })); });
+  queueTask(() => { if (now.gone) return; hide(n, TOLD, null); if (hearing('toggle')(n)) fire(n, new ToggleEvent('toggle', { oldState: from, newState: to, source })); });
 };
 const toggling = (n, from, to, cancelable, source) => isPicker(n) || fire(n, new ToggleEvent('beforetoggle', { cancelable, oldState: from, newState: to, source }));
+// At most one details element of a name is open in a tree. Of those that came,
+// or got the name, the first is, unless there was another.
+const oneOpen = came => {
+  const roots = new Map(), now = new Set(came);
+  for (const n of came) { const r = $.root(n); if (!roots.has(r)) roots.set(r, null); }
+  for (const r of roots.keys()) {
+    const keep = new Map();
+    for (const d of $.query(r, 'details[open][name]', true)) {
+      const name = $.attr(d, 'name'), one = name && keep.get(name);
+      if (name && (!one || now.has(one) && !now.has(d))) keep.set(name, d);
+    }
+    roots.set(r, keep);
+  }
+  for (const n of came) {
+    const keep = roots.get($.root(n))?.get($.attr(n, 'name'));
+    if (keep && keep !== n && opened(n)) n.removeAttribute('open');
+  }
+};
+K.openParsed = () => {
+  const came = $.openedDetails();
+  if (!came) return;
+  for (const n of came) tellToggle(n, 'closed', 'open', null, TOLDOPEN);
+  if (came.some(n => $.attr(n, 'name'))) oneOpen(came);
+};
 K.detailsToggled = (n, open) => {
   tellToggle(n, open ? 'closed' : 'open', open ? 'open' : 'closed', null, TOLDOPEN);
   const name = open && $.attr(n, 'name');
