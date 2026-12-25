@@ -1420,6 +1420,7 @@ fn gc_drain(es: Es&) {
             }
             else if cls == OC_NODE { gc_node(es, o.a); }
             else if cls == OC_HOST { gc_mark(es, o.b); }
+            else if cls == OC_ARGUMENTS && o.a > 0 && o.d != 1 && o.c >= 0 { gc_mark(es, o.c); }
             else if cls == OC_BUFFER || cls == OC_REGEXP { } // offsets, flags and program indices
             else if es.gc_weak && (cls == OC_WEAKMAP || cls == OC_WEAKSET) { gc_weak_table(es, o.a); }
             else if gc_is_collection(cls) { gc_collection(es, o.a); }
@@ -1521,7 +1522,7 @@ fn gc_scopes(es: Es&) {
         let old = es.envs[i];
         let gk = env_gkey(es, old);
         if es.gc_env[i] < 0 {
-            if gk >= 0 { es.global_lex.remove(gk); }
+            if gk >= 0 { es.global_lex.remove(gk); es.global_const.remove(gk); }
             continue;
         }
         var e = old;

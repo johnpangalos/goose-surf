@@ -305,7 +305,7 @@ struct ScriptMark {
     reductions: i64, marks: i64, src: i64, files: i64, refs: i64, entry: i64 = -1,
 }
 struct TemplateSite { pc: i64, obj: i64 }
-struct EvalBind { name: i32, hops: i32, slot: i32, kind: i32, imported: i32 }
+struct EvalBind { name: i32, hops: i32, slot: i32, kind: i32, imported: i32, tdz: bool = false, arg: i32 = -1, arg_slot: i32 = -1, arg_load: bool = false, never: bool = false }
 struct EvalSite { start: i32, count: i32, max_hops: i32, strict: bool }
 // A script's text in Es.src, starting on `line` of its URL. l0 and ln
 // index the line breaks in Es.src_nl, populated on demand.
@@ -1243,6 +1243,9 @@ root struct Es {
     iso_world_keys: i64[>..] = [],
     global_lex: dictionary<i64, i64> = dictionary<i64, i64> {},
     global_lex_env: i64 = -1,
+    global_const: dictionary<i64, bool> = dictionary<i64, bool> {}, // the keys of consts in global_lex
+    eval_code: bool = false, // the next script is the text of an indirect eval
+    redeclare: bool = false, // a console can declare a lexical name again
     timers: HostTimer[>..] = [],
     page_tasks: PageTask[>..] = [],
     // At most one screencast capture may wait for a page animation frame.
@@ -2111,6 +2114,7 @@ var A_BOOLEAN: i64 = -1;
 var A_SYMBOL: i64 = -1;
 var A_BIGINT: i64 = -1;
 var A_ARGUMENTS: i64 = -1;
+var A_EVAL: i64 = -1;
 var A_CALLEE: i64 = -1;
 var A_INDEX: i64 = -1;
 var A_INPUT: i64 = -1;

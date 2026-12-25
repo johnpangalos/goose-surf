@@ -2036,7 +2036,9 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             // Indirect eval runs in the world that supplied the builtin,
             // even if the caller borrowed it from another window.
             let file = es.srcs.len;
+            es.eval_code = true;
             let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
+            es.eval_code = false;
             if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {
                 host_script_event(es, file, world, script < 0);
             }

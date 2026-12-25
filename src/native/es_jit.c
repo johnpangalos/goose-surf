@@ -357,14 +357,14 @@ enum {
     OP_COPY_REST = 153, OP_REST_ARGS = 154, OP_CHECK_OBJ = 155, OP_WITH_HAS = 156,
     OP_HAS_PRIVATE = 157, OP_CLASS = 158, OP_CLASS_METHOD = 159, OP_CLASS_FIELD = 160,
     OP_CLASS_STATIC_BLOCK = 161, OP_INIT_FIELDS = 162,
-    OP_GET_SUPER = 163, OP_SET_SUPER = 164, OP_THROW_CONST = 165, OP_THROW_REF = 166,
+    OP_GET_SUPER = 163, OP_SET_SUPER = 164, OP_THROW_CONST = 165, OP_THROW_TDZ = 166,
     OP_DEBUGGER = 167, OP_SET_FN_NAME = 168, OP_SET_HOME_OBJ = 169, OP_SET_HOME_OBJ_K = 170,
     OP_SET_PROTO_LIT = 171, OP_DELEGATE_YIELD = 172, OP_TYPEOF_VAR_DONE = 173,
     OP_CHECK_TDZ_THIS = 174, OP_PROLOGUE_DONE = 175, OP_SET_HOME = 176,
     OP_NEW_TARGET_CHECK = 177, OP_PRIVATE_NAME = 178, OP_DIRECT_EVAL = 179,
     OP_USING_ADD = 180, OP_DISPOSE_SYNC = 181, OP_DISPOSE_START = 182,
     OP_DISPOSE_POP = 183, OP_DISPOSE_CALL = 184, OP_DISPOSE_SUPPRESS = 185,
-    OP_DISPOSE_FINISH = 186, OP_BREAK = 187,
+    OP_DISPOSE_FINISH = 186, OP_BREAK = 187, OP_ARG_MAP = 188, OP_ARG_LOAD = 189, OP_ARG_SYNC = 190,
 };
 
 /* Yield codes (exact match with src/es_jit.goose) */
@@ -3089,6 +3089,34 @@ static inline int jit_typed_span(JitCtx *ctx, int32_t oid, int64_t *out_base, in
     *out_len = len;
     *out_kind = x->a;
     return 1;
+}
+
+/* Parameters that a sloppy function shares with its arguments object, see share_args. */
+static void jit_h_arg_map(JitCtx *ctx, uint64_t args, int64_t mask) {
+    if (args < PV_TAG || pv_k(args) != VK_OBJ) return;
+    GsObj *o = &ctx->objs[pv_r(args)];
+    if (o->cls != OC_ARGUMENTS) return;
+    int64_t argc = o->el_len < 31 ? (int64_t)o->el_len : 31;
+    o->a = o->b = mask & (((int64_t)1 << argc) - 1);
+}
+static uint64_t *jit_shared_arg(JitCtx *ctx, uint64_t args, int64_t i) {
+    if (args < PV_TAG || pv_k(args) != VK_OBJ) return NULL;
+    const GsObj *o = &ctx->objs[pv_r(args)];
+    if (o->cls != OC_ARGUMENTS || o->a <= 0 || ((o->a >> i) & 1) == 0) return NULL;
+    if (((o->b >> i) & 1) == 0) {
+        if (o->c < 0) return NULL;
+        o = &ctx->objs[o->c];
+    }
+    if (i >= (int64_t)o->el_len || o->el_len > o->el_cap) return NULL;
+    return &ctx->els[o->el_start + i];
+}
+static uint64_t jit_h_arg_load(JitCtx *ctx, uint64_t args, int64_t i, uint64_t v) {
+    const uint64_t *e = jit_shared_arg(ctx, args, i);
+    return e ? *e : v;
+}
+static void jit_h_arg_sync(JitCtx *ctx, uint64_t args, int64_t i, uint64_t v) {
+    uint64_t *e = jit_shared_arg(ctx, args, i);
+    if (e) *e = v;
 }
 
 static uint64_t jit_h_get_elem(JitCtx *ctx, uint64_t base_pv, uint64_t key_pv, int32_t site_pc) {
@@ -6462,7 +6490,7 @@ static int op_arity(uint16_t op) {
         case OP_ARG: case OP_GET_PROP_KEEP: case OP_PICK: case OP_TYPEOF_GLOBAL:
         case OP_DECL_GVAR: case OP_DECL_GLEX: case OP_DEL_PROP: case OP_JNN_KEEP:
         case OP_SUPER_CALL: case OP_COPY_REST: case OP_REST_ARGS: case OP_WITH_HAS:
-        case OP_CLASS_FIELD: case OP_THROW_CONST: case OP_THROW_REF:
+        case OP_CLASS_FIELD: case OP_THROW_CONST: case OP_THROW_TDZ:
         case OP_USING_ADD: case OP_DISPOSE_SYNC: case OP_DISPOSE_START: case OP_DISPOSE_POP:
             return 1;
         case OP_GET_LOCAL_PROP: case OP_GET_LOCAL_METHOD: case OP_GET_LOCAL_ELEM: case OP_SET_LOCAL_ELEM_POP:
@@ -6473,6 +6501,7 @@ static int op_arity(uint16_t op) {
             return 2;
         case OP_LT_LOCAL_JF: case OP_LE_LOCAL_JF: case OP_LT_LEN_JF: case OP_LT_IMM_JF: case OP_GT_IMM_JF:
         case OP_STEP: case OP_GET_VAR_CHK: case OP_CLASS:
+        case OP_ARG_MAP: case OP_ARG_LOAD: case OP_ARG_SYNC:
             return 3;
         case OP_SCAN: case OP_SCAN_RESULT:
             return 4;
@@ -6656,7 +6685,7 @@ static int op_is_supported(uint16_t op) {
         case OP_DISPOSE_SUPPRESS: case OP_DISPOSE_FINISH: case OP_BREAK:
             return 0;
         default:
-            return op <= OP_BREAK;
+            return op <= OP_ARG_SYNC;
     }
 }
 
@@ -6711,6 +6740,7 @@ static int analyze_vsp(JitCtx *ctx, DecInsn *insns, int32_t clen, int32_t *out_m
             case OP_DECL_GVAR: case OP_FOR_IN: case OP_ARRAY_HOLE:
             case OP_SET_FN_NAME: case OP_SET_HOME_OBJ: case OP_SET_HOME_OBJ_K:
             case OP_LOOP_CATCH:
+            case OP_ARG_MAP: case OP_ARG_LOAD: case OP_ARG_SYNC:
                 ENQ(next, sp); break;
             case OP_PUSH_ENV: case OP_POP_ENV: case OP_DROP_ENV: case OP_COPY_ENV:
                 *out_has_env = 1;
@@ -6820,7 +6850,7 @@ static int analyze_vsp(JitCtx *ctx, DecInsn *insns, int32_t clen, int32_t *out_m
                 break;
             case OP_RETURN: case OP_RET_UNDEF: case OP_RETURN_RET:
             case OP_THROW: case OP_RETHROW: case OP_CLOSE_THROW:
-            case OP_THROW_CONST: case OP_THROW_REF:
+            case OP_THROW_CONST: case OP_THROW_TDZ:
                 break;
             default:
                 return 0;
@@ -15541,6 +15571,29 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                 }
                 break;
             }
+            case OP_ARG_MAP:
+                c_load_local(&comp, RSI, in->a);
+                x_mov_mr(a, RBP, c_stk_off(&comp, sp), RSI);
+                x_mov_rr(a, RDI, RBX);
+                x_mov_ri64(a, RDX, (uint64_t)(int64_t)in->c);
+                x_call_abs(a, (const void *)jit_h_arg_map);
+                x_mov_rm(a, RAX, RBP, c_stk_off(&comp, sp));
+                c_store_local(&comp, in->b, RAX);
+                break;
+            case OP_ARG_LOAD:
+            case OP_ARG_SYNC:
+                if (in->a == 0) c_load_local(&comp, RSI, in->b);
+                else {
+                    c_resolve_var_slot(&comp, in->a, in->b);
+                    x_mov_rm(a, R11, RBX, (int32_t)offsetof(JitCtx, env_vals));
+                    x_mov_rm_sib(a, RSI, R11, R10, 3, 0);
+                }
+                x_mov_rr(a, RDI, RBX);
+                x_mov_ri64(a, RDX, (uint64_t)(int64_t)in->c);
+                x_mov_rm(a, RCX, RBP, c_stk_off(&comp, sp - 1));
+                x_call_abs(a, in->op == OP_ARG_LOAD ? (const void *)jit_h_arg_load : (const void *)jit_h_arg_sync);
+                if (in->op == OP_ARG_LOAD) x_mov_mr(a, RBP, c_stk_off(&comp, sp - 1), RAX);
+                break;
             case OP_PUSH_ENV:
                 x_mov_rr(a, RDI, RBX);
                 x_mov_rm(a, RSI, RBP, OFF_CUR_ENV);
@@ -16821,10 +16874,10 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                 c_add_exc(&comp, x_jmp_rel32(a));
                 break;
             case OP_THROW_CONST:
-            case OP_THROW_REF:
+            case OP_THROW_TDZ:
                 x_mov_rr(a, RDI, RBX);
                 x_mov_ri64(a, RSI, JIT_REQ_THROW_ERR);
-                x_mov_ri64(a, RDX, in->op == OP_THROW_CONST ? 3 : 4);
+                x_mov_ri64(a, RDX, in->op == OP_THROW_CONST ? 3 : 1);
                 x_mov_ri64(a, RCX, (uint64_t)(int64_t)in->a);
                 x_mov_ri64(a, R8, 0); x_mov_ri64(a, R9, 0);
                 x_sub_ri(a, RSP, 16); x_mov32_mi(a, RSP, 0, abs_pc);

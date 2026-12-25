@@ -25,7 +25,10 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         return -1;
     }
     var c = Cs { relocatable: p.collect_literals };
-    let t = compile_script(c, p, es, fi, false);
+    // The lexical names of indirect eval, and all names of strict code in it, are its own.
+    let own_names = es.eval_code && ((p.funcs[fi].flags & FN_STRICT) != 0 || has_let(p, p.funcs[fi].body, p.funcs[fi].nbody));
+    es.eval_code = false;
+    let t = if own_names { compile_eval_script(c, p, es, fi, -1) } else { compile_script(c, p, es, fi, false) };
     if c.err {
         var b: u8[>..] = [];
         b.append(c.err_msg[..]);
@@ -33,7 +36,7 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
         es.syntax_error = es.exc.r;
         return -1;
     }
-    if !async_top && !c.has_template_site { es.scripts[es.scripts.len - 1].entry = t; }
+    if !async_top && !c.has_template_site && !c.once && !own_names { es.scripts[es.scripts.len - 1].entry = t; }
     return t;
 }
 
@@ -56,6 +59,7 @@ fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
             if es.src[file.start..file.end] != es.src[start..end] { continue; }
             let url = source_url(es, start, end);
             if file.url != url && (file.url < 0 || url < 0 || !str_eq(es, file.url, url)) { continue; }
+            if es.redeclare || (es.eval_code && script_owns_names(es, unit.entry)) || !script_fits(es, unit.entry, es.compile_world) { continue; }
             es.src.resize(start);
             es.src_url = -1;
             es.src_line = 1;
