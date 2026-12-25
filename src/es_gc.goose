@@ -1823,6 +1823,7 @@ fn gc_scripts(es: Es&) {
     }
     es.gc_templates.resize(keep);
     truncate_scripts(es, n, cut);
+    jit_on_script_cut(cut.tmpl);
 }
 // Do not recycle IDs referenced by the previous layout or animation state.
 // Free slots have kind zero and use next as a free list link.

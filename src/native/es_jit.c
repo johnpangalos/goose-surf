@@ -462,6 +462,7 @@ typedef struct {
     JitCallIC **call_ics;   /* Tier-1 live JitCallICs for OSR feedback */
     int32_t ncalls;
     int32_t pad2;
+    int64_t uses_tmpl;      /* highest template in the code, inlined ones too */
 } JitFunc;
 
 #define MAX_FIBERS 128
@@ -671,6 +672,8 @@ struct JitCtx {
         int32_t num;
         int32_t res_sid;
     } str_num_cache[1024];
+
+    int64_t uses_tmpl;      /* highest template seen by the current compilation */
 
     /* One permanent string per character below 256 (sid + 1, 0 = none yet) */
     int32_t char_sid[256];
@@ -8283,6 +8286,7 @@ typedef struct {
 
 static int jit_can_inline_callee(JitCtx *ctx, int64_t ctmpl, InlineCalleeInfo *out) {
     if (ctmpl < 0 || ctmpl >= ctx->tmpls_len) return 0;
+    if (ctx->uses_tmpl < ctmpl) ctx->uses_tmpl = ctmpl;
     const GsTmpl *ct = &ctx->tmpls[ctmpl];
     if ((ct->flags & (TF_GEN | TF_ASYNC | TF_CTOR | TF_DERIVED)) != 0) return 0;
     if ((ct->flags & TF_CLOSED) == 0) return 0;
@@ -14564,8 +14568,21 @@ static int jit_tmpl_has_iframe_str(JitCtx *ctx, int64_t tmpl, int depth) {
     return 0;
 }
 
+static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
+                            const int32_t *fb_pcs, JitCallIC *const *fb_ics, int32_t n_fb);
+/* Note the highest template the code depends on, its own or an inlined one. */
 static int jit_compile_template_ex(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                                    const int32_t *fb_pcs, JitCallIC *const *fb_ics, int32_t n_fb) {
+    int64_t outer = ctx->uses_tmpl;
+    ctx->uses_tmpl = tmpl;
+    int ok = jit_compile_body(ctx, tmpl, osr_head, fb_pcs, fb_ics, n_fb);
+    JitFunc *jf = jit_ensure_func(ctx, tmpl);
+    if (jf && jf->uses_tmpl < ctx->uses_tmpl) jf->uses_tmpl = ctx->uses_tmpl;
+    if (ctx->uses_tmpl < outer) ctx->uses_tmpl = outer;
+    return ok;
+}
+static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
+                            const int32_t *fb_pcs, JitCallIC *const *fb_ics, int32_t n_fb) {
     int is_tier2 = (osr_head >= 0);
     JitFunc *jf = jit_ensure_func(ctx, tmpl);
     if (!jf) return 0;
@@ -17808,6 +17825,26 @@ void es_jit_invalidate(int64_t kind) {
     }
 }
 
+/* Templates from `cut` on are gone and their numbers will be used again.
+ * Other code stays valid. Its space comes back once half a pool is used. */
+void es_jit_drop_from(int64_t cut) {
+    JitCtx *ctx = &g_jit;
+    if (cut < ctx->quiet_tmpls || ctx->code_used > ctx->code_cap / 2 ||
+        ctx->prop_ic_used > MAX_PROP_ICS / 2 || ctx->global_ic_used > MAX_GLOBAL_ICS / 2 ||
+        ctx->call_ic_used > MAX_CALL_ICS / 2 || ctx->math_ic_used > MAX_MATH_ICS / 2) {
+        es_jit_invalidate(1);
+        return;
+    }
+    es_jit_invalidate(0);
+    for (int64_t i = 0; i < ctx->funcs_cap; i++) {
+        JitFunc *jf = &ctx->funcs[i];
+        if (i < cut && jf->uses_tmpl < cut) continue;
+        free(jf->call_pcs);
+        free(jf->call_ics);
+        memset(jf, 0, sizeof(JitFunc));
+    }
+}
+
 #else
 /* Non-x86-64 / non-Linux fallback stubs */
 #include <stdint.h>
@@ -17823,4 +17860,5 @@ void es_jit_sync_dom(AnySlice a, AnySlice b, AnySlice c, AnySlice d, AnySlice e)
 void es_jit_set_meta(AnySlice a, AnySlice b) { (void)a;(void)b; }
 int64_t es_jit_run(int64_t cmd, AnySlice a, AnySlice b, AnySlice c) { (void)cmd;(void)a;(void)b;(void)c; return 2; }
 void es_jit_invalidate(int64_t kind) { (void)kind; }
+void es_jit_drop_from(int64_t cut) { (void)cut; }
 #endif
