@@ -1869,40 +1869,47 @@ K.script = n => {
   }));
 };
 const setReady = s => { K.readyState = s; fireSimple(document, 'readystatechange'); };
-// Templates with a shadowrootmode become shadow roots.
-const declareShadow = t => {
-  const host = $.parent(t), mode = lc($.attr(t, 'shadowrootmode') || '');
-  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return;
+// Makes the shadow root that a template with a shadowrootmode asks for, or
+// answers null if its host can't have one.
+const attachDeclared = (host, t) => {
+  const mode = lc($.attr(t, 'shadowrootmode') || '');
+  if (!host || $.kind(host) !== 1 || $.shadow(host, false) || !/^(open|closed)$/.test(mode) || !canHost(host) || customs.get(customName(host))?.noShadow) return null;
   const has = a => $.attr(t, a) !== null;
-  const adoptedAttr = has('shadowrootadoptedstylesheets') ? $.attr(t, 'shadowrootadoptedstylesheets') : null;
-  const refTarget = has('shadowrootreferencetarget') ? $.attr(t, 'shadowrootreferencetarget') : null;
-  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named', referenceTarget: refTarget, adoptedStylesheetsAttr: adoptedAttr }), content = t.content;
+  const adoptedAttr = $.attr(t, 'shadowrootadoptedstylesheets');
+  const s = makeShadow(host, mode, { declared: true, registry: has('shadowrootcustomelementregistry') ? null : undefined, delegatesFocus: has('shadowrootdelegatesfocus'), clonable: has('shadowrootclonable'), serializable: has('shadowrootserializable'), slotAssignment: lc($.attr(t, 'shadowrootslotassignment') || '') === 'manual' ? 'manual' : 'named', referenceTarget: $.attr(t, 'shadowrootreferencetarget'), adoptedStylesheetsAttr: adoptedAttr });
+  if (adoptedAttr) adoptDeclared(s, adoptedAttr);
+  return s;
+};
+const adoptDeclared = (s, list) => {
+  const sheets = [];
+  for (const token of list.trim().split(/\s+/).filter(Boolean)) {
+    let url = null;
+    try { url = K.resolveImport?.(token, K.baseURL()) || new URL(token, K.baseURL()).href; } catch {}
+    if (url && /^data:text\/css/i.test(url)) {
+      const comma = url.indexOf(',');
+      if (comma >= 0) {
+        const meta = url.slice(5, comma), raw = url.slice(comma + 1);
+        const css = /;base64/i.test(meta) ? atob(raw) : decodeURIComponent(raw);
+        const sh = new G.CSSStyleSheet();
+        sh.replaceSync(css);
+        sheets.push(sh);
+      }
+    }
+  }
+  if (sheets.length) s.adoptedStyleSheets = sheets;
+};
+// For markup that is parsed in one go, the templates are looked at afterwards.
+const declareShadow = t => {
+  const s = attachDeclared($.parent(t), t), content = t.content;
+  if (!s) { declareShadows(content); return; }
   removeNode(t);
   declareShadows(content);
   insertNode(s, content, null);
-  if (adoptedAttr) {
-    const sheets = [];
-    for (const token of adoptedAttr.trim().split(/\s+/).filter(Boolean)) {
-      let url = null;
-      try { url = K.resolveImport?.(token, K.baseURL()) || new URL(token, K.baseURL()).href; } catch {}
-      if (url && /^data:text\/css/i.test(url)) {
-        const comma = url.indexOf(',');
-        if (comma >= 0) {
-          const meta = url.slice(5, comma), raw = url.slice(comma + 1);
-          const css = /;base64/i.test(meta) ? atob(raw) : decodeURIComponent(raw);
-          const sh = new G.CSSStyleSheet();
-          sh.replaceSync(css);
-          sheets.push(sh);
-        }
-      }
-    }
-    if (sheets.length) s.adoptedStyleSheets = sheets;
-  }
 };
 const declareShadows = root => { for (const x of $.query(root, 'template', true)) if ($.ns(x)) continue; else if ($.attr(x, 'shadowrootmode') !== null) { if ($.parent(x) !== root) declareShadow(x); } else declareShadows(x.content); };
 // The document's parser. It stops at each script, which may write more source
 // to come before the rest.
-const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [] };
+const parser = { on: false, constructing: false, lines: 0, busy: false, rest: '', later: [], written: '', closed: true, level: 0, wait: null, deferred: [], xml: null, seen: [], shadows: new Set(), go: () => parse(), sheets: () => K.sheets > 0 };
 // A stopped parser keeps the nodes it already produced. The current
 // script finishes, but pending scripts and the rest of the input do not.
 let loadGeneration = 0;
@@ -1913,8 +1920,10 @@ const stopParsing = () => {
   parser.closed = true;
   parser.network = null;
   parser.rest = parser.written = '';
+  parser.later = [];
   parser.wait = null;
   parser.deferred.length = 0;
+  parser.shadows.clear();
   early.clear();
   K.parsed = K.loadedSoon = true;
   setReady('complete');
@@ -1936,25 +1945,27 @@ K.stopLoading = () => {
     if (local) K.frameParent.localFrameLoaded(K.framePlace, K, true);
   }
 };
-// What the parser's new elements need done.
-const settleParsed = () => {
-  for (const n of parser.xml ? parser.seen.splice(0) : $.seen()) {
+// What the parser's new elements need done. A stream's (`by`) don't hold up
+// the document's scripts.
+const settleParsed = (by = parser, list = by === parser && parser.xml ? parser.seen.splice(0) : $.seen()) => {
+  const own = by === parser;
+  for (const n of list) {
     if (!$.connected(n)) continue;
     const name = $.name(n);
     if ($.attr(n,'autofocus')!==null) K.offerAutofocus(n);
     if ((name === 'animate' || name === 'animateMotion' || name === 'animateTransform' || name === 'set') && $.ns(n) === 1) svgMount(n);
     else if (isPermissionTag(name)) K.permissionAttached(n);
-    else if (name === 'link') K.link(n, true);
+    else if (name === 'link') K.link(n, own);
     else if (name === 'img' || (name === 'embed' && !K.isEmbedFrame(n)) || ($.ns(n) === 1 && name === 'image') || (name === 'input' && lc($.attr(n, 'type') || '') === 'image')) K.image(n);
     else if (name === 'audio' || name === 'video') {
       K.media(n);
       if (name === 'video' && $.attr(n, 'poster')) K.image(n);
     }
     else if (name === 'iframe' || name === 'frame' || name === 'object' || (name === 'embed' && K.isEmbedFrame(n))) K.frameChanged(n);
-    else if (name === 'style') K.style(n, true);
+    else if (name === 'style') K.style(n, own);
     else if (name === 'meta') {
       if (!K.bypassCSP && lc($.attr(n, 'http-equiv') || '') === 'content-security-policy') addPolicy(str($.attr(n, 'content')));
-      K.meta(n, true);
+      K.meta(n, own);
     }
     else if (name === 'template') { if ($.attr(n, 'shadowrootmode') !== null) declareShadow(n); else declareShadows(n.content); }
     else if (name === 'option' || name === 'selectedcontent') K.choiceParsed(n);
@@ -1971,7 +1982,7 @@ const settleParsed = () => {
   }
 };
 // A script element the parser came to: run it, or note what it waits for.
-const parsedScript = n => {
+const parsedScript = (n, by = parser) => {
   if (K.scriptsDisabled) return;
   if ($.state(n) & 16 || !$.connected(n)) return;
   if (isImportMap(n)) { $.setState(n, $.state(n) | 16); if (docOf(n) === document && allowed(n, 'script')) K.importMap(childText(n)); return; }
@@ -1987,14 +1998,14 @@ const parsedScript = n => {
   if (isModule(n)) {
     if (later) { moduleScript(n, go => go()); return; }
     const job = { run: null };
-    parser.deferred.push(job);
-    moduleScript(n, go => { job.run = go; parse(); });
+    by.deferred.push(job);
+    moduleScript(n, go => { job.run = go; by.go(); });
     return;
   }
   if (src === null) {
     if (!allowed(n, 'script')) return;
     const run = scriptJob(n, () => runScript(n, text));
-    if (K.sheets > 0) parser.wait = { get run() { return K.sheets > 0 ? null : run; } };
+    if (by.sheets()) by.wait = { get run() { return by.sheets() ? null : run; } };
     else run();
     return;
   }
@@ -2003,16 +2014,18 @@ const parsedScript = n => {
   const ready = (t, r) => () => {
     if (docOf(n) !== owner) return;
     if (t === null) fireSimple(n, 'error');
-    else { runScript(n, t, later, r, options); fireSimple(n, 'load'); }
+    else { runScript(n, t, later || by !== parser, r, options); fireSimple(n, 'load'); }
   };
   if (later) {
     awaitedScripts.add(n);
     fetchScript(n, options, (t, r) => { awaitedScripts.delete(n); ready(t, r)(); });
     return;
   }
-  if ($.attr(n, 'defer') !== null) parser.deferred.push(job);
-  else parser.wait = { get run() { return K.sheets > 0 ? null : job.run; } };
-  fetchScript(n, options, (t, r) => { job.run = ready(t, r); parse(); });
+  if ($.attr(n, 'defer') !== null) by.deferred.push(job);
+  else by.wait = { get run() { return by.sheets() ? null : job.run; } };
+  // A stream goes on in a task, also when the script was there already.
+  const come = (t, r) => { job.run = ready(t, r); by.go(); };
+  fetchScript(n, options, by === parser ? come : (t, r) => queueTask(() => come(t, r)));
 };
 const runParsed = f => {
   const outer = parser.written;
@@ -2039,49 +2052,116 @@ const parseHTML = (html, final, prepared) => {
   // A constructor can attach its shadow tree before the parser has
   // inserted any light children. Reassign only roots whose host changed.
   const slots = K.shadows ? [] : null;
-  const script = html === null ? $.parseEnd(records, slots) : $.feed(html, final, records, customs.size, prepared, slots);
+  const script = html === null ? $.parseEnd(records, slots) : $.feed(html, final, records, customs.size, prepared, slots, quietTree());
   K.openParsed();
   if (slots?.length) for (const root of new Set(slots)) assignSlots(root);
+  tellParsed(records);
+  // The slots of a shadow root whose markup is still coming.
+  for (const root of parser.shadows) assignSlots(root);
+  return script;
+};
+// The parser stops at every script, custom element and patch, and is then
+// given what is left again. Long sources go to it in pieces, so that this
+// does not copy all of the source each time. A piece ends before a "<", which
+// keeps each text in one node and one record.
+const PIECE = 32768;
+const inPieces = text => {
+  const pieces = [];
+  let at = 0;
+  while (text.length - at > 2 * PIECE) {
+    const end = text.indexOf('<', at + PIECE);
+    if (end < 0) break;
+    pieces.push(text.slice(at, end));
+    at = end;
+  }
+  pieces.push(at ? text.slice(at) : text);
+  return pieces;
+};
+// The unfinished source with the next piece. A long token doubles what it
+// takes, so that reading it from the start again stays cheap.
+const withNext = (left, later) => {
+  let n = 0, size = 0;
+  while (n < later.length && size <= left.length) size += later[n++].length;
+  return left + (n === 1 ? later.shift() : later.splice(0, n).join(''));
+};
+const addSource = text => {
+  if (parser.later.length) { for (const piece of inPieces(text)) parser.later.push(piece); return; }
+  parser.later = inPieces(parser.rest + text);
+  parser.rest = parser.later.shift();
+};
+// Is there nobody to tell when nodes go, but for observers? They get records.
+const quietTree = () => !K.shadows && !ranges.length && !iterators.length && !faceReactions && !treeState.editLog;
+const tellParsed = records => {
+  // What was put in a node that is gone by now is still told.
+  if (records) for (let i=0; i<records.length; i+=5) if (records[i+1] && !records[i+4]) watchRemoved(records[i+1], records[i]);
   if (records) for (let i=0; i<records.length; i+=5) {
     const parent=records[i], n=records[i+1], prev=records[i+2], next=records[i+3];
+    if (!n) { record('characterData', parent, { old: prev ?? '' }); continue; }
     if (records[i+4]) record('childList', parent, {added:nodeList([n]), prev, next});
     else {
-      watchRemoved(n, parent);
+      if (K.docs) { const d = docOf(parent); if (d !== document) hide(n, OWNER, d); }
       record('childList', parent, {removed:nodeList([n]), prev, next});
     }
   }
-  return script;
 };
-// An array from feed() is a pending custom start tag. Keep the token
-// and the rest of the input in JS while the constructor runs. Nested
+// An array from feed() says what the parser stopped for. This does it, and
+// returns the node that the parser goes on with.
+const answerParsed = (what, by, written) => {
+  // The old content that a <template for> replaces.
+  if (what[0] === false) {
+    const held = parser.constructing;
+    by.constructing = parser.constructing = true;
+    try { for (let i = 1; i < what.length; i++) if ($.parent(what[i])) removeNode(what[i]); }
+    finally { by.constructing = false; parser.constructing = held; }
+    return null;
+  }
+  // The start of a declarative shadow root, and its end.
+  if (what[0] === true) {
+    const s = attachDeclared(what[2], what[1]);
+    if (s) by.shadows.add(s);
+    return s;
+  }
+  if (what[0] === null) { by.shadows.delete(what[1]); return null; }
+  return constructParsed(what, by, written);
+};
+// An array from feed() that starts with a name is a pending custom start
+// tag. Keep the token and the rest of the input in JS while the constructor runs. Nested
 // fragment parsing is then free to use the native tokenizer buffers.
-const constructParsed = (tag, written) => {
-  const name = tag[0];
+const constructParsed = (tag, by, written, keep = null) => {
+  const name = tag[0], attrs = [];
+  for (let i = 1; i < tag.length; i += 2) if (!keep || keep[(i - 1) / 2]) attrs.push(tag[i], tag[i + 1]);
   let is = null;
-  if (!name.includes('-')) for (let i=1; i<tag.length; i+=2) if (tag[i] === 'is') is = tag[i+1];
-  parser.constructing = true;
+  if (!name.includes('-')) for (let i = 0; i < attrs.length; i += 2) if (attrs[i] === 'is') is = attrs[i + 1];
+  const held = parser.constructing;
+  by.constructing = parser.constructing = true;
   try {
     if (!written) $.checkpoint();
     const el = makeElement(document, name, is, !written);
-    for (let i=1; i<tag.length; i+=2) $.setAttr(el, tag[i], tag[i+1]);
-    for (let i=1; i<tag.length; i+=2) attrChanged(el, tag[i], null, tag[i+1]);
+    for (let i = 0; i < attrs.length; i += 2) $.setAttr(el, attrs[i], attrs[i + 1]);
+    for (let i = 0; i < attrs.length; i += 2) attrChanged(el, attrs[i], null, attrs[i + 1]);
     return el;
-  } finally { parser.constructing = false; }
+  } finally { by.constructing = false; parser.constructing = held; }
 };
 // Source a script writes: it comes before what is left.
 const parseWritten = h => {
-  parser.written += h;
+  const later = inPieces(parser.written + h);
+  parser.written = later.shift();
   let prepared = null;
   while (!parser.wait) {
     const n = parseHTML(parser.written, false, prepared);
     prepared = null;
     parser.written = $.rest();
     settleParsed();
-    if (!n) return;
+    if (!n) {
+      if (!later.length) return;
+      parser.written = withNext(parser.written, later);
+      continue;
+    }
     if (n === true) continue; // inserted, before the first child
-    if (Array.isArray(n)) { prepared = constructParsed(n, true); continue; }
+    if (Array.isArray(n)) { prepared = answerParsed(n, parser, true); continue; }
     runParsed(() => parsedScript(n));
   }
+  parser.written += later.join('');
 };
 // Parse on as far as the scripts allow.
 const parse = () => {
@@ -2104,16 +2184,16 @@ const parse = () => {
         if (parser.xml) {
           try { n = parser.xml(); } catch (e) { if (!e.xml) throw e; parser.xml = () => null; xmlFailed(document, e.message); }
         } else {
-          n = parseHTML(parser.rest, parser.closed, prepared);
+          n = parseHTML(parser.rest, parser.closed && !parser.later.length, prepared);
           prepared = null;
           parser.lines += $.feedLines();
           if (n && n !== true && !Array.isArray(n) && $.attr(n, 'src') === null) hide(n, LINE, 1 + parser.lines - ($.text(n).match(/\n/g) || []).length);
-          parser.rest = n || !parser.closed ? $.rest() : '';
+          parser.rest = n || !parser.closed || parser.later.length ? $.rest() : '';
         }
         settleParsed();
         if (initialPosition && document.body) restorePosition(false);
         if (n === true) continue;
-        if (Array.isArray(n)) { prepared = constructParsed(n, false); continue; }
+        if (Array.isArray(n)) { prepared = answerParsed(n, parser, false); continue; }
         if (n) {
           $.checkpoint();
           runParsed(() => parsedScript(n));
@@ -2121,9 +2201,11 @@ const parse = () => {
           parser.written = '';
           continue;
         }
+        if (parser.later.length) { parser.rest = withNext(parser.rest, parser.later); continue; }
         if (!parser.closed) return;
         parser.on = false;
         if (!parser.xml) parseHTML(null, true);
+        parser.shadows.clear();
         settleParsed();
         K.times.domInteractive = K.now();
         setReady('interactive');
@@ -2146,11 +2228,11 @@ const parse = () => {
     }
   } finally { parser.busy = false; }
 };
-K.boot = () => { settleParsed(); fetchAhead(parser.rest); parse(); };
+K.boot = () => { settleParsed(); fetchAhead(parser.rest); addSource(''); parse(); };
 K.documentChunk = r => {
   if (!parser.on || r.documentStream !== parser.network) return;
   const first = !parser.lines && !parser.rest;
-  parser.rest += r.text;
+  addSource(r.text);
   if (first && r.text.length >= 32) fetchAhead(r.text);
   if (r.end) { parser.network = null; parser.closed = true; }
   parse();
@@ -2264,7 +2346,7 @@ K.open = (d, keepWindow = false) => {
   cancelRefresh();
   for (const c of $.kids(d, false)) removeNode(c);
   $.focus(null);
-  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', written: '', closed: false, network: null, wait: null, deferred: [] });
+  Object.assign(parser, { on: true, busy: false, cr: false, lines: 0, rest: '', later: [], written: '', closed: false, network: null, wait: null, deferred: [], shadows: new Set() });
   $.parseOpen(d, replacing, K.srcdoc);
   loadGeneration++;
   K.parsed = false; K.loadedSoon = false; K.loaded = K.loadComplete = false;
@@ -2275,14 +2357,14 @@ K.open = (d, keepWindow = false) => {
 };
 K.write = (d, h) => {
   if (d === document && parser.constructing) fail('InvalidStateError', 'The parser is constructing a custom element');
-  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); K.openParsed(); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); K.showChoices(d); return; }
+  if (d !== document) { if (d[WRITTEN] === undefined) K.open(d); hide(d, WRITTEN, d[WRITTEN] + h); for (const c of $.kids(d, false)) removeNode(c); $.parse(d, null, d[WRITTEN]); if (docInfo(d)?.shadows) declareShadows(d); K.openParsed(); for (const s of $.query(d, 'script', true)) $.setState(s, $.state(s) | 16); K.showChoices(d); return; }
   if (parser.aborted || K.quiet) return; // scripts that load on their own write nothing
   if (parser.level) { parseWritten(h); return; }
   if (!parser.on || (parser.network && !parser.busy)) K.open(d);
   // A line end can be split between two calls.
   if (parser.cr && h[0] === '\n') h = h.slice(1);
   if (h) parser.cr = h.endsWith('\r');
-  parser.rest += h;
+  addSource(h);
   parse();
 };
 K.close = d => {

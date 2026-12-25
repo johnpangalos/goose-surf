@@ -23,6 +23,7 @@ const IM_FRAMESET: i64 = 15;
 const IM_AFTER_FRAMESET: i64 = 16;
 const IM_AFTER_AFTER_BODY: i64 = 17;
 const IM_AFTER_AFTER_FRAMESET: i64 = 18;
+const IM_HEAD_NOSCRIPT: i64 = 19;
 
 // How the tokenizer reads what follows a start tag.
 const RAW_NONE: i64 = 0;
@@ -62,6 +63,9 @@ fn tags_init(es: Es&) {
     es.hp_face = atom(es, "face");
     es.hp_is = atom(es, "is");
     es.hp_autofocus = atom(es, "autofocus");
+    es.hp_shadowmode = atom(es, "shadowrootmode");
+    es.hp_for = atom(es, "for");
+    es.hp_shadowregistry = atom(es, "shadowrootcustomelementregistry");
     camel_init(es, SVG_TAGS, 0);
     camel_init(es, SVG_ATTRS, 1);
 }
@@ -274,9 +278,77 @@ fn h_close_cell(es: Es&) {
 }
 
 // ----------------------------------------------------------- inserting nodes
+// What the parser puts in an element can go elsewhere (Es.hp_into):
+// IN_PATCH: the content of a <template for> goes between its markers.
+// IN_PLACE: that of an element which isn't inserted itself, as the sanitizer
+//   replaces it with its children, goes where it would have been. The root of
+//   a fragment is such an element.
+// IN_SHADOW: that of a declarative shadow root goes in the shadow root.
+const IN_PATCH: i64 = 1;
+const IN_PLACE: i64 = 2;
+const IN_SHADOW: i64 = 3;
+// Not a place: a number for the attributes that the sanitizer took from a
+// formatting element. The tags of two of those are only alike with them.
+const TAKEN: i64 = 4;
+fn h_taken(es: const Es&, n: i64) -> i64 {
+    for i in es.h.ibase..es.hp_into.len { if es.hp_into[i].node == n && es.hp_into[i].kind == TAKEN { return es.hp_into[i].ns; } }
+    return 0;
+}
+fn h_take(es: Es&, n: i64) {
+    var all: i64 = 0;
+    for i in es.hp_an.len {
+        if h_keeps(es, i) { continue; }
+        var x: i64 = 7;
+        for part in [es.hp_an[i], es.hp_av[i]] {
+            if part >= 0 { for u in str_units(es, part) { x = (x * 1000003 + (u as i64) + 1) & 0xFFFFFFFFFF; } }
+            x = (x * 31 + 5) & 0xFFFFFFFFFF;
+        }
+        all = (all + x + 1) & 0xFFFFFFFFFFFF;
+    }
+    if all != 0 { es.hp_into.push(Into { node: n, parent: -1, kind: TAKEN, ns: all }); }
+}
+fn h_into(es: const Es&, n: i64) -> i64 {
+    var i = es.hp_into.len - 1;
+    while i >= es.h.ibase { if es.hp_into[i].node == n && es.hp_into[i].kind != TAKEN { return i; } i -= 1; }
+    return -1;
+}
+fn h_into_drop(es: Es&, at: i64) {
+    for i in at + 1..es.hp_into.len { es.hp_into[i - 1] = es.hp_into[i]; }
+    es.hp_into.resize(es.hp_into.len - 1);
+}
+// Where the content of an open template goes.
+fn h_template_place(es: Es&, n: i64) -> i64, i64 {
+    let at = h_into(es, n);
+    if at < 0 { return template_content(es, n), -1; }
+    let e = es.hp_into[at];
+    if e.end >= 0 && es.nodes[e.end].parent == e.parent { return e.parent, e.end; }
+    return e.parent, -1;
+}
+// The place an element without one of its own stands for. A parent of -1 when
+// the node to insert before has gone from there.
+fn h_resolve(es: const Es&, p: i64, b: i64) -> i64, i64 {
+    if es.hp_into.len == es.h.ibase || b >= 0 { return p, b; }
+    let at = h_into(es, p);
+    if at < 0 { return p, b; }
+    let e = es.hp_into[at];
+    if e.kind != IN_PLACE { return p, b; }
+    if e.end >= 0 && es.nodes[e.end].parent != e.parent { return -1, -1; }
+    return e.parent, e.end;
+}
 // Where a node goes when inserted at `target` (the current node, or an
 // override): a parent and the child to insert before (-1 to append).
 fn h_place(es: Es&, target: i64) -> i64, i64 {
+    let p, b = h_place_in(es, target);
+    let q, c = h_resolve(es, p, b);
+    // A stream fails once the node that it goes before has moved.
+    if q < 0 && es.h.live && es.h.frag {
+        let root = h_into(es, es.hp_stack[es.h.base]);
+        let at = h_into(es, p);
+        if es.hp_into[at].end == es.hp_into[root].end { es.h.lost = true; }
+    }
+    return q, c;
+}
+fn h_place_in(es: Es&, target: i64) -> i64, i64 {
     if target < 0 { return es.h.root, -1; }
     if !es.h.foster && es.nodes[target].name != A_TEMPLATE { return target, -1; }
     let k = node_code(es, target);
@@ -290,22 +362,58 @@ fn h_place(es: Es&, target: i64) -> i64, i64 {
             if c == HT_TEMPLATE && tpl < 0 { tpl = i; }
             i -= 1;
         }
-        if tpl >= 0 && tpl > table { return template_content(es, es.hp_stack[tpl]), -1; }
+        if tpl >= 0 && tpl > table { let tp, tb = h_template_place(es, es.hp_stack[tpl]); return tp, tb; }
         if table < 0 { return es.hp_stack[es.h.base], -1; }
         let t = es.hp_stack[table];
         let p = es.nodes[t].parent;
         if p >= 0 { return p, t; }
-        return es.hp_stack[table - 1], -1;
+        let above = es.hp_stack[table - 1];
+        if node_code(es, above) == HT_TEMPLATE { let tp, tb = h_template_place(es, above); return tp, tb; }
+        return above, -1;
     }
-    if k == HT_TEMPLATE { return template_content(es, target), -1; }
+    if k == HT_TEMPLATE { let tp, tb = h_template_place(es, target); return tp, tb; }
     return target, -1;
 }
+// What the sanitizer does with an element. The page's code makes the list of
+// the names seen so far: whether comments stay, whether the targets listed
+// are the only processing instructions to stay, those targets, and then for
+// each element name its namespace and what happens to it.
+const ACT_KEEP: i64 = 0;
+const ACT_REMOVE: i64 = 1;
+const ACT_REPLACE: i64 = 2;
+fn h_rule(es: const Es&, name: i64, ns: i64) -> i64 {
+    var i: i64 = 3;
+    let n: i64 = es.objs[es.hp_rules].el_len;
+    while i < n {
+        let v = el_get(es, es.hp_rules, i);
+        if (v.r == name || str_eq(es, v.r, name)) && el_get(es, es.hp_rules, i + 1).n as! i64 == ns { return el_get(es, es.hp_rules, i + 2).n as! i64; }
+        i += 3;
+    }
+    return -1;
+}
+fn h_act(es: const Es&, n: i64) -> i64 {
+    if es.hp_rules < 0 || es.nodes[n].kind != NK_ELEMENT { return ACT_KEEP; }
+    return max(h_rule(es, es.nodes[n].name, es.nodes[n].ns), ACT_KEEP);
+}
+// Is it an element that the sanitizer replaces with its children?
+fn h_replaced(es: const Es&, n: i64) -> bool {
+    let at = h_into(es, n);
+    return at >= 0 && es.hp_into[at].kind == IN_PLACE;
+}
+// Does the sanitizer leave attribute i of the tag at hand?
+fn h_keeps(es: const Es&, i: i64) -> bool { return i >= es.hp_keep.len || es.hp_keep[i] != 0; }
 // Past this many open elements new ones become siblings of the current one
 // instead of children, as in Chromium, so that a page can't nest without end.
 const H_MAX_OPEN: i64 = 512;
 fn h_put(es: Es&, n: i64) {
     let place, b = h_place(es, h_top(es));
     var p = place;
+    if p < 0 { return; }
+    if es.hp_rules >= 0 {
+        let act = h_act(es, n);
+        if act == ACT_REMOVE { return; }
+        if act == ACT_REPLACE { es.hp_into.push(Into { node: n, parent: p, end: b, kind: IN_PLACE }); return; }
+    }
     if es.hp_stack.len > H_MAX_OPEN && es.nodes[p].parent >= 0 && b < 0 { p = es.nodes[p].parent; }
     let f = es.h.form;
     if f >= 0 && !es.h.frag && es.nodes[n].kind == NK_ELEMENT && es.nodes[n].ns == 0 &&
@@ -329,15 +437,24 @@ fn h_put(es: Es&, n: i64) {
 }
 // Move a node to the place for `target`.
 fn h_move(es: Es&, n: i64, target: i64) {
-    node_detach(es, n);
     let p, b = h_place(es, target);
+    if p < 0 { return; }
+    node_detach(es, n);
+    if node_contains(es, n, p) || h_full(es, p) { return; }
     node_insert(es, p, n, b);
 }
 // Insert units lo..hi of the pending text.
+// Text that is added to a node from before this part of the source is a change
+// that observers are told of, once.
+fn h_text_told(es: Es&, n: i64) {
+    if !es.hp_observe || es.hp_text == n { return; }
+    es.hp_text = n;
+    es.hp_changes.push(ParseChange { parent: n, node: -1, prev: es.nodes[n].data, next: -1, added: true });
+}
 fn h_text(es: Es&, lo: i64, hi: i64) {
     if lo >= hi { return; }
     let p, b = h_place(es, h_top(es));
-    if es.nodes[p].kind == NK_DOCUMENT { return; }
+    if p < 0 || es.nodes[p].kind == NK_DOCUMENT { return; }
     // The GC traces text nodes, JS readers and parsed stylesheet keys.
     // The script compiler stores its own byte stream.
     let code = node_code(es, p);
@@ -349,18 +466,20 @@ fn h_text(es: Es&, lo: i64, hi: i64) {
         units_add(es, es.nodes[prev].data);
         for i in lo..hi { es.units.push(es.hp_vb[i]); }
         let joined = if managed { js_tail(es, start) } else { str_from_tail(es, start) };
+        h_text_told(es, prev);
         change_text(es, prev, joined);
         return;
     }
     for i in lo..hi { es.units.push(es.hp_vb[i]); }
     let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
     node_insert(es, p, t, b);
+    es.hp_text = t;
 }
 // Insert units lo..hi directly from es.units (clean text fast path).
 fn h_text_units(es: Es&, lo: i64, hi: i64) {
     if lo >= hi { return; }
     let p, b = h_place(es, h_top(es));
-    if es.nodes[p].kind == NK_DOCUMENT { return; }
+    if p < 0 || es.nodes[p].kind == NK_DOCUMENT { return; }
     let code = node_code(es, p);
     let managed = code == HT_SCRIPT || code == HT_STYLE;
     let start = es.units.len;
@@ -370,12 +489,14 @@ fn h_text_units(es: Es&, lo: i64, hi: i64) {
         units_add(es, es.nodes[prev].data);
         for i in lo..hi { let u = es.units[i]; es.units.push(u); }
         let joined = if managed { js_tail(es, start) } else { str_from_tail(es, start) };
+        h_text_told(es, prev);
         change_text(es, prev, joined);
         return;
     }
     for i in lo..hi { let u = es.units[i]; es.units.push(u); }
     let t = text_new(es, if managed { js_tail(es, start) } else { str_from_tail(es, start) });
     node_insert(es, p, t, b);
+    es.hp_text = t;
 }
 // The first MathML element brings the browser's rules for them.
 fn math_seen(es: Es&) { if !es.has_math { es.has_math = true; es.sd_full = true; } }
@@ -391,7 +512,8 @@ fn h_create(es: Es&, name: i64) -> i64 {
     var n = es.hp_prebuilt;
     if n < 0 || es.nodes[n].name != name {
         n = h_new(es, name, 0);
-        for i in es.hp_an.len { attr_set(es, n, es.hp_an[i], es.hp_av[i]); }
+        for i in es.hp_an.len { if h_keeps(es, i) { attr_set(es, n, es.hp_an[i], es.hp_av[i]); } }
+        if es.hp_keep.len > 0 { h_take(es, n); }
     } else {
         // The constructor and attribute reactions already ran on this node.
         es.hp_prebuilt = -1;
@@ -400,16 +522,16 @@ fn h_create(es: Es&, name: i64) -> i64 {
     if c == HT_INPUT && attr_has(es, n, A_CHECKED) { es.nodes[n].state = es.nodes[n].state | (NS_CHECKED as u16); }
     if c == HT_OPTION && attr_has(es, n, A_SELECTED) { es.nodes[n].state = es.nodes[n].state | (NS_SELECTED as u16); }
     if name == A_DETAILS && attr_has(es, n, A_OPEN) { es.parser_opened.push(n); }
-    if es.h.frag && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
+    if es.h.frag && !es.h.runs && c == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
     h_seen(es, n, c, name);
     return n;
 }
 // Elements the prelude has work to do for once they are in the document.
 fn h_seen(es: Es&, n: i64, c: i64, name: i64) {
-    if es.h.frag { return; }
+    if es.h.frag && !es.h.live { return; }
     var dash = false;
     if c == 0 { let s = es.strs[name]; for i in s.len { if es.units[s.start + i] == '-' { dash = true; } } }
-    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_TEMPLATE || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
+    if dash || c == HT_LINK || c == HT_IMG || c == HT_IFRAME || c == HT_FRAME || c == HT_STYLE || c == HT_META || c == HT_OBJECT || c == HT_EMBED || c == HT_CANVAS ||
        permission_control(name) || name == A_VIDEO || str_eq_ascii(es, name, "audio") || attr_has(es, n, es.hp_is) || attr_has(es, n, es.hp_autofocus) { es.hp_seen.push(n); }
 }
 // The last option of a select that is marked as selected wins. At most one
@@ -465,7 +587,7 @@ fn h_insert(es: Es&, name: i64) -> i64 {
 }
 fn h_void(es: Es&, name: i64) { h_insert(es, name); h_pop(es); }
 fn h_merge(es: Es&, n: i64) {
-    for i in es.hp_an.len { if !attr_has(es, n, es.hp_an[i]) { attr_set(es, n, es.hp_an[i], es.hp_av[i]); } }
+    for i in es.hp_an.len { if h_keeps(es, i) && !attr_has(es, n, es.hp_an[i]) { attr_set(es, n, es.hp_an[i], es.hp_av[i]); } }
 }
 fn h_attr(es: const Es&, name: i64) -> i64 {
     for i in es.hp_an.len { if es.hp_an[i] == name { return es.hp_av[i]; } }
@@ -520,7 +642,7 @@ fn same_attrs(es: const Es&, first: i64, second: i64) -> bool {
     }
     var y = es.nodes[b].attr;
     while y >= 0 { n -= 1; y = es.attrs[y].next; }
-    return n == 0;
+    return n == 0 && (es.hp_rules < 0 || h_taken(es, first) == h_taken(es, second));
 }
 fn h_fmt_push(es: Es&, n: i64) {
     // at most three alike since the last marker
@@ -558,6 +680,10 @@ fn h_copy(es: Es&, src: i64) -> i64 {
     let n = h_new(es, es.nodes[src].name, 0);
     var a = es.nodes[h_fmt_token(es, src)].attr;
     while a >= 0 { attr_set(es, n, es.attrs[a].name, es.attrs[a].val); a = es.attrs[a].next; }
+    if es.hp_rules >= 0 {
+        let taken = h_taken(es, src);
+        if taken != 0 { es.hp_into.push(Into { node: n, parent: -1, kind: TAKEN, ns: taken }); }
+    }
     return n;
 }
 fn h_reconstruct(es: Es&) {
@@ -586,6 +712,21 @@ fn h_special(es: const Es&, n: i64) -> bool {
     if d.ns == 0 { return tag_has(tag_code(es, d.name), TB_SPECIAL); }
     return h_integration(es, n) || h_mathml_text(es, n) || (d.ns == 2 && d.name == es.hp_annotation);
 }
+// A document that has its element already.
+fn h_full(es: const Es&, p: i64) -> bool {
+    if es.nodes[p].kind != NK_DOCUMENT { return false; }
+    var k: i64 = es.nodes[p].first;
+    while k >= 0 { if es.nodes[k].kind == NK_ELEMENT { return true; } k = es.nodes[k].next; }
+    return false;
+}
+fn h_moved_to(es: Es&, p: i64, b: i64) {
+    for n in es.hp_moved {
+        let at = h_into(es, n);
+        let e = Into { node: n, parent: p, end: b, kind: IN_PLACE };
+        if at >= 0 { es.hp_into[at] = e; } else { es.hp_into.push(e); }
+    }
+    es.hp_moved.clear();
+}
 // The adoption agency: an end tag for a formatting element.
 fn h_adoption(es: Es&, name: i64, c: i64) {
     let top = h_top(es);
@@ -595,6 +736,7 @@ fn h_adoption(es: Es&, name: i64, c: i64) {
         return;
     }
     if node_code(es, top) == c && h_fmt_find(es, top) < 0 { h_pop(es); return; }
+    es.hp_marked = -1;
     for round in 8 {
         let fi = h_fmt_tag(es, c);
         if fi < 0 { if round == 0 { h_any_end(es, name); } return; }
@@ -616,6 +758,16 @@ fn h_adoption(es: Es&, name: i64, c: i64) {
         var ni = fb;
         var last = blk;
         var inner: i64 = 0;
+        // Elements that the sanitizer replaces with their children move too:
+        // where they would be is known at the next one that is there.
+        let rules = es.hp_rules >= 0;
+        es.hp_moved.clear();
+        if rules {
+            let act = h_act(es, blk);
+            if act == ACT_REPLACE { es.hp_moved.push(blk); }
+            if act != ACT_KEEP { last = -1; }
+        }
+        var first = true;
         loop {
             inner += 1;
             ni -= 1;
@@ -631,21 +783,35 @@ fn h_adoption(es: Es&, name: i64, c: i64) {
             let copy = h_copy(es, node);
             es.hp_fmt[at] = copy;
             es.hp_stack[ni] = copy;
-            if last == blk { bookmark = at + 1; }
+            if first { bookmark = at + 1; first = false; }
+            if rules {
+                let act = h_act(es, copy);
+                if act == ACT_REPLACE { es.hp_moved.push(copy); continue; }
+                h_moved_to(es, copy, -1);
+                if act == ACT_REMOVE { if last >= 0 { node_detach(es, last); } last = -1; continue; }
+                if last < 0 { last = copy; continue; }
+            }
             node_detach(es, last);
             node_append(es, copy, last);
             last = copy;
         }
-        h_move(es, last, ancestor);
+        if rules && es.hp_moved.len > 0 { let p, b = h_place(es, ancestor); h_moved_to(es, p, b); }
+        if last >= 0 { h_move(es, last, ancestor); }
         let made = h_copy(es, fe);
-        var kid = es.nodes[blk].first;
+        let act = h_act(es, made);
+        // The children of one that is replaced with them stay where they are.
+        var kid: i64 = if act == ACT_REPLACE { -1 } else { es.nodes[blk].first as i64 };
         while kid >= 0 {
             let nx = es.nodes[kid].next;
             node_detach(es, kid);
             node_append(es, made, kid);
             kid = nx;
         }
-        node_append(es, blk, made);
+        if act != ACT_REMOVE {
+            let p, b = h_resolve(es, blk, -1);
+            if act == ACT_REPLACE { es.hp_into.push(Into { node: made, parent: p, end: b, kind: IN_PLACE }); }
+            else if p >= 0 && !h_full(es, p) { node_insert(es, p, made, b); }
+        }
         let old = h_fmt_find(es, fe);
         if old >= 0 {
             h_fmt_remove(es, old);
@@ -662,6 +828,18 @@ fn h_adoption(es: Es&, name: i64, c: i64) {
         k = es.hp_stack.len - 1;
         while k > bi + 1 { es.hp_stack[k] = es.hp_stack[k - 1]; k -= 1; }
         es.hp_stack[bi + 1] = made;
+        // The new element is now between the block and what is in it.
+        if es.hp_into.len > es.h.ibase {
+            let p, b = h_resolve(es, made, -1);
+            k = bi + 2;
+            while k < es.hp_stack.len {
+                let at = h_into(es, es.hp_stack[k]);
+                if at < 0 || es.hp_into[at].kind != IN_PLACE { break; }
+                es.hp_into[at].parent = p;
+                es.hp_into[at].end = b;
+                k += 1;
+            }
+        }
     }
 }
 // Is stack entry `at` in scope?
@@ -726,12 +904,22 @@ fn str_starts_nocase(es: const Es&, id: i64, b: const u8[:]) -> bool {
     for i in b.len { if ascii_lower(es.units[s.start + i] as i64) != ascii_lower(b[i] as i64) { return false; } }
     return true;
 }
+// The namespace of what goes in the current node.
+fn h_top_ns(es: const Es&) -> i64 {
+    if h_len(es) <= 0 { return 0; }
+    if es.h.frag && h_len(es) == 1 { return es.h.ctx_ns; }
+    let top = h_top(es);
+    if es.hp_into.len > es.h.ibase && es.nodes[top].name == A_TEMPLATE {
+        let at = h_into(es, top);
+        if at >= 0 && es.hp_into[at].kind == IN_PATCH { return es.hp_into[at].ns; }
+    }
+    return es.nodes[top].ns;
+}
 // Is the token (0 start tag, 1 text, 2 anything else) for foreign content?
 fn h_foreign(es: const Es&, kind: i64, c: i64) -> bool {
     if h_len(es) <= 0 { return false; }
-    var ns: i64 = es.nodes[h_top(es)].ns;
+    var ns: i64 = h_top_ns(es);
     let ctx = es.h.frag && h_len(es) == 1;
-    if ctx { ns = es.h.ctx_ns; }
     if ns == 0 { return false; }
     if ctx {
         if es.h.ctx_math && (kind == 1 || (kind == 0 && c != HT_MGLYPH && c != HT_MALIGNMARK)) { return false; }
@@ -752,9 +940,7 @@ fn h_foreign_start(es: Es&, name: i64, c: i64) -> bool {
         h_leave_foreign(es);
         return true;
     }
-    var ns = es.h.ctx_ns;
-    if !(es.h.frag && h_len(es) == 1) { ns = es.nodes[h_top(es)].ns; }
-    h_foreign_el(es, name, ns);
+    h_foreign_el(es, name, h_top_ns(es));
     return false;
 }
 fn h_leave_foreign(es: Es&) {
@@ -764,25 +950,32 @@ fn h_leave_foreign(es: Es&) {
         h_pop(es);
     }
 }
+fn h_tag_name(es: const Es&, name: i64, ns: i64) -> i64 {
+    if ns == 1 { let hit = es.svg_tags.get(name); if hit { return hit; } }
+    return name;
+}
+fn h_attr_name(es: Es&, an: i64, ns: i64) -> i64 {
+    if ns == 1 { let hit = es.svg_attrs.get(an); if hit { return hit; } }
+    else if ns == 2 && str_eq_ascii(es, an, "definitionurl") { return atom(es, "definitionURL"); }
+    return an;
+}
 fn h_foreign_el(es: Es&, name: i64, ns: i64) {
-    var nm = name;
-    if ns == 1 { let hit = es.svg_tags.get(name); if hit { nm = hit; } }
+    let nm = h_tag_name(es, name, ns);
     let n = h_new(es, nm, ns);
     // Foreign elements bypass h_create. Images need load events and
     // animation elements need to join their SVG time container.
-    if ns == 1 && !es.h.frag && (tag_code(es, name) == HT_IMAGE ||
+    if ns == 1 && (!es.h.frag || es.h.live) && (tag_code(es, name) == HT_IMAGE ||
         str_eq_ascii(es, nm, "animate") || str_eq_ascii(es, nm, "animateMotion") || str_eq_ascii(es, nm, "animateTransform") ||
         str_eq_ascii(es, nm, "set")) { es.hp_seen.push(n); }
     for i in es.hp_an.len {
-        var an = es.hp_an[i];
-        if ns == 1 { let hit = es.svg_attrs.get(an); if hit { an = hit; } }
-        else if ns == 2 && str_eq_ascii(es, an, "definitionurl") { an = atom(es, "definitionURL"); }
+        if !h_keeps(es, i) { continue; }
+        let an = h_attr_name(es, es.hp_an[i], ns);
         attr_set(es, n, an, es.hp_av[i]);
         h_attr_ns(es, n, an);
     }
     h_put(es, n);
     es.hp_stack.push(n);
-    if es.h.frag && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
+    if es.h.frag && !es.h.runs && tag_code(es, name) == HT_SCRIPT { es.nodes[n].state = es.nodes[n].state | (NS_SCRIPT_DONE as u16); }
     if es.h.selfclose { h_pop(es); }
 }
 // xlink:, xml: and xmlns attributes of foreign elements have namespaces.
@@ -814,7 +1007,7 @@ fn h_foreign_end(es: Es&, name: i64, c: i64) -> bool {
         var low = name;
         if es.nodes[n].ns == 1 { let hit = es.svg_tags.get(name); if hit { low = hit; } }
         if nm == low || nm == name {
-            if es.nodes[n].ns == 1 && tag_code(es, nm) == HT_SCRIPT && i == es.hp_stack.len - 1 && !es.h.frag { es.h.script = n; }
+            if es.nodes[n].ns == 1 && tag_code(es, nm) == HT_SCRIPT && i == es.hp_stack.len - 1 && (!es.h.frag || es.h.runs) { es.h.script = n; }
             es.hp_stack.resize(i);
             return false;
         }
@@ -826,136 +1019,199 @@ fn h_foreign_end(es: Es&, name: i64, c: i64) -> bool {
 // ------------------------------------------------------- tree construction
 fn h_doc_html(es: Es&) {
     let n = h_create(es, A_HTML);
-    node_append(es, es.h.root, n);
+    if h_act(es, n) == ACT_KEEP { node_append(es, es.h.root, n); }
     es.hp_stack.push(n);
     es.h.mode = IM_BEFORE_HEAD;
 }
 fn h_template_start(es: Es&, name: i64) {
-    h_insert(es, name);
+    let n = h_create(es, name);
     es.hp_fmt.push(-1);
     es.h.frameset_ok = false;
-    es.h.mode = IM_TEMPLATE;
-    es.hp_tmodes.push(IM_TEMPLATE);
-}
-// The document parser can commit text and simple labels at </template>.
-// Recognize a single literal name attribute on a start or point marker.
-fn h_marker_name(es: const Es&, data: i64, name: i64) -> bool {
-    if data < 0 { return false; }
-    let s = str_units(es, data);
-    if s.len < 6 || s[0] != 'n' || s[1] != 'a' || s[2] != 'm' || s[3] != 'e' { return false; }
-    var i: i64 = 4;
-    while i < s.len && is_html_ws(s[i]) { i += 1; }
-    if i == s.len || s[i] != '=' { return false; }
-    i += 1;
-    while i < s.len && is_html_ws(s[i]) { i += 1; }
-    var end = s.len;
-    while end > i && is_html_ws(s[end - 1]) { end -= 1; }
-    if end <= i { return false; }
-    if s[i] == '"' || s[i] == '\'' {
-        if end - i < 2 || s[end - 1] != s[i] { return false; }
-        i += 1;
-        end -= 1;
+    var inner = IM_TEMPLATE;
+    if h_act(es, n) == ACT_KEEP {
+        let shadow = attr_get(es, n, es.hp_shadowmode);
+        if shadow >= 0 && (str_is_nocase(es, shadow, "open") || str_is_nocase(es, shadow, "closed")) {
+            // The page's code makes the shadow root, or else has it inserted.
+            if (!es.h.whole || es.h.live) && h_len(es) > 1 && !h_replaced(es, h_top(es)) { es.h.pending = n; } else { h_put(es, n); }
+        } else if h_patch(es, n) { if es.hp_into[es.hp_into.len - 1].ns != 0 { inner = IM_BODY; } }
+        else { h_put(es, n); }
     }
-    for j in i..end {
-        if is_html_ws(s[j]) || s[j] == '&' || s[j] == '=' || s[j] == '"' || s[j] == '\'' { return false; }
-    }
-    return s[i..end] == str_units(es, name);
+    es.hp_stack.push(n);
+    es.h.mode = inner;
+    es.hp_tmodes.push(inner);
 }
-fn h_text_patch(es: Es&, tpl: i64) {
-    // Only the active document's html > body > template stack is eligible.
-    if es.h.frag || es.h.root != es.doc || h_len(es) != 3 { return; }
-    let body = es.hp_stack[es.h.base + 1];
-    let scope = es.hp_stack[es.h.base];
-    if node_code(es, scope) != HT_HTML || es.nodes[scope].parent != es.doc ||
-       node_code(es, body) != HT_BODY || es.nodes[body].parent != scope || es.nodes[tpl].parent != body { return; }
-    let attr = es.nodes[tpl].attr;
-    if attr < 0 || es.attrs[attr].next >= 0 || !str_eq_ascii(es, es.attrs[attr].name, "for") { return; }
-    let name = es.attrs[attr].val;
-    if name < 0 || str_len(es, name) == 0 { return; }
-    // Validate the entire update before changing the target. Never promote
-    // elements out of inert template content or reparse text as markup.
-    let content = nd_content(es, tpl);
-    if content < 0 { return; }
-    let first = es.nodes[content].first;
-    let last = es.nodes[content].last;
-    // A pair must occupy the entire update. Validate both labels below.
-    let pair = first >= 0 && last >= 0 && es.nodes[first].next == last &&
-               es.nodes[first].kind == NK_ELEMENT && es.nodes[last].kind == NK_ELEMENT;
-    var has_label = false;
-    var child: i64 = first;
-    while child >= 0 {
-        let d = es.nodes[child];
-        if d.kind == NK_ELEMENT {
-            if d.ns != 0 || d.name != A_SPAN || d.attr >= 0 ||
-               d.first < 0 || d.first != d.last || es.nodes[d.first].kind != NK_TEXT { return; }
-            // Only a single label can have a preceding text run.
-            if !pair {
-                if d.next >= 0 { return; }
-                if d.prev >= 0 && (es.nodes[d.prev].kind != NK_TEXT || es.nodes[d.prev].prev >= 0) { return; }
+// The page's answer for a template with a shadowrootmode: its shadow root, or
+// -1 for a template like any other.
+fn h_shadow_made(es: Es&, root: i64) {
+    let n = es.h.pending;
+    es.h.pending = -1;
+    if root >= 0 {
+        es.hp_into.push(Into { node: n, parent: root, kind: IN_SHADOW, ns: if attr_has(es, n, es.hp_shadowregistry) { -1 } else { 0 } });
+        return;
+    }
+    h_pop(es);
+    h_put(es, n);
+    es.hp_stack.push(n);
+}
+// Is what the parser makes now inside a template, where nothing is alive?
+fn h_inert(es: Es&) -> bool {
+    if es.hp_into.len > es.h.ibase { let p, b = h_place(es, h_top(es)); if p < 0 { return true; } let _ = b; }
+    if es.hp_rules >= 0 { for i in es.h.base..es.hp_stack.len { if h_act(es, es.hp_stack[i]) == ACT_REMOVE { return true; } } }
+    if es.hp_tmodes.len == es.h.tbase { return false; }
+    if es.h.frag && es.h.ctx_ns == 0 && es.h.ctx == A_TEMPLATE { return true; }
+    var i = es.hp_stack.len - 1;
+    while i >= es.h.base {
+        if node_code(es, es.hp_stack[i]) == HT_TEMPLATE {
+            let at = h_into(es, es.hp_stack[i]);
+            if at < 0 || (es.hp_into[at].kind == IN_SHADOW && es.hp_into[at].ns < 0) { return true; }
+        }
+        i -= 1;
+    }
+    return false;
+}
+// The `name` of a processing instruction, or -1. Its data has attributes like
+// those of a start tag, but with names in the case they are written in.
+fn h_marker_name(es: Es&, data: i64) -> i64 {
+    if data < 0 { return -1; }
+    let s = es.strs[data];
+    let end = s.start + s.len;
+    var p: i64 = s.start;
+    while p < end {
+        while p < end && (is_html_ws(es.units[p]) || es.units[p] == '/') { p += 1; }
+        let first = p;
+        while p < end && !is_html_ws(es.units[p]) && es.units[p] != '/' && (es.units[p] != '=' || p == first) { p += 1; }
+        let is_name = p - first == 4 && es.units[first] == 'n' && es.units[first + 1] == 'a' && es.units[first + 2] == 'm' && es.units[first + 3] == 'e';
+        while p < end && is_html_ws(es.units[p]) { p += 1; }
+        es.hp_vb.clear();
+        if p < end && es.units[p] == '=' {
+            p += 1;
+            while p < end && is_html_ws(es.units[p]) { p += 1; }
+            if p < end && (es.units[p] == '"' || es.units[p] == '\'') {
+                let q = es.units[p];
+                p += 1;
+                while p < end && es.units[p] != q { p = h_value_unit(es, p, end); }
+                p += 1;
+            } else {
+                while p < end && !is_html_ws(es.units[p]) { p = h_value_unit(es, p, end); }
             }
-            has_label = true;
-        } else if d.kind != NK_TEXT && !(d.kind == 7 && (str_eq_ascii(es, d.name, "start") ||
-           str_eq_ascii(es, d.name, "end") || str_eq_ascii(es, d.name, "marker"))) { return; }
-        child = d.next;
-    }
-    // Find the first matching instruction in tree order. Support ordinary
-    // text containers only, with no nested ranges or element removals.
-    var start: i64 = scope;
-    while start >= 0 && start != tpl {
-        let d = es.nodes[start];
-        if d.kind == 7 && (str_eq_ascii(es, d.name, "start") || str_eq_ascii(es, d.name, "marker")) &&
-           h_marker_name(es, d.data, name) { break; }
-        start = node_next(es, start, scope);
-    }
-    if start < 0 || start == tpl { return; }
-    let parent = es.nodes[start].parent;
-    let target = es.nodes[parent];
-    if target.ns != 0 || (target.name != A_DIV && target.name != A_SPAN && target.name != A_P) { return; }
-    if has_label && target.name != A_DIV { return; }
-    let point = str_eq_ascii(es, es.nodes[start].name, "marker");
-    let prev = es.nodes[start].prev;
-    var after: i64 = es.nodes[start].next;
-    if !point {
-        while after >= 0 && es.nodes[after].kind == NK_TEXT { after = es.nodes[after].next; }
-        if after >= 0 {
-            if es.nodes[after].kind != 7 || !str_eq_ascii(es, es.nodes[after].name, "end") { return; }
-            after = es.nodes[after].next;
+        }
+        if is_name {
+            let start = es.units.len;
+            for u in es.hp_vb { es.units.push(u); }
+            return intern(es, str_from_tail(es, start));
         }
     }
-    var old = start;
-    while old != after {
-        let next = es.nodes[old].next;
-        node_detach(es, old);
-        old = next;
-    }
-    child = es.nodes[content].first;
-    // Text inserted before a point marker extends an immediately preceding
-    // text node. A range's opening instruction separates those text runs.
-    if point && prev >= 0 && es.nodes[prev].kind == NK_TEXT && child >= 0 && es.nodes[child].kind == NK_TEXT {
-        let joined = concat_units(es, es.nodes[prev].data, es.nodes[child].data);
-        change_text(es, prev, joined);
-        child = es.nodes[child].next;
-    }
-    while child >= 0 {
-        let d = es.nodes[child];
-        if d.kind == NK_ELEMENT {
-            // Materialize a fresh label from parsed character data only.
-            let span = h_new(es, A_SPAN, 0);
-            node_append(es, span, text_new(es, es.nodes[d.first].data));
-            node_insert(es, parent, span, after);
-        } else {
-            let copy = node_new(es, d.kind, d.name);
-            es.nodes[copy].data = d.data;
-            node_insert(es, parent, copy, after);
+    return -1;
+}
+// Lists the markers inside `scope` in tree order, for as long as only this
+// parser changes the tree: a page can have thousands of updates.
+fn h_mark(es: Es&, n: i64) {
+    let start = str_eq_ascii(es, es.nodes[n].name, "start");
+    if !start && !str_eq_ascii(es, es.nodes[n].name, "marker") { return; }
+    let name = h_marker_name(es, es.nodes[n].data);
+    if name >= 0 { es.hp_marks.push(Mark { node: n, name: name, point: !start }); }
+}
+// The first <?start name> or <?marker name> inside `scope`, and what ends the
+// range: the marker itself, an <?end>, or -1 for the end of the parent.
+fn h_find_markers(es: Es&, scope: i64, name: i64) -> i64, i64 {
+    if es.hp_marked != scope {
+        es.hp_marks.clear();
+        es.hp_marked = scope;
+        var k: i64 = node_next(es, scope, scope);
+        while k >= 0 {
+            if es.nodes[k].kind == 7 { h_mark(es, k); }
+            k = node_next(es, k, scope);
         }
-        child = d.next;
     }
-    node_detach(es, tpl);
+    let wanted = intern(es, name);
+    for i in es.hp_marks.len {
+        let m = es.hp_marks[i];
+        if m.name != wanted || !node_contains(es, scope, m.node) { continue; }
+        if m.point { return m.node, m.node; }
+        var depth: i64 = 0;
+        var k: i64 = es.nodes[m.node].next;
+        while k >= 0 {
+            if es.nodes[k].kind == 7 {
+                if str_eq_ascii(es, es.nodes[k].name, "start") { depth += 1; }
+                else if str_eq_ascii(es, es.nodes[k].name, "end") {
+                    if depth == 0 { return m.node, k; }
+                    depth -= 1;
+                }
+            }
+            k = es.nodes[k].next;
+        }
+        return m.node, -1;
+    }
+    return -1, -1;
+}
+// Has the old content of an update nothing that has to be told when it goes?
+fn h_quiet(es: Es&, first: i64, end: i64) -> bool {
+    if !es.hp_simple || es.focus >= 0 { return false; }
+    let is = atom(es, "is");
+    var top = first;
+    while top >= 0 && top != end {
+        var n = top;
+        while n >= 0 {
+            if es.nodes[n].kind == NK_ELEMENT {
+                let c = node_code(es, n);
+                let name = es.nodes[n].name;
+                if c == HT_IFRAME || c == HT_FRAME || c == HT_OBJECT || c == HT_EMBED || c == HT_STYLE || c == HT_LINK || c == HT_OPTION || c == HT_SELECT ||
+                   name == A_VIDEO || str_eq_ascii(es, name, "audio") || str_eq_ascii(es, name, "picture") || str_eq_ascii(es, name, "track") { return false; }
+                // It can be a custom element.
+                if has_dash(es, name) || attr_has(es, n, is) { return false; }
+            }
+            n = node_next(es, n, top);
+        }
+        top = es.nodes[top].next;
+    }
+    return true;
+}
+// Finds what a <template for> updates. What was there goes, and the content
+// of the template takes its place while it is parsed.
+fn h_patch(es: Es&, tpl: i64) -> bool {
+    let name = attr_get(es, tpl, es.hp_for);
+    if name < 0 || str_len(es, name) == 0 { return false; }
+    let place, before = h_place(es, h_top(es));
+    var scope = place;
+    if scope < 0 { return false; }
+    // From the body the head can be updated too.
+    let up = es.nodes[scope].parent as i64;
+    if node_code(es, scope) == HT_BODY && node_code(es, up) == HT_HTML && es.nodes[up].parent >= 0 &&
+       es.nodes[es.nodes[up].parent].kind == NK_DOCUMENT && h_on_stack(es, scope) >= 0 { scope = up; }
+    let start, end = h_find_markers(es, scope, name);
+    if start < 0 { return false; }
+    let parent: i64 = es.nodes[start].parent;
+    var ns: i64 = 0;
+    if es.nodes[parent].kind == NK_ELEMENT {
+        if es.h.frag && parent == es.hp_stack[es.h.base] { if !es.h.ctx_point { ns = es.h.ctx_ns; } }
+        else {
+            if h_mathml_text(es, parent) || (es.nodes[parent].ns == 2 && es.nodes[parent].name == es.hp_annotation) { return false; }
+            if !h_integration(es, parent) { ns = es.nodes[parent].ns; }
+        }
+    } else if es.nodes[parent].kind == NK_FRAGMENT && es.h.frag && !es.h.ctx_point { ns = es.h.ctx_ns; }
+    es.hp_into.push(Into { node: tpl, parent: parent, start: start, end: end, kind: IN_PATCH, ns: ns });
+    if start == end || es.nodes[start].next == end { return true; }
+    if (!es.h.whole || es.h.live) && !h_quiet(es, es.nodes[start].next, end) { es.h.patched = true; return true; }
+    loop {
+        let n: i64 = es.nodes[start].next;
+        if n == end { return true; }
+        node_detach(es, n);
+    }
+    return true;
 }
 fn h_template_end(es: Es&) {
-    if !h_has_template(es) { return; }
-    if h_top_code(es) == HT_TEMPLATE { h_text_patch(es, h_top(es)); }
-    h_implied_all(es);
+    if h_has_template(es) { h_implied_all(es); h_template_close(es); }
+}
+fn h_template_close(es: Es&) {
+    var i = es.hp_stack.len - 1;
+    while node_code(es, es.hp_stack[i]) != HT_TEMPLATE { i -= 1; }
+    let at = h_into(es, es.hp_stack[i]);
+    if at >= 0 {
+        let e = es.hp_into[at];
+        if e.kind == IN_PATCH { h_unmark(es, e); }
+        else if e.kind == IN_SHADOW { es.h.closed = e.parent; }
+        h_into_drop(es, at);
+    }
     h_pop_until(es, HT_TEMPLATE);
     h_fmt_clear(es);
     if es.hp_tmodes.len > es.h.tbase { es.hp_tmodes.resize(es.hp_tmodes.len - 1); }
@@ -1007,6 +1263,14 @@ fn h_start_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
             if h_head_start(es, name, c) { return false; }
             h_pop(es);
             es.h.mode = IM_AFTER_HEAD;
+            return true;
+        },
+        IM_HEAD_NOSCRIPT => {
+            if c == HT_HTML { h_html_again(es); return false; }
+            if c == HT_HEAD || c == HT_NOSCRIPT { return false; }
+            if c == HT_BASEFONT || c == HT_BGSOUND || c == HT_LINK || c == HT_META || c == HT_NOFRAMES || c == HT_STYLE { h_head_start(es, name, c); return false; }
+            h_pop(es);
+            es.h.mode = IM_HEAD;
             return true;
         },
         IM_AFTER_HEAD => {
@@ -1109,7 +1373,7 @@ fn h_implied_el(es: Es&, name: i64) -> i64 {
 }
 fn h_before_html(es: Es&) -> bool {
     let n = h_new(es, A_HTML, 0);
-    node_append(es, es.h.root, n);
+    if h_act(es, n) == ACT_KEEP { node_append(es, es.h.root, n); }
     es.hp_stack.push(n);
     es.h.mode = IM_BEFORE_HEAD;
     return true;
@@ -1132,7 +1396,11 @@ fn h_head_start(es: Es&, name: i64, c: i64) -> bool {
     if c == HT_BASE || c == HT_BASEFONT || c == HT_BGSOUND || c == HT_LINK || c == HT_META { h_void(es, name); return true; }
     if c == HT_TITLE { h_raw(es, name, RAW_RCDATA); return true; }
     if c == HT_NOSCRIPT {
-        if es.h.scripting { h_raw(es, name, RAW_TEXT); } else { return false; }
+        if es.h.scripting { h_raw(es, name, RAW_TEXT); return true; }
+        // In the head a page without scripts reads what is inside as markup.
+        if es.h.mode != IM_HEAD { return false; }
+        h_insert(es, name);
+        es.h.mode = IM_HEAD_NOSCRIPT;
         return true;
     }
     if c == HT_NOFRAMES || c == HT_STYLE { h_raw(es, name, RAW_TEXT); return true; }
@@ -1378,6 +1646,12 @@ fn h_end_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
             if c == HT_TEMPLATE { h_template_end(es); }
             return false;
         },
+        IM_HEAD_NOSCRIPT => {
+            if c != HT_NOSCRIPT && c != HT_BR { return false; }
+            h_pop(es);
+            es.h.mode = IM_HEAD;
+            return c == HT_BR;
+        },
         IM_AFTER_HEAD => {
             if c == HT_TEMPLATE { h_template_end(es); return false; }
             if c == HT_BODY || c == HT_HTML || c == HT_BR { return h_keep_attrs_body(es); }
@@ -1391,7 +1665,7 @@ fn h_end_in(es: Es&, m: i64, name: i64, c: i64) -> bool {
             // The open parent may have been adopted by another document.
             // Still prepare connected scripts there so moving them back
             // cannot turn them into newly inserted dynamic scripts.
-            if c == HT_SCRIPT && !es.h.frag && node_connected(es, t) { es.h.script = t; }
+            if c == HT_SCRIPT && (!es.h.frag || es.h.runs) && node_connected(es, t) { es.h.script = t; }
             return false;
         },
         IM_TABLE => { return h_table_end(es, name, c); },
@@ -1580,6 +1854,7 @@ fn h_chars(es: Es&) {
                 else { h_keep_attrs_head(es); }
             },
             IM_HEAD => { h_text(es, at, w); at = w; if at < end { h_pop(es); es.h.mode = IM_AFTER_HEAD; } },
+            IM_HEAD_NOSCRIPT => { h_text(es, at, w); at = w; if at < end { h_pop(es); es.h.mode = IM_HEAD; } },
             IM_AFTER_HEAD => { h_text(es, at, w); at = w; if at < end { h_keep_attrs_body(es); } },
             IM_TEXT => { h_text(es, at, end); return; },
             IM_TABLE, IM_TBODY, IM_ROW => {
@@ -1624,13 +1899,21 @@ fn h_body_chars(es: Es&, from: i64) {
     h_reconstruct(es);
     h_text(es, from, k);
 }
+// The markers of a <template for> go when it ends.
+fn h_unmark(es: Es&, e: const Into&) {
+    node_detach(es, e.start);
+    if e.end >= 0 { node_detach(es, e.end); }
+}
 fn h_eof(es: Es&) {
+    // Scripts without an end never run.
+    for i in es.h.base..es.hp_stack.len { if node_code(es, es.hp_stack[i]) == HT_SCRIPT || (es.nodes[es.hp_stack[i]].name == A_SCRIPT) { es.nodes[es.hp_stack[i]].state = es.nodes[es.hp_stack[i]].state | (NS_SCRIPT_DONE as u16); } }
     loop {
         match es.h.mode {
             IM_INITIAL => { h_no_doctype(es); es.h.mode = IM_BEFORE_HTML; },
             IM_BEFORE_HTML => { h_before_html(es); },
             IM_BEFORE_HEAD => { h_keep_attrs_head(es); },
             IM_HEAD => { h_pop(es); es.h.mode = IM_AFTER_HEAD; },
+            IM_HEAD_NOSCRIPT => { h_pop(es); es.h.mode = IM_HEAD; },
             IM_AFTER_HEAD => { h_keep_attrs_body(es); },
             IM_TEXT => {
                 let t = h_top(es);
@@ -1640,10 +1923,8 @@ fn h_eof(es: Es&) {
             },
             _ => {
                 if es.hp_tmodes.len <= es.h.tbase || !h_has_template(es) { break; }
-                h_pop_until(es, HT_TEMPLATE);
-                h_fmt_clear(es);
-                es.hp_tmodes.resize(es.hp_tmodes.len - 1);
-                h_reset_mode(es);
+                h_template_close(es);
+                es.h.closed = -1;
             },
         }
     }
@@ -1655,12 +1936,24 @@ fn h_insert_misc(es: Es&, n: i64, data: i64) {
     es.nodes[n].data = data as i32;
     let m = es.h.mode;
     if m == IM_INITIAL || m == IM_BEFORE_HTML || m == IM_AFTER_AFTER_BODY || m == IM_AFTER_AFTER_FRAMESET { node_append(es, es.h.root, n); return; }
-    if m == IM_AFTER_BODY { node_append(es, es.hp_stack[es.h.base], n); return; }
+    if m == IM_AFTER_BODY {
+        let p, b = h_resolve(es, es.hp_stack[es.h.base], -1);
+        if p >= 0 { node_insert(es, p, n, b); }
+        return;
+    }
     h_put(es, n);
 }
 fn h_comment(es: Es&, data: i64) {
+    if es.hp_rules >= 0 && !truthy(es, el_get(es, es.hp_rules, 0)) { return; }
     let n = node_new(es, NK_COMMENT, atom(es, "#comment"));
     h_insert_misc(es, n, data);
+}
+fn h_pi_stays(es: const Es&, target: i64) -> bool {
+    let list = el_get(es, es.hp_rules, 2).r;
+    let n: i64 = es.objs[list].el_len;
+    let only = truthy(es, el_get(es, es.hp_rules, 1));
+    for i in n { if str_eq(es, el_get(es, list, i).r, target) { return only; } }
+    return !only;
 }
 fn h_no_doctype(es: Es&) { if !es.h.frag && !es.h.srcdoc { es.h.quirks = true; if es.h.root == es.doc { es.doc_quirks = true; } } }
 fn h_doctype(es: Es&, name: i64, pub: i64, sys: i64, force: bool) {
@@ -1880,9 +2173,7 @@ fn h_markup(es: Es&) -> bool {
     }
     if d == '!' && h_ahead(es, p + 2, "doctype") { return h_doctype_tok(es); }
     if d == '!' && p + 8 < end && es.units[p + 2] == '[' && es.units[p + 3] == 'C' && es.units[p + 4] == 'D' && es.units[p + 5] == 'A' && es.units[p + 6] == 'T' && es.units[p + 7] == 'A' && es.units[p + 8] == '[' {
-        var ns = es.h.ctx_ns;
-        if !(es.h.frag && h_len(es) == 1) { ns = 0; if h_len(es) > 0 { ns = es.nodes[h_top(es)].ns; } }
-        if ns != 0 {
+        if h_top_ns(es) != 0 {
             var q = p + 9;
             while q < end && !(es.units[q] == ']' && q + 2 < end && es.units[q + 1] == ']' && es.units[q + 2] == '>') { q += 1; }
             if q >= end && !es.h.final { return false; }
@@ -1915,8 +2206,14 @@ fn h_markup(es: Es&) -> bool {
             while k < stop && is_html_ws(es.units[k]) { k += 1; }
             let text = h_units_str(es, k, stop);
             es.h.pos = q + 1;
+            if es.hp_rules >= 0 && !h_pi_stays(es, target) { return true; }
             let pi = node_new(es, 7, target);
             h_insert_misc(es, pi, text);
+            // One at the end comes after those that are listed already.
+            if es.hp_marked >= 0 {
+                if es.hp_into.len > es.h.ibase || es.h.foster { es.hp_marked = -1; }
+                else if node_contains(es, es.hp_marked, pi) { h_mark(es, pi); }
+            }
             return true;
         }
     }
@@ -1994,12 +2291,48 @@ fn h_drop_nl(es: Es&) {
 // the source again on resume instead of keeping shared tokenizer buffers.
 const HP_CONSTRUCT: i64 = -2;
 const HP_INSERTED: i64 = -3;
+// A template that can become a shadow root, and the end of one that did.
+const HP_SHADOW: i64 = -4;
+const HP_SHADOW_END: i64 = -5;
+// A <template for> whose old content has to go.
+const HP_PATCH: i64 = -6;
+// A start tag the sanitizer has to judge: es.hp_tag in namespace es.hp_tag_ns.
+const HP_JUDGE: i64 = -7;
+// The namespace a start tag's element will have.
+fn h_token_ns(es: const Es&, c: i64) -> i64 {
+    if h_foreign(es, 0, c) {
+        let leave = tag_has(c, TB_BREAKOUT) || (c == HT_FONT && (h_attr(es, es.hp_color) >= 0 || h_attr(es, es.hp_face) >= 0 || h_attr(es, A_SIZE) >= 0));
+        return if leave { 0 } else { h_top_ns(es) };
+    }
+    if c == HT_SVG { return 1; }
+    if c == HT_MATH { return 2; }
+    return 0;
+}
+fn h_unjudged(es: Es&, name: i64) -> bool {
+    let ns = h_token_ns(es, tag_code(es, name));
+    let nm = h_tag_name(es, name, ns);
+    if es.hp_an.len == 0 && h_rule(es, nm, ns) >= 0 { return false; }
+    es.hp_tag = nm;
+    es.hp_tag_ns = ns;
+    for i in es.hp_an.len { let a = h_attr_name(es, es.hp_an[i], ns); es.hp_an[i] = a; }
+    // Elements that aren't in the tree are listed until they are closed.
+    if es.hp_into.len - es.h.ibase > 2 * (h_len(es) + h_fmt_len(es)) + 32 {
+        var w = es.h.ibase;
+        for i in es.h.ibase..es.hp_into.len {
+            let e = es.hp_into[i];
+            if h_on_stack(es, e.node) >= 0 || h_fmt_find(es, e.node) >= 0 { es.hp_into[w] = e; w += 1; }
+        }
+        es.hp_into.resize(w);
+    }
+    return true;
+}
 fn h_defined(es: Es&, name: i64) -> bool {
     let c = tag_code(es, name);
-    if h_foreign(es, 0, c) || es.hp_tmodes.len > es.h.tbase { return false; }
+    if h_foreign(es, 0, c) || h_inert(es) || (es.hp_rules >= 0 && h_rule(es, name, 0) > 0) { return false; }
     let base = realm_now(es) << 40;
     if c == 0 && has_dash(es, name) { return es.protos.contains(name + base); }
-    let is_name = h_attr(es, es.hp_is);
+    var is_name: i64 = -1;
+    for i in es.hp_an.len { if es.hp_an[i] == es.hp_is && h_keeps(es, i) { is_name = es.hp_av[i]; } }
     if is_name < 0 || !has_dash(es, is_name) { return false; }
     let key = intern(es, is_name);
     return es.protos.contains(key + base);
@@ -2047,9 +2380,21 @@ fn h_run(es: Es&) -> i64 {
         let end = es.h.end;
         if es.h.raw != RAW_NONE {
             let q = h_raw_end(es);
-            if q < 0 && !es.h.final { return -1; }
             var stop = q;
-            if q < 0 { stop = end; }
+            if q < 0 {
+                stop = end;
+                if !es.h.final {
+                    // A stream's text goes in as it comes, but for what can
+                    // still be the start of the end tag or of a reference.
+                    if !es.h.live || (es.h.raw == RAW_SCRIPT && es.h.raw_name >= 0) { return -1; }
+                    var i = max(p, end - 40);
+                    while i < end {
+                        if (es.units[i] == '<' && es.h.raw_name >= 0) || (es.units[i] == '&' && es.h.raw == RAW_RCDATA) { stop = i; break; }
+                        i += 1;
+                    }
+                    if stop == p { return -1; }
+                }
+            }
             es.hp_vb.clear();
             var i = p;
             while i < stop {
@@ -2061,7 +2406,7 @@ fn h_run(es: Es&) -> i64 {
             h_drop_nl(es);
             if es.hp_vb.len > 0 { if es.h.mode == IM_TEXT { h_text(es, 0, es.hp_vb.len); } else { h_chars(es); } }
             es.h.pos = stop;
-            if q < 0 { break; }
+            if q < 0 { if es.h.final { break; } return -1; }
             es.h.raw = RAW_NONE;
             continue;
         }
@@ -2080,15 +2425,23 @@ fn h_run(es: Es&) -> i64 {
                         return -1;
                     }
                     if d == '/' && es.any_content && !es.h.whole && h_option_leaves(es, name) { es.h.pos = p; return HP_INSERTED; }
+                    if d != '/' && es.hp_rules >= 0 && !es.hp_judged && h_unjudged(es, name) { es.h.pos = p; return HP_JUDGE; }
                     if d == '/' { h_end(es, name); }
                     else if es.hp_prebuilt >= 0 {
                         h_start(es, name);
+                        es.hp_judged = false;
+                        es.hp_keep.clear();
                         return HP_INSERTED;
                     } else if es.hp_custom && h_defined(es, name) {
                         es.hp_tag = name;
                         es.h.pos = p;
                         return HP_CONSTRUCT;
                     } else { h_start(es, name); }
+                    es.hp_judged = false;
+                    es.hp_keep.clear();
+                    if es.h.pending >= 0 { return HP_SHADOW; }
+                    if es.h.patched { es.h.patched = false; return HP_PATCH; }
+                    if es.h.closed >= 0 { return HP_SHADOW_END; }
                     if es.h.script >= 0 { let s = es.h.script; es.h.script = -1; return s; }
                     if es.any_content && !es.h.whole && h_option_step(es, name, d != '/') { return HP_INSERTED; }
                     continue;
@@ -2175,7 +2528,7 @@ fn h_source(es: Es&, src: i64) -> i64 {
     return js_tail(es, start);
 }
 fn h_begin(es: Es&, root: i64) {
-    es.h = Hs { base: es.hp_stack.len, fbase: es.hp_fmt.len, tbase: es.hp_tmodes.len, root: root };
+    es.h = Hs { base: es.hp_stack.len, fbase: es.hp_fmt.len, tbase: es.hp_tmodes.len, ibase: es.hp_into.len, root: root };
     es.h.scripting = es.hp_scripting;
 }
 // Start parsing a document; html_feed supplies the source.
@@ -2186,6 +2539,8 @@ fn html_open(es: Es&, root: i64) {
 }
 // Parse more of the open document: `src`, the end of it if final.
 fn html_feed(es: Es&, src: i64, final: bool) -> i64 {
+    es.hp_marked = -1;
+    es.hp_text = -1;
     // rest() returns a slice of the input already normalized for CR/LF.
     let part = es.strs[src];
     let resumed = part.start == es.h.pos && part.start + part.len == es.h.end;
@@ -2204,11 +2559,11 @@ fn h_close(es: Es&) {
     es.hp_stack.resize(es.h.base);
     es.hp_fmt.resize(es.h.fbase);
     es.hp_tmodes.resize(es.h.tbase);
+    es.hp_into.resize(es.h.ibase);
     if es.h.base == 0 {
         es.hp_vb.clear();
         es.hp_nb.clear();
-        es.hp_an.clear();
-        es.hp_av.clear();
+        if !es.h.live { es.hp_an.clear(); es.hp_av.clear(); }
     }
 }
 // Parse the string `src` into `root` in one go. `ctx` is the fragment context
@@ -2235,6 +2590,23 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
         return q;
     }
     es.h.quirks = quirks;
+    let top = h_context(es, ctx, ns);
+    h_run(es);
+    h_eof(es);
+    var k = es.nodes[top].first;
+    while k >= 0 {
+        let nx = es.nodes[k].next;
+        node_detach(es, k);
+        node_append(es, root, k);
+        k = nx;
+    }
+    h_close(es);
+    es.h = saved;
+    return quirks;
+}
+// Gets the parser ready for a fragment inside an element with this name.
+// Returns the element that stands for it.
+fn h_context(es: Es&, ctx: i64, ns: i64) -> i64 {
     es.h.ctx = ctx;
     es.h.ctx_ns = ns;
     let c = tag_code(es, ctx);
@@ -2251,16 +2623,101 @@ fn html_parse(es: Es&, src: i64, root: i64, ctx: i64, ns: i64, quirks: bool, scr
     else { es.h.ctx_math = c == HT_MI || c == HT_MO || c == HT_MN || c == HT_MS || c == HT_MTEXT; }
     h_reset_mode(es);
     if es.h.raw != RAW_NONE { es.h.mode = IM_BODY; }
-    h_run(es);
-    h_eof(es);
-    var k = es.nodes[top].first;
-    while k >= 0 {
-        let nx = es.nodes[k].next;
-        node_detach(es, k);
-        node_append(es, root, k);
-        k = nx;
+    return top;
+}
+
+// ------------------------------------------------------- parsing a stream
+// A parser of its own that a page feeds bit by bit. Between two bits all of
+// its state is in a list that the page's code holds: the source left, whether
+// the document is in quirks mode, and then what stream_load reads back.
+fn stream_save(es: Es&, list: i64) {
+    let h = es.h;
+    var rest: i64 = A_EMPTY;
+    if h.end > h.pos { rest = manage_result(es, str_push(es, Str { start: h.pos, len: h.end - h.pos })); }
+    es.objs[list].el_len = 0;
+    el_push(es, list, v_str(rest));
+    el_push(es, list, v_bool(h.quirks));
+    let flags = [h.frag, h.saw_p, h.ctx_point, h.ctx_math, h.frameset_ok, h.skip_nl, h.scripting, h.runs, h.lost];
+    var bits: i64 = 0;
+    for f, i in flags { if f { bits = bits | (1 << i); } }
+    for v in [bits, h.mode, h.omode, h.raw, h.ctx_ns, es.hp_stack.len - h.base, es.hp_fmt.len - h.fbase, es.hp_tmodes.len - h.tbase, es.hp_into.len - h.ibase] { el_push(es, list, v_int(v)); }
+    el_push(es, list, v_str_or_null(h.ctx));
+    el_push(es, list, v_str_or_null(h.raw_name));
+    for n in [h.root, h.head, h.form, h.pending] { el_push(es, list, v_node(es, n)); }
+    for i in h.base..es.hp_stack.len { el_push(es, list, v_node(es, es.hp_stack[i])); }
+    for i in h.fbase..es.hp_fmt.len { el_push(es, list, v_node(es, es.hp_fmt[i])); }
+    for i in h.tbase..es.hp_tmodes.len { el_push(es, list, v_int(es.hp_tmodes[i])); }
+    for i in h.ibase..es.hp_into.len {
+        let e = es.hp_into[i];
+        for n in [e.node, e.parent, e.start, e.end] { el_push(es, list, v_node(es, n)); }
+        el_push(es, list, v_int(e.kind));
+        el_push(es, list, v_int(e.ns));
     }
+}
+fn stream_int(es: const Es&, list: i64, at: i64) -> i64 { return el_get(es, list, at).n as! i64; }
+fn stream_node(es: const Es&, list: i64, at: i64) -> i64 { return node_of(es, el_get(es, list, at)); }
+fn stream_load(es: Es&, list: i64) {
+    h_begin(es, stream_node(es, list, 13));
+    let bits = stream_int(es, list, 2);
+    es.h.live = true;
+    es.h.whole = true; // the options are looked at after each bit
+    es.h.quirks = truthy(es, el_get(es, list, 1));
+    es.h.frag = bits & 1 != 0; es.h.saw_p = bits & 2 != 0; es.h.ctx_point = bits & 4 != 0; es.h.ctx_math = bits & 8 != 0;
+    es.h.frameset_ok = bits & 16 != 0; es.h.skip_nl = bits & 32 != 0; es.h.scripting = bits & 64 != 0; es.h.runs = bits & 128 != 0;
+    es.h.mode = stream_int(es, list, 3); es.h.omode = stream_int(es, list, 4);
+    es.h.raw = stream_int(es, list, 5); es.h.ctx_ns = stream_int(es, list, 6);
+    let ctx = el_get(es, list, 11);
+    if ctx.k == VK_STR { es.h.ctx = intern(es, ctx.r); }
+    let raw = el_get(es, list, 12);
+    if raw.k == VK_STR { es.h.raw_name = intern(es, raw.r); }
+    es.h.head = stream_node(es, list, 14); es.h.form = stream_node(es, list, 15); es.h.pending = stream_node(es, list, 16);
+    var at: i64 = 17;
+    for i in stream_int(es, list, 7) { es.hp_stack.push(stream_node(es, list, at)); at += 1; }
+    for i in stream_int(es, list, 8) { es.hp_fmt.push(stream_node(es, list, at)); at += 1; }
+    for i in stream_int(es, list, 9) { es.hp_tmodes.push(stream_int(es, list, at)); at += 1; }
+    for i in stream_int(es, list, 10) {
+        es.hp_into.push(Into { node: stream_node(es, list, at), parent: stream_node(es, list, at + 1), start: stream_node(es, list, at + 2), end: stream_node(es, list, at + 3), kind: stream_int(es, list, at + 4), ns: stream_int(es, list, at + 5) });
+        at += 6;
+    }
+}
+// Starts one. The nodes go into `target` before `before`, and are read as the
+// content of an element named `ctx`. With no such name it is a document.
+fn stream_open(es: Es&, target: i64, before: i64, ctx: i64, ns: i64, quirks: bool, scripting: bool, runs: bool, form: i64) -> i64 {
+    let saved = es.h;
+    h_begin(es, target);
+    es.h.scripting = scripting;
+    es.h.runs = runs;
+    if ctx >= 0 {
+        es.h.frag = true;
+        es.h.quirks = quirks;
+        let top = h_context(es, ctx, ns);
+        es.h.form = form;
+        es.hp_into.push(Into { node: top, parent: target, end: before, kind: IN_PLACE });
+    }
+    let list = array_new(es);
+    stream_save(es, list);
     h_close(es);
     es.h = saved;
-    return quirks;
+    return list;
+}
+// Parses more. The answer is that of html_feed.
+fn stream_feed(es: Es&, list: i64, src: i64, final: bool, answer: i64, ends: bool) -> i64 {
+    let saved = es.h;
+    stream_load(es, list);
+    if es.h.pending >= 0 { h_shadow_made(es, answer); es.hp_prebuilt = -1; }
+    var r: i64 = -1;
+    if ends { h_eof(es); es.hp_into.resize(es.h.ibase); }
+    else { r = html_feed(es, src, final); }
+    if r == HP_SHADOW { es.hp_event[0] = es.h.pending; es.hp_event[1] = es.hp_stack[es.hp_stack.len - 2]; }
+    else if r == HP_PATCH { h_patch_event(es); }
+    else if r == HP_SHADOW_END { es.hp_event[0] = es.h.closed; es.h.closed = -1; }
+    stream_save(es, list);
+    h_close(es);
+    es.h = saved;
+    return r;
+}
+fn h_patch_event(es: Es&) {
+    let e = es.hp_into[es.hp_into.len - 1];
+    es.hp_event[0] = es.nodes[e.start].next;
+    es.hp_event[1] = e.end;
 }

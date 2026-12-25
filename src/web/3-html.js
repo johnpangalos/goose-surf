@@ -153,7 +153,7 @@ K.templateOwner = doc => {
   if (doc[DOC]?.template) return doc;
   return cached(doc, 'templateOwner', () => {
     const xml = isXML(doc);
-    return newDocument(xml ? Document.prototype : HTMLDocument.prototype, {
+    return newDocument(Document.prototype, {
       template: true, xml, type: xml ? 'application/xml' : 'text/html', url: 'about:blank'
     });
   });
@@ -1016,9 +1016,10 @@ class Range extends AbstractRange {
     let c = this[R].sc;
     if ($.kind(c) !== 1) c = $.kind(c) === 9 || $.kind(c) === 11 ? null : $.parent(c);
     if (!c || $.kind(c) !== 1 || ($.name(c) === 'html' && htmlNames(c))) c = own2($.create(1, 'body'), docOf(this[R].sc));
-    const f = fragmentFrom(c, str(h));
-    for (const s of $.query(f, 'script', true)) $.setState(s, $.state(s) & ~16);
-    return f;
+    h = str(h);
+    // A script without an end tag never runs.
+    if (/<script/i.test(h) && !isXML(docOf(c))) return markupInto(fragmentIn(docOf(c)), c, h, null, true);
+    return fragmentFrom(c, h);
   }
   getClientRects() { return rectList(rangeRects(this)); }
   getBoundingClientRect() {

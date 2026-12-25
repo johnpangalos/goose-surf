@@ -448,9 +448,12 @@ const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML d
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
 struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
+// Where the content of an open element goes, if not in it (ks_html).
+struct Mark { node: i64, name: i64, point: bool }
+struct Into { node: i64, parent: i64, start: i64 = -1, end: i64 = -1, kind: i64, ns: i64 = 0 }
 // An HTML parse under way (ks_html).
 struct Hs {
-    base: i64 = 0, fbase: i64 = 0, tbase: i64 = 0, // its parts of hp_stack, hp_fmt and hp_tmodes
+    base: i64 = 0, fbase: i64 = 0, tbase: i64 = 0, ibase: i64 = 0, // its parts of hp_stack, hp_fmt, hp_tmodes and hp_into
     root: i64 = -1,
     pos: i64 = 0, end: i64 = 0,   // the source left, in es.units
     final: bool = false,          // no more source follows
@@ -463,6 +466,12 @@ struct Hs {
     raw: i64 = 0, raw_name: i64 = -1,
     quirks: bool = false, scripting: bool = true,
     script: i64 = -1,             // a script ended: it runs before the rest
+    live: bool = false,           // a stream's: what it makes is alive at once
+    runs: bool = false,           // a stream's whose scripts run
+    pending: i64 = -1,            // an open template that isn't inserted yet, as it can be a shadow root
+    closed: i64 = -1,             // a declarative shadow root that ended
+    lost: bool = false,           // the node that a stream goes before has moved
+    patched: bool = false,        // a <template for> has old content that has to go
 }
 
 struct RealmRoot { realm: i64, key: i64, obj: i64, cdp: bool = false }
@@ -530,7 +539,7 @@ struct Realm {
     media_type: i64 = -1, contrast: i64 = 0, forced_colors: bool = false, reduced_transparency: bool = false, inverted_colors: bool = false,
     sx: f64 = 0.0, sy: f64 = 0.0,
     h: Hs = Hs {},
-    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_options: i64 = 0, h_tmodes: i64 = 0, // its parts of Es.parsers
+    h_at: i64 = 0, h_stack: i64 = 0, h_fmt: i64 = 0, h_options: i64 = 0, h_tmodes: i64 = 0, h_into: i64 = 0, // its parts of Es.parsers
 }
 
 // CSS value kinds.
@@ -1335,6 +1344,15 @@ root struct Es {
     hp_fmt_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, // their start tags' attributes, once a script may have changed them
     hp_tmodes: i64[>..] = [],
     hp_seen: i64[>..] = [],
+    hp_into: Into[>..] = [],
+    hp_moved: i64[>..] = [],
+    hp_text: i64 = -1, // the text node that the source at hand goes on with
+    hp_marks: Mark[>..] = [], hp_marked: i64 = -1, // the markers of <template for> inside this node
+    hp_simple: bool = false, // nothing in the page is told of nodes that go
+    hp_event: i64[2] = [-1; 2],     // the nodes that a paused parse is about
+    hp_rules: i64 = -1,             // the sanitizer's list, during a parse (h_rule)
+    hp_judged: bool = false, hp_keep: i64[>..] = [], hp_tag_ns: i64 = 0, // its answer for the start tag at hand
+    hp_shadowmode: i64 = -1, hp_shadowregistry: i64 = -1, hp_for: i64 = -1,
     hp_options: i64[>..] = [],      // open <option>s, while a <selectedcontent> can show one
     any_content: bool = false,      // is there a <selectedcontent>?
     // Only the exceptional non-ancestor associations from full HTML parses.

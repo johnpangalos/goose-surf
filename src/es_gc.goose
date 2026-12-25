@@ -984,10 +984,13 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     for n in es.hp_stack { gc_node(es, n); }
     for n in es.hp_options { gc_node(es, n); }
     for n in es.hp_fmt { gc_node(es, n); }
-    if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); }
+    for e in es.hp_into { gc_node(es, e.node); gc_node(es, e.parent); gc_node(es, e.start); gc_node(es, e.end); }
+    if es.hp_stack.len > 0 { gc_node(es, es.h.form); gc_node(es, es.h.head); gc_node(es, es.h.pending); }
     for r, i in es.realms {
         if i == es.shown || r.gone || r.h_stack == 0 { continue; }
         for k in r.h_stack + r.h_fmt + r.h_options { gc_node(es, es.parsers[r.h_at + k]); }
+        let into = r.h_at + r.h_stack + r.h_fmt + r.h_options + r.h_tmodes;
+        for i in r.h_into { for k in 4 { gc_node(es, es.parsers[into + i * 6 + k]); } }
         gc_node(es, r.h.form); gc_node(es, r.h.head);
     }
     for m in es.dom_muts {

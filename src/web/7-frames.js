@@ -209,10 +209,9 @@ K.leave = (destroy = false) => {
     if (f.inner) f.inner.leave(destroy);
     if (f.place) $.realmGone(f.place, true);
   }
-  if (!destroy) {
-    if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
-    if (hasWinListener('unload')) fire(G, new Event('unload'));
-  }
+  // Removing a frame tells its page too, as in Chromium.
+  if (hasWinListener('pagehide')) fire(G, new PageTransitionEvent('pagehide'));
+  if (hasWinListener('unload')) fire(G, new Event('unload'));
   // Only the nodes still in the outgoing tree lose their listeners.
   clearDocumentListeners(document);
   // Release the outgoing document's observers without removing a parent
