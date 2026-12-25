@@ -1511,6 +1511,33 @@ T.arraysInTask = async ({page}) => {
   assert.deepEqual(got, [7000000, 2000000, 2500000, 4999999, 999999.5, true]);
 };
 
+// The same for text that is built side by side, at either end, and for many
+// small arrays that are filled in turn.
+T.textInTask = async ({page}) => {
+  const got = await page.evaluate(() => {
+    const t = performance.now();
+    let rows = '', list = '', front = '';
+    for (let i = 0; i < 3e5; i++) { rows += '<td>' + i + '</td>'; list += i + ',name' + i + '\n'; }
+    for (let i = 0; i < 2e5; i++) front = (i & 7) + 'ab' + front;
+    let both = 'x', shaped = '';
+    for (let i = 0; i < 1e5; i++) { both = '<' + both + '>'; shaped = `<b>${i}</b>${shaped}`; }
+    const parts = Array(5000).fill('');
+    for (let k = 0; k < 300; k++) for (let i = 0; i < 5000; i++) parts[i] += (i & 15) + ' ' + k + ';';
+    const small = Array.from({length: 50000}, () => []);
+    for (let k = 0; k < 40; k++) for (let i = 0; i < 50000; i++) small[i].push(k + i);
+    let bad = 0;
+    const cells = rows.split('</td>'), names = list.split('\n');
+    for (let i = 0; i < 3e5; i++) if (cells[i] !== '<td>' + i || names[i] !== i + ',name' + i) bad++;
+    for (let i = 0; i < 2e5; i += 7) if (front.startsWith((199999 - i & 7) + 'ab', i * 3) === false) bad++;
+    if (both !== '<'.repeat(1e5) + 'x' + '>'.repeat(1e5)) bad++;
+    if (shaped.slice(0, -4).split('</b>').some((v, i) => v !== '<b>' + (99999 - i))) bad++;
+    for (let i = 0; i < 5000; i++) if (parts[i] !== Array.from({length: 300}, (_, k) => (i & 15) + ' ' + k + ';').join('')) bad++;
+    for (let i = 0; i < 50000; i++) if (small[i].length !== 40 || small[i][39] !== 39 + i) bad++;
+    return [rows.length, list.length, front.length, bad, performance.now() - t < 15000];
+  });
+  assert.deepEqual(got, [4388890, 5177780, 600000, 0, true]);
+};
+
 // The same for functions that are called again and again, or call themselves.
 T.garbageInCalls = async ({page}) => {
   const parts=[

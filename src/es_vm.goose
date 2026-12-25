@@ -3823,13 +3823,13 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     if for_call { push(es, v_undef()); }
     return true;
 }
-fn exec_concat(es: Es&, count: i64) {
-    let base = es.sp - count;
+// The texts at from..to of the stack as one.
+fn concat_stack(es: Es&, from: i64, to: i64) -> i64 {
     var total: i64 = 0;
     var non_empty: i64 = 0;
     var last_id: i64 = A_EMPTY;
-    for i in count {
-        let sid: i64 = es.stack[base + i].r;
+    for i in from..to {
+        let sid: i64 = es.stack[i].r;
         let sl = es.strs[sid].len;
         if sl > 0 {
             total += sl;
@@ -3837,16 +3837,12 @@ fn exec_concat(es: Es&, count: i64) {
             last_id = sid;
         }
     }
-    if non_empty <= 1 {
-        es.stack[base] = v_str(if non_empty == 1 { last_id } else { A_EMPTY });
-        es.sp = base + 1;
-        return;
-    }
+    if non_empty <= 1 { return last_id; }
     let start = es.units.len;
     es.units.resize(start + total, 0);
     var pos = start;
-    for i in count {
-        let sid: i64 = es.stack[base + i].r;
+    for i in from..to {
+        let sid: i64 = es.stack[i].r;
         let sl = es.strs[sid].len;
         if sl > 0 {
             let ss = es.strs[sid].start;
@@ -3857,6 +3853,22 @@ fn exec_concat(es: Es&, count: i64) {
     let before = strs_len(es);
     var res = str_appended(es, start, start, true);
     if res >= before && es.gc_floor > 0 { res = manage_result(es, res); }
+    return res;
+}
+fn exec_concat(es: Es&, count: i64) {
+    let base = es.sp - count;
+    // A long text that is added to at either end grows in place.
+    var long: i64 = -1;
+    var most: i64 = 255;
+    for i in base..es.sp {
+        let len = es.strs[es.stack[i].r].len;
+        if len > most { long = i; most = len; }
+    }
+    let res = if long < 0 { concat_stack(es, base, es.sp) } else {
+        let before = concat_stack(es, base, long);
+        let after = concat_stack(es, long + 1, es.sp);
+        str_concat(es, str_concat(es, before, es.stack[long].r), after)
+    };
     es.stack[base] = v_str(res);
     es.sp = base + 1;
 }

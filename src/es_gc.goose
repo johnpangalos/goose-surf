@@ -194,6 +194,24 @@ fn gc_union(es: Es&, lo: i64, hi: i64, start: i64, end: i64, discard: bool) -> i
     if end > hi { gc_range(es, hi, end, discard); }
     return min(lo, start), max(hi, end);
 }
+// The same for long text. Strings that are built side by side take turns, and
+// every one has the start (or the end) of the one that it was made from. So
+// find what was already done by either, not only the last range.
+const TEXT_SPANS: i64 = 4096;
+fn gc_span_at(at: i64) -> i64 { return ((at as u64) * 2654435761 >> 16 & 4095) as! i64; }
+fn gc_union_long(es: Es&, lo: i64, hi: i64, start: i64, end: i64, discard: bool) -> i64, i64 {
+    if start < hi && end > lo { return gc_union(es, lo, hi, start, end, discard); }
+    if es.gc_spans.len == 0 { es.gc_spans.resize(TEXT_SPANS * 2, TextRange { lo: 0, hi: 0 }); }
+    let a = gc_span_at(start);
+    let b = TEXT_SPANS + gc_span_at(end);
+    var span = es.gc_spans[a];
+    if span.hi == 0 || span.lo != start { span = es.gc_spans[b]; }
+    if span.hi == 0 || span.lo != start && span.hi != end { gc_range(es, start, end, discard); span = TextRange { lo: start, hi: end }; }
+    else { span.lo, span.hi = gc_union(es, span.lo, span.hi, start, end, discard); }
+    es.gc_spans[a] = TextRange { lo: span.lo, hi: span.hi };
+    es.gc_spans[b] = TextRange { lo: span.lo, hi: span.hi };
+    return span.lo, span.hi;
+}
 fn gc_css_value(es: Es&, v: CVal) {
     if v.k != CV_COLOR { gc_keep_text(es, v.s); }
     if v.source >= 0 { gc_keep_text(es, v.source); }
@@ -291,7 +309,28 @@ fn gc_leave_text(es: Es&, end: i64) {
     }
     if lo >= 0 { es.gc_left.push(TextRange { lo: lo, hi: end }); }
     gc_range(es, 0, end, false);
-    es.rooms.resize(0);
+}
+// Where text that is kept goes.
+fn gc_text_at(es: const Es&, at: i64, cut: i64) -> i64 {
+    if at < cut { return at; }
+    let gone = popcount(es.gc_drop[at / 64] & gc_low_bits(at % 64));
+    return es.gc_index[at / 64] + at % 64 - (gone as! i64);
+}
+// A running script goes on adding to its strings. Without their room each
+// would be copied at the next addition, and all of them together can be enough
+// for the next collection. So a string that is used up to its end keeps it.
+fn gc_rooms(es: Es&) {
+    var n: i64 = 0;
+    for i in es.rooms.len {
+        let r = es.rooms[i];
+        let end = r.hi as i64 - 1;
+        let used = (es.gc_drop[end / 64] & ((1 as u64) << ((end % 64) as u64))) == 0;
+        let keep = used && es.gc_pinned && (es.gc_roomy || r.hi - r.lo >= 1024);
+        gc_range(es, r.lo0 as i64, r.lo as i64, !keep);
+        gc_range(es, r.hi as i64, r.hi0 as i64, !keep);
+        if keep { es.rooms[n] = r; n += 1; }
+    }
+    es.rooms.resize(n);
 }
 fn gc_text(es: Es&) {
     let share = !es.gc_pinned && !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
@@ -384,6 +423,7 @@ fn gc_text(es: Es&) {
     var long_lo: i64 = 0;
     var long_hi: i64 = 0;
     var drop_min: i64 = es.units.len;
+    es.gc_spans.clear();
     for id in es.gc_candidates {
         if es.gc_strings[id] {
             let s = es.strs[id];
@@ -399,7 +439,7 @@ fn gc_text(es: Es&) {
             if s.atom == id { gc_unlink_atom(es, id); }
             if s.len > 0 {
                 if s.start < drop_min { drop_min = s.start; }
-                if s.len >= 1024 { long_lo, long_hi = gc_union(es, long_lo, long_hi, s.start, s.start + s.len, true); }
+                if s.len >= 1024 { long_lo, long_hi = gc_union_long(es, long_lo, long_hi, s.start, s.start + s.len, true); }
                 else { lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, true); }
             }
             es.strs[id] = Str { start: 0, len: 0, chain: TEXT_FREE };
@@ -447,24 +487,18 @@ fn gc_text(es: Es&) {
         gc_range(es, r.lo, r.hi, true);
         drop_min = min(drop_min, r.lo);
     }
-    // Compaction closes all growable strings, even without a sharing
-    // pass. Release unused ends while their room records still exist.
-    // The following live-range pass protects overlapping slices.
+    // Between tasks, compaction closes all growable strings, even without a
+    // sharing pass. The ends are looked at after the live ranges.
     for r in es.rooms {
-        if r.lo0 < r.lo {
-            gc_range(es, r.lo0, r.lo, true);
-            if r.lo0 < drop_min { drop_min = r.lo0; }
-        }
-        if r.hi < r.hi0 {
-            gc_range(es, r.hi, r.hi0, true);
-            if r.hi < drop_min { drop_min = r.hi; }
-        }
+        if r.lo0 < r.lo { drop_min = min(drop_min, r.lo0 as i64); }
+        if r.hi < r.hi0 { drop_min = min(drop_min, r.hi as i64); }
     }
     if drop_min < es.units.len {
         lo = 0;
         hi = 0;
         long_lo = 0;
         long_hi = 0;
+        es.gc_spans.clear();
         // Most of a long table can be free slots. Walk it once.
         var moved: i32[>..] = [];
         for id in es.strs.len {
@@ -472,11 +506,12 @@ fn gc_text(es: Es&) {
             let len = es.strs[id].len;
             if len == 0 { if start != 0 { es.strs[id].start = 0; } continue; }
             if start + len > drop_min {
-                if len >= 1024 { long_lo, long_hi = gc_union(es, long_lo, long_hi, start, start + len, false); }
+                if len >= 1024 { long_lo, long_hi = gc_union_long(es, long_lo, long_hi, start, start + len, false); }
                 else { lo, hi = gc_union(es, lo, hi, start, start + len, false); }
                 moved.push(id as i32);
             }
         }
+        gc_rooms(es);
         if drop_min < es.gc_pin.units {
             drop_min = es.gc_pin.units;
             gc_leave_text(es, drop_min);
@@ -538,7 +573,12 @@ fn gc_text(es: Es&) {
                     if start != s.start { es.strs[id].start = start; }
                 }
             }
-            es.rooms.resize(0);
+            for i in es.rooms.len {
+                let r = es.rooms[i];
+                if (r.hi0 as i64) <= cut0 { continue; }
+                es.rooms[i] = Room { lo0: gc_text_at(es, r.lo0 as i64, cut0) as i32, lo: gc_text_at(es, r.lo as i64, cut0) as i32,
+                    hi: (gc_text_at(es, r.hi as i64 - 1, cut0) + 1) as i32, hi0: (gc_text_at(es, r.hi0 as i64 - 1, cut0) + 1) as i32 };
+            }
             es.units.resize(n);
         }
     }
@@ -1795,11 +1835,12 @@ fn gc_sweep(es: Es&) {
             let id = es.gc_index[start - base_el];
             if id < 0 { continue; }
             let len = min(es.objs[id].el_len as i64, es.objs[id].el_cap as i64);
-            // A running script may be filling a large array. Without its
-            // spare room the next element would double it again, and that
-            // alone can be enough for the next collection.
+            // A running script may be filling a large array, or many small
+            // ones in turn. Without their spare room the next elements would
+            // double them again, and that alone can be enough for the next
+            // collection.
             let cap: i64 = es.objs[id].el_cap;
-            let keep = if es.gc_pinned && len >= 512 && cap <= len * 2 { cap } else { len };
+            let keep = if es.gc_pinned && (es.gc_roomy || len >= 512) && cap <= len * 2 { cap } else { len };
             if n != start {
                 es.objs[id].el_start = n as u32;
                 for i in len { es.els[n + i] = es.els[start + i]; }
@@ -2194,6 +2235,7 @@ fn gc_task(es: Es&, since: HeapMark) -> i64 {
     let base = HeapMark { props: es.gc_base_props, accessors: es.gc_base_accessors, els: es.gc_base_els, envs: es.gc_base_envs,
         env_vals: es.gc_base_env_vals, maptabs: es.gc_base_maptabs, mapents: es.gc_base_mapents };
     es.gc_pinned = true;
+    es.gc_roomy = gc_weight(es) < TASK_SLACK * 12;
     es.gc_pin = since;
     es.gc_base_props = max(base.props, since.props);
     es.gc_base_accessors = max(base.accessors, since.accessors);
