@@ -393,7 +393,9 @@ fn h_rule(es: const Es&, name: i64, ns: i64) -> i64 {
 }
 fn h_act(es: const Es&, n: i64) -> i64 {
     if es.hp_rules < 0 || es.nodes[n].kind != NK_ELEMENT { return ACT_KEEP; }
-    return max(h_rule(es, es.nodes[n].name, es.nodes[n].ns), ACT_KEEP);
+    // One that was never judged doesn't get in.
+    let act = h_rule(es, es.nodes[n].name, es.nodes[n].ns);
+    return if act < 0 { ACT_REMOVE } else { act };
 }
 // Is it an element that the sanitizer replaces with its children?
 fn h_replaced(es: const Es&, n: i64) -> bool {
@@ -950,7 +952,9 @@ fn h_leave_foreign(es: Es&) {
         h_pop(es);
     }
 }
+// The name that a start tag's element gets.
 fn h_tag_name(es: const Es&, name: i64, ns: i64) -> i64 {
+    if ns == 0 && tag_code(es, name) == HT_IMAGE { return A_IMG; }
     if ns == 1 { let hit = es.svg_tags.get(name); if hit { return hit; } }
     return name;
 }
@@ -2435,7 +2439,7 @@ fn h_unjudged(es: Es&, name: i64) -> bool {
 }
 fn h_defined(es: Es&, name: i64) -> bool {
     let c = tag_code(es, name);
-    if h_foreign(es, 0, c) || h_inert(es) || (es.hp_rules >= 0 && h_rule(es, name, 0) > 0) { return false; }
+    if h_foreign(es, 0, c) || h_inert(es) || (es.hp_rules >= 0 && h_rule(es, h_tag_name(es, name, 0), 0) > 0) { return false; }
     let base = realm_now(es) << 40;
     if c == 0 && has_dash(es, name) { return es.protos.contains(name + base); }
     var is_name: i64 = -1;

@@ -1108,7 +1108,7 @@ fn is_void_tag(es: const Es&, name: i64) -> bool {
         || str_eq_ascii(es, name, "wbr") || str_eq_ascii(es, name, "param") || name == A_FRAME;
 }
 fn is_raw_tag(es: const Es&, name: i64, scripting: bool) -> bool {
-    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || (scripting && str_eq_ascii(es, name, "noscript"));
+    return name == A_SCRIPT || name == A_STYLE || str_eq_ascii(es, name, "xmp") || name == A_IFRAME || str_eq_ascii(es, name, "noembed") || str_eq_ascii(es, name, "noframes") || str_eq_ascii(es, name, "plaintext") || (scripting && str_eq_ascii(es, name, "noscript"));
 }
 fn units_escaped(es: Es&, id: i64, attr: bool) {
     let s = es.strs[id];

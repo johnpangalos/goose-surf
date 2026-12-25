@@ -52,7 +52,10 @@ try {
   // Scripts, handlers and links that run script are taken out by default.
   check('setHTML is safe', await run(`a.setHTML('<p onclick="log.push(1)" id=q>t<script>log.push(2)<\\/script><a href="javascript:log.push(3)">l</a><iframe></iframe></p><!--c-->'); return [show(a), log]`),
     ['<p>t<a>l</a></p>', []]);
+  check('image is img', await run(`a.setHTML('<image src=/x onerror="log.push(1)">'); const got = [show(a)]; for (const o of [{removeElements: ['img']}, {removeElements: ['image']}, {elements: ['img'], attributes: ['title']}]) { a.setHTML('<image title=t onerror=x()>', {sanitizer: o}); got.push(show(a)); } return got`), ['', '', '<img title="t">', '<img title="t">']);
   check('unsafe keeps', await run(`a.setHTMLUnsafe('<p onclick=x()>t</p><!--c-->'); return show(a)`), '<p onclick="x()">t</p><!--c-->');
+  check('plaintext is not escaped', await run(`a.setHTMLUnsafe('<plaintext>a<b>&amp;'); return show(a)`), '<plaintext>a<b>&amp;</plaintext>');
+  check('noscript in a template is markup', await run(`const t = document.createElement('template'), got = [], h = '<noscript><b>x</b></noscript>', o = {sanitizer: {elements: ['noscript', 'b']}}; for (const f of ['setHTMLUnsafe', 'setHTML']) { t[f](h, o); got.push(t.content.querySelectorAll('b').length); } await stream(t.streamHTML(o), h); got.push(t.content.querySelectorAll('b').length); a.setHTML(h, o); got.push(a.querySelectorAll('b').length); return got`), [1, 1, 1, 0]);
   check('scripts run when asked', await run(`a.setHTMLUnsafe('<script>log.push(1)<\\/script>'); a.setHTMLUnsafe('<script>log.push(2)<\\/script>', {runScripts: true}); return log`), [2]);
 
   // Rules of a sanitizer's own.

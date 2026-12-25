@@ -10,7 +10,7 @@ const openMarkup = (target, before, ctx, config, runs, live) => {
   if (rules) for (const n of ['html', 'head', 'body', 'tbody', 'tr', 'colgroup', 'p', 'br']) rules.push(n, 0, sanAction(config, n, NS[0]));
   return {
     target, before, live, runs,
-    list: $.streamOpen(target, before, name, ctx ? $.ns(ctx) : 0, d.compatMode === 'BackCompat', !!ctx && !info && K.may('scripts'), runs, form),
+    list: $.streamOpen(target, before, name, ctx ? $.ns(ctx) : 0, d.compatMode === 'BackCompat', !!ctx && !info && !inert && K.may('scripts'), runs, form),
     // Whether comments stay, whether the targets listed are the only ones,
     // the targets, and then the elements seen so far (h_rule).
     config, rules, implied: rules ? rules.length : 0, places: new Map(),
