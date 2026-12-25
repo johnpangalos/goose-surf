@@ -864,7 +864,7 @@ const setHTML = (target, ctxEl, html) => {
 };
 const fragmentFrom = (ctxEl, html, asHTML = false) => {
   const d = ctxEl ? docOf(ctxEl) : G.document, f = fragmentIn(d);
-  const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) : null;
+  const el = ctxEl && $.kind(ctxEl) === 1 ? ctxEl : ctxEl && $.kind(ctxEl) === 11 ? $.hostOf(ctxEl) || ctxEl[THOST] || null : null;
   if (K.xmlDocs && !asHTML && isXML(d)) K.parseXML(html, f, el);
   else {
     const name = el ? $.name(el) : 'body', ns = el ? $.ns(el) : 0;

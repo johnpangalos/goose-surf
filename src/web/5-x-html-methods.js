@@ -172,6 +172,9 @@ const streamMarkup = (target, before, options, safe, what, replace = null) => {
     st.text = ''; st.later = [];
     // A script that is still open never runs.
     for (const n of st.list) if ($.isNode(n) && $.kind(n) === 1 && $.name(n) === 'script') $.setState(n, $.state(n) | 16);
+    // A style element that is still open has all it gets.
+    for (const n of st.styles) { hide(n, K.UNFINISHED, false); if ($.connected(n)) K.style(n, false); }
+    st.styles.clear();
     streaming.delete(st);
   };
   st.break = (name, why) => {
