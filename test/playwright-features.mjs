@@ -1305,6 +1305,56 @@ T.stringPieces = async ({page,context}) => {
   await c.detach();
 };
 
+// Only selectors ignore case in a page without a doctype. What names one
+// element by its id does not.
+T.exactIds = async ({page}) => {
+  for (const doctype of ['','<!doctype html>']) {
+    await page.setContent(`${doctype}<p id=Abc></p><form id=Own></form><input id=one form=own><input id=two form=Own>
+      <label for=ONE>Wrong</label><label for=one>Right</label><datalist id=List></datalist><input id=three list=list><input id=four list=List>`);
+    assert.deepEqual(await page.evaluate(() => {
+      const id=x=>document.getElementById(x)?.id??null, fragment=document.createDocumentFragment();
+      fragment.append(document.createElement('i')); fragment.firstChild.id='Abc';
+      return [id('abc'),id('Abc'),fragment.getElementById('abc'),fragment.getElementById('Abc')?.localName,
+        one.form,two.form?.id,[...document.querySelectorAll('label')].map(l=>l.control?.id??null),three.list,four.list?.id,
+        document.querySelector('#abc')!==null];
+    }),[null,'Abc',null,'i',null,'Own',[null,'one'],null,'List',doctype==='']);
+  }
+  // An attribute of another namespace is no id.
+  assert.deepEqual(await page.evaluate(() => {
+    const p=document.querySelector('p'); p.setAttributeNS('urn:x','id','other');
+    const q=document.createElement('p'); q.setAttributeNS('urn:x','id','lone'); document.body.append(q);
+    return ['#Abc','#other','#lone'].map(s=>document.querySelector(s)===p).concat(document.getElementById('lone')===null,document.getElementById('Abc')===p);
+  }),[true,false,false,true,true]);
+};
+
+// A rejection belongs to the document that made the promise. When that is
+// gone, nobody is told.
+T.removedFrameRejections = async ({page}) => {
+  assert.deepEqual(await page.evaluate(async () => {
+    const seen=window.seen=[], wait=()=>new Promise(resolve=>setTimeout(resolve,30));
+    addEventListener('unhandledrejection',e=>{ seen.push('page '+e.reason); e.preventDefault(); });
+    const frame=document.createElement('iframe');
+    document.body.append(frame);
+    const inner=frame.contentWindow;
+    inner.eval("addEventListener('unhandledrejection',e=>{ parent.seen.push('frame '+e.reason); e.preventDefault(); })");
+    inner.eval("Promise.reject('one')"); Promise.reject('two');
+    await wait();
+    inner.eval("Promise.reject('three')"); frame.remove(); Promise.reject('four');
+    await wait();
+    return seen.sort();
+  }),['frame one','page four','page two']);
+};
+
+T.fixedDigits = async ({page}) => {
+  const digits=()=>{
+    const out=[];
+    const values=[0,-0,0.5,1.5,2.5,1.005,1.45,8.345,9.995,99.999,0.000001,-0.001,-1.5,1e-7,5e-324,0.1,1/3,123.456,2**52+0.5,2**53,2**62,2**63,1e20,1e21,-1e22,2**-59,2**-60,2**-61,3*2**-70,2**-119,2**-120,1.7976931348623157e308,NaN,Infinity];
+    for (const v of values) for (const d of [undefined,0,1,2,3,10,20,21,100]) out.push(v.toFixed(d));
+    return out;
+  };
+  assert.deepEqual(await page.evaluate(digits),digits());
+};
+
 // Compiled code takes a long loop over while it runs. The locals, operands
 // and handlers of that moment must come along, in every kind of function.
 T.runningLoops = async ({page,context}) => {

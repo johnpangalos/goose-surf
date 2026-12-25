@@ -664,6 +664,58 @@ fn digit_char(d: i64) -> u16 {
     return (87 + d) as! u16;
 }
 
+// The same for 0 <= v < 2^63 without a big number, or false when v is too small
+// to do so. The fraction is held exactly, 60 bits in `a` and what is below them in `b`.
+fn short_fixed(out: u16[>..]&, v: f64, digits: i64) -> bool {
+    let bits = f64_bits(v);
+    let e = ((bits >> 52) & 0x7FF) as! i64;
+    var m = bits & 0xFFFFFFFFFFFFF;
+    if e != 0 { m = m | 0x10000000000000; }
+    if m != 0 && (e < 956 || e > 1085) { return false; }
+    let below: i64 = if m == 0 { 0 } else { 1075 - e };  // how many bits of m are fraction
+    var whole: u64 = m;
+    var a: u64 = 0;
+    var b: u64 = 0;
+    var rest: u64 = 0;
+    if below <= 0 { whole = m << ((-below) as! u64); }
+    else {
+        whole = if below < 64 { m >> (below as! u64) } else { 0 };
+        let f = if below < 64 { m & (((1 as u64) << (below as! u64)) - 1) } else { m };
+        if below <= 60 { a = f << ((60 - below) as! u64); }
+        else {
+            rest = (below - 60) as! u64;
+            a = f >> rest;
+            b = f & (((1 as u64) << rest) - 1);
+        }
+    }
+    let start = out.len;
+    var ip: u16[20] = [0; 20];
+    var n: i64 = 0;
+    loop { ip[n] = (48 + whole % 10) as! u16; whole = whole / 10; n += 1; if whole == 0 { break; } }
+    while n > 0 { n -= 1; out.push(ip[n]); }
+    if digits > 0 { out.push(46); }
+    let ones: u64 = ((1 as u64) << 60) - 1;
+    for _i in digits {
+        b = b * 10;
+        a = a * 10 + (b >> rest);
+        b = b & (((1 as u64) << rest) - 1);
+        out.push((48 + (a >> 60)) as! u16);
+        a = a & ones;
+    }
+    if (a >> 59) == 0 { return true; }
+    var j = out.len - 1;
+    while j >= start {
+        if out[j] == 57 { out[j] = 48; }
+        else if out[j] != 46 { out[j] = out[j] + 1; return true; }
+        j -= 1;
+    }
+    // all nines: 9.99 -> 10.00
+    out.push(48);
+    j = out.len - 1;
+    while j > start { out[j] = out[j - 1]; j -= 1; }
+    out[start] = 49;
+    return true;
+}
 // Format with fixed fraction digits (correctly rounded using integer arithmetic where feasible).
 fn to_fixed_units(out: u16[>..]&, x: f64, digits: i64) {
     var v = x;
@@ -673,6 +725,7 @@ fn to_fixed_units(out: u16[>..]&, x: f64, digits: i64) {
         num_to_units(out, v, sc);
         return;
     }
+    if short_fixed(out, v, digits) { return; }
     // Exact decimal expansion of the double, then round half up on the digit string.
     var dec: u8[>..] = [];
     exact_decimal(v, dec);

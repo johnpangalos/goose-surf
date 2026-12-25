@@ -7710,7 +7710,7 @@ fn css_match_collect(es: Es&, n: i64, pe: i64) {
         } else {
             if !es.doc_quirks {
                 if (mask & 8) != 0 {
-                    let id = attr_get(es, n, A_ID);
+                    let id = attr_get_ns0(es, n, A_ID);
                     if id >= 0 { let a = intern(es, id); css_candidates(es, css_rule_key(pe, 3, a)); }
                 }
                 if (mask & 4) != 0 {

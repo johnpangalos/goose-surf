@@ -287,7 +287,7 @@ struct WeakEdge { value: u64, next: i64 }
 struct MapTab { first: i32 = -1, last: i32 = -1, size: i32 = 0 }
 
 // Promise records.
-struct PromiseRec { state: i64 = 0, value: Val = Val {}, first: i64 = -1, last: i64 = -1, handled: bool = false }
+struct PromiseRec { state: i64 = 0, value: Val = Val {}, first: i64 = -1, last: i64 = -1, handled: bool = false, realm: i32 = 0 }
 // Keep a bounded history for debuggers. A job retains a sequence number,
 // never a closure, lexical environment or whole chain of parent traces.
 struct AsyncTrace { id: i32, parent: i32, realm: i64, kind: i64, text: i64 }

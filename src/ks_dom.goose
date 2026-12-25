@@ -295,7 +295,7 @@ fn has_words(es: Es&, v: i64) -> bool {
 fn has_sees(es: Es&, n: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT { return false; }
     if es.has_feat.contains(es.nodes[n].name) { return true; }
-    let id = attr_get(es, n, A_ID);
+    let id = attr_get_ns0(es, n, A_ID);
     if id >= 0 { let x = intern(es, id); if es.has_feat.contains(x) { return true; } }
     let c0, cn = node_classes(es, n);
     for k in cn { if es.has_feat.contains(es.cls_pool[c0 + k]) { return true; } }
@@ -337,7 +337,7 @@ fn has_gate_active(es: const Es&) -> bool {
 fn has_subj_sees(es: Es&, n: i64) -> bool {
     if es.nodes[n].kind != NK_ELEMENT { return false; }
     if es.has_subj_feat.contains(es.nodes[n].name) { return true; }
-    let id = attr_get(es, n, A_ID);
+    let id = attr_get_ns0(es, n, A_ID);
     if id >= 0 { let x = intern(es, id); if es.has_subj_feat.contains(x) { return true; } }
     let c0, cn = node_classes(es, n);
     for k in cn { if es.has_subj_feat.contains(es.cls_pool[c0 + k]) { return true; } }
@@ -962,7 +962,7 @@ fn name_note(es: Es&, n: i64, name: i64, val: i64) {
     es.names_used.insert(k, es.id_holders.len - 1);
 }
 fn has_id(es: const Es&, n: i64, id: i64) -> bool {
-    let v = attr_get(es, n, A_ID);
+    let v = attr_get_ns0(es, n, A_ID);
     return v >= 0 && (v == id || str_eq(es, v, id));
 }
 // The one element with this id in the tree under top: -1 when there is none,

@@ -538,7 +538,7 @@ class Document extends Node {
   }
   get fonts() { if (!$.isNode(this) || $.kind(this) !== 9) throw new TypeError('Illegal invocation'); return docInfo(this) ? null : pageFonts(); }
   hasFocus() { return !docInfo(this) && K.hasWindowFocus(); }
-  getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.query(this, '#' + CSS.escape(id), false); }
+  getElementById(id) { checkDocumentReceiver(this); need(1, arguments, "'getElementById' on 'Document'"); id = str(id); if (!id) return null; return $.byId(this, id); }
   write(...a) { noXML(this); K.write(this, a.map(str).join('')); }
   writeln(...a) { noXML(this); K.write(this, a.map(str).join('') + '\n'); }
   open(...a) { if (a.length > 2) return G.open(...a); noXML(this); K.open(this); return this; }

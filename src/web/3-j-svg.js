@@ -481,7 +481,7 @@ svgEl('SVGSVGElement', 'svg', GRA, {
     svgSchedule(c);
   },
   deselectAll() { svgRoot(this); this.ownerDocument.getSelection()?.removeAllRanges(); },
-  getElementById(id) { svgRoot(this); need(1, arguments, 'getElementById'); id = str(id); return id ? $.query(this, '#' + CSS.escape(id), false) : null; },
+  getElementById(id) { svgRoot(this); need(1, arguments, 'getElementById'); id = str(id); return id ? $.byId(this, id) : null; },
   getIntersectionList(rect, ref) { need(2, arguments, 'getIntersectionList'); return svgRegionList(this, rect, ref, false); },
   getEnclosureList(rect, ref) { need(2, arguments, 'getEnclosureList'); return svgRegionList(this, rect, ref, true); },
   checkIntersection(el, rect) { return svgIntersects(el, svgRegion(this, rect), false); },
@@ -830,7 +830,7 @@ const svgTrackPlan = el => {
 };
 const svgAnimationTarget = el => {
   const h = $.attr(el, 'href') ?? $.attr(el, 'xlink:href');
-  if (h) return h[0] === '#' && h.length > 1 ? $.query(docOf(el), '#' + CSS.escape(h.slice(1)), false) : null;
+  if (h) return h[0] === '#' && h.length > 1 ? $.byId(docOf(el), h.slice(1)) : null;
   const parent = $.parent(el);
   return parent && $.kind(parent) === 1 ? parent : null;
 };

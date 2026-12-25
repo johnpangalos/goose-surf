@@ -158,6 +158,9 @@ recursive fn report_rejections(es: Es&) {
         let p = es.rejects[i];
         if es.promises[es.objs[p].a].handled { continue; }
         let reason = es.promises[es.objs[p].a].value;
+        let r: i64 = es.promises[es.objs[p].a].realm;
+        if es.realms[r].gone { continue; }
+        es.realm = r;
         hook2(es, "rejected", v_obj(p), reason);
         run_microtasks(es);
     }

@@ -1805,13 +1805,14 @@ const JOB_CALLBACK: i32 = 3;  // a fn, b arg
 
 fn promise_new(es: Es&) -> i64 {
     let o = obj_new(es, js_intrinsic(es, P_PROMISE), OC_PROMISE);
+    let of = realm_now(es) as! i32;
     var r = es.free_promise;
     if r >= 0 {
         es.free_promise = es.promises[r].first;
-        es.promises[r] = PromiseRec {};
+        es.promises[r] = PromiseRec { realm: of };
     } else {
         r = es.promises.len;
-        es.promises.push(PromiseRec {});
+        es.promises.push(PromiseRec { realm: of });
     }
     es.objs[o].a = r;
     return o;

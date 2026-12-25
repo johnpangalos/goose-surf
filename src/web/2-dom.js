@@ -691,7 +691,7 @@ unscopable(DocumentType, ...CHILD);
 
 class DocumentFragment extends Node {
   constructor() { return Object.setPrototypeOf($.create(11), new.target.prototype); }
-  getElementById(id) { id = str(id); return id === '' ? null : $.query(this, '#' + CSS.escape(id), false); }
+  getElementById(id) { id = str(id); return id === '' ? null : $.byId(this, id); }
 }
 mixParentNode(DocumentFragment, 11);
 unscopable(DocumentFragment, ...PARENT);
@@ -1982,7 +1982,7 @@ const ariaTargets = (el, attr, single = false) => {
     for (const id of ids) {
       if (!id) continue;
       const target = $.kind(root) === 1 && $.attr(root, 'id') === id ? root :
-        $.query(root, '#' + CSS.escape(id), false);
+        $.byId(root, id);
       if (target) list.push(target);
     }
   }
