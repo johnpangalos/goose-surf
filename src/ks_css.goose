@@ -754,7 +754,7 @@ fn css_value(es: Es&, t: VTok, ty: u8) -> CVal {
         for i in t.lo..t.hi { es.units.push(es.units[i]); }
         es.units.push(')');
         if sizing { return CVal { k: CV_SIZE, b: basis as f64, s: str_from_tail(es, u0) as i32 }; }
-        if anchoring { return CVal { k: CV_ANCHOR, s: str_from_tail(es, u0) as i32 }; }
+        if anchoring { es.anchor_vals = true; return CVal { k: CV_ANCHOR, s: str_from_tail(es, u0) as i32 }; }
         return CVal { k: CV_CALC, s: str_from_tail(es, u0) as i32 };
     }
     if ty == 'k' {
@@ -1205,6 +1205,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         (nm.len == 18 && str_eq_ascii(es, name, "content-visibility")) { es.has_intrinsic_sizes = true; }
     if nm.len == 12 && str_eq_ascii(es, name, "reading-flow") { es.has_reading_flow = true; }
     if nm.len == 22 && str_eq_ascii(es, name, "position-try-fallbacks") || nm.len == 12 && str_eq_ascii(es, name, "position-try") { es.has_position_tries = true; }
+    if nm.len == 11 && str_eq_ascii(es, name, "anchor-name") { es.has_anchor_names = true; }
     es.css_flow = css_flows(es, name);
     if nm.len == 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-' { return; }
     let custom = nm.len > 2 && es.units[nm.start] as i64 == '-' && es.units[nm.start + 1] as i64 == '-';
@@ -1863,6 +1864,11 @@ fn css_longhand(es: Es&, id: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool) {
     if id == X_FLEX_WRAP && n == 2 {
         let how = flex_balance(es.vt[m], es.vt[m + 1]);
         if how >= 0 { css_push(es, id, cv_kw(how), imp); }
+        return;
+    }
+    if id == X_CONTAINER_TYPE && n > 1 {
+        let kinds = container_kinds(es, m, m + n);
+        if kinds.k != 0 { css_push(es, id, kinds, imp); }
         return;
     }
     if css_aligns(id) {
@@ -2776,6 +2782,11 @@ fn css_shorthand(es: Es&, code: i64, m: i64, n: i64, lo: i64, hi: i64, imp: bool
         if cut < hi {
             if m + n - 1 < m || es.vt[m + n - 1].t != VT_IDENT { return; }
             kind_ = cv_kw(es.vt[m + n - 1].s);
+        }
+        if cut < hi {
+            var at = m + n;
+            while at > m && es.vt[at - 1].t == VT_IDENT { at -= 1; }
+            if m + n - at > 1 { kind_ = container_kinds(es, at, m + n); if kind_.k == 0 { return; } }
         }
         let name = css_text(es, lo, cut);
         css_push(es, X_CONTAINER_NAME, CVal { k: CV_STR, s: str_trim(es, name, true, true) as i32 }, imp);
@@ -11453,6 +11464,28 @@ fn resolve_parent_alignment(es: Es&, st: i64, prop: i64) {
         }
     }
 }
+// Only a box out of the flow has anchors. Others use what anchor() falls
+// back to, or the initial value.
+fn anchor_drop(es: Es&, st: i64) {
+    for p in X_MARGIN_TOP..X_LEFT + 1 {
+        let v = es.cvals[es.styles[st].values + p];
+        if v.k != CV_ANCHOR { continue; }
+        let s = es.strs[v.s];
+        let text, ok = anchor_subst_str(es, -1, -1, st, p, s.start, s.start + s.len, 0.0, 0.0, 0.0, 0.0);
+        var plain = cv_kw(W_INITIAL);
+        if ok && text >= 0 {
+            let z = es.strs[text];
+            let mark = es.vt.len;
+            css_tokens(es, z.start, z.start + z.len);
+            if es.vt.len == mark + 1 {
+                let cv = css_value(es, es.vt[mark], 'l');
+                if cv.k != 0 { plain = cv; }
+            }
+            es.vt.resize(mark);
+        }
+        style_put(es, st, p, plain);
+    }
+}
 fn style_fix(es: Es&, st: i64, n: i64) {
     if es.nodes[n].ns == 0 && permission_control(es.nodes[n].name) { permission_style(es, st); }
     let at = es.styles[st].values;
@@ -11528,7 +11561,10 @@ fn style_fix(es: Es&, st: i64, n: i64) {
         es.styles[st].was_inline = was == W_INLINE || was == W_INLINE_LIST || was == W_INLINE_ROOT_LIST || was == W_RUBY || was == W_MATH || was == W_INLINE_BLOCK || was == W_INLINE_FLEX || was == W_INLINE_GRID || was == W_INLINE_TABLE || was == W_INLINE_WEBKIT_BOX;
         style_blockify(es, st);
     }
-    else if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    else {
+        if es.anchor_vals { anchor_drop(es, st); }
+        if s_kw(es, st, X_FLOAT) != W_NONE { style_blockify(es, st); }
+    }
     es.styles[st].ruby_flow = false;
     if es.styles[st].parent < 0 {
         style_blockify(es, st);

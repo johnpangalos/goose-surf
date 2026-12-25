@@ -30,6 +30,15 @@ if (!sweep) {
         `<div id="p"><div>${blocks}</div><div><div style="height:${height}px;background:#cdf"></div></div></div>`);
     }
   }
+  // Cells line up by their baselines, but not where columns can break them.
+  for (const [where, open] of [
+    ['column', '<div>'], ['float', '<div style="float:left">'], ['spanner', '<div style="column-span:all">'],
+    ['line', '<div style="display:inline-block">'], ['scroller', '<div style="overflow:hidden">'],
+    ['positioned', '<div style="position:absolute">'], ['nested table', '<div style="display:table">'],
+  ]) fixture(`cell baselines in a ${where}`, 400, 100, `
+    #p {display:table} #p>div {display:table-cell;width:40px;background:#8ac}
+    #p>div>div {contain:size;background:#cdf}`,
+    `${open}<div id="p"><div><div style="height:50px"></div></div><div><div style="height:80px"></div></div></div></div>`);
   // Vary the space left in the first column and the containing block.
   // The fragment list distinguishes an empty continuation from a missing one.
   for (const mode of ['static', 'absolute', 'fixed']) {

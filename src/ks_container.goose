@@ -7,15 +7,36 @@ import ks_markers;
 fn cq_type(es: const Es&, st: i64) -> i64 {
     let k = s_kw(es, st, X_CONTAINER_TYPE);
     if k < 0 || k == W_NORMAL { return 0; }
-    if str_eq_ascii(es, k, "inline-size") { return 1; }
-    if str_eq_ascii(es, k, "size") { return 3; }
+    if str_starts_ascii(es, k, "inline-size") { return 1; }
+    if str_starts_ascii(es, k, "size") { return 3; }
     return 0;
+}
+// The words of `container-type` in the tokens m..end, in the order they are
+// written out in, or an unset value.
+fn container_kinds(es: Es&, m: i64, end: i64) -> CVal {
+    if end <= m || end > m + 3 { return CVal {}; }
+    let words = ["inline-size"[..], "size"[..], "scroll-state"[..], "anchored"[..]];
+    var has = [false; 4];
+    for i in m..end {
+        if es.vt[i].t != VT_IDENT { return CVal {}; }
+        var known = false;
+        for w, k in words { if str_eq_ascii(es, es.vt[i].s, w) { if has[k] { return CVal {}; } has[k] = true; known = true; } }
+        if !known { return CVal {}; }
+    }
+    if has[0] && has[1] { return CVal {}; }
+    let mark = es.units.len;
+    for w, k in words {
+        if !has[k] { continue; }
+        if es.units.len > mark { es.units.push(32); }
+        units_ascii(es, w);
+    }
+    return cv_kw(intern(es, str_from_tail(es, mark)));
 }
 // Is one of the words in a property's text `w`?
 fn s_word(es: const Es&, st: i64, p: i64, w: i64) -> bool {
     let v = sv(es, st, p);
-    if v.k == CV_KW { return v.s == w || str_eq(es, v.s, w); }
-    return v.k == CV_STR && has_word(es, v.s, w, false);
+    if v.k == CV_KW && v.s == w { return true; }
+    return (v.k == CV_STR || v.k == CV_KW) && has_word(es, v.s, w, false);
 }
 fn remembered_index(es: const Es&, n: i64) -> i64 {
     if n < 0 || es.nodes[n].ext < 0 { return -1; }
@@ -55,7 +76,7 @@ fn contained(es: const Es&, st: i64) -> i64 {
         }
     }
     if s_kw(es, st, X_CONTENT_VISIBILITY) != W_VISIBLE { r = HOLD_LAYOUT | HOLD_PAINT | HOLD_STYLE; }
-    if cq_type(es, st) != 0 { r |= HOLD_STYLE; }
+    if s_kw(es, st, X_CONTAINER_TYPE) != W_NORMAL { r |= HOLD_STYLE; }
     if r & (HOLD_LAYOUT | HOLD_PAINT) == 0 { return r; }
     // The parts of a table other than its cells, and of ruby, have no
     // principal box of the kind that can be contained.
@@ -242,8 +263,36 @@ fn cq_unit(es: Es&, down: bool) -> f64 {
     if down { return es.vh / 100.0; }
     return es.vw / 100.0;
 }
+// Note which fallbacks the anchored() containers have now; whether that is
+// news.
+fn cq_tries(es: Es&) -> bool {
+    if es.cq_tried.count == 0 && es.try_pending.len == 0 { return false; }
+    let word = atom(es, "anchored");
+    var count: i64 = 0;
+    var news = false;
+    for item in es.try_pending {
+        if item.choice == 0 || item.doc != es.doc || item.key >= es.nodes.len { continue; }
+        let st = es.nodes[item.key].style;
+        if st < 0 || !s_word(es, st, X_CONTAINER_TYPE, word) { continue; }
+        count += 1;
+        let was = es.cq_tried.get(item.key);
+        if was {
+            let old: TryResult = was;
+            if old.doc != item.doc || old.entry != item.entry || !str_eq(es, old.list, item.list) { news = true; }
+        } else { news = true; }
+    }
+    if !news && count == es.cq_tried.count { return false; }
+    es.cq_tried.clear();
+    for item in es.try_pending {
+        if item.choice == 0 || item.doc != es.doc || item.key >= es.nodes.len { continue; }
+        let st = es.nodes[item.key].style;
+        if st >= 0 && s_word(es, st, X_CONTAINER_TYPE, word) { es.cq_tried.insert(item.key, item); }
+    }
+    return true;
+}
 // Note how large the containers are now; whether that is news.
 fn cq_measure(es: Es&) -> bool {
+    let tried = cq_tries(es);
     var now: f64[>..] = [];
     for n in es.nodes.len {
         let st = es.nodes[n].style;
@@ -259,7 +308,7 @@ fn cq_measure(es: Es&) -> bool {
     }
     var same = now.len == es.cq_list.len;
     if same { for x, i in now { if abs_f(x - es.cq_list[i]) > 0.001 { same = false; break; } } }
-    if same { return false; }
+    if same { return tried; }
     es.cq_list.clear();
     es.cq_at.clear();
     for x in now { es.cq_list.push(x); }
@@ -663,6 +712,83 @@ fn cq_pos_area_kw(es: const Es&, w: i64) -> bool {
     }
     return false;
 }
+// The tokens of the fallback that the container asked about has.
+fn cq_option(es: Es&) -> i64, i64 {
+    let hit = es.cq_tried.get(es.mq_node);
+    if !hit { return 0, 0; }
+    let item: TryResult = hit;
+    let text = es.strs[item.list];
+    var at = es.vt.len;
+    css_tokens(es, text.start, text.start + text.len);
+    var entry: i64 = 0;
+    var i = at;
+    while i <= es.vt.len {
+        if i == es.vt.len || es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
+            if entry == item.entry { return at, i; }
+            entry += 1;
+            at = i + 1;
+        }
+        i += 1;
+    }
+    return 0, 0;
+}
+// Is the fallback in use written like the tokens lo..hi?
+fn cq_same_option(es: Es&, lo: i64, hi: i64) -> bool {
+    let mark = es.vt.len;
+    let a, b = cq_option(es);
+    var same = b - a == hi - lo;
+    if same {
+        // The name can stand before or after what turns it.
+        var i = a; var j = lo;
+        while i < b || j < hi {
+            if i < b && str_starts_ascii(es, es.vt[i].s, "--") { i += 1; continue; }
+            if j < hi && str_starts_ascii(es, es.vt[j].s, "--") { j += 1; continue; }
+            if i >= b || j >= hi || str_lower_ascii(es, es.vt[i].s) != str_lower_ascii(es, es.vt[j].s) { same = false; break; }
+            i += 1; j += 1;
+        }
+        var name: i64 = -1; var asked: i64 = -1;
+        for k in a..b { if str_starts_ascii(es, es.vt[k].s, "--") { name = es.vt[k].s; } }
+        for k in lo..hi { if str_starts_ascii(es, es.vt[k].s, "--") { asked = es.vt[k].s; } }
+        if (name < 0) != (asked < 0) || name >= 0 && !str_eq(es, name, asked) { same = false; }
+    }
+    es.vt.resize(mark);
+    return same;
+}
+// The sides that one or two words of position-area name for a container.
+// `any` counts as `rest`.
+fn cq_area(es: Es&, a: i64, b: i64, rest: i64, st: i64, cst: i64) -> AnchorArea {
+    let mark = es.units.len;
+    units_add(es, if str_eq_ascii(es, a, "any") { rest } else { a });
+    if b >= 0 { es.units.push(32); units_add(es, if str_eq_ascii(es, b, "any") { rest } else { b }); }
+    let area = anchor_area(es, str_from_tail(es, mark), st, cst);
+    return area;
+}
+// Does the fallback in use name the sides that the tokens lo..hi ask for?
+fn cq_same_area(es: Es&, lo: i64, hi: i64) -> bool {
+    let st = es.nodes[es.mq_node].style as i64;
+    var up = flat_up(es, es.mq_node);
+    while up >= 0 && es.nodes[up].style >= 0 && s_kw(es, es.nodes[up].style, X_POSITION) == W_STATIC && flat_up(es, up) >= 0 { up = flat_up(es, up); }
+    let cst = if up >= 0 { es.nodes[up].style as i64 } else { -1 };
+    let mark = es.vt.len;
+    let a, b = cq_option(es);
+    var ok = b > a && b <= a + 2 && !str_starts_ascii(es, es.vt[a].s, "--") && cq_try_tactic(es, es.vt[a].s) == 0;
+    if ok {
+        let all = atom(es, "span-all");
+        let now = cq_area(es, es.vt[a].s, if b > a + 1 { es.vt[a + 1].s } else { -1 }, all, st, cst);
+        let one = es.vt[lo].s;
+        let two = if hi > lo + 1 { es.vt[lo + 1].s } else { -1 };
+        let wide = cq_area(es, one, two, all, st, cst);
+        let slim = cq_area(es, one, two, W_CENTER, st, cst);
+        // What stays the same whatever `any` is, was asked for. A word for one
+        // side leaves the other open.
+        let axis, _side = area_word(es, str_lower_ascii(es, one), st, cst, 0);
+        let ask_x = wide.x == slim.x && !(two < 0 && axis == 2);
+        let ask_y = wide.y == slim.y && !(two < 0 && axis == 1);
+        ok = now.active && wide.active && (!ask_x || wide.x == now.x) && (!ask_y || wide.y == now.y);
+    }
+    es.vt.resize(mark);
+    return ok;
+}
 recursive fn cq_anchored(es: Es&, lo: i64, hi: i64, st: i64) -> i64 {
     if !s_word(es, st, X_CONTAINER_TYPE, atom(es, "anchored")) { return 2; }
     return cq_anchored_part(es, lo, hi, CssCond { anchored: true, st: st });
@@ -686,14 +812,15 @@ recursive fn cq_anchored_part(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
         return r;
     }
     if w < 0 || !str_eq_ascii(es, w, "fallback") { return 2; }
-    if sp.pos >= hi { return 0; }
+    let tried = es.mq_node >= 0 && es.cq_tried.count > 0 && es.cq_tried.contains(es.mq_node);
+    if sp.pos >= hi { return css_yes(tried); }
     if sp_unit(es, sp, 0) != ':' { return 2; }
     let mark = es.vt.len;
     css_tokens(es, sp.pos + 1, hi);
     let n = es.vt.len - mark;
     var r: i64 = 2;
     if n == 1 && es.vt[mark].t == VT_IDENT && es.vt[mark].s == W_NONE {
-        r = 1;
+        r = css_yes(!tried);
     } else if n >= 1 {
         var all_ident = true;
         for i in mark..(mark + n) { if es.vt[i].t != VT_IDENT { all_ident = false; break; } }
@@ -712,11 +839,11 @@ recursive fn cq_anchored_part(es: Es&, lo: i64, hi: i64, ctx: CssCond) -> i64 {
                     dashed = true;
                 } else { ok_try = false; break; }
             }
-            if ok_try && (dashed || tmask != 0) { r = 0; }
+            if ok_try && (dashed || tmask != 0) { r = css_yes(tried && cq_same_option(es, mark, mark + n)); }
             else if n <= 2 {
                 var ok_area = true;
                 for i in mark..(mark + n) { if !cq_pos_area_kw(es, es.vt[i].s) { ok_area = false; break; } }
-                if ok_area { r = 0; }
+                if ok_area { r = css_yes(tried && cq_same_area(es, mark, mark + n)); }
             }
         }
     }

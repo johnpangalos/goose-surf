@@ -620,7 +620,9 @@ const computedMap = el => {
     get(p) {
       if (!$.connected(el)) return '';
       K.motionCheck();
-      return COMPUTED.get(el, p, '', true);
+      const v = COMPUTED.get(el, p, '', true);
+      // What an anchor gives computes to pixels.
+      return /\banchor(?:-size)?\(/i.test(v) && /^(?:top|right|bottom|left|margin-.*|(?:m(?:in|ax)-)?(?:width|height))$/.test(p) ? $.style(el, p) : v;
     },
     names: () => ($.connected(el) ? COMPUTED.longhands().concat(COMPUTED.customs(el)) : [])
   });

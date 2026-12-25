@@ -510,10 +510,11 @@ const inlineHandler = (node, type) => {
 };
 const inlineFunction = (node, type, src) => {
   const body = type === 'error' && (node === G || /^(body|frameset)$/.test($.name(node)));
-  $.scriptHost(0); // it belongs to the document
+  // A handler of the window has nothing of the element in scope.
+  const own = !(BODY_EVENTS.has(type) && /^(body|frameset)$/.test($.name(node)) && $.ns(node) === 0) && node !== G;
+  $.scriptHost(-2); // it belongs to the document, and can't see its own name
   const f = (0, G.eval)(`(function ($d, $f, $e) { with ($d) { with ($f) { with ($e) { return function on${type}(${body ? 'event, source, lineno, colno, error' : 'event'}) {\n${src}\n}; } } } })`);
-  const form = node === G ? null : formOf(node);
-  return f(document, form || {}, node === G ? {} : node);
+  return f(own ? document : {}, own && formOf(node) || {}, own ? node : {});
 };
 const handlerOf = (t, type) => {
   const h = t[HAND];

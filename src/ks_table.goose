@@ -516,6 +516,13 @@ fn lay_captions(es: Es&, b: i64, y0: f64, bottom: bool) -> f64 {
     }
     return y - y0;
 }
+// The baseline of a cell's content: with no line of text in it, the bottom of
+// what there is, and -1 for nothing at all.
+fn cell_baseline(es: Es&, c: i64) -> f64 {
+    let q = es.boxes[c];
+    if lb_b0(es, q) >= 0.0 { return lb_b0(es, q); }
+    return if lb_cont(es, q) > 0.0 { lb_cont(es, q) + lb_bt(es, q) + lb_pt(es, q) } else { -1.0 };
+}
 // Lays out a table cw wide and ch high inside (less than 0 if that's not
 // known). Returns the height of what is in it, captions and all.
 recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
@@ -527,6 +534,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     let px = inline_origin(es, b);
     let st = es.boxes[b].st;
     let rtl = is_rtl(es, b);
+    // Cells that columns can break don't line up by their baselines, though
+    // their row has the room for it.
+    let lines_up = !column_broken(es, b);
     let cap_t = lay_captions(es, b, 0.0, false);
     bx_set_cap_t(es, b, cap_t);
     let py = cap_t + bx_bt(es, b) + bx_pt(es, b);
@@ -607,13 +617,16 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
                 if s_pct(es, q.st, X_HEIGHT) { es.gt[k].limit = max(es.gt[k].limit, sv(es, q.st, X_HEIGHT).b); }
                 else if !s_auto(es, q.st, X_HEIGHT) { es.gt[k].mink = 1; }
             }
-            // Anonymous cells use the initial vertical-align (baseline).
-            if (q.anon || s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE) && lb_b0(es, q) >= 0.0 {
-                let tall = lb_cont(es, q) + vedge(es, g.box);
-                es.gt[k].minv = max(es.gt[k].minv, lb_b0(es, q));
-                es.gt[k].maxv = max(es.gt[k].maxv, tall - lb_b0(es, q));
-            }
             es.gt[k].base = max(es.gt[k].base, h);
+        }
+        // Anonymous cells use the initial vertical-align (baseline). A cell
+        // of several rows gives the first its baseline, not its depth.
+        if any_vis_col && (q.anon || s_kw(es, q.st, X_VERTICAL_ALIGN) == W_BASELINE) {
+            let line = cell_baseline(es, g.box);
+            if line >= 0.0 {
+                es.gt[k].minv = max(es.gt[k].minv, line);
+                if g.rs == 1 { es.gt[k].maxv = max(es.gt[k].maxv, lb_cont(es, q) + vedge(es, g.box) - line); }
+            }
         }
     }
     for k in rt..rt + t.nr { es.gt[k].base = max(es.gt[k].base, es.gt[k].minv + es.gt[k].maxv); }
@@ -713,12 +726,16 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         var shift = 0.0;
         if turned { }
         else if q.anon {
-            if lb_b0(es, q) >= 0.0 { shift = es.gt[k].minv - lb_b0(es, q); }
+            let line = cell_baseline(es, g.box);
+            if lines_up && line >= 0.0 { shift = es.gt[k].minv - line; }
         } else {
             let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
             if va == W_MIDDLE { shift = (h - tall) / 2.0; }
             else if va == W_BOTTOM { shift = h - tall; }
-            else if va == W_BASELINE && lb_b0(es, q) >= 0.0 { shift = es.gt[k].minv - lb_b0(es, q); }
+            else if va == W_BASELINE {
+                let line = cell_baseline(es, g.box);
+                if lines_up && line >= 0.0 { shift = es.gt[k].minv - line; }
+            }
         }
         shift = max(0.0, shift);
         bx_set_cdy(es, g.box, shift);

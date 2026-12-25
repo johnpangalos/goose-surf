@@ -46,8 +46,9 @@ fn compile_source(es: Es&, start: i64, end: i64, async_top: bool) -> i64 {
 // execution creates a fresh closure bound to the calling world.
 fn compile_repeated(es: Es&, start: i64, end: i64) -> i64 {
     if es.hosted && end == es.src.len {
+        let said = es.src_host;
         let host = script_host(es, es.compile_world);
-        es.src_host = host;
+        es.src_host = if said < -1 { said } else { host };
         var i = es.scripts.len;
         let lo = max(0, i - 32);
         while i > lo {

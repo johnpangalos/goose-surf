@@ -2146,7 +2146,12 @@ recursive fn parse_function_expr(p: Ps&, es: Es&, pos: i64, flags: i64, decl: bo
         next(p, es);
     }
     let fi = p.funcs.len;
-    if !decl && name >= 0 { fl = fl | FN_EXPR; }
+    if !decl && name >= 0 {
+        // Handlers in attributes and what Function makes have a name that
+        // their code can't use.
+        if es.src_host < -1 { es.src_host = if es.src_host == HOST_HANDLER { 0 } else { -1 }; }
+        else { fl = fl | FN_EXPR; }
+    }
     if decl { fl = fl | FN_DECL; }
     p.funcs.push(FnRec { flags: fl, name: name, src_start: pos + p.base });
     let saved = p.in_func_flags;

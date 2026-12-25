@@ -1453,19 +1453,6 @@ fn anchor_scope_visible(es: const Es&, anchor_root: i64, query_root: i64) -> boo
     }
     return anchor_root < 0;
 }
-fn anchor_has_name(es: Es&, text: i64, target_name: i64) -> bool {
-    if text < 0 || target_name < 0 { return false; }
-    let s = es.strs[text];
-    let mark = es.vt.len;
-    css_tokens(es, s.start, s.start + s.len);
-    var found = false;
-    for i in mark..es.vt.len {
-        let tok = es.vt[i];
-        if tok.t == VT_IDENT && str_eq(es, tok.s, target_name) { found = true; break; }
-    }
-    es.vt.resize(mark);
-    return found;
-}
 fn anchor_scope_matches(es: Es&, val: i64, name: i64) -> bool {
     if val < 0 || name < 0 { return false; }
     let s = es.strs[val];
@@ -1512,33 +1499,45 @@ fn anchor_default_name(es: Es&, st: i64) -> i64, i64 {
     es.vt.resize(mark);
     return res, es.cvars[vi].scope;
 }
+// The same box for every part of an inline box that blocks interrupt.
+fn whole_inline(es: const Es&, b: i64) -> i64 {
+    if b < 0 || es.boxes[b].kind != BX_INLINE || es.boxes[b].node < 0 { return b; }
+    let first = es.nodes[es.boxes[b].node].box;
+    return if first >= 0 && bx_part(es, first) >= 0 { first } else { b };
+}
+// The box around b, where a block that interrupts an inline box is in it.
+fn box_around(es: const Es&, b: i64) -> i64 {
+    let owner = split_inline_owner(es, b);
+    return if owner >= 0 { owner } else { whole_inline(es, es.boxes[b].parent) };
+}
 fn anchor_box_cb(es: const Es&, b: i64) -> i64 {
     let out_ = es.boxes[b].out;
     if out_ == 4 {
         if bx_top(es, b) > 0 { return -1; }
-        var p = es.boxes[b].parent;
-        while p >= 0 && !holds_fixed(es, p) { p = es.boxes[p].parent; }
+        var p = box_around(es, b);
+        while p >= 0 && !holds_fixed(es, p) { p = box_around(es, p); }
         return p;
     }
     if out_ == 3 {
-        var p = es.boxes[b].parent;
-        while p >= 0 && !positioned(es, p) && !holds_fixed(es, p) { p = es.boxes[p].parent; }
+        var p = box_around(es, b);
+        while p >= 0 && !positioned(es, p) && !holds_fixed(es, p) { p = box_around(es, p); }
         return p;
     }
-    var p = es.boxes[b].parent;
-    while p >= 0 && (es.boxes[p].anon || es.boxes[p].kind == BX_INLINE) { p = es.boxes[p].parent; }
+    var p = box_around(es, b);
+    while p >= 0 && (es.boxes[p].anon || es.boxes[p].kind == BX_INLINE && !positioned(es, p)) { p = box_around(es, p); }
     return p;
 }
 fn anchor_box_in(es: const Es&, b: i64, anc: i64) -> bool {
     if anc < 0 { return true; }
-    var p = es.boxes[b].parent;
+    var p = box_around(es, b);
     while p >= 0 {
         if p == anc { return true; }
-        p = es.boxes[p].parent;
+        p = box_around(es, p);
     }
     return false;
 }
-fn anchor_acceptable(es: const Es&, i: i64, c: i64, cb: i64) -> bool {
+fn anchor_acceptable(es: const Es&, i: i64, c: i64, cb_: i64) -> bool {
+    let cb = whole_inline(es, cb_);
     if i == c || anchor_box_in(es, i, c) { return false; }
     if cb >= 0 && !anchor_box_in(es, i, cb) { return false; }
     var u = i;
@@ -1551,6 +1550,30 @@ fn anchor_acceptable(es: const Es&, i: i64, c: i64, cb: i64) -> bool {
         u = ucb;
     }
     return false;
+}
+// Lists the boxes with an anchor name, in tree order.
+fn anchor_list_names(es: Es&) {
+    es.anchor_names.clear();
+    es.anchor_last.clear();
+    es.anchor_names_listed = es.anchor_names_kept;
+    if !es.has_anchor_names { return; }
+    let aname = atom(es, "anchor-name");
+    for i in es.boxes.len {
+        let q = es.boxes[i];
+        if q.anon || q.st < 0 || q.node < 0 { continue; }
+        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], q.st, [aname], false, false);
+        if vi < 0 || es.cvars[vi].val < 0 { continue; }
+        let s = es.strs[es.cvars[vi].val];
+        let mark = es.vt.len;
+        css_tokens(es, s.start, s.start + s.len);
+        for k in mark..es.vt.len {
+            if es.vt[k].t != VT_IDENT { continue; }
+            let name = intern(es, es.vt[k].s);
+            es.anchor_names.push(AnchorName { b: i, scope: es.cvars[vi].scope as i64, before: dict_or(es.anchor_last, name, -1) });
+            es.anchor_last.insert(name, es.anchor_names.len - 1);
+        }
+        es.vt.resize(mark);
+    }
 }
 fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 {
     if name < 0 { return -1; }
@@ -1576,36 +1599,282 @@ fn anchor_find_box(es: Es&, c: i64, name: i64, query_root: i64, cb: i64) -> i64 
             if anchor_hidden(es, source, q.node) { return -1; }
             anchor_used(es, source, q.node);
         }
-        if es.boxes[b].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
         return b;
     }
     let aname = atom(es, "anchor-name");
     let qscope = if es.boxes[c].node >= 0 { anchor_scope_owner(es, es.boxes[c].node, name, query_root) } else { -1 };
     var best: i64 = -1;
     // Last acceptable anchor in tree order wins.
-    for i in 0..es.boxes.len {
-        let bx = es.boxes[i];
-        if bx.anon || bx.st < 0 || bx.node < 0 { continue; }
-        let vi, _owner = style_kept(es, es.cvars[..], es.styles[..], bx.st, [aname], false, false);
-        if vi < 0 || es.cvars[vi].val < 0 { continue; }
-        if !anchor_has_name(es, es.cvars[vi].val, name) { continue; }
-        let aroot = if es.cvars[vi].scope >= 0 { es.cvars[vi].scope as i64 } else { node_root(es, bx.node) };
-        if !anchor_scope_visible(es, aroot, query_root) { continue; }
-        if anchor_scope_owner(es, bx.node, name, aroot) != qscope { continue; }
-        if !anchor_acceptable(es, i, c, cb) { continue; }
-        if es.has_intrinsic_sizes && anchor_hidden(es, bx.node, es.boxes[c].node) { continue; }
-        best = i;
+    if !es.anchor_names_listed { anchor_list_names(es); }
+    var at = dict_or(es.anchor_last, intern(es, name), -1);
+    while at >= 0 {
+        let a = es.anchor_names[at];
+        at = a.before;
+        let node = es.boxes[a.b].node as i64;
+        let aroot = if a.scope >= 0 { a.scope } else { node_root(es, node) };
+        if !anchor_scope_visible(es, aroot, query_root) || anchor_scope_owner(es, node, name, aroot) != qscope { continue; }
+        if !anchor_acceptable(es, a.b, c, cb) { continue; }
+        if es.has_intrinsic_sizes && anchor_hidden(es, node, es.boxes[c].node) { continue; }
+        best = a.b;
+        break;
     }
     if best >= 0 && es.has_intrinsic_sizes { anchor_used(es, es.boxes[best].node, es.boxes[c].node); }
-    if best >= 0 && es.boxes[best].out >= 3 && es.anchor_pass == 0 { es.anchor_redo = true; }
     return best;
+}
+fn anchor_named(es: Es&, st: i64) -> bool {
+    let at, _owner = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "anchor-name")], false, false);
+    return at >= 0 && es.cvars[at].val >= 0 && !str_eq_ascii(es, es.cvars[at].val, "none");
+}
+// Where an anchor is, painted at r, when the columns of `root` are one long
+// one and the containing block, in them too, stays where it begins.
+fn anchor_in_flow(es: Es&, ab: i64, cb: i64, root: i64, r: Rect) -> Rect {
+    let p = es.boxes[root];
+    let run = es.col_runs[lb_cr(es, p)];
+    if run.pitch == 0.0 || run.h <= 0.0 { return r; }
+    let q = es.boxes[ab];
+    let holder = es.boxes[cb];
+    var first = Slice {};
+    if lb_sl_n(es, holder) > 0 { first = es.slices[lb_sl(es, holder)]; }
+    let from = column_of(es, cb);
+    var pieces: Rect[>..] = [];
+    var at: i64 = -1;
+    // A box that is split where a spanner or a block is has no single column.
+    if q.node >= 0 && es.nodes[q.node].style == q.st && (q.kind == BX_INLINE || es.nodes[q.node].box != ab || bx_part(es, ab) >= 0) {
+        let mark = es.rect_out.len;
+        let flat = es.rect_flat;
+        es.rect_flat = true;
+        placed_rects(es, q.node);
+        es.rect_flat = flat;
+        var i = mark;
+        while i + 3 < es.rect_out.len {
+            pieces.push(Rect { x: es.rect_out[i] + es.doc_sx, y: es.rect_out[i + 1] + es.doc_sy, w: es.rect_out[i + 2], h: es.rect_out[i + 3] });
+            i += 4;
+        }
+        es.rect_out.resize(mark);
+    } else {
+        at = column_of(es, ab);
+        for i in lb_sl(es, q)..lb_sl(es, q) + lb_sl_n(es, q) {
+            let z = es.slices[i];
+            pieces.push(Rect { x: q.ax + z.x, y: q.ay + z.y, w: z.w, h: z.h });
+        }
+        if pieces.len == 0 { pieces.push(r); }
+    }
+    if pieces.len == 0 { return r; }
+    var left = 1.0e30; var top = 1.0e30;
+    var right = -1.0e30; var bottom = -1.0e30;
+    for z, i in pieces {
+        let k = if at >= 0 { at + i } else { max(0.0, floor((z.x - p.ax - run.x) / run.pitch + 0.0001)) as! i64 };
+        let x = z.x - column_offset(run.pitch, k) + column_offset(run.pitch, from) - first.x;
+        let y = z.y + ((k - from) as f64) * run.h - first.y;
+        left = min(left, x); top = min(top, y);
+        right = max(right, x + z.w); bottom = max(bottom, y + z.h);
+    }
+    return Rect { x: left, y: top, w: right - left, h: bottom - top };
+}
+// Where anchor `ab` is now, as transform `tf` around the containing block `cb`
+// has it.
+fn anchor_live(es: Es&, ab: i64, cb: i64, tf: i64) -> Rect {
+    let q = es.boxes[ab];
+    var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
+    // A spanner can break an anchor in columns into several boxes.
+    if q.kind == BX_INLINE || es.col_runs.len > 0 {
+        if q.node >= 0 && es.nodes[q.node].style == q.st {
+            let flat = es.rect_flat;
+            es.rect_flat = true;
+            r = placed_rect(es, q.node);
+            es.rect_flat = flat;
+            r.x += es.doc_sx; r.y += es.doc_sy;
+        } else if q.kind == BX_INLINE { r = inline_bounds(es, ab); }
+    }
+    let columns = if cb >= 0 && es.col_runs.len > 0 && !es.paginating { positioned_column_root(es, cb) } else { -1 };
+    if columns >= 0 { r = anchor_in_flow(es, ab, cb, columns, r); }
+    // In a fragmented block, anchor queries precede projection
+    // into a physical column. Use the unfragmented dimensions
+    // of a split anchor, not its painted union across columns.
+    else if cb >= 0 && lb_sl_n(es, es.boxes[cb]) > 1 && lb_sl_n(es, q) > 1 &&
+        es.boxes[cb].kind == BX_BLOCK && q.vertical_stack == es.boxes[cb].vertical_stack {
+        let first = es.slices[lb_sl(es, q)];
+        r.w = if q.vertical_stack { first.all } else { first.w };
+        r.h = if q.vertical_stack { first.h } else { first.all };
+    }
+    var k = bx_tf(es, ab);
+    if k == tf || k >= es.tforms.len { return r; }
+    var px = [r.x, r.x + r.w, r.x, r.x + r.w];
+    var py = [r.y, r.y, r.y + r.h, r.y + r.h];
+    while k >= 0 && k != tf && k < es.tforms.len {
+        let t = es.tforms[k];
+        for i in 4 { let x, y = tf_map(t, px[i], py[i]); px[i] = x; py[i] = y; }
+        k = t.parent;
+    }
+    let x0 = min(min(px[0], px[1]), min(px[2], px[3]));
+    let y0 = min(min(py[0], py[1]), min(py[2], py[3]));
+    return Rect { x: x0, y: y0, w: max(max(px[0], px[1]), max(px[2], px[3])) - x0, h: max(max(py[0], py[1]), max(py[2], py[3])) - y0 };
+}
+// How far an anchor has moved from where layout alone puts it: by scrolling
+// around it, sticking, or following an anchor of its own. `x_by` and `y_by`
+// are the nearest boxes that scroll it, -1 for none and -2 for the page.
+fn anchor_step(es: const Es&, t: AnchorTravel&, of: i64, tf: i64, x: f64, y: f64) {
+    if x == 0.0 && y == 0.0 { return; }
+    var dx = x; var dy = y;
+    var k = of;
+    while k >= 0 && k != tf && k < es.tforms.len {
+        let m = es.tforms[k];
+        let nx = m.a * dx + m.c * dy;
+        dy = m.b * dx + m.d * dy; dx = nx;
+        k = m.parent;
+    }
+    t.x += dx; t.y += dy;
+}
+// The transform that is box b's own, or -1.
+fn own_tform(es: const Es&, b: i64) -> i64 {
+    let m = bx_m3(es, b);
+    let tf = bx_tf(es, b);
+    return if m >= 0 && m < es.form3.len && tf >= 0 && tf < es.tforms.len && es.form3[m].tf == tf { tf } else { -1 };
+}
+fn anchor_travel(es: const Es&, ab: i64, c: i64, cb: i64, tf: i64) -> AnchorTravel {
+    var t = AnchorTravel {};
+    let stop = whole_inline(es, cb);
+    var u = ab;
+    var pinned = false;
+    while u >= 0 && u != stop {
+        let q = es.boxes[u];
+        let area = if q.out >= 3 { lb_garea(es, q) } else { -1 };
+        // What moves a box itself is measured outside its own transform.
+        var outside = bx_tf(es, u);
+        if own_tform(es, u) >= 0 { outside = es.tforms[outside].parent; }
+        anchor_step(es, t, outside, tf, bx_sdx(es, u), bx_sdy(es, u));
+        if area >= 0 { anchor_step(es, t, outside, tf, es.gabs[area].follow_x, es.gabs[area].follow_y); }
+        if q.out == 4 { pinned = true; }
+        let p = if q.out >= 3 { anchor_box_cb(es, u) } else { box_around(es, u) };
+        if q.out != 4 || p >= 0 { pinned = false; }
+        if p >= 0 && p != stop && clips_content(es, p) && es.boxes[p].node >= 0 {
+            let v = es.boxes[p];
+            if t.x_by == -1 && scroll_axis(es, v.st, X_OVERFLOW_X) { t.x_by = p; }
+            if t.y_by == -1 && scroll_axis(es, v.st, X_OVERFLOW_Y) { t.y_by = p; }
+            anchor_step(es, t, bx_tf(es, p), tf, -nd_sx(es, v.node), -nd_sy(es, v.node));
+        }
+        u = p;
+    }
+    if cb < 0 {
+        // The page scrolls under fixed boxes.
+        let fixed = es.boxes[c].out == 4;
+        if fixed && !pinned {
+            t.x -= es.doc_sx; t.y -= es.doc_sy;
+            if t.x_by == -1 { t.x_by = -2; }
+            if t.y_by == -1 { t.y_by = -2; }
+        } else if !fixed && pinned { t.x += es.doc_sx; t.y += es.doc_sy; }
+    }
+    return t;
+}
+// Is anchor `ab` out of sight for box c, whose containing block clips at
+// `stop`? Only what is between the two counts.
+fn anchor_gone(es: Es&, ab: i64, stop: i64) -> bool {
+    let q = es.boxes[ab];
+    if q.st >= 0 && s_kw(es, q.st, X_VISIBILITY) != W_VISIBLE { return true; }
+    var u = ab;
+    while u >= 0 {
+        let area = lb_garea(es, es.boxes[u]);
+        if es.boxes[u].out >= 3 && area >= 0 && es.gabs[area].unseen { return true; }
+        u = box_around(es, u);
+    }
+    var r = Rect { x: q.ax, y: q.ay, w: q.w, h: q.h };
+    if q.kind == BX_INLINE { r = anchor_live(es, ab, -1, bx_tf(es, ab)); }
+    var tf = bx_tf(es, ab);
+    var i = q.clip as i64;
+    if own_tform(es, ab) >= 0 {
+        let t = es.tforms[tf];
+        r = turned_bounds(t, r);
+        i = t.clip; tf = t.parent;
+    }
+    for _step in es.clips.len {
+        if i == stop || i < 0 || i >= es.clips.len { break; }
+        let k = es.clips[i];
+        let x0 = max(r.x, k.own.x); let x1 = min(r.x + r.w, k.own.x + k.own.w);
+        let y0 = max(r.y, k.own.y); let y1 = min(r.y + r.h, k.own.y + k.own.h);
+        if x1 < x0 || y1 < y0 || x1 == x0 && r.w > 0.0 || y1 == y0 && r.h > 0.0 { return true; }
+        r = Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        i = k.in_;
+        if i < 0 && tf >= 0 && tf < es.tforms.len {
+            let t = es.tforms[tf];
+            r = turned_bounds(t, r);
+            i = t.clip; tf = t.parent;
+        }
+    }
+    return false;
+}
+fn turned_bounds(t: const TForm&, r: Rect) -> Rect {
+    let ax, ay = tf_map(t, r.x, r.y);
+    let bx, by = tf_map(t, r.x + r.w, r.y);
+    let cx, cy = tf_map(t, r.x, r.y + r.h);
+    let dx, dy = tf_map(t, r.x + r.w, r.y + r.h);
+    let x0 = min(min(ax, bx), min(cx, dx));
+    let y0 = min(min(ay, by), min(cy, dy));
+    return Rect { x: x0, y: y0, w: max(max(ax, bx), max(cx, dx)) - x0, h: max(max(ay, by), max(cy, dy)) - y0 };
+}
+fn anchor_note(es: Es&, ab: i64, c: i64, cb: i64, live: Rect, travel: AnchorTravel) {
+    var i = es.anchor_uses.len - 1;
+    while i >= 0 && es.anchor_uses[i].c == c {
+        if es.anchor_uses[i].ab == ab { return; }
+        i -= 1;
+    }
+    es.anchor_uses.push(AnchorUse { ab: ab, c: c, cb: cb, tf: es.cur_tf, live: live, x: travel.x, y: travel.y });
+}
+// Does every box still have the place its anchor gave it, now that all are
+// placed?
+fn anchors_moved(es: Es&) -> bool {
+    for i in es.anchor_uses.len {
+        let u = es.anchor_uses[i];
+        if u.clip >= 0 {
+            if anchor_gone(es, u.ab, u.clip) != u.gone { return true; }
+            continue;
+        }
+        let r = anchor_live(es, u.ab, u.cb, u.tf);
+        if !(abs_f(r.x - u.live.x) < 0.01 && abs_f(r.y - u.live.y) < 0.01 && abs_f(r.w - u.live.w) < 0.01 && abs_f(r.h - u.live.h) < 0.01) { return true; }
+        let t = anchor_travel(es, u.ab, u.c, u.cb, u.tf);
+        if !(abs_f(t.x - u.x) < 0.01 && abs_f(t.y - u.y) < 0.01) { return true; }
+    }
+    return false;
+}
+// The rectangle that box c is placed by. Box c only follows what moves its
+// default anchor. Another anchor is where it is now in the axes in which the
+// same box scrolls both, else where it is without any scrolling.
+fn anchor_rect(es: Es&, ab: i64, c: i64, cb: i64, x: bool, y: bool) -> Rect {
+    var r = anchor_live(es, ab, cb, es.cur_tf);
+    let t = anchor_travel(es, ab, c, cb, es.cur_tf);
+    anchor_note(es, ab, c, cb, r, t);
+    let a = es.anchoring;
+    if a.ab >= 0 && t.x_by == a.now.x_by { if x { es.anchoring.follow_x = true; } } else { r.x -= t.x; }
+    if a.ab >= 0 && t.y_by == a.now.y_by { if y { es.anchoring.follow_y = true; } } else { r.y -= t.y; }
+    return r;
+}
+// Take ab for the default anchor of box c.
+fn anchor_begin(es: Es&, ab: i64, c: i64, cb: i64) {
+    es.anchoring = Anchoring { ab: ab };
+    if ab >= 0 { es.anchoring.now = anchor_travel(es, ab, c, cb, es.cur_tf); }
+}
+fn anchor_visibility(es: Es&, st: i64) -> bool, bool, bool {
+    let v, _o = style_kept(es, es.cvars[..], es.styles[..], st, [atom(es, "position-visibility")], false, false);
+    if v < 0 || es.cvars[v].val < 0 { return false, true, false; }
+    let s = es.strs[es.cvars[v].val];
+    var valid = false; var seen = false; var inside = false;
+    let mark = es.vt.len;
+    css_tokens(es, s.start, s.start + s.len);
+    for i in mark..es.vt.len {
+        let t = es.vt[i];
+        if t.t != VT_IDENT { continue; }
+        if str_eq_ascii(es, t.s, "anchor-valid") { valid = true; }
+        else if str_eq_ascii(es, t.s, "anchor-visible") { seen = true; }
+        else if str_eq_ascii(es, t.s, "no-overflow") { inside = true; }
+    }
+    es.vt.resize(mark);
+    return valid, seen, inside;
 }
 fn anchor_resolve_cval(es: Es&, st: i64, v: CVal, base: f64) -> f64, bool {
     if v.k == CV_LEN { return v.a + v.b * base / 100.0, false; }
     if v.k == CV_DIM {
         if v.s == U_PCT { return v.a * base / 100.0, false; }
         es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node;
-        return css_abs_px(es, v.a, v.s, s_fs(es, st)) * st_zoom(es, st), false;
+        return css_abs_px(es, v.a, v.s, s_fs(es, st)), false;
     }
     if v.k == CV_CALC {
         es.cx_st = st; es.cx_lh = st; es.cx_zoom = st_zoom(es, st); es.cx_node = es.styles[st].node;
@@ -1614,6 +1883,26 @@ fn anchor_resolve_cval(es: Es&, st: i64, v: CVal, base: f64) -> f64, bool {
         return vv, false;
     }
     return 0.0, true;
+}
+// The style whose writing mode the words of anchor() follow: st, or
+// with -1 that of the containing block.
+fn anchor_flow(es: const Es&, cb: i64, st: i64) -> i64 {
+    if st >= 0 { return st; }
+    let b = if cb >= 0 { cb } else { es.root_box };
+    return if b < 0 || es.boxes[b].anon { -1 } else { es.boxes[b].st as i64 };
+}
+// Whether the start of an axis is its right or bottom edge.
+fn anchor_back(es: const Es&, cb: i64, st: i64, across: bool) -> bool {
+    let of = anchor_flow(es, cb, st);
+    if of < 0 { return false; }
+    let line = flow_prop(es, of, X_LEFT);
+    let lies = line == X_LEFT || line == X_RIGHT;
+    let start = if lies == across { line } else { flow_prop(es, of, X_TOP) };
+    return start == X_RIGHT || start == X_BOTTOM;
+}
+fn anchor_upright(es: const Es&, cb: i64, st: i64) -> bool {
+    let of = anchor_flow(es, cb, st);
+    return of >= 0 && writing_axis(s_kw(es, of, X_WRITING_MODE)) != 0;
 }
 fn anchor_append_px(es: Es&, out: u16[>..]&, px: f64) {
     let u0 = es.units.len;
@@ -1636,7 +1925,7 @@ fn anchor_match_fn(es: const Es&, pos: i64, hi: i64) -> i64 {
     return 0;
 }
 // Recursively resolve anchor() and anchor-size() inside es.units[lo..hi], appending to out.
-recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, out: u16[>..]&, flip_frac: bool = false, swap: bool = false) -> bool {
+recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, out: u16[>..]&, flip_frac: bool = false, swap: bool = false) -> bool {
     var i = lo;
     while i < hi {
         let prev_ok = i == lo || !is_css_ident(es.units[i - 1] as i64);
@@ -1682,6 +1971,7 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
         var declaration_root: i64 = -1;
         if aname < 0 {
             let def, root = anchor_default_name(es, st);
+            if es.anchoring.ab < 0 { es.anchoring.missing = true; }
             aname = def;
             declaration_root = root;
         }
@@ -1692,55 +1982,40 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
         var px = 0.0;
         if kind == 1 && !is_inset { return false; }
         if kind == 2 && !is_inset && !is_size && !is_margin { return false; }
-        if !bad && aname >= 0 {
+        if !bad && aname >= 0 && c >= 0 {
             let qroot = if declaration_root >= 0 { declaration_root } else if es.boxes[c].node >= 0 { node_root(es, es.boxes[c].node) } else { es.doc };
             let ab = anchor_find_box(es, c, aname, qroot, cb);
             if ab >= 0 {
-                // In a fragmented block, anchor queries precede projection
-                // into a physical column. Use the unfragmented dimensions
-                // of a split anchor, not its painted union across columns.
-                var ax = es.boxes[ab];
-                if cb >= 0 && lb_sl_n(es, es.boxes[cb]) > 1 && lb_sl_n(es, ax) > 1 &&
-                    es.boxes[cb].kind == BX_BLOCK && ax.vertical_stack == es.boxes[cb].vertical_stack {
-                    let first = es.slices[lb_sl(es, ax)];
-                    ax.w = if ax.vertical_stack { first.all } else { first.w };
-                    ax.h = if ax.vertical_stack { first.h } else { first.all };
-                }
+                let ax = anchor_rect(es, ab, c, cb, kind == 1 && (prop == X_LEFT || prop == X_RIGHT), kind == 1 && (prop == X_TOP || prop == X_BOTTOM));
                 if kind == 1 {
+                    // A word names a side in the axis the value was written
+                    // for, which a fallback can turn into the other one.
                     let horiz = prop == X_LEFT || prop == X_RIGHT;
-                    var frac = pct;
+                    let across = horiz != swap;
+                    var frac = if anchor_back(es, cb, -1, across) { 1.0 - pct } else { pct };
                     var has_frac = has_pct;
                     var is_rel_kw = false;
-                    if swap && kw >= 0 {
-                        if str_eq_ascii(es, kw, "left") { kw = atom(es, "top"); }
-                        else if str_eq_ascii(es, kw, "right") { kw = atom(es, "bottom"); }
-                        else if str_eq_ascii(es, kw, "top") { kw = atom(es, "left"); }
-                        else if str_eq_ascii(es, kw, "bottom") { kw = atom(es, "right"); }
-                    }
                     if !has_frac && kw >= 0 {
-                        if horiz {
-                            if str_eq_ascii(es, kw, "left") { frac = 0.0; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "right") { frac = 1.0; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = if rtl { 1.0 } else { 0.0 }; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = if rtl { 0.0 } else { 1.0 }; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_LEFT { 0.0 } else { 1.0 }; has_frac = true; is_rel_kw = true; }
-                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_LEFT { 1.0 } else { 0.0 }; has_frac = true; is_rel_kw = true; }
-                        } else {
-                            if str_eq_ascii(es, kw, "top") || str_eq_ascii(es, kw, "start") || str_eq_ascii(es, kw, "self-start") { frac = 0.0; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "bottom") || str_eq_ascii(es, kw, "end") || str_eq_ascii(es, kw, "self-end") { frac = 1.0; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "center") { frac = 0.5; has_frac = true; }
-                            else if str_eq_ascii(es, kw, "inside") { frac = if prop == X_TOP { 0.0 } else { 1.0 }; has_frac = true; is_rel_kw = true; }
-                            else if str_eq_ascii(es, kw, "outside") { frac = if prop == X_TOP { 1.0 } else { 0.0 }; has_frac = true; is_rel_kw = true; }
-                        }
+                        let far = prop == X_RIGHT || prop == X_BOTTOM;
+                        has_frac = true;
+                        if str_eq_ascii(es, kw, if across { "left" } else { "top" }) { frac = 0.0; }
+                        else if str_eq_ascii(es, kw, if across { "right" } else { "bottom" }) { frac = 1.0; }
+                        else if str_eq_ascii(es, kw, "center") { frac = 0.5; }
+                        else if str_eq_ascii(es, kw, "start") { frac = if anchor_back(es, cb, -1, across) { 1.0 } else { 0.0 }; }
+                        else if str_eq_ascii(es, kw, "end") { frac = if anchor_back(es, cb, -1, across) { 0.0 } else { 1.0 }; }
+                        else if str_eq_ascii(es, kw, "self-start") { frac = if anchor_back(es, cb, st, across) { 1.0 } else { 0.0 }; }
+                        else if str_eq_ascii(es, kw, "self-end") { frac = if anchor_back(es, cb, st, across) { 0.0 } else { 1.0 }; }
+                        else if str_eq_ascii(es, kw, "inside") { frac = if far { 1.0 } else { 0.0 }; is_rel_kw = true; }
+                        else if str_eq_ascii(es, kw, "outside") { frac = if far { 0.0 } else { 1.0 }; is_rel_kw = true; }
+                        else { has_frac = false; }
                     }
                     if has_frac {
                         if flip_frac && !is_rel_kw { frac = 1.0 - frac; }
                         if horiz {
-                            let edge = ax.ax + ax.w * frac;
+                            let edge = ax.x + ax.w * frac;
                             px = if prop == X_LEFT { edge - x0 } else { x0 + cw - edge };
                         } else {
-                            let edge = ax.ay + ax.h * frac;
+                            let edge = ax.y + ax.h * frac;
                             px = if prop == X_TOP { edge - y0 } else { y0 + ch - edge };
                         }
                         resolved_ok = true;
@@ -1750,8 +2025,12 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
                     var use_w = prop == X_WIDTH || prop == X_MIN_WIDTH || prop == X_MAX_WIDTH || prop == X_LEFT || prop == X_RIGHT || prop == X_MARGIN_LEFT || prop == X_MARGIN_RIGHT;
                     var valid_kw = true;
                     if kw >= 0 {
-                        if str_eq_ascii(es, kw, "width") || str_eq_ascii(es, kw, "inline") || str_eq_ascii(es, kw, "self-inline") { use_w = true; }
-                        else if str_eq_ascii(es, kw, "height") || str_eq_ascii(es, kw, "block") || str_eq_ascii(es, kw, "self-block") { use_w = false; }
+                        if str_eq_ascii(es, kw, "width") { use_w = true; }
+                        else if str_eq_ascii(es, kw, "height") { use_w = false; }
+                        else if str_eq_ascii(es, kw, "inline") { use_w = !anchor_upright(es, cb, -1); }
+                        else if str_eq_ascii(es, kw, "block") { use_w = anchor_upright(es, cb, -1); }
+                        else if str_eq_ascii(es, kw, "self-inline") { use_w = !anchor_upright(es, cb, st); }
+                        else if str_eq_ascii(es, kw, "self-block") { use_w = anchor_upright(es, cb, st); }
                         else { valid_kw = false; }
                     }
                     if valid_kw {
@@ -1763,25 +2042,25 @@ recursive fn anchor_subst(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64,
             }
         }
         if resolved_ok {
-            anchor_append_px(es, out, px);
+            anchor_append_px(es, out, px / st_zoom(es, st));
         } else {
             if comma < 0 { return false; }
-            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, rtl, out, flip_frac, swap) { return false; }
+            if !anchor_subst(es, c, cb, st, prop, comma + 1, close, x0, y0, cw, ch, out, flip_frac, swap) { return false; }
         }
         i = close + 1;
     }
     return true;
 }
-fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false) -> i64, bool {
+fn anchor_subst_str(es: Es&, c: i64, cb: i64, st: i64, prop: i64, lo: i64, hi: i64, x0: f64, y0: f64, cw: f64, ch: f64, flip_frac: bool = false, swap: bool = false) -> i64, bool {
     var out: u16[>..] = [];
-    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, rtl, out, flip_frac, swap) { return -1, false; }
+    if !anchor_subst(es, c, cb, st, prop, lo, hi, x0, y0, cw, ch, out, flip_frac, swap) { return -1, false; }
     let u0 = es.units.len;
     for k in out.len { es.units.push(out[k]); }
     return str_from_tail(es, u0), true;
 }
-fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, flip_frac: bool = false, swap: bool = false) -> f64, bool, i64 {
+fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: f64, x0: f64, y0: f64, cw: f64, ch: f64, flip_frac: bool = false, swap: bool = false) -> f64, bool, i64 {
     let s = es.strs[v.s];
-    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, rtl, flip_frac, swap);
+    let sub, ok = anchor_subst_str(es, c, cb, st, prop, s.start, s.start + s.len, x0, y0, cw, ch, flip_frac, swap);
     if !ok || sub < 0 { return 0.0, true, -1; }
     let ss = es.strs[sub];
     let mark = es.vt.len;
@@ -1801,7 +2080,7 @@ fn anchor_eval_len(es: Es&, c: i64, cb: i64, st: i64, prop: i64, v: CVal, base: 
 // A tactic permutes physical edges. Keep its inverse so an inset, its
 // anchor query, margins and the corresponding dimension move together.
 struct PositionOption {
-    body: i64 = -1, area: i64 = -1, scope: i64 = -1,
+    body: i64 = -1, area: i64 = -1, scope: i64 = -1, entry: i64 = -1,
     source: i64[4] = [X_TOP, X_RIGHT, X_BOTTOM, X_LEFT],
 }
 fn flip_area(side: i64, reverse: bool) -> i64 {
@@ -1818,8 +2097,11 @@ fn position_options(es: Es&, text: i64, root: i64, cst: i64, opts: PositionOptio
     var option = PositionOption {};
     var name: i64 = -1;
     var start = mark;
+    var entry: i64 = 0;
     for i in mark..end+1 {
         if i == end || es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
+            option.entry = entry;
+            entry += 1;
             if name >= 0 {
                 let body, scope = find_position_try(es, name, root);
                 option.body = body;
@@ -1902,7 +2184,7 @@ fn position_values(es: Es&, st: i64, opt: PositionOption) -> PositionValues {
     es.decls.resize(mark);
     return values;
 }
-fn place_inset(es: Es&, c: i64, cb: i64, st: i64, prop: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, opt: PositionOption, values: PositionValues) -> f64, bool {
+fn place_inset(es: Es&, c: i64, cb: i64, st: i64, prop: i64, x0: f64, y0: f64, cw: f64, ch: f64, opt: PositionOption, values: PositionValues) -> f64, bool {
     let horizontal = prop == X_LEFT || prop == X_RIGHT;
     let base = if horizontal { cw } else { ch };
     let source = opt.source[prop - X_TOP];
@@ -1915,7 +2197,7 @@ fn place_inset(es: Es&, c: i64, cb: i64, st: i64, prop: i64, x0: f64, y0: f64, c
     let side = if horizontal { opt.source[3] } else { opt.source[0] };
     let flip = side == X_RIGHT || side == X_BOTTOM;
     let swap = horizontal != (source == X_LEFT || source == X_RIGHT);
-    let vv, va, _sub = anchor_eval_len(es, c, cb, st, prop, v, base, x0, y0, cw, ch, rtl, flip, swap);
+    let vv, va, _sub = anchor_eval_len(es, c, cb, st, prop, v, base, x0, y0, cw, ch, flip, swap);
     return vv, va;
 }
 fn find_position_try(es: const Es&, name: i64, start_root: i64) -> i64, i64 {
@@ -2312,6 +2594,19 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     let def_ab = if def_aname >= 0 { anchor_find_box(es, c, def_aname, qroot_def, kcb) } else { -1 };
     let outer = Rect { x: x0, y: y0, w: cw, h: ch };
     let pos, paired_x, paired_y = position_select(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow);
+    let anchored = es.anchoring;
+    var unseen = false;
+    let valid, seen, inside = anchor_visibility(es, st);
+    if valid && anchored.missing || inside && anchored.over { unseen = true; }
+    if seen && anchored.ab >= 0 {
+        let gone = anchor_gone(es, anchored.ab, kc);
+        es.anchor_uses.push(AnchorUse { ab: anchored.ab, c: c, clip: kc, gone: gone });
+        unseen = unseen || gone;
+    }
+    let spot = lb_garea(es, es.boxes[c]);
+    es.gabs[spot].unseen = unseen;
+    es.gabs[spot].follow_x = if anchored.follow_x { anchored.now.x } else { 0.0 };
+    es.gabs[spot].follow_y = if anchored.follow_y { anchored.now.y } else { 0.0 };
     // An anchor() inset is indefinite until fallback selection. Project
     // only after confirming both axes now have resolved insets.
     if split < 0 && cb >= 0 && paired_x && paired_y && es.boxes[cb].kind == BX_BLOCK &&
@@ -2458,7 +2753,12 @@ recursive fn place_abs(es: Es&, c: i64, ox0: f64, oy0: f64, cb0: i64, aclip: i64
     if cb >= 0 && kc > 0 && bx_sl_n(es, c) > 1 && !fixed {
         kc = positioned_clip(es, c, cb, kc, nx);
     }
-    let mr, mb = place(es, c, nx, ny, kc, kc, kcb, alpha);
+    // It is as if nothing in it were there to see, or to hit.
+    let shown = if unseen { clip_with(es, kc, nx, ny, nx, ny) } else { kc };
+    let fclip = es.fclip;
+    if unseen { es.fclip = shown; }
+    let mr, mb = place(es, c, nx, ny, shown, shown, kcb, alpha);
+    es.fclip = fclip;
     if escaped {
         es.escaped_extents.push(ScrollExtent { clip: kc, left: es.ext_l, top: es.ext_t, right: mr, bottom: mb });
         es.ext_l = left; es.ext_t = top;
@@ -2557,28 +2857,33 @@ fn position_select(es: Es&, c: i64, kcb: i64, cst: i64, def_ab: i64, outer: Rect
         rank_positions(ranks);
     }
     var selected = if last == 0 && order != 0 { ranks[0].index } else { last };
+    // Each option has its own minimum and maximum sizes, which a kept
+    // layout doesn't know of.
+    if options.len > 1 { bx_set_lw(es, c, -1.0); }
     var pos, fit, paired_x, paired_y = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[selected], selected != 0);
     if !fit && options.len > 1 {
         for n in options.len {
             let i = if order == 0 { n } else { ranks[n].index };
             if i == selected { continue; }
+            bx_set_lw(es, c, -1.0);
             let z, ok, px, py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[i], i != 0);
             if ok { pos = z; paired_x = px; paired_y = py; selected = i; fit = true; break; }
         }
         if !fit {
             selected = last;
+            bx_set_lw(es, c, -1.0);
             let z, _ok, px, py = position_box(es, c, kcb, cst, def_ab, outer, ox, oy, acol, arow, options[last], last != 0);
             pos = z; paired_x = px; paired_y = py;
         }
     }
     if options.len > 1 || es.try_last.contains(key) {
-        es.try_pending.push(TryResult { key: key, doc: es.doc, list: list, choice: selected, body: options[selected].body, order: order });
+        es.try_pending.push(TryResult { key: key, doc: es.doc, list: list, choice: selected, body: options[selected].body, order: order, entry: options[selected].entry });
     }
     return pos, paired_x, paired_y;
 }
 // Resolve margins after sizing as well as before it. Laying out the
 // subtree can restore the box edges from the original declarations.
-fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f64, ch: f64, rtl: bool, opt: PositionOption, values: PositionValues) -> bool[4] {
+fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f64, ch: f64, opt: PositionOption, values: PositionValues) -> bool[4] {
     var auto = [false;4];
     if es.boxes[c].anon { return auto; }
     let x = es.boxes[c];
@@ -2591,7 +2896,7 @@ fn position_margins(es: Es&, c: i64, st: i64, kcb: i64, x0: f64, y0: f64, cw: f6
         auto[i] = if override { v.k == CV_KW && v.s == W_AUTO } else { margin_auto(es, c, prop) };
         var px = margins[j];
         if v.k == CV_ANCHOR {
-            let mv, bad, _s = anchor_eval_len(es, c, kcb, st, prop, v, cw, x0, y0, cw, ch, rtl);
+            let mv, bad, _s = anchor_eval_len(es, c, kcb, st, prop, v, cw, x0, y0, cw, ch);
             px = if bad { 0.0 } else { mv };
         } else if override {
             let mv, _bad = anchor_resolve_cval(es, st, v, cw);
@@ -2650,6 +2955,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         let name, scope = anchor_default_name(es, st);
         def_ab = anchor_find_box(es, c, name, scope, kcb);
     }
+    anchor_begin(es, def_ab, c, kcb);
     let swap = opt.source[0] == X_LEFT || opt.source[0] == X_RIGHT;
     let flip_x = opt.source[3] == X_RIGHT || opt.source[3] == X_BOTTOM;
     let flip_y = opt.source[0] == X_RIGHT || opt.source[0] == X_BOTTOM;
@@ -2660,8 +2966,8 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     let normal_x = ax.how == W_AUTO || ax.how == W_NORMAL;
     let normal_y = ay.how == W_AUTO || ay.how == W_NORMAL;
     if def_ab < 0 {
-        if ax.how >= 0 && str_eq_ascii(es, ax.how, "anchor-center") { ax.how = W_CENTER; }
-        if ay.how >= 0 && str_eq_ascii(es, ay.how, "anchor-center") { ay.how = W_CENTER; }
+        if ax.how >= 0 && str_eq_ascii(es, ax.how, "anchor-center") { ax.how = W_CENTER; es.anchoring.missing = true; }
+        if ay.how >= 0 && str_eq_ascii(es, ay.how, "anchor-center") { ay.how = W_CENTER; es.anchoring.missing = true; }
     }
     let value = if values.area >= 0 { values.area } else if has_pa { es.cvars[pa_vi].val as i64 } else { -1 };
     var pa = if def_ab >= 0 && value >= 0 { anchor_area(es, value, st, cst) } else { AnchorArea {} };
@@ -2670,26 +2976,26 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         pa.x = flip_area(if swap { region.y } else { region.x }, flip_x);
         pa.y = flip_area(if swap { region.x } else { region.y }, flip_y);
     }
+    if def_ab < 0 && value >= 0 { es.anchoring.missing = true; }
+    if def_ab >= 0 && own.out == 3 {
+        // The whole area that scrolls contains a box with an anchor.
+        let scroll = anchor_scroll_rect(es, kcb, outer);
+        x0 = scroll.x; y0 = scroll.y; cw = scroll.w; ch = scroll.h;
+    }
     if pa.active {
-        let ab = es.boxes[def_ab];
-        if own.out == 3 {
-            let scroll = anchor_scroll_rect(es, kcb, outer);
-            x0 = scroll.x; y0 = scroll.y; cw = scroll.w; ch = scroll.h;
-        }
-        let px, pw = area_interval(pa.x, x0, cw, ab.ax, ab.w);
-        let py, ph = area_interval(pa.y, y0, ch, ab.ay, ab.h);
+        let ab = anchor_rect(es, def_ab, c, kcb, true, true);
+        let px, pw = area_interval(pa.x, x0, cw, ab.x, ab.w);
+        let py, ph = area_interval(pa.y, y0, ch, ab.y, ab.h);
         x0 = px; cw = pw; y0 = py; ch = ph;
         ax = area_axis(ax, pa.x);
         ay = area_axis(ay, pa.y);
     }
     // Margins and padding use the containing block's inline axis.
     let inline_size = if cst >= 0 && writing_axis(s_kw(es, cst, X_WRITING_MODE)) != 0 { ch } else { cw };
-    var rtl = false;
-    if kcb >= 0 { rtl = is_rtl(es, kcb); } else if es.root_box >= 0 { rtl = is_rtl(es, es.root_box); }
-    var l, la = place_inset(es, c, kcb, st, X_LEFT, x0, y0, cw, ch, rtl, opt, values);
-    var r, ra = place_inset(es, c, kcb, st, X_RIGHT, x0, y0, cw, ch, rtl, opt, values);
-    var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, rtl, opt, values);
-    var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, rtl, opt, values);
+    var l, la = place_inset(es, c, kcb, st, X_LEFT, x0, y0, cw, ch, opt, values);
+    var r, ra = place_inset(es, c, kcb, st, X_RIGHT, x0, y0, cw, ch, opt, values);
+    var t, ta = place_inset(es, c, kcb, st, X_TOP, x0, y0, cw, ch, opt, values);
+    var d, ba = place_inset(es, c, kcb, st, X_BOTTOM, x0, y0, cw, ch, opt, values);
     let explicit_insets = (if ta { 0 } else { 1 }) + (if ra { 0 } else { 2 }) +
         (if ba { 0 } else { 4 }) + (if la { 0 } else { 8 });
     if measure {
@@ -2702,7 +3008,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         return Rect { x: x0 + l, y: y0 + t, w: cw - l - r, h: ch - t - d }, false, false, false;
     }
     box_edges(es, c, inline_size);
-    let _ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, rtl, opt, values);
+    let _ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, opt, values);
     if pa.active {
         // With normal alignment a single specified inset pins that
         // edge. Explicit alignment uses the whole remaining interval.
@@ -2750,8 +3056,12 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     let at = es.styles[st].values;
     let row = at / NX;
     var saved = [CVal {};6];
-    if used_try {
-        for i in 6 { saved[i] = sv(es, st, X_WIDTH + i); }
+    var installs = used_try;
+    for i in 6 {
+        saved[i] = sv(es, st, X_WIDTH + i);
+        if saved[i].k == CV_ANCHOR { installs = true; }
+    }
+    if installs {
         for i in 6 {
             let from = if swap { i ^ 1 } else { i };
             var v = values.sizes[from];
@@ -2764,7 +3074,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
             // Keep the computed anchor size before min/max constraints apply.
             if v.k == CV_ANCHOR {
                 let base = if i % 2 == 0 { cw } else { ch };
-                let px, invalid, _sub = anchor_eval_len(es, c, kcb, st, X_WIDTH + i, v, base, x0, y0, cw, ch, rtl, false, swap);
+                let px, invalid, _sub = anchor_eval_len(es, c, kcb, st, X_WIDTH + i, v, base, x0, y0, cw, ch, false, swap);
                 v = if invalid { cv_kw(if i >= 4 { W_NONE } else { W_AUTO }) } else { cv_px(px) };
             }
             es.cvals[at + X_WIDTH + i] = v;
@@ -2782,27 +3092,12 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         es.fill_h = max(0.0, es.fill_h);
         es.fill_box = c;
     }
-    let vw_a = sv(es, st, X_WIDTH);
-    var w = if vw_a.k == CV_ANCHOR {
-        let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_WIDTH, vw_a, cw, x0, y0, cw, ch, rtl);
-        if abad { -1.0 } else if border_sized(es, c) { av } else { av + hedge(es, c) }
-    } else { width_prop(es, c, X_WIDTH, cw) };
+    var w = width_prop(es, c, X_WIDTH, cw);
     let auto_w = w < 0.0 && width_keyword(es, c, cw) < 0.0;
-    let vh_a = sv(es, st, X_HEIGHT);
-    var h = if vh_a.k == CV_ANCHOR {
-        let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_HEIGHT, vh_a, ch, x0, y0, cw, ch, rtl);
-        if abad { -1.0 } else if border_sized(es, c) { av } else { av + vedge(es, c) }
-    } else { height_prop(es, c, X_HEIGHT, ch) };
+    var h = height_prop(es, c, X_HEIGHT, ch);
     let auto_h = h < 0.0;
-    // Resolve anchor-size() min/max constraints if present.
-    var amin_w = -1.0; var amax_w = -1.0; var amin_h = -1.0; var amax_h = -1.0;
-    if sv(es, st, X_MIN_WIDTH).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MIN_WIDTH, sv(es, st, X_MIN_WIDTH), cw, x0, y0, cw, ch, rtl); if !abad { amin_w = if border_sized(es, c) { av } else { av + hedge(es, c) }; } }
-    if sv(es, st, X_MAX_WIDTH).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MAX_WIDTH, sv(es, st, X_MAX_WIDTH), cw, x0, y0, cw, ch, rtl); if !abad { amax_w = if border_sized(es, c) { av } else { av + hedge(es, c) }; } }
-    if sv(es, st, X_MIN_HEIGHT).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MIN_HEIGHT, sv(es, st, X_MIN_HEIGHT), ch, x0, y0, cw, ch, rtl); if !abad { amin_h = if border_sized(es, c) { av } else { av + vedge(es, c) }; } }
-    if sv(es, st, X_MAX_HEIGHT).k == CV_ANCHOR { let av, abad, _s = anchor_eval_len(es, c, kcb, st, X_MAX_HEIGHT, sv(es, st, X_MAX_HEIGHT), ch, x0, y0, cw, ch, rtl); if !abad { amax_h = if border_sized(es, c) { av } else { av + vedge(es, c) }; } }
     if !auto_h { h = clamp_h(es, c, h, ch); }
     else if !ta && !ba && !whole && (x.kind != BX_TABLE || al == W_STRETCH) && a_fills && !fits_height(es, st) && !(ratio && (!auto_w || !la && !ra && j_fills)) { h = clamp_h(es, c, ch - t - d - lb_mt(es, x) - lb_mb(es, x), ch); }
-    if h >= 0.0 { if amax_h >= 0.0 { h = min(h, amax_h); } if amin_h >= 0.0 { h = max(h, amin_h); } }
     var lay_ch = ch;
     if center_y && auto_h && vertical_context(es, c) {
         lay_ch = max(0.0, ch - t - d);
@@ -2849,8 +3144,6 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     if x.kind == BX_TABLE && auto_w && js == W_STRETCH && !la && !ra && !vertical_context(es, c) {
         w = max(w, table_least(es, c));
     }
-    if amax_w >= 0.0 { w = min(w, amax_w); }
-    if amin_w >= 0.0 { w = max(w, amin_w); }
     let max_hk = s_kw(es, st, X_MAX_HEIGHT);
     let min_hk = s_kw(es, st, X_MIN_HEIGHT);
     let fit_max_h = max_hk == W_FIT_CONTENT || max_hk == W_MIN_CONTENT || max_hk == W_MAX_CONTENT;
@@ -2863,37 +3156,37 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         if fit_max_h { h = min(h, nat_h); }
         if fit_min_h || table_stretch { h = max(h, nat_h); }
         h = clamp_h(es, c, h, ch);
-        if amax_h >= 0.0 { h = min(h, amax_h); }
-        if amin_h >= 0.0 { h = max(h, amin_h); }
     }
     lay(es, c, w, h, lay_ch);
     es.fill_box = old_fill;
     es.fill_w = old_fill_w;
     es.fill_h = old_fill_h;
     h = es.boxes[c].h;
-    if amax_h >= 0.0 && h > amax_h { h = amax_h; es.boxes[c].h = h; }
-    if amin_h >= 0.0 && h < amin_h { h = amin_h; es.boxes[c].h = h; }
     box_edges(es, c, inline_size);
-    let ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, rtl, opt, values);
+    let ma = position_margins(es, c, st, kcb, x0, y0, cw, ch, opt, values);
     x = es.boxes[c];
     // Safety is measured against the original containing block. Align
     // freely inside the reduced area, then limit overflow only once.
     var xalign = ax; var yalign = ay;
+    // Beside an anchor, automatic margins are zero.
+    var given = ma;
+    if zero_x { given[1] = false; given[3] = false; }
+    if zero_y { given[0] = false; given[2] = false; }
     if pa.active { xalign.overflow = 2.0; yalign.overflow = 2.0; }
-    var nx, ny = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, xalign, yalign, j_fills, a_fills, ma);
+    var nx, ny = abs_coords(es, c, x0, y0, cw, ch, ox, oy, w, h, l, r, t, d, la, ra, ta, ba, acol, arow, xalign, yalign, j_fills, a_fills, given);
     if pa.active {
-        let ab = es.boxes[def_ab];
+        let ab = anchor_rect(es, def_ab, c, kcb, true, true);
         // A single non-auto inset with normal alignment already pinned
         // this axis in abs_coords. Only center an unpinned full span.
-        if pa.x == 3 && ax.how == W_CENTER && la == ra { nx = ab.ax + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
-        if pa.y == 3 && ay.how == W_CENTER && ta == ba { ny = ab.ay + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
-        nx = area_safe(nx, ax, min(outer.x, ab.ax) + lb_ml(es, x), max(outer.x + outer.w, ab.ax + ab.w) - w - lb_mr(es, x));
-        ny = area_safe(ny, ay, min(outer.y, ab.ay) + lb_mt(es, x), max(outer.y + outer.h, ab.ay + ab.h) - h - lb_mb(es, x));
+        if pa.x == 3 && ax.how == W_CENTER && la == ra { nx = ab.x + (ab.w - w + lb_ml(es, x) - lb_mr(es, x)) / 2.0; }
+        if pa.y == 3 && ay.how == W_CENTER && ta == ba { ny = ab.y + (ab.h - h + lb_mt(es, x) - lb_mb(es, x)) / 2.0; }
+        nx = area_safe(nx, ax, min(outer.x, ab.x) + lb_ml(es, x), max(outer.x + outer.w, ab.x + ab.w) - w - lb_mr(es, x));
+        ny = area_safe(ny, ay, min(outer.y, ab.y) + lb_mt(es, x), max(outer.y + outer.h, ab.y + ab.h) - h - lb_mb(es, x));
     }
     if center_x || center_y {
-        let ab = es.boxes[def_ab];
-        if center_x { nx = anchor_center_pos(ax, ab.ax + ab.w / 2.0, x0, cw, w, l, r, lb_ml(es, x), lb_mr(es, x)); }
-        if center_y { ny = anchor_center_pos(ay, ab.ay + ab.h / 2.0, y0, ch, h, t, d, lb_mt(es, x), lb_mb(es, x)); }
+        let ab = anchor_rect(es, def_ab, c, kcb, center_x, center_y);
+        if center_x { nx = anchor_center_pos(ax, ab.x + ab.w / 2.0, x0, cw, w, l, r, lb_ml(es, x), lb_mr(es, x)); }
+        if center_y { ny = anchor_center_pos(ay, ab.y + ab.h / 2.0, y0, ch, h, t, d, lb_mt(es, x), lb_mb(es, x)); }
     }
     // Persist used auto margins after abs_coords and @position-try resolution
     // so abs_coords sees unmodified auto margins while getComputedStyle sees used values.
@@ -2948,14 +3241,16 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
         let start = es.gabs[area].trial;
         for i in 6 {
             es.try_values[start + i] = sv(es, st, X_WIDTH + i);
-            es.cvals[at + X_WIDTH + i] = saved[i];
         }
-        if row < style_row_cache.len { style_row_cache[row].lgen = style_row_gen - 1; }
         for i in 4 {
             let src = opt.source[i];
             let v = values.inset[src - X_TOP];
             es.try_values[start + X_TOP - X_WIDTH + i] = if v.k != 0 { v } else { sv(es, st, src) };
         }
+    }
+    if installs {
+        for i in 6 { es.cvals[at + X_WIDTH + i] = saved[i]; }
+        if row < style_row_cache.len { style_row_cache[row].lgen = style_row_gen - 1; }
     }
     es.gabs[area].left = if la { if zero_x { 0.0 } else { nx - x0 - lb_ml(es, x) } } else { l };
     es.gabs[area].right = if ra { if zero_x { 0.0 } else { x0 + cw - nx - w - lb_mr(es, x) } } else { r };
@@ -2966,6 +3261,7 @@ recursive fn position_box(es: Es&, c: i64, kcb: i64, cst: i64, base_anchor: i64,
     let fit = (la || ra || w + lb_ml(es, x) + lb_mr(es, x) <= cw - l - r + 0.01) &&
         (ta || ba || h + lb_mt(es, x) + lb_mb(es, x) <= ch - t - d + 0.01) &&
         place_abs_check_fit(nx - lb_ml(es, x), ny - lb_mt(es, x), w + lb_ml(es, x) + lb_mr(es, x), h + lb_mt(es, x) + lb_mb(es, x), x0, y0, cw, ch);
+    es.anchoring.over = !fit;
     if values.anchor >= 0 {
         es.styles[st].vars = old_vars;
         if es.cvars.len == mark + 1 { es.cvars.resize(mark); }

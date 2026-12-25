@@ -439,6 +439,20 @@ tag(CSSFontFeatureValuesMap, 'CSSFontFeatureValuesMap');
 class CSSFontFeatureValuesRule extends CSSRule { get fontFamily() { return this[RU].family; } set fontFamily(v) { this[RU].family = str(v); } }
 for (const k in FEATURES) Object.defineProperty(CSSFontFeatureValuesRule.prototype, FEATURES[k], { get() { return this[RU].maps[k]; }, enumerable: true, configurable: true });
 tag(CSSFontFeatureValuesRule, 'CSSFontFeatureValuesRule');
+// What @position-try takes, with each side and size also in its logical forms.
+const TRY_NAMES = ['position-anchor', 'position-area', 'place-self', 'align-self', 'justify-self', 'inset', 'margin'];
+for (const side of ['top', 'right', 'bottom', 'left', 'block', 'block-start', 'block-end', 'inline', 'inline-start', 'inline-end'])
+  TRY_NAMES.push(/^[bi][ln]/.test(side) ? `inset-${side}` : side, `margin-${side}`);
+for (const size of ['width', 'height', 'block-size', 'inline-size']) TRY_NAMES.push(size, `min-${size}`, `max-${size}`);
+const TRY_SET = new Set(TRY_NAMES);
+class CSSPositionTryDescriptors extends CSSStyleDeclaration {}
+for (const prop of TRY_NAMES) for (const name of new Set([prop.replace(/-(.)/g, (_, c) => c.toUpperCase()), prop]))
+  Object.defineProperty(CSSPositionTryDescriptors.prototype, name, {
+    configurable: true, enumerable: true,
+    get() { return this[SD].get(prop); },
+    set(v) { this[SD].set(prop, v === null ? '' : str(v), false); },
+  });
+tag(CSSPositionTryDescriptors, 'CSSPositionTryDescriptors');
 class CSSPositionTryRule extends CSSRule { get name() { return this[RU].name; } get style() { return this[RU].style(); } set style(v) { this[RU].style().cssText = v; } }
 tag(CSSPositionTryRule, 'CSSPositionTryRule');
 class CSSViewTransitionRule extends CSSRule { get navigation() { return this[RU].decls.get('navigation') || ''; } get types() { const v = this[RU].decls.get('types'); return Object.freeze(v && v !== 'none' ? CSSV.tokenize(v).filter(t => t.t === 'i').map(t => t.v) : []); } }
@@ -465,7 +479,7 @@ tag(CSSFunctionRule, 'CSSFunctionRule');
 const newRule = (C, data) => { const r = Object.create(C.prototype); hide(r, RU, data); return r; };
 // The declarations of a rule: read when wanted.
 const BARRED = [[() => CSSKeyframeRule, /^animation-(?!timing-function|composition)/], [() => CSSPageRule, /^(?:transform|animation-.*)$/]];
-const declared = (r, map, C) => { const d = r[RU]; d.decls = map; let s = null; d.style = () => s || (s = makeStyle(blockData(() => d.decls, m => { for (const [c, p] of BARRED) if (r instanceof c()) for (const n of [...m.keys()]) if (p.test(n)) m.delete(n); d.decls = m; ruleChanged(r); }, { rule: r }), C)); };
+const declared = (r, map, C, own) => { const d = r[RU]; d.decls = map; let s = null; d.style = () => s || (s = makeStyle(blockData(() => d.decls, m => { for (const [c, p] of BARRED) if (r instanceof c()) for (const n of [...m.keys()]) if (p.test(n)) m.delete(n); d.decls = m; ruleChanged(r); }, { rule: r, ...own }), C)); };
 const namespaces = r => { const s = r && (r instanceof CSSStyleSheet ? r : sheetOfRule(r)), set = new Map(); if (s) for (const x of s[SH].rules || []) if (x instanceof CSSNamespaceRule) set.set(x[RU].prefix, x[RU].uri); return set; };
 // Splits text into statements: [prelude, block or null] each.
 const statements = (text, each) => {
@@ -822,7 +836,7 @@ const makeRule = (head, body, parent, sheet, before) => {
       if (body === null || !T.length) return null;
       let i = 0, cname = '';
       if (T[0].t === 'i' && T[0].l !== 'not') { if (/^(none|and|or|inherit|initial|unset|revert|revert-layer|default)$/.test(T[0].l)) return null; cname = CSSV.idText(T[0].v); i = 1; }
-      const q = i < T.length ? containerQuery(T.slice(i)) : '';
+      const q = i < T.length ? containerQuery(T.slice(i), prelude) : '';
       if (q === null || (!cname && !q)) return null;
       return fill(newRule(CSSContainerRule, { ...base, cname, query: q, cond: () => [cname, q].filter(Boolean).join(' '), text: groupText(d => `@container ${d.cond()}`) }));
     }
@@ -929,11 +943,14 @@ const makeRule = (head, body, parent, sheet, before) => {
       return newRule(CSSFontFeatureValuesRule, { ...base, type: 14, family: raw(), maps, text() { let o = ''; for (const k in FEATURES) { const m = maps[k][FV]; if (m.size) o += `  @${k} {\n${[...m].map(([n, v]) => `    ${CSSV.idText(n)}: ${v.join(' ')};\n`).join('')}  }\n`; } return `@font-feature-values ${this.family} {\n${o}}`; } }); }
     case 'position-try': {
       if (body === null || T.length !== 1 || T[0].t !== 'i' || !/^--/.test(T[0].v)) return null;
-      const TRY_ALLOWED = /^(?:top|right|bottom|left|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|position-area|position-anchor|margin(?:-(?:top|right|bottom|left|(?:block|inline)(?:-(?:start|end))?))?|(?:min-|max-)?(?:width|height|block-size|inline-size)|justify-self|align-self|place-self)$/;
-      const r = newRule(CSSPositionTryRule, { ...base, name: T[0].v, text() { return `@position-try ${CSSV.idText(this.name)}${styleText2(this)}`; } });
-      const map = new Map();
-      DECLS.split(body, (n, v, imp) => { if (!imp && TRY_ALLOWED.test(n)) DECLS.declare(map, n, v, false, true); });
-      declared(r, map);
+      const r = newRule(CSSPositionTryRule, { ...base, name: CSSV.idText(T[0].v), text() { return `@position-try ${this.name}${styleText2(this)}`; } });
+      const read = text => {
+        const map = new Map();
+        DECLS.split(text, (n, v, imp) => { if (!imp && TRY_SET.has(DECLS.propName(n))) DECLS.declare(map, DECLS.propName(n), v, false, true); });
+        return map;
+      };
+      const own = k => { const n = DECLS.propName(k); return TRY_SET.has(n) ? n : null; };
+      declared(r, read(body), CSSPositionTryDescriptors, { name: own, takes: p => TRY_SET.has(p), setText(v) { r[RU].decls = read(v); ruleChanged(r); } });
       return r;
     }
     case 'view-transition': { if (body === null || T.length) return null; return newRule(CSSViewTransitionRule, { ...base, decls: descriptors('view-transition', body), text() { return descText('@view-transition', this.decls); } }); }
@@ -957,39 +974,39 @@ const makeRule = (head, body, parent, sheet, before) => {
   if (parent && parent instanceof CSSPageRule && MARGINS.test(name) && body !== null) { const r = newRule(CSSMarginRule, { ...base, type: 9, name, text() { return `@${name}${styleText2(this)}`; } }); declared(r, DECLS.read(body)); return r; }
   return null;
 };
-// A container query's canonical text, or null.
+// The canonical text of what anchored() asks, or null.
 const anchoredCond = A => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
   const feat = F => {
-    if (!F.length || F[0].t !== 'i' || F[0].l !== 'fallback') return false;
-    if (F.length === 1) return true;
-    if (F[1].t !== 'c' || F[1].v !== ':' || F.length < 3) return false;
+    if (!F.length || !IS(F[0], 'fallback')) return null;
+    if (F.length === 1) return 'fallback';
+    if (F[1].t !== 'c' || F[1].v !== ':' || F.length < 3) return null;
     const val = F.slice(2);
-    return val.length === 1 && val[0].t === 'i' && val[0].l === 'none' || CSSV.matchAll(CSSV.compile('<dashed-ident> || <try-tactic> | <area>'), val) !== null;
+    if (!(val.length === 1 && IS(val[0], 'none')) && CSSV.matchAll(CSSV.compile('<dashed-ident> || <try-tactic> | <area>'), val) === null) return null;
+    return 'fallback: ' + val.map(t => t.v.startsWith('--') ? CSSV.tokText(t) : t.l).join(' ');
   };
   const one = t => {
-    if (!t || t.t !== '(' || !t.a.length) return false;
-    if (t.a[0].t === '(' || IS(t.a[0], 'not')) return expr(t.a);
-    return feat(t.a);
+    if (!t || t.t !== '(' || !t.a.length) return null;
+    const c = t.a[0].t === '(' || IS(t.a[0], 'not') ? expr(t.a) : feat(t.a);
+    return c === null ? null : `(${c})`;
   };
   const expr = B => {
-    if (!B.length) return false;
-    if (IS(B[0], 'not')) return B.length === 2 && one(B[1]);
-    if (B[0].t === 'i' && B[0].l === 'fallback') return feat(B);
-    if (!one(B[0])) return false;
-    let op = '';
+    if (!B.length) return null;
+    if (IS(B[0], 'not')) { const c = B.length === 2 ? one(B[1]) : null; return c === null ? null : `not ${c}`; }
+    if (IS(B[0], 'fallback')) return feat(B);
+    const out = [one(B[0])];
     for (let i = 1; i < B.length; i += 2) {
-      if ((!IS(B[i], 'and') && !IS(B[i], 'or')) || (op && op !== B[i].l)) return false;
-      op = B[i].l;
-      if (!one(B[i + 1])) return false;
+      if ((!IS(B[i], 'and') && !IS(B[i], 'or')) || (i > 1 && out[1] !== B[i].l)) return null;
+      out.push(B[i].l, one(B[i + 1]));
     }
-    return true;
+    return out.includes(null) ? null : out.join(' ');
   };
   return expr(A);
 };
-const containerQuery = T => {
+// A container query's canonical text, or null.
+const containerQuery = (T, written) => {
   const IS = (t, w) => t && t.t === 'i' && t.l === w;
-  const one = t => { if (!t) return null; if (t.t === 'f') { const low = t.l; if (low === 'anchored') return anchoredCond(t.a) ? `anchored(${CSSV.rawText(t.a)})` : CSSV.tokText(t); return /^(?:style|scroll-state|font-tech|font-format)$/.test(low) ? `${low}(${CSSV.rawText(t.a)})` : CSSV.tokText(t); } if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
+  const one = t => { if (!t) return null; if (t.t === 'f') { const low = t.l; if (low === 'anchored') { const c = anchoredCond(t.a); return c === null ? written.slice(t.s, t.e) : `anchored(${c})`; } return /^(?:style|scroll-state|font-tech|font-format)$/.test(low) ? `${low}(${CSSV.rawText(t.a)})` : CSSV.tokText(t); } if (t.t !== '(' || !t.a.length) return null; if (t.a[0].t === '(' || t.a[0].t === 'f' || IS(t.a[0], 'not')) { const c = cond(t.a); return c === null ? `(${CSSV.rawText(t.a)})` : `(${c})`; } const c = mediaQuery([t]); return c === null ? `(${CSSV.rawText(t.a)})` : c; };
   const cond = A => { if (IS(A[0], 'not')) { const x = A.length === 2 ? one(A[1]) : null; return x === null ? null : `not ${x}`; } const out = [one(A[0])]; let op = ''; for (let i = 1; i < A.length; i += 2) { if ((!IS(A[i], 'and') && !IS(A[i], 'or')) || (op && op !== A[i].l)) return null; op = A[i].l; out.push(op, one(A[i + 1])); } return out.includes(null) ? null : out.join(' '); };
   return cond(T);
 };
