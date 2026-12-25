@@ -82,6 +82,9 @@ try {
   await load('<details><summary>A</summary><details open><summary>B</summary>in</details></details>after');
   check('closed around an open one', await ev(() => [document.body.innerText, document.querySelectorAll('details')[1].checkVisibility()]), ['A\nafter', false]);
 
+  await load('<style>details{display:inline-block}</style><details><summary>A</summary>in<p>side</p></details><details open><summary>B</summary>seen</details>');
+  check('closed and inline: what is in it is no text', await ev(() => [document.body.innerText.includes('in'), document.body.innerText.includes('side'), document.body.innerText.includes('seen')]), [false, false, true]);
+
   // Toggle events and names.
   await load('<script>window.seen = [];const hear = e => seen.push(e.target.id + e.oldState[0] + e.newState[0])</script><details id=p open ontoggle="hear(event)">x</details>');
   await later(50);

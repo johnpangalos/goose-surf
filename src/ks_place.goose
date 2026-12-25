@@ -5379,10 +5379,11 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
             }
             let mark = es.units.len;
             var sub = InnerT { u0: mark, in_select: t.in_select, a_lang: t.a_lang, a_xml: t.a_xml };
-            var c: i64 = d.first;
+            let shut = details_closed(es, n);
+            var c: i64 = if shut { details_summary(es, n) } else { d.first };
             while c >= 0 {
                 inner_walk(es, c, kst, sub);
-                c = es.nodes[c].next;
+                c = if shut { -1 } else { es.nodes[c].next };
             }
             if es.units.len > mark && mark > t.u0 && t.nl > 0 {
                 let add = t.nl;
@@ -5419,15 +5420,9 @@ recursive fn inner_walk(es: Es&, n: i64, st: i64, t: InnerT&) {
         else if d.name == A_OPTION { t.in_select = 0; }
     }
     if d.kind == NK_ELEMENT && disp == W_TABLE { t.has_row = false; }
-    if !es.inner_sel && d.kind == NK_ELEMENT && d.ns == 0 && d.name == A_DETAILS && nd_picker(es, n) >= 0 && hides_inside(es, nd_picker(es, n), false) {
-        var c: i64 = d.first;
-        while c >= 0 {
-            if es.nodes[c].kind == NK_ELEMENT && es.nodes[c].ns == 0 && es.nodes[c].name == A_SUMMARY {
-                inner_walk(es, c, kst, t);
-                break;
-            }
-            c = es.nodes[c].next;
-        }
+    if !es.inner_sel && details_closed(es, n) {
+        let sum = details_summary(es, n);
+        if sum >= 0 { inner_walk(es, sum, kst, t); }
     } else {
         var c: i64 = d.first;
         if es.inner_sel {
@@ -5464,7 +5459,7 @@ fn inner_text(es: Es&, n: i64) -> i64 {
         else if es.nodes[n].name == A_OPTGROUP && es.nodes[n].parent >= 0 && is_el(es, es.nodes[n].parent, A_SELECT) { t.in_select = 2; }
     }
     var c = es.nodes[n].first;
-    let shut = is_details(es, n) && hides_inside(es, nd_picker(es, n), false);
+    let shut = details_closed(es, n);
     while c >= 0 {
         if shut && c != details_summary(es, n) { c = es.nodes[c].next; continue; }
         inner_walk(es, c, st, t);

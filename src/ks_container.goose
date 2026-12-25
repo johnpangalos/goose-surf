@@ -164,6 +164,12 @@ fn details_summary(es: const Es&, n: i64) -> i64 {
     while c >= 0 && !is_el(es, c, A_SUMMARY) { c = es.nodes[c].next; }
     return c;
 }
+// Does it hide all but its summary?
+fn details_closed(es: Es&, n: i64) -> bool {
+    if es.nodes[n].kind != NK_ELEMENT || !is_details(es, n) { return false; }
+    let inside = nd_picker(es, n);
+    return inside >= 0 && hides_inside(es, inside, false);
+}
 fn details_make(es: Es&, n: i64) {
     if nd_picker(es, n) >= 0 { return; }
     es.any_details = true;
