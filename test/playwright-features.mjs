@@ -1498,6 +1498,19 @@ T.garbageInTask = async ({page,context}) => {
   assert.ok((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes<8e6);
 };
 
+// Large arrays keep their room to grow when memory is freed inside the task.
+// Otherwise nearly every new element doubles one and frees memory again.
+T.arraysInTask = async ({page}) => {
+  const got = await page.evaluate(() => {
+    const t = performance.now(), a = [], b = [];
+    let q = 0;
+    for (let i = 0; i < 5e6; i++) { a.push(i); const o = {i}; q += o.i & 1; }
+    for (let i = 0; i < 2e6; i++) { a.push(i); b.push(i / 2); }
+    return [a.length, b.length, q, a[4999999], b[1999999], performance.now() - t < 12000];
+  });
+  assert.deepEqual(got, [7000000, 2000000, 2500000, 4999999, 999999.5, true]);
+};
+
 // The same for functions that are called again and again, or call themselves.
 T.garbageInCalls = async ({page}) => {
   const parts=[

@@ -377,8 +377,12 @@ fn gc_text(es: Es&) {
     es.gc_drop.resize((es.units.len + 63) / 64, 0);
     // Concatenation can leave a series of overlapping prefixes. The
     // bit for each code unit only has to change once per pass.
+    // Long ones can alternate with short ones from elsewhere, so they have
+    // their own range.
     var lo: i64 = 0;
     var hi: i64 = 0;
+    var long_lo: i64 = 0;
+    var long_hi: i64 = 0;
     var drop_min: i64 = es.units.len;
     for id in es.gc_candidates {
         if es.gc_strings[id] {
@@ -395,7 +399,8 @@ fn gc_text(es: Es&) {
             if s.atom == id { gc_unlink_atom(es, id); }
             if s.len > 0 {
                 if s.start < drop_min { drop_min = s.start; }
-                lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, true);
+                if s.len >= 1024 { long_lo, long_hi = gc_union(es, long_lo, long_hi, s.start, s.start + s.len, true); }
+                else { lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, true); }
             }
             es.strs[id] = Str { start: 0, len: 0, chain: TEXT_FREE };
             es.gc_text_free.push(id);
@@ -458,6 +463,8 @@ fn gc_text(es: Es&) {
     if drop_min < es.units.len {
         lo = 0;
         hi = 0;
+        long_lo = 0;
+        long_hi = 0;
         // Most of a long table can be free slots. Walk it once.
         var moved: i32[>..] = [];
         for id in es.strs.len {
@@ -465,7 +472,8 @@ fn gc_text(es: Es&) {
             let len = es.strs[id].len;
             if len == 0 { if start != 0 { es.strs[id].start = 0; } continue; }
             if start + len > drop_min {
-                lo, hi = gc_union(es, lo, hi, start, start + len, false);
+                if len >= 1024 { long_lo, long_hi = gc_union(es, long_lo, long_hi, start, start + len, false); }
+                else { lo, hi = gc_union(es, lo, hi, start, start + len, false); }
                 moved.push(id as i32);
             }
         }
@@ -1787,12 +1795,18 @@ fn gc_sweep(es: Es&) {
             let id = es.gc_index[start - base_el];
             if id < 0 { continue; }
             let len = min(es.objs[id].el_len as i64, es.objs[id].el_cap as i64);
+            // A running script may be filling a large array. Without its
+            // spare room the next element would double it again, and that
+            // alone can be enough for the next collection.
+            let cap: i64 = es.objs[id].el_cap;
+            let keep = if es.gc_pinned && len >= 512 && cap <= len * 2 { cap } else { len };
             if n != start {
                 es.objs[id].el_start = n as u32;
                 for i in len { es.els[n + i] = es.els[start + i]; }
+                for i in len..keep { es.els[n + i] = PV_HOLE; }
             }
-            if es.objs[id].el_cap != len { es.objs[id].el_cap = len as u32; }
-            n += len;
+            if cap != keep { es.objs[id].el_cap = keep as u32; }
+            n += keep;
         }
         es.els.resize(n);
     }
