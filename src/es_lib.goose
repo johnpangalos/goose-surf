@@ -1506,7 +1506,7 @@ fn function_source(es: Es&, f: i64) -> i64 {
     if cls == OC_FUNC {
         let t = es.tmpls[es.objs[f].a];
         if !is_prelude(es, es.objs[f].a) && t.src_end > t.src_start && t.src_end <= es.src.len {
-            return str_new(es, es.src[t.src_start..t.src_end]);
+            return js_new(es, es.src[t.src_start..t.src_end]);
         }
     }
     es.buf.clear();
@@ -1514,7 +1514,7 @@ fn function_source(es: Es&, f: i64) -> i64 {
     let nv, ok = get_from(es, f, A_NAME, v_obj(f));
     if ok && nv.k == VK_STR { str_utf8(es, nv.r, es.buf); }
     es.buf.append("() { [native code] }");
-    return str_new(es, es.buf[..]);
+    return js_new(es, es.buf[..]);
 }
 
 recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64, construct: bool, nt: Val) -> Val, bool {

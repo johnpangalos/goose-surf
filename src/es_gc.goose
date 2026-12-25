@@ -115,6 +115,7 @@ fn gc_init(es: Es&, roots: i64) {
     es.gc_floor = roots;
     es.gc_candidates.clear();
     es.gc_text_size = 0;
+    es.text_seen = strs_len(es);
     if es.gc_host {
         // Host scripts are compiled once with quiet_tmpls == 0 (no source
         // marks) and do not inspect Function.prototype.toString.
@@ -949,6 +950,7 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     es.gc_strings.resize(0);
     es.gc_str_min = 1;
     es.gc_str_max = 0;
+    if mark_text { text_adopt(es); }
     if mark_text && es.gc_candidates.len > 0 {
         es.gc_strings.resize(es.strs.len, false);
         var cmin = es.strs.len;
@@ -1987,7 +1989,7 @@ fn gc_frames_due(es: const Es&) -> bool {
 fn gc_idle(es: Es&) {
     let used = gc_slots(es);
     let text_limit = if es.gc_host { 33554432 } else { 4194304 };
-    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && es.gc_text_size < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 4194304) &&
+    let within = !es.gc_finish && es.inline_next > 0 && !gc_frames_due(es) && text_pending(es) < text_limit && (es.gc_host || es.units.len < es.gc_units_at + 4194304) &&
         es.bytes.len < es.gc_byte_next &&
         es.ipix.len < es.gc_pixel_next && es.scripts.len < es.gc_script_next && es.nodes.len < es.gc_node_next;
     if within && (used < es.gc_next || es.gc_bytes_min > 0 && gc_slot_bytes(es) < es.gc_bytes_min) { return; }
@@ -2054,7 +2056,7 @@ fn gc_reclaim(es: Es&) -> bool {
     // are already in their actual owners (bindings, promises, handles).
     es.exc = v_undef();
     let text_limit = if es.gc_host { 33554432 } else { 4194304 };
-    let do_text = es.gc_finish || es.gc_text_size >= text_limit / 2 ||
+    let do_text = es.gc_finish || text_pending(es) >= text_limit / 2 ||
         (!es.gc_host && es.units.len >= es.gc_units_at + 1048576);
     gc_trace(es, v_undef(), do_text);
     gc_suspensions(es);

@@ -1264,9 +1264,44 @@ T.resultLifetime = async ({page,context}) => {
     if (!real) samples.push((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes);
   }
   assert.equal(await page.evaluate(()=>wrong()),0);
-  // Short text that compiled code joins or cuts itself still stays, about
-  // 40 KB a round with the Clang engine. Keeping the results took 250 KB.
-  if (!real) assert.ok(samples.at(-1)-samples[9]<800000,JSON.stringify(samples));
+  if (!real) assert.ok(samples.at(-1)-samples[9]<100000,JSON.stringify(samples));
+  await c.detach();
+};
+
+// Characters and pieces that hot code takes out of strings, in tasks of a
+// page's own. The entries they used must serve the next task.
+T.stringPieces = async ({page,context}) => {
+  const c=await context.newCDPSession(page);
+  const targetId=real ? null : (await c.send('Target.getTargetInfo')).targetInfo.targetId;
+  const used=[];
+  for (let round=0;round<6;round++) {
+    const got=await page.evaluate(async () => {
+      const text='abcdefghijkl\u00e9\u4e2d';
+      const run=from=>{
+        let n=0, last='';
+        for (let i=from;i<from+20000;i++) {
+          n+=text[i%14].length+text.charAt(i%5).length+text.slice(i%5,8).length+('x'+i).length;
+          last=text[i%14]+text.slice(i%5,8).toUpperCase()+i.toString(36);
+        }
+        return [n,last];
+      };
+      const out=[];
+      for (let i=0;i<4;i++) {
+        await new Promise(resolve=>setTimeout(resolve));
+        out.push(run(100000+i));
+      }
+      return out;
+    });
+    assert.deepEqual(got,[0,1,2,3].map(k=>{
+      const i=119999+k, text='abcdefghijkl\u00e9\u4e2d';
+      let n=0;
+      for (let j=100000+k;j<=i;j++) n+=2+8-j%5+1+String(j).length;
+      return [n,text[i%14]+text.slice(i%5,8).toUpperCase()+i.toString(36)];
+    }));
+    await c.send('HeapProfiler.collectGarbage');
+    if (!real) used.push((await c.send('Kitesurf.getMemoryStats',{targetId})).usedSize);
+  }
+  if (!real) assert.ok(used.at(-1)-used[1]<4e6,JSON.stringify(used));
   await c.detach();
 };
 

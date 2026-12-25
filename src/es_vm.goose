@@ -9,7 +9,7 @@ fn make_error(es: Es&, proto: i64, msg: const u8[:]) -> Val {
 }
 fn make_realm_error(es: Es&, r: i64, proto: i64, msg: const u8[:]) -> Val {
     let o = obj_new(es, intrinsic_in(es, r, proto), OC_ERROR);
-    let m = str_new(es, msg);
+    let m = js_new(es, msg);
     put_prop(es, o, A_MESSAGE, v_str(m), PF_HIDDEN);
     es.objs[o].pv = val_pack(v_str(error_stack_text(es, proto, m)));
     return v_obj(o);

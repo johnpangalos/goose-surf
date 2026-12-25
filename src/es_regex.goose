@@ -2776,7 +2776,7 @@ fn regexp_source_escaped(es: Es&, src: i64) -> i64 {
         else { out.push(c as! u16); }
         i += 1;
     }
-    return str_new_units(es, out[..]);
+    return js_units(es, out[..]);
 }
 
 recursive fn this_regexp(es: Es&, this: Val, name: const u8[:]) -> i64, bool {

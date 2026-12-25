@@ -1063,6 +1063,9 @@ root struct Es {
     gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_str_min: i64 = 1, gc_str_max: i64 = 0, gc_text_size: i64 = 0,
     gc_units_at: i64 = 0,
+    // Strings from here on, and the recycled IDs in text_given from
+    // text_given_at on, can come from compiled code. See text_adopt.
+    text_seen: i64 = 0, text_given: i64[>..] = [], text_given_at: i64 = 0,
     gc_candidates: i64[>..] = [], gc_text_free: i64[>..] = [], gc_drop: u64[>..] = [],
     gc_host: bool = false,
     gc_susp: i64[>..] = [], gc_await: i64[>..] = [],
@@ -2186,13 +2189,45 @@ fn manage_result(es: Es&, id: i64) -> i64 {
     return slot;
 }
 fn text_escape(es: Es&, v: Val) {
-    if es.gc_candidates.len == 0 { return; }
-    if v.k == VK_STR { es.strs[v.r].managed = false; }
+    if v.k == VK_STR { if es.strs[v.r].managed { es.strs[v.r].managed = false; } }
     else if v.k == VK_OBJ {
         // A composite argument can expose any earlier string to the DOM.
         es.gc_candidates.clear();
         es.gc_text_size = 0;
+        es.text_seen = strs_len(es);
+        if es.text_given.len > 0 { es.text_given_at = es.text_given.len - jit_free_strs(); }
     }
+}
+fn text_untracked(es: const Es&) -> bool {
+    return es.gc_candidates.len == 0 && es.text_given.len == 0 && es.text_seen >= strs_len(es);
+}
+// Compiled code makes strings without telling the collector. Take them
+// over before a trace that also looks at text.
+fn text_adopt(es: Es&) {
+    if es.gc_floor == 0 { return; }
+    let n = strs_len(es);
+    for id in es.text_seen..n {
+        if es.strs[id].chain != -2 { continue; }
+        es.strs[id].chain = -1;
+        if es.strs[id].managed { es.gc_candidates.push(id); }
+    }
+    es.text_seen = n;
+    if es.text_given.len == 0 { return; }
+    let used = es.text_given.len - jit_free_strs();
+    for i in es.text_given_at..used {
+        let id = es.text_given[i];
+        if es.strs[id].chain != -2 { continue; }
+        es.strs[id].chain = -1;
+        if es.strs[id].managed { es.gc_candidates.push(id); }
+    }
+    let left = es.text_given.len - used;
+    for i in left { es.text_given[i] = es.text_given[used + i]; }
+    es.text_given.resize(left);
+    es.text_given_at = 0;
+}
+// Bytes of new text the collector may be able to free.
+fn text_pending(es: const Es&) -> i64 {
+    return es.gc_text_size + (max(0, strs_len(es) - es.text_seen) + es.text_given.len) * 32;
 }
 // New string from UTF-16 units already appended at es.units[start..].
 fn str_from_tail(es: Es&, start: i64) -> i64 {
@@ -2206,6 +2241,11 @@ fn js_tail(es: Es&, start: i64) -> i64 {
     if id < before { return id; }
     if es.gc_floor == 0 { return js_text(es, id); }
     return manage_result(es, id);
+}
+fn js_new(es: Es&, b: const u8[:]) -> i64 {
+    let start = es.units.len;
+    utf8_to_units(es.units, b);
+    return js_tail(es, start);
 }
 fn js_units(es: Es&, u: const u16[:]) -> i64 {
     let start = es.units.len;

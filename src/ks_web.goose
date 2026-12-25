@@ -1576,7 +1576,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
     // Byte bindings copy data or keep traced buffer/prototype references.
     // They never retain raw string IDs, even when passed a JS object.
     if id == 1614 || id == 1621 || (id >= 1464 && id <= 1472) || (id >= 1500 && id <= 1505) { return native_bytes(es, id, ab, argc); }
-    if es.gc_candidates.len > 0 { native_text_inputs(es, id, ab, argc); }
+    if !text_untracked(es) { native_text_inputs(es, id, ab, argc); }
     let a0 = arg(es, ab, argc, 0);
     if id == 1655 { return v_num(es.gesture_at), true; }
     if id == 1616 && a0.k == VK_NUM {

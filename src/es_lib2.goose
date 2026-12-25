@@ -300,7 +300,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 es.buf.append("Symbol(");
                 if d >= 0 { str_utf8(es, d, es.buf); }
                 es.buf.append(")");
-                return v_str(str_new(es, es.buf[..])), true;
+                return v_str(js_new(es, es.buf[..])), true;
             }
             let x, ok = js_conversion_text(es, a0);
             if !ok { return v_undef(), false; }
@@ -657,7 +657,7 @@ fn radix_string(es: Es&, n: f64, radix: i64) -> i64 {
             cnt += 1;
         }
     }
-    return str_new_units(es, out[..]);
+    return js_units(es, out[..]);
 }
 fn digit_char(d: i64) -> u16 {
     if d < 10 { return (48 + d) as! u16; }
@@ -2083,7 +2083,7 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
         if nm.k == VK_STR { for u in str_units(es, nm.r) { es.ubuf.push(u); } }
         if ms.k == VK_STR && es.strs[ms.r].len > 0 { push_ascii(es.ubuf, ": "); for u in str_units(es, ms.r) { es.ubuf.push(u); } }
         push_stack(es, es.ubuf, es.fp - 1);
-        es.objs[o].pv = val_pack(v_str(str_new_units(es, es.ubuf[..])));
+        es.objs[o].pv = val_pack(v_str(js_units(es, es.ubuf[..])));
         return v_obj(o), true;
     }
     if id == 760 {
