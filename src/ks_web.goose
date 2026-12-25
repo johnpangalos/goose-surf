@@ -2790,9 +2790,11 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // piAttrs(pi): the names and values in its data. piAttrs(string, name):
         // can an attribute have that value, or that name?
         if a0.k == VK_STR { return v_bool(xml_fits(es, a0.r, truthy(es, a1))), true; }
+        let n = node_of(es, a0);
+        if n < 0 || es.nodes[n].kind != 7 { return v_undef(), true; }
         let l = array_new(es);
         var list: i64[>..] = [];
-        pi_attributes(es, es.nodes[node_of(es, a0)].data, list);
+        pi_attributes(es, es.nodes[n].data, list);
         for x in list { el_push(es, l, v_str(x)); }
         return v_obj(l), true;
     }
@@ -3223,7 +3225,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         1408 => { return v_node(es, es.nodes[n].next), true; },
         1409 => { return v_node(es, es.nodes[n].prev), true; },
         1410 => { if es.nodes[n].kind == NK_DOCTYPE { return v_null(), true; } return v_str_or_null(es.nodes[n].data), true; },
-        1411 => { let ds = web_str(es, a1); change_text(es, n, ds); return v_undef(), true; },
+        1411 => { let ds = web_str(es, a1); if !(es.nodes[n].kind == NK_ELEMENT || es.nodes[n].kind == NK_DOCUMENT || es.nodes[n].kind == NK_FRAGMENT) { change_text(es, n, ds); } return v_undef(), true; },
         1412 => {
             let c = node_of(es, a1);
             if c < 0 { return v_undef(), true; }
