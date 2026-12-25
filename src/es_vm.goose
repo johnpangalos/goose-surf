@@ -1689,6 +1689,9 @@ fn resume_frame(es: Es&, susp: i64) {
     }
     if s.stack_start + s.stack_len == es.saved_stack.len { es.saved_stack.resize(s.stack_start); }
     if s.h_start + s.h_len == es.saved_handlers.len { es.saved_handlers.resize(s.h_start); }
+    // While the frame runs, what was saved is out of date.
+    es.susp[susp].stack_len = 0;
+    es.susp[susp].h_len = 0;
 }
 
 recursive fn invoke_special(es: Es&, f: i64, argbase: i64, argc: i64, tf: i64) -> bool {
@@ -2023,7 +2026,16 @@ recursive fn run_microtasks(es: Es&) {
     if es.in_jobs { return; }
     es.in_jobs = true;
     let parent = es.async_current;
+    let before = heap_mark(es);
+    var limit = task_limit(es);
     while es.job_head < es.jobs.len {
+        if gc_weight(es) >= limit && !es.gc_host && !es.loading_prelude && es.gc_floor > 0 {
+            let left = es.jobs.len - es.job_head;
+            for i in left { es.jobs[i] = es.jobs[es.job_head + i]; }
+            es.jobs.resize(left);
+            es.job_head = 0;
+            limit = gc_task(es, before);
+        }
         let j = es.jobs[es.job_head];
         es.job_head += 1;
         es.async_current = j.trace;
@@ -3811,13 +3823,13 @@ recursive fn slow_get_global(es: Es&, world: i64, global: i64, name: i64, at: i6
     if for_call { push(es, v_undef()); }
     return true;
 }
-fn exec_concat(es: Es&, count: i64) {
-    let base = es.sp - count;
+// The texts at from..to of the stack as one.
+fn concat_stack(es: Es&, from: i64, to: i64) -> i64 {
     var total: i64 = 0;
     var non_empty: i64 = 0;
     var last_id: i64 = A_EMPTY;
-    for i in count {
-        let sid: i64 = es.stack[base + i].r;
+    for i in from..to {
+        let sid: i64 = es.stack[i].r;
         let sl = es.strs[sid].len;
         if sl > 0 {
             total += sl;
@@ -3825,16 +3837,12 @@ fn exec_concat(es: Es&, count: i64) {
             last_id = sid;
         }
     }
-    if non_empty <= 1 {
-        es.stack[base] = v_str(if non_empty == 1 { last_id } else { A_EMPTY });
-        es.sp = base + 1;
-        return;
-    }
+    if non_empty <= 1 { return last_id; }
     let start = es.units.len;
     es.units.resize(start + total, 0);
     var pos = start;
-    for i in count {
-        let sid: i64 = es.stack[base + i].r;
+    for i in from..to {
+        let sid: i64 = es.stack[i].r;
         let sl = es.strs[sid].len;
         if sl > 0 {
             let ss = es.strs[sid].start;
@@ -3845,6 +3853,22 @@ fn exec_concat(es: Es&, count: i64) {
     let before = strs_len(es);
     var res = str_appended(es, start, start, true);
     if res >= before && es.gc_floor > 0 { res = manage_result(es, res); }
+    return res;
+}
+fn exec_concat(es: Es&, count: i64) {
+    let base = es.sp - count;
+    // A long text that is added to at either end grows in place.
+    var long: i64 = -1;
+    var most: i64 = 255;
+    for i in base..es.sp {
+        let len = es.strs[es.stack[i].r].len;
+        if len > most { long = i; most = len; }
+    }
+    let res = if long < 0 { concat_stack(es, base, es.sp) } else {
+        let before = concat_stack(es, base, long);
+        let after = concat_stack(es, long + 1, es.sp);
+        str_concat(es, str_concat(es, before, es.stack[long].r), after)
+    };
     es.stack[base] = v_str(res);
     es.sp = base + 1;
 }
@@ -3981,9 +4005,20 @@ fn exec_return_val(es: Es&, v_in: Val, fi: i64, env: i64) -> bool, bool {
     es.fp -= 1;
     return true, f_stop;
 }
+fn heap_mark(es: const Es&) -> HeapMark {
+    return HeapMark {
+        objs: objs_len(es), props: props_len(es), accessors: accessors_len(es), els: els_len(es),
+        envs: envs_len(es), env_vals: env_vals_len(es), maptabs: es.maptabs.len, mapents: mapents_len(es),
+        strs: strs_len(es), units: es.units.len, bytes: es.bytes.len, pixels: es.ipix.len, nodes: es.nodes.len
+    };
+}
 recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
     es.debug_escape = 0;
-    var turns = LOOP_TURNS;  // back edges to go before compiled code is asked to take a loop over
+    let before = heap_mark(es);
+    var limit: i64 = 0;      // the heap's weight at which to collect, 0 when not known yet
+    var turns = LOOP_TURNS;  // back edges to go before memory is looked at and compiled code asked to take a loop over
+    var turns_left: i64 = 0; // the rest of them, when memory has to be looked at before
+    var turns_off: i64 = 0;  // how often not to ask, after it could not
     var due = false;
     var fi = es.fp - 1;
     var pc = es.frames[fi].pc;
@@ -4034,6 +4069,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             let npc, cok = exec_cold_op(es, op, fi, pc, env, code_base);
             pc = npc;
             ok = cok;
+            if limit == 0 { limit = task_limit(es); } else if gc_weight(es) >= limit { turns_left += turns; turns = 0; }
         } else {
         match op {
             OP_NOP => {},
@@ -4336,8 +4372,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let u2 = es.env_vals[env_start + s2];
                 if u1 < PV_TAG && u2 < PV_TAG {
                     es.env_vals[env_start + s1] = val_pack_num(f64_from(u1) + f64_from(u2));
-                    if es.code[pc] == OP_JMP && (!HAS_JIT || turns > 0) && es.gc_retired < RETIRED_FRAME_LIMIT {
-                        if HAS_JIT { turns -= 1; }
+                    if es.code[pc] == OP_JMP && turns > 0 && es.gc_retired < RETIRED_FRAME_LIMIT {
+                        turns -= 1;
                         let tw = es.code[pc + 1] as i64;
                         if tw < CODE_WIDE { pc = code_base + tw; }
                     }
@@ -4355,8 +4391,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let u2 = es.env_vals[env_start + s2];
                 if u1 < PV_TAG && u2 < PV_TAG {
                     es.env_vals[env_start + s1] = val_pack_num(f64_from(u1) - f64_from(u2));
-                    if es.code[pc] == OP_JMP && (!HAS_JIT || turns > 0) && es.gc_retired < RETIRED_FRAME_LIMIT {
-                        if HAS_JIT { turns -= 1; }
+                    if es.code[pc] == OP_JMP && turns > 0 && es.gc_retired < RETIRED_FRAME_LIMIT {
+                        turns -= 1;
                         let tw = es.code[pc + 1] as i64;
                         if tw < CODE_WIDE { pc = code_base + tw; }
                     }
@@ -4894,8 +4930,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             es.sp -= 1;
                             es.env_vals[env_start + sw] = val_pack_num(res);
                             pc += 2;
-                            if es.code[pc] == OP_JMP && (!HAS_JIT || turns > 0) && es.gc_retired < RETIRED_FRAME_LIMIT {
-                                if HAS_JIT { turns -= 1; }
+                            if es.code[pc] == OP_JMP && turns > 0 && es.gc_retired < RETIRED_FRAME_LIMIT {
+                                turns -= 1;
                                 let tw = es.code[pc + 1] as i64;
                                 if tw < CODE_WIDE { pc = code_base + tw; }
                             }
@@ -4992,7 +5028,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let b = pop(es);
                 let a = es.stack[es.sp - 1];
                 let next = exec_seq_op(es, a, b, false, pc, code_base);
-                if HAS_JIT && next < pc {
+                if next < pc {
                     turns -= 1;
                     if turns < 0 { due = true; ok = false; }
                 }
@@ -5002,7 +5038,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let b = pop(es);
                 let a = es.stack[es.sp - 1];
                 let next = exec_seq_op(es, a, b, true, pc, code_base);
-                if HAS_JIT && next < pc {
+                if next < pc {
                     turns -= 1;
                     if turns < 0 { due = true; ok = false; }
                 }
@@ -5062,6 +5098,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                             es.frames[fi].env = env;
                             let jit_ran, jit_ok = jit_try_call(es, f, argbase, argc);
                             if jit_ran {
+                                if limit == 0 { limit = task_limit(es); } else if gc_weight(es) >= limit { turns_left += turns; turns = 0; }
                                 if jit_ok { continue; }
                                 ok = false;
                             } else if !enter_frame(es, f, argbase, argc, false, fv, false) { ok = false; }
@@ -5101,6 +5138,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         }
                         es.frames[fi].pc = pc;
                         es.frames[fi].env = env;
+                        if limit == 0 { limit = task_limit(es); } else if gc_weight(es) >= limit { turns_left += turns; turns = 0; }
                         let r, ok2 = native_call(es, nid, f, recv, argbase, argc, false, v_undef());
                         es.sp = argbase - 2;
                         if ok2 {
@@ -5117,6 +5155,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 if ok {
                     es.frames[fi].pc = pc;
                     es.frames[fi].env = env;
+                    if limit == 0 { limit = task_limit(es); } else if gc_weight(es) >= limit { turns_left += turns; turns = 0; }
                     ok = invoke(es, argbase, argc, false, v_undef());
                 }
             },
@@ -5165,8 +5204,8 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     if skip > 0 { es.env_vals[slot] = val_pack_num(f64_from(u) + 1.0); pc += skip; }
                     else { es.env_vals[slot] = val_pack_num(f64_from(u) - 1.0); pc -= skip; }
                     // Keep the normal back edge when retired documents need collection.
-                    if es.code[pc] == OP_JMP && (!HAS_JIT || turns > 0) && es.gc_retired < RETIRED_FRAME_LIMIT {
-                        if HAS_JIT { turns -= 1; }
+                    if es.code[pc] == OP_JMP && turns > 0 && es.gc_retired < RETIRED_FRAME_LIMIT {
+                        turns -= 1;
                         let tw = es.code[pc + 1] as i64;
                         pc = code_base + (if tw < CODE_WIDE { tw } else { code_wide(es, pc + 1, tw) });
                     }
@@ -5180,7 +5219,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                     es.frames[fi].env = env;
                     return VM_COLLECT;
                 }
-                if HAS_JIT && next < pc {
+                if next < pc {
                     turns -= 1;
                     if turns < 0 { due = true; ok = false; }
                 }
@@ -5208,7 +5247,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                         es.frames[fi].env = env;
                         return VM_COLLECT;
                     }
-                    if HAS_JIT && next < pc {
+                    if next < pc {
                         turns -= 1;
                         if turns < 0 { due = true; ok = false; }
                     }
@@ -5489,6 +5528,7 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
                 let aw = es.code[pc] as i64;
                 let argc = if aw < CODE_WIDE { aw } else { code_wide(es, pc, aw) };
                 pc += 1;
+                if limit == 0 { limit = task_limit(es); } else if gc_weight(es) >= limit { turns_left += turns; turns = 0; }
                 push(es, v_undef());
                 var i = es.sp - 1;
                 while i > es.sp - 1 - argc { es.stack[i] = es.stack[i - 1]; i -= 1; }
@@ -5604,15 +5644,31 @@ recursive fn run_loop(es: Es&, floor: i64, can_pause: bool) -> i64 {
             _ => { ok = throw_syntax(es, "internal: bad opcode"); },
         }
         }
-        if HAS_JIT && !ok && due {
-            // At a loop head, after many turns: compiled code may take over.
+        if !ok && due {
+            // At a loop head, after many turns.
             due = false;
+            ok = true;
+            turns = LOOP_TURNS;
+            if !es.gc_host && !es.loading_prelude && es.gc_floor > 0 {
+                if limit == 0 { limit = task_limit(es); }
+                else if gc_weight(es) >= limit {
+                    es.frames[fi].pc = pc;
+                    es.frames[fi].env = env;
+                    limit = gc_task(es, before);
+                    env = es.frames[fi].env;
+                    env_start = if env >= 0 { es.envs[env].start } else { 0 };
+                }
+            }
+            if turns_left > 0 { turns = turns_left; turns_left = 0; continue; }
+            if !HAS_JIT { continue; }
+            if turns_off > 0 { turns_off -= 1; continue; }
+            // Compiled code may take over.
             let stop = es.frames[fi].stop || fi <= floor;
-            let status = jit_enter_loop(es, pc, env, can_pause);
+            let status = jit_enter_loop(es, pc, env, can_pause, limit);
             ok = status != JIT_DONE_EXC;
-            if status == JIT_DONE_BAIL { turns = LOOP_TURNS_OFF; }
+            if status == JIT_DONE_BAIL { turns_off = LOOP_TURNS_OFF / LOOP_TURNS; }
             else {
-                turns = LOOP_TURNS;
+                if status == JIT_DONE_MID { turns = 0; }
                 if stop && status == JIT_DONE_OK { return 0; }
                 if stop && status == JIT_DONE_EXC { return 1; }
                 fi = es.fp - 1;

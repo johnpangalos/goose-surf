@@ -76,6 +76,7 @@ const JIT_REQ_INSTANCEOF: i64 = 45;  // req[1]=a_pv, req[2]=b_pv
 const JIT_REQ_IN: i64 = 46;          // req[1]=k_pv, req[2]=b_pv
 const JIT_REQ_DEL_PROP: i64 = 47;    // req[1]=base_pv, req[2]=key, req[3]=strict
 const JIT_REQ_DEL_ELEM: i64 = 48;    // req[1]=base_pv, req[2]=key_pv, req[3]=strict
+const JIT_REQ_FINISH: i64 = 66;      // req[1]=this_pv, req[2]=pc, req[3]=env, req[4]=entry_env or -1, req[5]=operands, req[6]=handlers
 const JIT_REQ_TYPEOF_GLOBAL: i64 = 49;// req[1]=name, req[2]=world
 const JIT_REQ_GET_GLOBAL_IC: i64 = 50;// req[1]=name, req[2]=world -> returns val_pv + ic_kind/ic_idx in req[1..2]
 const JIT_REQ_PROTO_PROP: i64 = 51;  // req[1]=start_proto, req[2]=key -> returns holder in req[0], prop in req[1]
@@ -599,12 +600,14 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
     var none: u64[1] = [0];
 
     // Zero-sync fast probe: reject unsupported or cold templates BEFORE jit_sync_arenas!
+    // When memory is short, run a loop where the interpreter can get it back.
     req[0] = tmpl_id;
     req[1] = 0;
+    req[2] = if es.gc_tight { 1 } else { 0 };
     if es_jit_run(2, req[..], none[..], lens[..]) == JIT_DONE_BAIL {
         return false, true;
     }
-    let status = jit_run(es, f, argbase, argc, es.stack[argbase - 1], req[1], req[0..0], none[0..0], false);
+    let status = jit_run(es, f, argbase, argc, es.stack[argbase - 1], req[1], req[0..0], none[0..0], false, 0);
     return status != JIT_DONE_BAIL, status != JIT_DONE_EXC;
 }
 
@@ -622,11 +625,12 @@ const MAX_LOOP_OPERANDS: i64 = 16;
 // Let compiled code finish it. The frame leaves the interpreter's stack, so this
 // is from then on like a call of its function, except where the code starts.
 // With `can_pause`, a frame that has to let retired documents go comes back here.
+// Each comes back once the heap has reached `limit`.
 //   JIT_DONE_BAIL -> nothing happened, interpret on.
 //   JIT_DONE_OK   -> the function returned, its result is on the stack as after any call.
 //   JIT_DONE_EXC  -> it threw es.exc.
 //   JIT_DONE_MID  -> the frame is back, further on. Its pc and env are in es.frames.
-recursive fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool) -> i64 {
+recursive fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool, limit: i64) -> i64 {
     let fi = es.fp - 1;
     var fr = es.frames[fi];
     let f = fr.fobj;
@@ -651,12 +655,12 @@ recursive fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool) -> i64 
         vals[n + 2] = h.env as! u64;
         n += 3;
     }
-    var at: i64[8] = [f, pc - code_start, env, es.envs[env].start as i64, fr.entry_env, es.envs[fr.entry_env].parent as i64, nstack, ntry];
+    var at: i64[9] = [f, pc - code_start, env, es.envs[env].start as i64, fr.entry_env, es.envs[fr.entry_env].parent as i64, nstack, ntry, if es.gc_tight { 1 } else { 0 }];
     let sp = es.sp;
     es.fp = fi;
     es.sp = base;
     es.hp = hbase;
-    let status = jit_run(es, f, fr.args, fr.argc, fr.thisv, 1, at[..], vals[..], can_pause);
+    let status = jit_run(es, f, fr.args, fr.argc, fr.thisv, 1, at[..], vals[..], can_pause, limit);
     if status == JIT_DONE_BAIL {
         es.fp = fi + 1;
         es.sp = sp;
@@ -682,9 +686,68 @@ recursive fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool) -> i64 
     return status;
 }
 
+// gc_weight while compiled code runs, which keeps the lengths itself.
+fn jit_weight(es: const Es&, lens: const i64[:]) -> i64 {
+    return lens[0] * 85 + lens[1] * 17 + (lens[2] + lens[4]) * 8 + lens[3] * 12 + lens[10] * 29 + es.maptabs.len * 12 +
+        lens[5] * 30 + lens[6] * 2 + es.bytes.len + es.ipix.len;
+}
+// Look at the heap where compiled code allocates. Past `limit` the frame of the
+// interpreter should go back to it at its next loop head, past `finish_at` any frame.
+fn jit_watch(es: const Es&, lens: i64[:], limit: i64, finish_at: i64, leave: bool) -> i64 {
+    let weight = jit_weight(es, lens);
+    if finish_at == 0 { return weight + task_slack(weight); }
+    if leave || weight >= finish_at || (limit > 0 && weight >= limit) {
+        var req: i64[1] = [if weight >= finish_at { 2 } else { 1 }];
+        var none: u64[0] = [];
+        let _s = es_jit_run(6, req[..], none[..], lens);
+    }
+    return finish_at;
+}
+// Run a frame of compiled code from a loop head to its end. Its result is on the stack.
+recursive fn jit_finish(es: Es&, f: i64, world: i64, req: const i64[:], vals: const u64[:]) -> bool {
+    let t = es.objs[f].a;
+    var thisv = val_unpack(req[1] as! u64);
+    if (es.tmpls[t].flags & (TF_ARROW | TF_STRICT)) == 0 && thisv.k != VK_OBJ {
+        if is_nullish(thisv) { thisv = v_obj(realm_this(es, world)); }
+        else {
+            let boxed, ok = to_object_in(es, thisv, world_realm(world));
+            if !ok { return false; }
+            thisv = v_obj(boxed);
+        }
+    }
+    var entry_env = req[4];
+    if entry_env < 0 {
+        // Its locals were in the frame. The environment for them is new.
+        entry_env = req[3];
+        if es.objs[f].b <= -2 { es.objs[f].b = seed_env_for(es, world_realm(world), -2 - es.objs[f].b); }
+        es.envs[entry_env].parent = es.objs[f].b as i32;
+    }
+    if es.depth > 400 || es.fp >= MAX_JS_FRAMES { return throw_range(es, "Maximum call stack size exceeded"); }
+    push(es, v_obj(f)); push(es, thisv);
+    let args = es.sp;
+    for i in 3 { push(es, val_unpack(vals[i])); }
+    let base = es.sp;
+    let code_start: i64 = es.tmpls[t].code_start;
+    let fr = Frame { world: world, fobj: f, tmpl: t, pc: code_start + req[2], base: base, env: req[3], entry_env: entry_env,
+        argc: 3, args: args, hbase: es.hp, thisv: thisv, stop: true };
+    var n: i64 = 3;
+    for _i in req[5] { push(es, val_unpack(vals[n])); n += 1; }
+    for _i in req[6] {
+        let h = Handler { frame: es.fp, pc: code_start + (vals[n] as! i64), sp: base + (vals[n + 1] as! i64), env: vals[n + 2] as! i64 };
+        if es.hp < es.handlers.len { es.handlers[es.hp] = h; } else { es.handlers.push(h); }
+        es.hp += 1;
+        n += 3;
+    }
+    if es.fp >= es.frames.len { es.frames.push(fr); } else { es.frames[es.fp] = fr; }
+    es.fp += 1;
+    es.depth += 1;
+    let st = run(es, es.fp - 1);
+    es.depth -= 1;
+    return st == 0;
+}
 // Run `f` from its start, or from the loop head that `at` and `vals` describe.
 recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, already_counted: i64,
-                     at: i64[:], vals: u64[:], can_pause: bool) -> i64 {
+                     at: i64[:], vals: u64[:], can_pause: bool, limit: i64) -> i64 {
     let tmpl_id = es.objs[f].a;
     let world = fn_world(es.objs[f].pv);
     var req: i64[16] = [0; 16];
@@ -726,6 +789,9 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
     var refill_scale: i64 = 1;
     var seen_mask: i64 = if tmpl_id >= 0 && tmpl_id < 16384 { tmpl_seen_mask[tmpl_id] as i64 } else { 0 };
     var hot_mask: i64 = init_mask;
+    // From here on, frames that did not come from the interpreter finish there.
+    var finished: i64 = 0;
+    var finish_at: i64 = if limit > 0 { limit + TASK_SLACK / 4 } else { 0 };
     while status >= JIT_REQ_REFILL {
         if status == JIT_REQ_REFILL {
             let rbits = jit_refill_arena(es, req[1], req[2], refill_scale, lens[..]);
@@ -741,6 +807,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 if tmpl_id >= 0 && tmpl_id < 16384 { tmpl_seen_mask[tmpl_id] = seen_mask as! u8; }
             }
             if refill_scale < 64 { refill_scale = refill_scale * 2; }
+            finish_at = jit_watch(es, lens[..], limit, finish_at, false);
             req[0] = 0;
             req[1] = 1;
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
@@ -1095,6 +1162,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 }
                 req[0] = pv_tag(VK_STR, sid as i32) as! i64;
                 req[1] = 1;
+                finish_at = jit_watch(es, lens[..], limit, finish_at, false);
                 status = es_jit_run(1, req[..], args_pv[..], lens[..]);
                 continue;
             }
@@ -1110,6 +1178,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
             }
             req[0] = pv_tag(VK_OBJ, c as i32) as! i64;
             req[1] = 1;
+            finish_at = jit_watch(es, lens[..], limit, finish_at, false);
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
             continue;
         } else if status == JIT_REQ_TO_STR {
@@ -1128,6 +1197,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                 }
                 req[0] = pv_tag(VK_STR, sid as i32) as! i64;
                 req[1] = 1;
+                finish_at = jit_watch(es, lens[..], limit, finish_at, false);
                 status = es_jit_run(1, req[..], args_pv[..], lens[..]);
                 continue;
             }
@@ -1171,6 +1241,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
             }
             req[0] = pv_tag(VK_OBJ, a as i32) as! i64;
             req[1] = 1;
+            finish_at = jit_watch(es, lens[..], limit, finish_at, false);
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
             continue;
         } else if status == JIT_REQ_PMAP_ADD && es.objs[req[1]].seed_idx < 0 {
@@ -1190,6 +1261,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
             }
             req[0] = p;
             req[1] = 1;
+            finish_at = jit_watch(es, lens[..], limit, finish_at, false);
             status = es_jit_run(1, req[..], args_pv[..], lens[..]);
             continue;
         }
@@ -2071,6 +2143,17 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
                     res_pv = req[5] as! u64;
                 }
             },
+            JIT_REQ_FINISH => {
+                es.fp -= 1;
+                es.gc_tight = true;
+                ok = jit_finish(es, y_fobj, y_world, req[..], args_pv[..]);
+                if ok { res_pv = val_pack(pop(es)); }
+                es.fp += 1;
+                // Stay due, so that the frames around it finish there as well.
+                // The one that makes most garbage may not even have a loop.
+                finished += 1;
+                if finished == 64 { finished = 0; finish_at = 0; }
+            },
             _ => {
                 ok = throw_syntax(es, "internal: unknown jit request");
             },
@@ -2102,7 +2185,7 @@ recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, alrea
         }
         prev0 = lens[0]; prev1 = lens[1]; prev2 = lens[2]; prev3 = lens[3];
         prev4 = lens[4]; prev5 = lens[5]; prev6 = lens[6]; prev10 = lens[10];
-        if can_pause && es.gc_retired >= RETIRED_FRAME_LIMIT { let _s = es_jit_run(6, req[..], args_pv[..], lens[..]); }
+        finish_at = jit_watch(es, lens[..], limit, finish_at, can_pause && es.gc_retired >= RETIRED_FRAME_LIMIT);
         req[0] = res_pv as! i64;
         req[1] = if ok { 1 } else { 0 };
         if !ok { req[4] = val_pack(es.exc) as! i64; }

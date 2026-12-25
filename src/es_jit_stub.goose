@@ -15,7 +15,8 @@ fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, bool {
 const JIT_DONE_OK: i64 = 0;
 const JIT_DONE_EXC: i64 = 1;
 const JIT_DONE_BAIL: i64 = 2;
-fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool) -> i64 {
-    let _e = es.realm; let _p = pc; let _n = env; let _c = can_pause;
+const JIT_DONE_MID: i64 = 3;
+fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool, limit: i64) -> i64 {
+    let _e = es.realm; let _p = pc; let _n = env; let _c = can_pause; let _l = limit;
     return JIT_DONE_BAIL;
 }

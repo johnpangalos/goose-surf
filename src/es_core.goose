@@ -580,6 +580,10 @@ struct CssLazyBody { text: i32, base: i32, lo: i32, hi: i32, d0: i32 = -1, dn: i
 struct CssCont { text: i64, up: i64 }
 // An @scope rule: optional start/end selector lists, enclosing scope and sheet owner node.
 struct CssScope { start: i32, end: i32, up: i32, owner: i32 }
+// How far each store reached when a script began to run. The native code that
+// waits for it can only know what was there before. See gc_task.
+struct HeapMark { objs: i64 = 0, props: i64 = 0, accessors: i64 = 0, els: i64 = 0, envs: i64 = 0, env_vals: i64 = 0, maptabs: i64 = 0, mapents: i64 = 0, strs: i64 = 0, units: i64 = 0, bytes: i64 = 0, pixels: i64 = 0, nodes: i64 = 0 }
+struct TextRange { lo: i64, hi: i64 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
@@ -1062,7 +1066,8 @@ root struct Es {
     gc_base_maptabs: i64 = 0, gc_base_mapents: i64 = 0, map_rehashed: bool = false,
     gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_str_min: i64 = 1, gc_str_max: i64 = 0, gc_text_size: i64 = 0,
-    gc_units_at: i64 = 0,
+    gc_units_at: i64 = 0, gc_left: TextRange[>..] = [], gc_spans: TextRange[>..] = [], gc_roomy: bool = false,
+    gc_spare: i64 = 0, gc_pin: HeapMark = HeapMark {}, gc_pinned: bool = false, gc_tight: bool = false,
     // Strings from here on, and the recycled IDs in text_given from
     // text_given_at on, can come from compiled code. See text_adopt.
     text_seen: i64 = 0, text_given: i64[>..] = [], text_given_at: i64 = 0,
@@ -2494,7 +2499,8 @@ fn str_concat_num(es: Es&, a: i64, n: f64) -> i64 {
     let alen = es.strs[a].len;
     if alen == 0 { return number_text(es, n, es.gc_floor != 0); }
     let iv = if n == 0.0 { 0 } else { f64_to_pos_uint52(n) };
-    if iv >= 0 {
+    // A long text grows in place, see concat_units.
+    if iv >= 0 && alen < 64 {
         var dig: u16[20] = [0; 20];
         var ndig: i64 = 0;
         if iv == 0 {
@@ -2547,12 +2553,20 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
     if blen == 0 { return a; }
     let astart = es.strs[a].start;
     let bstart = es.strs[b].start;
-    // Extend in place when a ends the arena.
-    if astart + alen == es.units.len {
+    // Extend in place when a ends the arena, unless it is only a little text
+    // for the front of a long one.
+    if astart + alen == es.units.len && blen <= max(alen, 64) {
         let old_len = es.units.len;
         es.units.resize(old_len + blen, 0);
         es.units[old_len..old_len + blen].copy_from(es.units[bstart..bstart + blen]);
-        return str_appended(es, astart, old_len, true);
+        let id = str_appended(es, astart, old_len, true);
+        // The last room can end here, and still have some in front.
+        let last = es.rooms.len - 1;
+        if last >= 0 && es.rooms[last].hi as i64 == old_len && es.units.len > old_len {
+            es.rooms[last].hi = es.units.len as i32;
+            es.rooms[last].hi0 = es.units.len as i32;
+        }
+        return id;
     }
     let n: i64 = alen + blen;
     if n < 64 {
@@ -2585,8 +2599,16 @@ fn concat_units(es: Es&, a: i64, b: i64) -> i64 {
         }
     }
     let lo0 = es.units.len;
-    let before = if blen > alen { n } else { 0 };
-    let after = if blen > alen { 0 } else { n };
+    // Room on the other side too, once it has grown there.
+    var grown = false;
+    let at = room_for(es, if blen > alen { bstart } else { astart });
+    if at >= 0 {
+        let r = es.rooms[at];
+        grown = if blen > alen { r.lo == bstart && (r.hi < r.hi0 || r.lo == r.lo0) }
+            else { r.hi == astart + alen && (r.lo > r.lo0 || r.hi == r.hi0) };
+    }
+    let before = if blen > alen || grown { n } else { 0 };
+    let after = if blen > alen && !grown { 0 } else { n };
     let lo = lo0 + before;
     es.units.resize(lo + n + after, 0);
     es.units[lo..lo + alen].copy_from(es.units[astart..astart + alen]);
