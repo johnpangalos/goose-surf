@@ -1462,7 +1462,7 @@ fn date_iso(es: Es&, t: f64) -> i64, bool {
     es.buf.push(':'); pad_num(es.buf, p.s, 2);
     es.buf.push('.'); pad_num(es.buf, p.ms, 3);
     es.buf.push('Z');
-    return str_new(es, es.buf[..]), true;
+    return js_new(es, es.buf[..]), true;
 }
 fn date_string(es: Es&, t: f64, mode: i64) -> i64 {
     if t != t { return atom(es, "Invalid Date"); }
@@ -1481,14 +1481,14 @@ fn date_string(es: Es&, t: f64, mode: i64) -> i64 {
         es.buf.push(' ');
         pad_num(es.buf, p.h, 2); es.buf.push(':'); pad_num(es.buf, p.mi, 2); es.buf.push(':'); pad_num(es.buf, p.s, 2);
         es.buf.append(" GMT");
-        return str_new(es, es.buf[..]);
+        return js_new(es, es.buf[..]);
     }
     if mode == 4 {
         // toLocaleString-ish: M/D/YYYY, h:mm:ss AM
         var sc: u8[>..] = [];
         format(sc, p.mo + 1, "/", p.d, "/", p.y);
         es.buf.append(sc[..]);
-        return str_new(es, es.buf[..]);
+        return js_new(es, es.buf[..]);
     }
     if mode != 2 {
         es.buf.append(days[p.wd * 3..p.wd * 3 + 3]);
@@ -1505,7 +1505,7 @@ fn date_string(es: Es&, t: f64, mode: i64) -> i64 {
         pad_num(es.buf, p.h, 2); es.buf.push(':'); pad_num(es.buf, p.mi, 2); es.buf.push(':'); pad_num(es.buf, p.s, 2);
         es.buf.append(" GMT+0000 (Coordinated Universal Time)");
     }
-    return str_new(es, es.buf[..]);
+    return js_new(es, es.buf[..]);
 }
 
 // Parse ISO-8601 and a few common formats.

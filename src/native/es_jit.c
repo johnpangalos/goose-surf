@@ -192,6 +192,7 @@ typedef struct { int32_t *data; int64_t len; } SliceI32;
 typedef struct { const uint64_t *data; int64_t len; } SliceCU64;
 typedef struct { const GsTmpl *data; int64_t len; } SliceCTmpl;
 typedef struct { const GsReduction *data; int64_t len; } SliceCRed;
+#define JIT_FREE_STRS 16384
 typedef struct { GsStr *data; int64_t len; } SliceStr;
 typedef struct { uint8_t *data; int64_t len; } SliceU8;
 typedef struct { GsMapTab *data; int64_t len; } SliceMapTab;
@@ -671,6 +672,13 @@ struct JitCtx {
         int32_t res_sid;
     } str_num_cache[1024];
 
+    /* One permanent string per character below 256 (sid + 1, 0 = none yet) */
+    int32_t char_sid[256];
+    /* IDs whose text the collector freed. New strings take these first. */
+    int64_t free_strs;
+    int64_t free_at;
+    int32_t free_sid[JIT_FREE_STRS];
+
     /* 256-entry direct-mapped (src, flags, world) -> compiled regex template cache */
     int32_t regex_cache_ready;
     struct {
@@ -998,6 +1006,41 @@ static void jit_refill(JitCtx *ctx, int64_t kind, int64_t need) {
     ctx->stack_cur = (uint8_t *)((approx_sp - 256u) & ~15ULL);
     es_jit_switch(&f->jit_sp, f->host_sp, JIT_REQ_REFILL);
     ctx->stack_cur = prev_cur;
+}
+
+/* A string this code makes belongs to the collector, which finds it by
+ * chain == -2 (text_adopt) or by the list of IDs it handed out. */
+#define JIT_STR_NEW (-2)
+static inline void jit_str_room(JitCtx *ctx) {
+    if (ctx->free_strs == 0 && ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+}
+static inline int32_t jit_take_str(JitCtx *ctx) {
+    if (ctx->free_strs > 0) {
+        ctx->free_strs--;
+        return ctx->free_sid[ctx->free_at++];
+    }
+    int32_t sid = (int32_t)ctx->lens[5];
+    ctx->lens[5] = sid + 1;
+    return sid;
+}
+static inline void jit_init_str(JitCtx *ctx, GsStr *ns) {
+    int owned = ctx->gc_floor != 0;
+    ns->hash = 0; ns->atom = -1; ns->hashed = 0;
+    ns->chain = owned ? JIT_STR_NEW : -1; ns->managed = (uint8_t)owned;
+}
+static int32_t jit_char(JitCtx *ctx, int64_t start) {
+    uint16_t c = ctx->units[start];
+    if (c < 256 && ctx->char_sid[c] > 0) return ctx->char_sid[c] - 1;
+    jit_str_room(ctx);
+    int32_t sid = jit_take_str(ctx);
+    GsStr *ns = &ctx->strs[sid];
+    ns->start = start; ns->len = 1;
+    jit_init_str(ctx, ns);
+    if (c < 256 && ctx->gc_floor != 0) {
+        ns->chain = -1; ns->managed = 0;
+        ctx->char_sid[c] = sid + 1;
+    }
+    return sid;
 }
 
 /* -------------------------------------------------------------------------
@@ -3124,13 +3167,7 @@ static uint64_t jit_h_get_elem(JitCtx *ctx, uint64_t base_pv, uint64_t key_pv, i
             int64_t idx = jit_f64_to_index(pv_f64(key_pv));
             int32_t bsid = pv_r(base_pv);
             if (idx >= 0 && idx < ctx->strs[bsid].len) {
-                if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
-                int32_t sid = (int32_t)ctx->lens[5];
-                ctx->lens[5] = sid + 1;
-                GsStr *ns = &ctx->strs[sid];
-                ns->start = ctx->strs[bsid].start + idx;
-                ns->len = 1; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
-                return pv_tag(VK_STR, sid);
+                return pv_tag(VK_STR, jit_char(ctx, ctx->strs[bsid].start + idx));
             }
         }
     }
@@ -3945,7 +3982,7 @@ static uint64_t jit_h_json_stringify_fast(JitCtx *ctx, const uint64_t *args, int
     /* Single-pass worst-case reservation (12 UTF-16 units/elem max) + 32-bit paired digit stores!
      * Avoids a full extra pass over 131,072 elements when all elements are exact int32. */
     int64_t worst = 2 + (int64_t)len * 12;
-    if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+    jit_str_room(ctx);
     if (ctx->lens[6] + worst > ctx->units_cap) jit_refill(ctx, 6, worst);
     els = ctx->els + ctx->objs[ao].el_start;
     int64_t ustart = ctx->lens[6];
@@ -4014,10 +4051,9 @@ static uint64_t jit_h_json_stringify_fast(JitCtx *ctx, const uint64_t *args, int
     int64_t out_len = (int64_t)(dst - dst0);
     ctx->lens[6] = ustart + out_len;
 
-    int32_t sid = (int32_t)ctx->lens[5];
-    ctx->lens[5] = sid + 1;
+    int32_t sid = jit_take_str(ctx);
     GsStr *ns = &ctx->strs[sid];
-    ns->start = ustart; ns->len = out_len; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+    ns->start = ustart; ns->len = out_len; jit_init_str(ctx, ns);
     *out_handled = 1;
     return pv_tag(VK_STR, sid);
 }
@@ -4640,17 +4676,16 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                             int64_t nm_len = (tnm >= 0) ? ctx->strs[tnm].len : 0;
                             int64_t tot_nm = 6 + nm_len;
                             int32_t nels = (argc > 0) ? (int32_t)argc : 1;
-                            if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                            jit_str_room(ctx);
                             if (ctx->lens[6] + tot_nm > ctx->units_cap) jit_refill(ctx, 6, tot_nm);
                             int64_t ustart = ctx->lens[6];
                             ctx->lens[6] = ustart + tot_nm;
                             uint16_t *udst = ctx->units + ustart;
                             udst[0] = 'b'; udst[1] = 'o'; udst[2] = 'u'; udst[3] = 'n'; udst[4] = 'd'; udst[5] = ' ';
                             if (nm_len > 0) memcpy(udst + 6, ctx->units + ctx->strs[tnm].start, (size_t)nm_len * 2u);
-                            int32_t nsid = (int32_t)ctx->lens[5];
-                            ctx->lens[5] = nsid + 1;
+                            int32_t nsid = jit_take_str(ctx);
                             GsStr *ns = &ctx->strs[nsid];
-                            ns->start = ustart; ns->len = tot_nm; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                            ns->start = ustart; ns->len = tot_nm; jit_init_str(ctx, ns);
                             int32_t bid = jit_alloc_obj(ctx, t_proto, OC_BOUND);
                             if (ctx->lens[2] + nels > ctx->els_cap) jit_refill(ctx, 2, nels);
                             int64_t estart = ctx->lens[2];
@@ -4775,7 +4810,7 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                             }
                             if (ok) {
                                 if (total == 0) return pv_tag(VK_STR, (int32_t)ctx->a_empty);
-                                if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                                jit_str_room(ctx);
                                 if (ctx->lens[6] + total > ctx->units_cap) jit_refill(ctx, 6, total);
                                 int64_t ustart = ctx->lens[6];
                                 ctx->lens[6] = ustart + total;
@@ -4807,10 +4842,9 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                                         else { memcpy(dst + pos, k_false, 10); pos += 5; }
                                     }
                                 }
-                                int32_t sid = (int32_t)ctx->lens[5];
-                                ctx->lens[5] = sid + 1;
+                                int32_t sid = jit_take_str(ctx);
                                 GsStr *ns = &ctx->strs[sid];
-                                ns->start = ustart; ns->len = total; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                                ns->start = ustart; ns->len = total; jit_init_str(ctx, ns);
                                 return pv_tag(VK_STR, sid);
                             }
                         }
@@ -4891,13 +4925,7 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                         }
                         int64_t tlen = ctx->strs[tsid].len;
                         if (idx < 0 || idx >= tlen) return pv_tag(VK_STR, (int32_t)ctx->a_empty);
-                        if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
-                        int32_t sid = (int32_t)ctx->lens[5];
-                        ctx->lens[5] = sid + 1;
-                        GsStr *ns = &ctx->strs[sid];
-                        ns->start = ctx->strs[tsid].start + idx;
-                        ns->len = 1; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
-                        return pv_tag(VK_STR, sid);
+                        return pv_tag(VK_STR, jit_char(ctx, ctx->strs[tsid].start + idx));
                     }
                     case 411: { /* charCodeAt */
                         int64_t idx = 0;
@@ -5022,20 +5050,15 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                         if (s0 < 0) s0 = 0;
                         if (s1 > tlen) s1 = tlen;
                         if (s1 <= s0) {
-                            if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
-                            int32_t sid = (int32_t)ctx->lens[5];
-                            ctx->lens[5] = sid + 1;
-                            GsStr *ns = &ctx->strs[sid];
-                            ns->start = 0; ns->len = 0; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
-                            return pv_tag(VK_STR, sid);
+                            return pv_tag(VK_STR, (int32_t)ctx->a_empty);
                         }
                         if (s0 == 0 && s1 == tlen) return this_pv;
-                        if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
-                        int32_t sid = (int32_t)ctx->lens[5];
-                        ctx->lens[5] = sid + 1;
+                        if (s1 - s0 == 1) return pv_tag(VK_STR, jit_char(ctx, ctx->strs[tsid].start + s0));
+                        jit_str_room(ctx);
+                        int32_t sid = jit_take_str(ctx);
                         GsStr *ns = &ctx->strs[sid];
                         ns->start = ctx->strs[tsid].start + s0;
-                        ns->len = s1 - s0; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                        ns->len = s1 - s0; jit_init_str(ctx, ns);
                         return pv_tag(VK_STR, sid);
                     }
                     case 419: { /* String.prototype.substring(start, end) */
@@ -5058,12 +5081,12 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                         if (s0 > s1) { int64_t tmp = s0; s0 = s1; s1 = tmp; }
                         if (s1 <= s0) return pv_tag(VK_STR, (int32_t)ctx->a_empty);
                         if (s0 == 0 && s1 == tlen) return this_pv;
-                        if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
-                        int32_t sid = (int32_t)ctx->lens[5];
-                        ctx->lens[5] = sid + 1;
+                        if (s1 - s0 == 1) return pv_tag(VK_STR, jit_char(ctx, ctx->strs[tsid].start + s0));
+                        jit_str_room(ctx);
+                        int32_t sid = jit_take_str(ctx);
                         GsStr *ns = &ctx->strs[sid];
                         ns->start = ctx->strs[tsid].start + s0;
-                        ns->len = s1 - s0; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                        ns->len = s1 - s0; jit_init_str(ctx, ns);
                         return pv_tag(VK_STR, sid);
                     }
                     case 421: case 422: { /* String.prototype.toLowerCase / toUpperCase ASCII fast path */
@@ -5081,7 +5104,7 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                             }
                             if (ascii) {
                                 if (!has_chg) return this_pv;
-                                if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                                jit_str_room(ctx);
                                 if (ctx->lens[6] + tlen > ctx->units_cap) jit_refill(ctx, 6, tlen);
                                 int64_t ustart = ctx->lens[6];
                                 ctx->lens[6] = ustart + tlen;
@@ -5098,10 +5121,9 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                                         dst[i] = (c >= 'a' && c <= 'z') ? (uint16_t)(c - 32) : c;
                                     }
                                 }
-                                int32_t sid = (int32_t)ctx->lens[5];
-                                ctx->lens[5] = sid + 1;
+                                int32_t sid = jit_take_str(ctx);
                                 GsStr *ns = &ctx->strs[sid];
-                                ns->start = ustart; ns->len = tlen; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                                ns->start = ustart; ns->len = tlen; jit_init_str(ctx, ns);
                                 return pv_tag(VK_STR, sid);
                             }
                         }
@@ -5156,7 +5178,7 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                                     int64_t nparts = ncuts + 1;
                                     int32_t aid = jit_alloc_obj(ctx, (int32_t)ctx->p_array, OC_ARRAY);
                                     if (ctx->lens[2] + nparts > ctx->els_cap) jit_refill(ctx, 2, nparts);
-                                    if (ctx->lens[5] + nparts > ctx->strs_cap) jit_refill(ctx, 5, nparts);
+                                    if (ctx->lens[5] + nparts > ctx->strs_cap + ctx->free_strs) jit_refill(ctx, 5, nparts);
                                     int64_t est = ctx->lens[2];
                                     ctx->lens[2] = est + nparts;
                                     int64_t prev = 0;
@@ -5168,11 +5190,14 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                                         } else if (prev == 0 && plen == tlen) {
                                             ctx->els[est + k] = this_pv;
                                         } else {
-                                            int32_t nsid = (int32_t)ctx->lens[5];
-                                            ctx->lens[5] = nsid + 1;
-                                            GsStr *ns = &ctx->strs[nsid];
-                                            ns->start = tstart + prev; ns->len = plen;
-                                            ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                                            int32_t nsid;
+                                            if (plen == 1) nsid = jit_char(ctx, tstart + prev);
+                                            else {
+                                                nsid = jit_take_str(ctx);
+                                                GsStr *ns = &ctx->strs[nsid];
+                                                ns->start = tstart + prev; ns->len = plen;
+                                                jit_init_str(ctx, ns);
+                                            }
                                             ctx->els[est + k] = pv_tag(VK_STR, nsid);
                                         }
                                         prev = endp + slen;
@@ -5230,16 +5255,15 @@ static uint64_t jit_h_call(JitCtx *ctx, JitCallIC *ic, uint64_t callee_pv,
                             if (v == 0) tmp[n++] = '0';
                             else while (v > 0) { tmp[n++] = (uint16_t)digits[v % (uint64_t)radix]; v /= (uint64_t)radix; }
                             if (iv < 0) tmp[n++] = '-';
-                            if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                            jit_str_room(ctx);
                             if (ctx->lens[6] + n > ctx->units_cap) jit_refill(ctx, 6, n);
                             int64_t ustart = ctx->lens[6];
                             ctx->lens[6] = ustart + n;
                             uint16_t *dst = ctx->units + ustart;
                             for (int i = 0; i < n; i++) dst[i] = tmp[n - 1 - i];
-                            int32_t sid = (int32_t)ctx->lens[5];
-                            ctx->lens[5] = sid + 1;
+                            int32_t sid = jit_take_str(ctx);
                             GsStr *ns = &ctx->strs[sid];
-                            ns->start = ustart; ns->len = n; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                            ns->start = ustart; ns->len = n; jit_init_str(ctx, ns);
                             return pv_tag(VK_STR, sid);
                         }
                     }
@@ -5540,16 +5564,15 @@ static uint64_t jit_h_add_slow(JitCtx *ctx, uint64_t a, uint64_t b, int32_t site
             if (lb == 0) return a;
             int64_t tot = la + lb;
             if (tot <= str_lim) {
-                if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                jit_str_room(ctx);
                 if (ctx->lens[6] + tot > ctx->units_cap) jit_refill(ctx, 6, tot);
                 int64_t ustart = ctx->lens[6];
                 ctx->lens[6] = ustart + tot;
                 memcpy(ctx->units + ustart, ctx->units + ctx->strs[sa_id].start, (size_t)la * 2u);
                 memcpy(ctx->units + ustart + la, ctx->units + ctx->strs[sb_id].start, (size_t)lb * 2u);
-                int32_t sid = (int32_t)ctx->lens[5];
-                ctx->lens[5] = sid + 1;
+                int32_t sid = jit_take_str(ctx);
                 GsStr *ns = &ctx->strs[sid];
-                ns->start = ustart; ns->len = tot; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                ns->start = ustart; ns->len = tot; jit_init_str(ctx, ns);
                 return pv_tag(VK_STR, sid);
             }
         } else if ((ka == VK_STR && kb == VK_NUM) || (ka == VK_NUM && kb == VK_STR)) {
@@ -5571,7 +5594,7 @@ static uint64_t jit_h_add_slow(JitCtx *ctx, uint64_t a, uint64_t b, int32_t site
                 int64_t slen = ctx->strs[s_id].len;
                 int64_t tot = slen + nlen;
                 if (tot <= str_lim) {
-                    if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+                    jit_str_room(ctx);
                     if (ctx->lens[6] + tot > ctx->units_cap) jit_refill(ctx, 6, tot);
                     int64_t ustart = ctx->lens[6];
                     ctx->lens[6] = ustart + tot;
@@ -5583,10 +5606,9 @@ static uint64_t jit_h_add_slow(JitCtx *ctx, uint64_t a, uint64_t b, int32_t site
                         for (int i = 0; i < nlen; i++) dst[i] = (uint16_t)(uint8_t)buf[i];
                         memcpy(dst + nlen, ctx->units + ctx->strs[s_id].start, (size_t)slen * 2u);
                     }
-                    int32_t sid = (int32_t)ctx->lens[5];
-                    ctx->lens[5] = sid + 1;
+                    int32_t sid = jit_take_str(ctx);
                     GsStr *ns = &ctx->strs[sid];
-                    ns->start = ustart; ns->len = tot; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+                    ns->start = ustart; ns->len = tot; jit_init_str(ctx, ns);
                     return pv_tag(VK_STR, sid);
                 }
             }
@@ -5724,7 +5746,7 @@ static uint64_t jit_h_concat(JitCtx *ctx, const uint64_t *vals, int64_t count, i
         if (ok) {
             if (tot == 0) return pv_tag(VK_STR, ctx->a_empty);
             if (non_empty == 1 && single_idx >= 0) return vals[single_idx];
-            if (ctx->lens[5] >= ctx->strs_cap) jit_refill(ctx, 5, 1);
+            jit_str_room(ctx);
             if (ctx->lens[6] + tot > ctx->units_cap) jit_refill(ctx, 6, tot);
             int64_t ustart = ctx->lens[6];
             ctx->lens[6] = ustart + tot;
@@ -5744,10 +5766,9 @@ static uint64_t jit_h_concat(JitCtx *ctx, const uint64_t *vals, int64_t count, i
                     off += nl;
                 }
             }
-            int32_t sid = (int32_t)ctx->lens[5];
-            ctx->lens[5] = sid + 1;
+            int32_t sid = jit_take_str(ctx);
             GsStr *ns = &ctx->strs[sid];
-            ns->start = ustart; ns->len = tot; ns->hash = 0; ns->atom = -1; ns->chain = -1; ns->hashed = 0; ns->managed = 0;
+            ns->start = ustart; ns->len = tot; jit_init_str(ctx, ns);
             return pv_tag(VK_STR, sid);
         }
     }
@@ -17489,6 +17510,14 @@ void es_jit_sync_str(SliceStr strs, SliceU16 units) {
     g_jit.units = units.data; g_jit.units_cap = units.len;
 }
 
+/* Only called with none left, so the IDs taken are a prefix of the list. */
+void es_jit_give_strs(SliceI64 ids) {
+    for (int64_t i = 0; i < ids.len; i++) g_jit.free_sid[i] = (int32_t)ids.data[i];
+    g_jit.free_at = 0;
+    g_jit.free_strs = ids.len;
+}
+int64_t es_jit_free_strs(void) { return g_jit.free_strs; }
+
 void es_jit_sync_dom(SliceObj objs, SliceStr strs, SliceU16 units, SliceDNode nodes, SliceDAttr attrs) {
     g_jit.objs = objs.data; g_jit.objs_cap = objs.len;
     g_jit.strs = strs.data; g_jit.strs_cap = strs.len;
@@ -17788,6 +17817,8 @@ void es_jit_set_arenas_b(AnySlice a, AnySlice b, AnySlice c, AnySlice d, AnySlic
 void es_jit_set_arenas_c(AnySlice a, AnySlice b, AnySlice c, AnySlice d, AnySlice e, AnySlice f) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f; }
 void es_jit_set_arenas_d(AnySlice a, AnySlice b, AnySlice c, AnySlice d, AnySlice e, AnySlice f) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f; }
 void es_jit_sync_str(AnySlice a, AnySlice b) { (void)a;(void)b; }
+void es_jit_give_strs(AnySlice a) { (void)a; }
+int64_t es_jit_free_strs(void) { return 0; }
 void es_jit_sync_dom(AnySlice a, AnySlice b, AnySlice c, AnySlice d, AnySlice e) { (void)a;(void)b;(void)c;(void)d;(void)e; }
 void es_jit_set_meta(AnySlice a, AnySlice b) { (void)a;(void)b; }
 int64_t es_jit_run(int64_t cmd, AnySlice a, AnySlice b, AnySlice c) { (void)cmd;(void)a;(void)b;(void)c; return 2; }

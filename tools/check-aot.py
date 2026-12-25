@@ -52,6 +52,8 @@ def profile():
         'objs': 10, 'props': 4, 'pmap_slots': 3, 'els': 4, 'gc_index': 4,
         'envs': 3, 'env_vals': 6, 'gc_env': 3,
         'units': 8, 'jout': 4, 'out': 2,
+        # Every string made in one task has an entry of 32 bytes.
+        'strs': 16, 'gc_candidates': 4, 'gc_text_free': 4,
         'nodes': 2, 'boxes': 6, 'b_ext': 8, 'bytes': 5, 'fdata': 3,
         # A row of all the properties for every distinct style.
         'cvals': 16, 'styles': 2,

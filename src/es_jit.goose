@@ -21,6 +21,8 @@ extern fn es_jit_set_arenas_d(
     pmap_slots: PMapSlot[:], base_pmap: const PMapSlot[:],
     nodes: DNode[:], attrs: DAttr[:]
 );
+extern fn es_jit_give_strs(ids: i64[:]);
+extern fn es_jit_free_strs() -> i64;
 extern fn es_jit_sync_str(strs: Str[:], units: u16[:]);
 extern fn es_jit_sync_dom(objs: Obj[:], strs: Str[:], units: u16[:], nodes: DNode[:], attrs: DAttr[:]);
 extern fn es_jit_set_meta(meta: i64[:], lens: i64[:]);
@@ -90,6 +92,7 @@ const JIT_REQ_TYPED_PUT: i64 = 64;   // req[1]=obj_id, req[2]=idx, req[3]=val_pv
 const JIT_REQ_CLASS_OP: i64 = 65;    // class ops
 
 var jit_sync_gen: i64 = 1;
+fn jit_free_strs() -> i64 { return es_jit_free_strs(); }
 fn jit_on_gc() { jit_sync_gen += 1; es_jit_invalidate(0); }
 fn jit_on_script_gc() {
     jit_sync_gen += 1;
@@ -455,6 +458,15 @@ fn jit_refill_arena(es: Es&, kind: i64, need: i64, scale: i64, lens: i64[:]) -> 
         es.accessors.resize(cur + add, Accessor {});
         es.jit_live_accessors = cur;
         es_jit_set_arenas_a(es.objs[..], es.props[..], es.els[..], es.envs[..], es.env_vals[..], es.accessors[..]);
+        return 0;
+    }
+    if kind == 5 && n == 1 && es.gc_text_free.len >= 1024 && es_jit_free_strs() == 0 {
+        // Reuse freed entries instead of growing the table.
+        let from = es.gc_text_free.len - min(es.gc_text_free.len, 16384);
+        let at = es.text_given.len;
+        es.text_given.append(es.gc_text_free[from..]);
+        es.gc_text_free.resize(from);
+        es_jit_give_strs(es.text_given[at..]);
         return 0;
     }
     if kind == 8 {
