@@ -368,9 +368,20 @@ The native adapter uses GLib for Web Crypto SHA-1, SHA-256, SHA-384
 and SHA-512 digests. With libcrypto it supports raw and symmetric JWK
 import and export, key generation, AES-GCM, AES-CTR and AES-CBC encryption
 and decryption, and HMAC signing and verification. Non-extractable raw
-HKDF keys support deriveBits and deriveKey with the SHA hashes above and
-AES or HMAC targets.
+HKDF and PBKDF2 keys support deriveBits and deriveKey with the SHA hashes
+above and AES or HMAC targets.
 
+It also supports RSASSA-PKCS1-v1_5, RSA-PSS and RSA-OAEP, ECDSA and ECDH
+on P-256, P-384 and P-521, Ed25519 and X25519. Their keys can be generated,
+and imported and exported as SPKI, PKCS #8 and JWK, public keys other than
+RSA also as raw bytes. Generated RSA keys have 512 to 16,384 bits in whole
+bytes and the public exponent 3 or 65537. AES-GCM, AES-CBC, AES-CTR and
+RSA-OAEP wrap and unwrap keys. PBKDF2 gives at most 16 MiB and takes at
+most 2,147,483,647 iterations. RSA key generation and PBKDF2 run on up to
+four threads beside the event loop; everything else runs on it. AES-KW,
+getPublicKey and the modern algorithms report `NotSupportedError`.
+
+The [known-answer checks](../test/webcrypto-native.mjs) run on either host.
 The [Web Crypto checks](../test/webcrypto-contracts.mjs) compare the page
 and a dedicated worker on trusted loopback. They cover the 65,536-byte
 view limit for all nine integer array types, receiver checks, an ordinary
