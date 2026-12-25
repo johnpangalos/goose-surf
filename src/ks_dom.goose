@@ -932,6 +932,63 @@ fn attr_note_bloom(es: Es&, id: i64) {
     es.doc_attrs_bloom = es.doc_attrs_bloom | ((1 as u64) << ((id & 63) as u64));
     if !es.any_on_attr && is_on_attr_name(es, id) { es.any_on_attr = true; }
 }
+// Who has which id. Every place that sets one comes here, so an id that
+// isn't in names_used is nobody's. What takes one away doesn't tell: a holder
+// counts if it still has the id.
+const NO_HOLDER: i64 = -1;
+const MANY_HOLDERS: i64 = -2;   // too many had it to keep them all
+const MOST_HOLDERS: i64 = 16;
+fn name_note(es: Es&, n: i64, name: i64, val: i64) {
+    let k = intern(es, val);
+    let first = dict_or(es.names_used, k, -3);
+    if name != A_ID {
+        if first == -3 { es.names_used.insert(k, NO_HOLDER); }
+        return;
+    }
+    if first == MANY_HOLDERS { return; }
+    var count: i64 = 0;
+    var stale: i64 = -1;
+    var h = first;
+    while h >= 0 {
+        let x = es.id_holders[h].node as i64;
+        if x == n { return; }
+        if stale < 0 && !has_id(es, x, k) { stale = h; }
+        count += 1;
+        h = es.id_holders[h].next;
+    }
+    if stale >= 0 { es.id_holders[stale].node = n as i32; return; }
+    if count >= MOST_HOLDERS { es.names_used.insert(k, MANY_HOLDERS); return; }
+    es.id_holders.push(IdHolder { node: n as i32, next: (if first >= 0 { first } else { -1 }) as i32 });
+    es.names_used.insert(k, es.id_holders.len - 1);
+}
+fn has_id(es: const Es&, n: i64, id: i64) -> bool {
+    let v = attr_get(es, n, A_ID);
+    return v >= 0 && (v == id || str_eq(es, v, id));
+}
+// The one element with this id in the tree under top: -1 when there is none,
+// -2 when only a look at the whole tree can tell.
+fn id_holder(es: const Es&, id: i64, top: i64) -> i64 {
+    let k: i64 = es.strs[id].atom;
+    if k < 0 { return -2; }
+    var h = dict_or(es.names_used, k, NO_HOLDER);
+    if h == MANY_HOLDERS { return -2; }
+    var found: i64 = -1;
+    while h >= 0 {
+        let x = es.id_holders[h].node as i64;
+        if has_id(es, x, k) && node_under(es, x, top) {
+            if found >= 0 { return -2; }
+            found = x;
+        }
+        h = es.id_holders[h].next;
+    }
+    return found;
+}
+// Is n somewhere below top?
+fn node_under(es: const Es&, n: i64, top: i64) -> bool {
+    var c: i64 = es.nodes[n].parent;
+    while c >= 0 { if c == top { return true; } c = es.nodes[c].parent; }
+    return false;
+}
 fn attr_new(es: Es&, attr: DAttr) -> i64 {
     attr_note_bloom(es, attr.name);
     attr_note_bloom(es, attr.local);
@@ -949,14 +1006,14 @@ fn attr_set(es: Es&, n: i64, name: i64, val: i64) {
     if a0 < 0 {
         touch_attr(es, n, name, -1, val);
         if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
-        if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
+        if name == A_ID || name == A_NAME { name_note(es, n, name, val); }
         es.nodes[n].attr = attr_new(es, DAttr { name: name as i32, val: val as i32 }) as i32;
         return;
     }
     let was = attr_get(es, n, name);
     touch_attr(es, n, name, was, val);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
-    if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
+    if name == A_ID || name == A_NAME { name_note(es, n, name, val); }
     var last: i64 = -1;
     var a: i64 = a0;
     while a >= 0 {
@@ -978,7 +1035,7 @@ fn attr_put(es: Es&, n: i64, name: i64, val: i64, ns: i64, local: i64) {
     if ns == 0 { was = attr_get(es, n, name); }
     touch_attr(es, n, name, was, val);
     if name == A_STYLE && !es.css_motion { es.css_motion = says_motion(es, val); }
-    if name == A_ID || name == A_NAME { let k = intern(es, val); es.names_used.insert(k, true); }
+    if name == A_ID || name == A_NAME { name_note(es, n, name, val); }
     var last: i64 = -1;
     var a: i64 = es.nodes[n].attr;
     while a >= 0 {

@@ -324,7 +324,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         let st = es.units.len;
         for i in mark..es.ktmp.len { es.units.push(es.ktmp[i] as! u16); }
         es.ktmp.resize(mark);
-        return v_str(str_from_tail(es, st)), true;
+        return v_str(js_tail(es, st)), true;
     }
     if id == 402 {
         let mark = es.ktmp.len;
@@ -337,7 +337,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
         let st = es.units.len;
         for i in mark..es.ktmp.len { push_cp(es.units, es.ktmp[i]); }
         es.ktmp.resize(mark);
-        return v_str(str_from_tail(es, st)), true;
+        return v_str(js_tail(es, st)), true;
     }
     if id == 403 {
         let raw, ok = get(es, a0, A_RAW);
@@ -570,7 +570,7 @@ recursive fn native_string(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 i += 1;
             }
             if !lone { es.units.resize(u0); return v_str(s), true; }
-            return v_str(str_from_tail(es, u0)), true;
+            return v_str(js_tail(es, u0)), true;
         },
         444 => {
             var i: i64 = 0;
@@ -831,7 +831,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             if out.len > 1 && out[0] == 45 {
                 // "-0.00" -> keep sign only when nonzero digits? JS keeps "-0.00" for -0.001; but (-0).toFixed -> "0"
             }
-            return v_str(str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         512 => { let n, ok = this_number(es, this); return v_num(n), ok; },
         513, 515 => {
@@ -864,14 +864,14 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                     let e2 = sig_digits(x, p + 1, digs2);
                     while p > 0 && digs2[p] == 48 { p -= 1; }
                     emit_exp(out, digs2[..p + 1], e2);
-                    return v_str(str_new_units(es, out[..])), true;
+                    return v_str(js_units(es, out[..])), true;
                 }
                 if p < 0 || p > 100 { throw_range(es, "toExponential() argument must be between 0 and 100"); return v_undef(), false; }
                 var digs: u8[>..] = [];
                 var e = 0;
                 if x == 0.0 { for i in p + 1 { digs.push(48); } } else { e = sig_digits(x, p + 1, digs); }
                 emit_exp(out, digs[..], e);
-                return v_str(str_new_units(es, out[..])), true;
+                return v_str(js_units(es, out[..])), true;
             }
             if p < 1 || p > 100 { throw_range(es, "toPrecision() argument must be between 1 and 100"); return v_undef(), false; }
             var digs: u8[>..] = [];
@@ -887,7 +887,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 for i in -e - 1 { out.push(48); }
                 for c in digs { out.push(c as u16); }
             }
-            return v_str(str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         520 => {
             let b = truthy(es, a0);
@@ -942,7 +942,7 @@ recursive fn native_number(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
             push_ascii(es.ubuf, "Symbol(");
             if d >= 0 { for i in es.strs[d].len { es.ubuf.push(es.units[es.strs[d].start + i]); } }
             push_ascii(es.ubuf, ")");
-            return v_str(str_new_units(es, es.ubuf[..])), true;
+            return v_str(js_units(es, es.ubuf[..])), true;
         },
         _ => { return v_undef(), true; },
     }
@@ -1815,7 +1815,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 for x in b { out.push(37); out.push(hex[(x >> 4) & 15] as u16); out.push(hex[x & 15] as u16); }
                 i += 1;
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         705, 707 => {
             let s, ok = to_string(es, a0);
@@ -1851,7 +1851,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 if !utf8_complete(bytes[..]) { throw_uri(es); return v_undef(), false; }
                 utf8_to_units(out, bytes[..]);
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         708 => {
             let s, ok = to_string(es, a0);
@@ -1864,7 +1864,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 else if c < 256 { out.push(37); out.push(hex[(c >> 4) & 15] as u16); out.push(hex[c & 15] as u16); }
                 else { out.push(37); out.push(117); for k in 4 { out.push(hex[(c >> (12 - k * 4)) & 15] as u16); } }
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         709 => {
             let s, ok = to_string(es, a0);
@@ -1888,7 +1888,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 out.push(c as! u16);
                 i += 1;
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         710 => {
             if !is_callable(es, a0) { throw_type(es, "The callback provided as parameter 1 is not a function."); return v_undef(), false; }
@@ -1947,7 +1947,7 @@ recursive fn native_global(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i
                 bits += 6;
                 if bits >= 8 { bits -= 8; out.push(((acc >> bits) & 255) as! u16); }
             }
-            return fresh_text_result(es, str_new_units(es, out[..])), true;
+            return v_str(js_units(es, out[..])), true;
         },
         717 => {
             let s, ok = to_string(es, a0);
@@ -2112,7 +2112,7 @@ recursive fn native_error(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i6
                 es.ubuf.clear();
                 push_stack(es, es.ubuf, es.fp - 1);
                 es.units.append(es.ubuf[..]);
-                put_prop(es, a0.r, A_STACK, v_str(str_from_tail(es, st)), PF_HIDDEN);
+                put_prop(es, a0.r, A_STACK, v_str(js_tail(es, st)), PF_HIDDEN);
             }
         }
         return v_undef(), true;

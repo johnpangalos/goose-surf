@@ -40,7 +40,7 @@ fn error_stack_text(es: Es&, proto: i64, m: i64) -> i64 {
     es.ubuf.clear();
     push_stack(es, es.ubuf, es.fp - 1);
     es.units.append(es.ubuf[..]);
-    return str_from_tail(es, st);
+    return js_tail(es, st);
 }
 // "\n    at f (<anonymous>)" for the functions running, innermost first. The
 // platform's own functions are left out.

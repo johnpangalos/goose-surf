@@ -1167,7 +1167,7 @@ recursive fn native_dispatch(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if i > 0 && (st.len - i) % 3 == 0 && es.units[st.start + i - 1] as i64 != '-' { es.units.push(','); }
             es.units.push(c);
         }
-        return v_str(str_from_tail(es, u0)), true;
+        return v_str(js_tail(es, u0)), true;
     }
     if id == 1305 || id == 1306 { // asIntN, asUintN
         let n, ok = to_number(es, arg(es, ab, argc, 0));
@@ -1961,7 +1961,7 @@ recursive fn join_array(es: Es&, o: Val, sep: i64, len: i64, locale: bool, local
         }
     }
     es.ktmp.resize(mark);
-    return fresh_text_result(es, str_from_tail(es, st)), true;
+    return v_str(js_tail(es, st)), true;
 }
 
 var JOIN_DEPTH: i64 = 0;
