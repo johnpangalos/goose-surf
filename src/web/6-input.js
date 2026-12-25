@@ -34,13 +34,16 @@ K.hitTest = (x, y, pseudo = false) => {
   return hit;
 };
 const scrollPending = new Set();
+// Turns of the wheel over something that snaps: it comes to rest after the last.
+let wheeling = null;
+const gestureHas = n => K.touching?.scrolled.has(n) || wheeling?.scrolled.has(n);
 // One outstanding motion per scrolling box. The root element and window
 // share a viewport, including when a later scroll interrupts the first.
 const scrollMotions = new Map();
 const applyScroll = (t,x,y,gesture) => {
   if (!$.scrollTo(t,x,y)) return false;
   if (t === document) K.navigationScroll?.();
-  if (gesture) gesture.scrolled.add(t);
+  if (gesture && !gesture.scrolled.has(t)) { gesture.scrolled.add(t); $.snapHold(t, true); }
   scrollNotice(t);
   partsSeen = -1;
   K.anchoring = true; $.stir();
@@ -50,6 +53,7 @@ const finishScroll = (t,interrupted) => {
   const job = scrollMotions.get(t);
   if (!job) return;
   scrollMotions.delete(t);
+  $.snapHold(t, false);
   job.resolve({interrupted});
 };
 K.cancelScrolls = () => {
@@ -78,7 +82,8 @@ K.advanceScrolls = time => {
   }
   if (scrollMotions.size) scheduleFrame();
 };
-K.scroll = (n, x, y, gesture, behavior = 'instant') => {
+// `way` tells what kind of scroll it is, `axes` has 1 for x and 2 for y.
+K.scroll = (n, x, y, gesture, behavior = 'instant', way = SNAP_TO, axes = 3) => {
   const isDoc = $.kind(n) === 9 || n === document.scrollingElement;
   const t = isDoc ? document : n;
   const el = isDoc ? document.documentElement : n;
@@ -89,7 +94,7 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
   y = +y || 0;
   if (!gesture && el && $.connected(el)) {
     const css = getComputedStyle(el);
-    [x,y] = snapPosition(el,isDoc,x,y,css);
+    if ($.hasScrollSnap()) [x,y] = $.snapTo(el,x,y,way,axes) || [x,y];
     if (behavior === 'smooth' || (behavior === 'auto' && css.scrollBehavior === 'smooth')) {
       // Resolve snapping and clamp the destination once. Snapping each
       // intermediate offset would jump between snap points.
@@ -109,6 +114,7 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
         {left,top,x,y,dx,dy,duration:Math.min(1500,Math.sqrt(distance)*1000/60)};
       job.promise = new Promise(resolve => { job.resolve = resolve; });
       scrollMotions.set(t,job);
+      $.snapHold(t, true);
       scheduleFrame();
       return job;
     }
@@ -128,9 +134,10 @@ const scrollNotice = ev => {
     // A group of scroll markers tells the element that it belongs to.
     const isDoc = ev === document, to = !isDoc && $.partInfo(ev) ? $.parent(ev) : ev;
     fireSimple(to,'scroll',isDoc);
+    K.tellSnaps();
     // A scroll listener can move the same box again. That movement
     // has its own pending scroll event and must finish before scrollend.
-    if (!scrollPending.has(ev) && !scrollMotions.has(ev) && !K.touching?.scrolled.has(ev))
+    if (!scrollPending.has(ev) && !scrollMotions.has(ev) && !gestureHas(ev))
       fireSimple(to,'scrollend',isDoc);
     K.frame();
   },0);
@@ -151,93 +158,42 @@ const usedScrollPadding = (style, side, size) => {
   if (c) return Math.max(0, +c[1] * size / 100 + (c[2] === '-' ? -c[3] : +c[3]));
   return Math.max(0, (parseFloat(v) || 0) * (v.endsWith('%') ? size / 100 : 1));
 };
-// Layout changes keep the previously snapped box on each mandatory axis.
-// Reuse it only if it is still eligible in the current snap search.
-const snapTargets = new WeakMap();
-// Resolve physical snap positions in the scrollport's coordinate space.
-// Nested scrollers own their descendants. Oversized snap areas allow free
-// movement while the entire snapport remains inside the area.
-const snapPosition = (el, root, x, y, css, resnap = false, look = false) => {
-  const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
-  if (strictness !== 'mandatory' && !look) snapTargets.delete(el);
-  if (!axis || axis === 'none') return [x,y];
-  const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
-  const size = [m[0],m[1]];
-  const current = root ? [G.scrollX,G.scrollY] : [m[7],m[6]];
-  const vertical = css.writingMode.startsWith('vertical');
-  const requested = [x,y], result = [x,y], best = [Infinity,Infinity];
-  const previous = resnap && snapTargets.get(el), targets = [];
-  const start = ['left','top'], end = ['right','bottom'];
-  const lo = start.map((s,i) => usedScrollPadding(css,s,size[i]));
-  const hi = end.map((s,i) => size[i]-usedScrollPadding(css,s,size[i]));
-  const stack = ($.partInfo(el) ? $.scrollParts(el) : $.kids(el,false)).reverse();
-  while (stack.length) {
-    const child = stack.pop();
-    if ($.kind(child) !== 1) continue;
-    const style = getComputedStyle(child);
-    if (style.display === 'none') continue;
-    if (!/auto|scroll|hidden/.test(style.overflowX + style.overflowY))
-      for (const n of $.kids(child,false).reverse()) stack.push(n);
-    const align = (style.scrollSnapAlign || 'none').split(' ');
-    if (align[0] === 'none' && align.length === 1 || !$.rects(child).length) continue;
-    const rect = $.rect(child);
-    for (let i=0; i<2; ++i) {
-      const block = vertical ? !i : !!i;
-      if (axis !== 'both' && axis !== (i ? 'y' : 'x') && axis !== (block ? 'block' : 'inline')) continue;
-      const mode = align[block ? 0 : 1] || align[0];
-      if (!mode || mode === 'none') continue;
-      const offset = current[i]+rect[i]-bounds[i]-(root ? 0 : m[3-i]);
-      const a = offset-(parseFloat(style.getPropertyValue('scroll-margin-'+start[i])) || 0)-lo[i];
-      const b = offset+rect[i+2]+(parseFloat(style.getPropertyValue('scroll-margin-'+end[i])) || 0)-hi[i];
-      const reverse = block ? css.writingMode === 'vertical-rl' : css.direction === 'rtl';
-      const target = b > a ? Math.min(b,Math.max(a,requested[i])) :
-        mode === 'center' ? (a+b)/2 : (mode === 'end') !== reverse ? b : a;
-      const distance = previous && previous[i] === child ? -1 : Math.abs(target-requested[i]);
-      if (distance < best[i] && (strictness === 'mandatory' || distance <= size[i]/3)) {
-        best[i] = distance;
-        targets[i] = child;
-        result[i] = Math.round(target);
-      }
-    }
-  }
-  if (strictness === 'mandatory' && !look) {
-    snapTargets.set(el,targets);
-    K.hasSnap = true; $.stir();
-  }
-  return result;
+// How a scroll says where it goes, for containers that snap: to a place, by a
+// distance, a step that way, or by what is in sight. See src/ks_snap.goose.
+const SNAP_TO = 0, SNAP_BY = 1, SNAP_STEP = 2, SNAP_PAGE = 4;
+// What each container was last said to snap to when it comes to rest.
+const snapSaid = new WeakMap();
+const tellSnap = (type, el, block, inline) => {
+  const page = el === document || el === document.documentElement;
+  // What is in a shadow tree is not for others to see.
+  const seen = n => { while (n) { const r = $.root(n); if (page ? $.kind(r) !== 11 : r === $.root(el)) return n; n = $.kind(r) === 11 ? $.hostOf(r) : null; } return n; };
+  fire(page ? document : el, new SnapEvent(type, { bubbles: page, snapTargetBlock: seen(block), snapTargetInline: seen(inline) }));
 };
-let snapCheckedVersion = -1;
-K.snapCheck = () => {
-  if (!G.document || !document.documentElement) return;
-  const v = $.renderVersion();
-  if (v === snapCheckedVersion) return;
-  snapCheckedVersion = v;
-  const hadSnap = K.hasSnap;
-  if (!hadSnap && !$.hasScrollSnap()) return;
-  K.hasSnap = false;
-  const walk = root => {
-    const all = [root, ...$.query(root, '*', true)];
-    for (const el of all) {
-      const isRoot = el === document.documentElement;
-      if (!$.rects(el).length || (!isRoot && !/auto|scroll|hidden/.test($.style(el, 'overflow-y') + $.style(el, 'overflow-x')))) {
-        if (hadSnap) snapTargets.delete(el);
-        continue;
-      }
-      const t = isRoot ? document : el;
-      const css = getComputedStyle(el);
-      if (!css.scrollSnapType?.includes('mandatory')) {
-        if (hadSnap) snapTargets.delete(el);
-        continue;
-      }
-      K.hasSnap = true; $.stir();
-      if (scrollMotions.has(t) || K.touching?.scrolled.has(t)) continue;
-      const m = $.metrics(el, 'scrollport');
-      const cx = isRoot ? G.scrollX : m[7], cy = isRoot ? G.scrollY : m[6];
-      const [sx, sy] = snapPosition(el, isRoot, cx, cy, css, true);
-      if (Math.abs(sx - cx) >= 1 || Math.abs(sy - cy) >= 1) applyScroll(t,sx,sy);
-    }
+const snapsNext = (el, [block, inline, blockPart, inlinePart]) => {
+  const said = snapSaid.get(el);
+  if (said ? said[0] === blockPart && said[1] === inlinePart : !block && !inline) return;
+  snapSaid.set(el, [blockPart, inlinePart]);
+  tellSnap('scrollsnapchanging', el, block, inline);
+};
+K.tellSnaps = () => {
+  if (!G.document || !document.documentElement || !$.hasScrollSnap()) return;
+  K.anchoring = true; $.stir();
+  const look = (t, x, y) => {
+    const el = t === document ? document.documentElement : t, to = $.connected(el) && $.snapTo(el, x, y, SNAP_TO, 3);
+    if (to) snapsNext(t, to.slice(2));
   };
-  walk(document.documentElement);
+  for (const t of [...K.touching?.scrolled || [], ...wheeling?.scrolled || []]) { const m = t === document ? null : $.metrics(t); look(t, m ? m[7] : G.scrollX, m ? m[6] : G.scrollY); }
+  for (const [t, job] of scrollMotions) look(t, job.x, job.y);
+  const asks = $.snapAsks();
+  for (let i = 0; i < asks.length; i += 3) K.scroll(asks[i], asks[i + 1], asks[i + 2], null, 'smooth');
+  const news = $.snapNews();
+  for (let i = 0; news && i < news.length; i += 5) {
+    const [t, block, inline, ...parts] = news.slice(i, i + 5);
+    if (t !== document && !$.connected(t)) continue;
+    // Where it is to begin with was not to be expected from anything.
+    if (snapSaid.has(t)) snapsNext(t, [block, inline, ...parts]); else snapSaid.set(t, parts);
+    tellSnap('scrollsnapchange', t, block, inline);
+  }
 };
 K.reveal = (n, o, area) => {
   if (o === false) o = { block: 'end' };
@@ -249,12 +205,12 @@ K.reveal = (n, o, area) => {
   if (!o.ifNeeded && (!$.connected(n) || !$.rects(n).length)) return;
   const block = o.block || (o.ifNeeded ? 'nearest' : 'start'), inline = o.inline || 'nearest';
   // The target's scroll margin expands its alignment bounds, not its layout.
-  // Leave the engine's focus/scrollIntoViewIfNeeded visibility heuristic alone.
-  const margin = side => o.ifNeeded ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
+  const focus = o.focus && !area;
+  const margin = side => o.ifNeeded && !focus ? 0 : parseFloat($.style(n, 'scroll-margin-' + side)) || 0;
   const mt = margin('top'), mr = margin('right'), mb = margin('bottom'), ml = margin('left');
   const behavior = o.behavior ?? (o.ifNeeded ? 'instant' : 'auto');
   let shiftX = 0, shiftY = 0;
-  const pending = [];
+  const pending = [], ports = [];
   // A picker is around the options that it shows, and in front of the page.
   const up = openPickers.size ? c => (isPicker(c) ? null : flatUp(c)) : c => ($.kind(c) === 11 ? $.hostOf(c) : $.parent(c));
   let p = area || n === document.scrollingElement ? n : up(n);
@@ -272,23 +228,34 @@ K.reveal = (n, o, area) => {
       const h = parseFloat(css.lineHeight) || parseFloat(css.fontSize)*1.2;
       if (h > 0) r[3] = Math.min(r[3],h);
     }
+    // What an inner scroller cuts off is nothing to show further out.
+    for (const [q, sx, sy] of ports) {
+      const [w, h, top, left] = $.metrics(q, 'scrollport'), b = $.rect(q);
+      const l = b[0] + left - shiftX + sx, t = b[1] + top - shiftY + sy, cut = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+      const x1 = cut(r[0] + r[2], l, l + w), y1 = cut(r[1] + r[3], t, t + h);
+      r[0] = cut(r[0], l, l + w); r[1] = cut(r[1], t, t + h);
+      r[2] = x1 - r[0]; r[3] = y1 - r[1];
+    }
     let vx, vy;
     if (isRoot) { vx = m[3]; vy = m[2]; } else { const b = $.rect(p); vx = b[0] + m[3]; vy = b[1] + m[2]; }
     const w = m[0], h = m[1];
-    if (o.ifNeeded && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) {
+    if (o.ifNeeded && !focus && r[0] >= vx && r[1] >= vy && r[0] + r[2] <= vx + w && r[1] + r[3] <= vy + h) {
       if (o.container === 'nearest') break;
       continue;
     }
-    const css = o.ifNeeded && !area ? null : getComputedStyle(p);
+    const css = o.ifNeeded && !area && !focus ? null : getComputedStyle(p);
     const pad = (side, size) => {
       if (!css) return 0;
       if ((side === 'top' || side === 'bottom') && stuck[3] !== 0) return 0;
       if ((side === 'left' || side === 'right') && stuck[2] !== 0) return 0;
       return usedScrollPadding(css, side, size);
     };
-    const dx = alignTo(inline, r[0] - ml, r[0] + r[2] + mr, vx + pad('left', w), vx + w - pad('right', w));
-    const center = o.focus && (r[1] >= vy+h || r[1]+r[3] <= vy);
-    let dy = alignTo(center ? 'center' : block, r[1] - mt, r[1] + r[3] + mb, vy + pad('top', h), vy + h - pad('bottom', h));
+    const x0 = vx + pad('left', w), x1 = vx + w - pad('right', w), y0 = vy + pad('top', h), y1 = vy + h - pad('bottom', h);
+    // Focus brings what is out of sight to the middle. What shows in part is
+    // completed up or down, but stays where it is sideways.
+    const offX = focus && (r[0] >= x1 || r[0] + r[2] <= x0), offY = focus && (r[1] >= y1 || r[1] + r[3] <= y0);
+    const dx = focus && !offX ? 0 : alignTo(offX ? 'center' : inline, r[0] - ml, r[0] + r[2] + mr, x0, x1);
+    let dy = alignTo(offY ? 'center' : block, r[1] - mt, r[1] + r[3] + mb, y0, y1);
     if (area) {
       const scale = G.devicePixelRatio || 1;
       dy = Math.round(dy * scale) / scale;
@@ -305,6 +272,7 @@ K.reveal = (n, o, area) => {
         pending.push(job.promise);
       }
     }
+    ports.push([p, shiftX, shiftY]);
     // Nearest stops at the first scrollport even if alignment is already satisfied.
     if (o.container === 'nearest' || p === o.until) break;
   }
@@ -1896,9 +1864,11 @@ const defaultKey = p => {
   }
   if (n && (isEditable(n) || richHost(n))) return;
   const on = n || document.documentElement, box = chain(on).find(e => e !== document.body && e !== document.documentElement && /auto|scroll/.test($.style(e, 'overflow-y')));
-  const page = (box ? $.metrics(box)[1] : G.innerHeight) * 0.875;
+  // Moves on by most of what shows, less what scroll-padding keeps clear.
+  const tall = box ? $.metrics(box)[1] : G.innerHeight, pads = getComputedStyle(box || document.documentElement);
+  const page = Math.floor(Math.max(0, tall - usedScrollPadding(pads, 'top', tall) - usedScrollPadding(pads, 'bottom', tall)) * 0.875);
   const dy = { PageDown: page, PageUp: -page, ' ': p.modifiers & 8 ? -page : page, ArrowDown: 40, ArrowUp: -40, End: 1e9, Home: -1e9 }[k], dx = { ArrowLeft: -40, ArrowRight: 40 }[k];
-  if (dx || dy) scrollFrom(on, dx || 0, dy || 0);
+  if (dx || dy) scrollFrom(on, dx || 0, dy || 0, undefined, undefined, /^Arrow/.test(k) ? SNAP_STEP : /^(Home|End)$/.test(k) ? SNAP_TO : SNAP_PAGE);
 };
 // The element a space went down on.
 let spaced = null;
@@ -2320,7 +2290,7 @@ const dragSelect = (t, p) => {
 };
 // Scrolls what is around an element that can still go that way: a box, the
 // document, or what is around the frame it is in.
-const scrollFrom = (t, dx, dy, gesture, part) => {
+const scrollFrom = (t, dx, dy, gesture, part, way = SNAP_TO) => {
   // A group of scroll markers, and a scroll button, are beside what scrolls.
   const group = part && ($.partInfo(part)[3] || part), beside = group && $.parent(group);
   for (const n of group ? [group, ...(flatUp(beside) ? chain(flatUp(beside)) : [beside])] : openPickers.size ? pickerChain(t) : chain(t)) {
@@ -2351,9 +2321,12 @@ const scrollFrom = (t, dx, dy, gesture, part) => {
       if (!dx && !dy) return;
       continue;
     }
-    if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy,gesture);
+    const axes = (dx ? 1 : 0) | (dy ? 2 : 0);
+    // An arrow key can go far to what comes next, so show the way there.
+    const how = way === SNAP_STEP && $.hasScrollSnap() && $.style(n, 'scroll-snap-type') !== 'none' ? 'smooth' : 'instant';
+    if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy,gesture,how,way,axes);
     else {
-      K.scroll(n, m[7] + dx, m[6] + dy,gesture);
+      K.scroll(n, m[7] + dx, m[6] + dy,gesture,how,way,axes);
       // It did move, though it snaps back to where it was.
       if (!gesture && !scrollMotions.has(n)) scrollNotice(n);
     }
@@ -2489,7 +2462,12 @@ K.mouse = (p, hosted = false) => {
     // the content scrolls underneath the pointer.
     if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { relatedTarget: t, deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
-    scrollFrom(wt, dx, dy, undefined, p[HIT_PART]);
+    if ($.hasScrollSnap()) {
+      const g = wheeling ||= { scrolled: new Set(), timer: 0 };
+      clearTimeout(g.timer);
+      g.timer = setTimeout(() => { wheeling = null; restScroll(g); }, 100);
+    }
+    scrollFrom(wt, dx, dy, wheeling, p[HIT_PART]);
   }
   K.mx = p.x; K.my = p.y;
 };
@@ -2520,13 +2498,14 @@ const touchPointer = (q,type) => {
   fire(target, pointer(type,p,info));
   if (!p.buttons) applyCapture(id,p,true);
 };
-const finishPan = g => {
-  K.touching = null;
+const finishPan = g => { K.touching = null; restScroll(g); };
+const restScroll = g => {
+  for (const n of g.scrolled) $.snapHold(n, false);
   if (g.vvScrolled) fireSimple(G.visualViewport, 'scrollend');
   for (const n of g.scrolled) {
     const root = n === document, metrics = root ? null : $.metrics(n);
     K.scroll(n,root ? G.scrollX : metrics[7],root ? G.scrollY : metrics[6]);
-    if (!scrollPending.has(n)) setTimeout(() => fireSimple(n,'scrollend',root), g.vvScrolled ? 1 : 0);
+    if (!scrollPending.has(n)) setTimeout(() => { K.tellSnaps(); fireSimple(n,'scrollend',root); }, g.vvScrolled ? 1 : 0);
   }
 };
 K.touch = p => {

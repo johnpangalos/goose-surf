@@ -1652,6 +1652,80 @@ T.cellBaselines = async ({page}) => {
   assert.deepEqual(got, ["0,55", "20,30", "0,50", "55,75", "55,70", "130,20", "130,20"]);
 };
 
+// Where scrolling comes to rest, by script, after changes and to begin with.
+T.scrollSnaps = async ({page}) => {
+  const list = (style, inner) => `<!DOCTYPE html><style>#s{width:200px;height:200px;overflow:auto;scrollbar-width:none;position:relative;${style}}#s>div{height:150px;scroll-snap-align:start}</style><div id=s>${inner || '<div></div>'.repeat(8)}</div>`;
+  const run = f => page.evaluate(f);
+  await page.setContent(list('scroll-snap-type:y mandatory'));
+  assert.deepEqual(await run(() => {
+    const s = document.getElementById('s'), out = [], note = () => out.push(s.scrollTop);
+    s.scrollTo(0, 260); note(); s.scrollBy(0, 10); note(); s.scrollBy(0, -10); note(); s.scrollTop = 5000; note();
+    s.scrollTo(0, 300); s.children[0].style.height = '400px'; note();
+    s.style.scrollPaddingTop = '30px'; note(); s.style.scrollSnapType = 'none'; s.scrollTop = 333; note();
+    s.style.scrollSnapType = 'y proximity'; note(); return out;
+  }), [300, 450, 300, 1000, 550, 520, 333, 370], 'one axis');
+  await page.setContent(list('scroll-snap-type:y mandatory', '<div></div><div style="scroll-snap-stop:always"></div><div style="height:600px"></div><div></div><div></div>'));
+  assert.deepEqual(await run(() => { const s = document.getElementById('s'), out = []; for (const by of [700, 250, 100, 2000]) { s.scrollBy(0, by); out.push(s.scrollTop); } return out; }), [150, 400, 500, 1000], 'stops and tall areas');
+  await page.setContent(list('scroll-snap-type:both mandatory', '<p style="position:absolute;margin:0;width:2000px;height:2000px"></p>' + [[300, 100], [900, 700], [400, 1300]].map(([x, y]) => `<div style="position:absolute;left:${x}px;top:${y}px;width:50px;height:50px"></div>`).join('')));
+  assert.deepEqual(await run(() => { const s = document.getElementById('s'), out = [[s.scrollLeft, s.scrollTop]]; s.scrollTo(800, 800); out.push([s.scrollLeft, s.scrollTop]); s.scrollTo(400, 1200); out.push([s.scrollLeft, s.scrollTop]); return out; }), [[300, 100], [900, 700], [400, 1300]], 'both axes');
+  // The property that says where a scroller begins, until it is scrolled.
+  await page.setContent(list('', '<div></div><div></div><div></div><div style="scroll-initial-target:nearest"></div><div></div><div></div>'));
+  assert.deepEqual(await run(() => { const s = document.getElementById('s'), out = [s.scrollTop]; s.children[0].style.height = '200px'; out.push(s.scrollTop); s.scrollTop = 20; s.children[0].style.height = '250px'; out.push(s.scrollTop); return out; }), [450, 500, 20], 'starting element');
+  // Columns are areas of their own.
+  await page.setContent(`<!DOCTYPE html><style>#s{width:200px;height:100px;columns:1;column-gap:20px;column-fill:auto;overflow:auto;scrollbar-width:none;scroll-snap-type:x mandatory}#s::column{scroll-snap-align:center}</style><div id=s><div style="height:500px"></div></div>`);
+  assert.deepEqual(await run(() => { const s = document.getElementById('s'); return [250, 700, 90].map(x => { s.scrollTo(x, 0); return s.scrollLeft; }); }), [220, 660, 0], 'columns');
+  // What is new to snap to is scrolled to as the element says.
+  await page.setContent(list('scroll-behavior:smooth'));
+  assert.deepEqual(await run(async () => {
+    const s = document.getElementById('s'); let seen = 0;
+    s.scrollTo({top: 200, behavior: 'instant'}); await new Promise(r => s.addEventListener('scrollend', r, {once: true}));
+    s.addEventListener('scroll', () => { if (s.scrollTop > 150 && s.scrollTop < 200) seen++; });
+    s.style.scrollSnapType = 'y mandatory'; const first = s.scrollTop;
+    await new Promise(r => s.addEventListener('scrollend', r, {once: true})); return [first, seen > 0, s.scrollTop];
+  }), [200, true, 150], 'smooth');
+};
+
+// The wheel and the keyboard come to rest where things snap, and say so.
+T.snapGestures = async ({page}) => {
+  await page.setContent(`<!DOCTYPE html><style>body{margin:0}#s{width:200px;height:200px;overflow:auto;scrollbar-width:none;scroll-snap-type:y mandatory}#s>div{height:150px;scroll-snap-align:start}</style>
+    <div id=s tabindex=0>${[...'abcdefgh'].map(c => `<div id=${c}></div>`).join('')}</div>`);
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { globalThis.log = []; const s = document.getElementById('s'); for (const t of ['scrollsnapchanging', 'scrollsnapchange']) s.addEventListener(t, e => log.push(t.slice(10) + ' ' + e.snapTargetBlock?.id + ' ' + e.snapTargetInline)); });
+  const rest = async () => { await page.waitForTimeout(700); return page.evaluate(() => [document.getElementById('s').scrollTop, log.splice(0).join()]); };
+  await page.mouse.move(100, 100);
+  await page.mouse.wheel(0, 200);
+  assert.deepEqual(await rest(), [150, 'changing b null,change b null'], 'wheel');
+  await page.mouse.wheel(0, 40);
+  assert.deepEqual(await rest(), [150, ''], 'a small turn goes back');
+  await page.focus('#s');
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await rest(), [300, 'changing c null,change c null'], 'arrow key');
+  await page.keyboard.press('PageDown');
+  assert.deepEqual(await rest(), [450, 'changing d null,change d null'], 'page key');
+  await page.keyboard.press('End');
+  assert.deepEqual((await rest())[0], 1000, 'end key');
+};
+
+// What gets the focus, or is asked for, comes into view.
+T.revealedPlaces = async ({page}) => {
+  const box = (style, target) => `<!DOCTYPE html><style>#s{width:200px;height:200px;overflow:auto;scrollbar-width:none;position:relative}#s::after{content:"";display:block;height:2000px}#t{position:relative;height:40px;width:40px;${style}}</style><div id=s>${target}</div>`;
+  const at = async (html, f) => { await page.setContent(html); return page.evaluate(f); };
+  const top = () => { const s = document.getElementById('s'); document.getElementById('t').focus(); return s.scrollTop; };
+  assert.equal(await at(box('', '<div id=t></div>'), () => { const s = document.getElementById('s'); s.scrollTop = 500; return s.scrollTop; }), 500, 'a scroller with a block ::after');
+  assert.equal(await at(box('top:900px', '<div id=t tabindex=0></div>'), top), 820, 'out of sight: to the middle');
+  assert.equal(await at(box('top:180px', '<div id=t tabindex=0></div>'), top), 20, 'in part: only the rest');
+  assert.equal(await at(box('top:180px;scroll-margin:15px', '<div id=t tabindex=0></div>'), top), 35, 'with its margin');
+  // The outer scroller goes by what the inner one shows.
+  for (const [block, inner, outer] of [['start', 0, 960], ['center', 0, 910], ['end', 0, 860]])
+    assert.deepEqual(await at(box(`top:-20px;scroll-margin:40px`, '<div id=i style="position:relative;top:1000px;height:150px;overflow:auto"><div id=t></div><div style="height:900px"></div></div>'),
+      `document.getElementById('t').scrollIntoView({block:'${block}'}), [document.getElementById('i').scrollTop, document.getElementById('s').scrollTop]`), [inner, outer], block);
+  // Three words are no place in a mask or image, and need an edge on each axis.
+  assert.deepEqual(await at('<!DOCTYPE html><div id=t>', () => ['0 0 1em', 'left 0 1em', 'left 5px top', 'left right', 'top left'].map(v => {
+    const t = document.getElementById('t'); t.setAttribute('style', `background:url(data:,) ${v}`);
+    const a = getComputedStyle(t).backgroundPosition; t.setAttribute('style', `object-position:${v}`); return a + ' ' + getComputedStyle(t).objectPosition;
+  })), ['0% 0% 50% 50%', '0% 0% 50% 50%', '5px 0% 50% 50%', '0% 0% 50% 50%', '0% 0% 0% 0%'], 'positions');
+};
+
 // The same for functions that are called again and again, or call themselves.
 T.garbageInCalls = async ({page}) => {
   const parts=[

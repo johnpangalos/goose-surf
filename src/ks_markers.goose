@@ -421,7 +421,7 @@ fn parts_style(es: Es&, n: i64) {
 }
 fn count_columns(es: Es&, b: i64, n: i64) {
     let node = es.boxes[b].node as i64;
-    if !es.any_parts || node < 0 || part_of(es, node, NS_COLUMN, 0) < 0 { return; }
+    if node < 0 || !es.any_column && (!es.any_parts || part_of(es, node, NS_COLUMN, 0) < 0) { return; }
     let x = nd_ext_at(es, node);
     es.node_ext[x].columns_now = (if n == 0 { 0 } else { max(n, es.node_ext[x].columns_now as i64) }) as! i32;
 }

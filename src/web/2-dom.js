@@ -1216,9 +1216,9 @@ class Element extends Node {
   get scrollWidth() { K.motionCheck(); return Math.round($.metrics(this)[4] / $.zoom(this)); }
   get scrollHeight() { K.motionCheck(); return Math.round($.metrics(this)[5] / $.zoom(this)); }
   get scrollTop() { return $.metrics(this)[6] / $.zoom(this); }
-  set scrollTop(v) { const y = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, this.scrollLeft * z, y * z, null, 'auto'); }
+  set scrollTop(v) { const y = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, this.scrollLeft * z, y * z, null, 'auto', 0, 2); }
   get scrollLeft() { return $.metrics(this)[7] / $.zoom(this); }
-  set scrollLeft(v) { const x = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, x * z, this.scrollTop * z, null, 'auto'); }
+  set scrollLeft(v) { const x = finiteScrollOffset(v), z = $.zoom(this); K.scroll(this, x * z, this.scrollTop * z, null, 'auto', 0, 1); }
   scrollTo(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scroll(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, false, this); }
   scrollBy(...a) { if (!$.isNode(this) || $.kind(this) !== 1) return Promise.reject(new TypeError('Illegal invocation')); return K.scrolls(a, true, this); }
@@ -1731,7 +1731,8 @@ K.scrolls = (a, by, n) => {
   const left = by || x === undefined ? (n ? n.scrollLeft : G.scrollX) + (x ?? 0) : x;
   const top = by || y === undefined ? (n ? n.scrollTop : G.scrollY) + (y ?? 0) : y;
   const z = n ? $.zoom(n) : 1;
-  const job = K.scroll(n || document, left * z, top * z, null, behavior);
+  const axes = by ? (x ? 1 : 0) | (y ? 2 : 0) : (x === undefined ? 0 : 1) | (y === undefined ? 0 : 2);
+  const job = K.scroll(n || document, left * z, top * z, null, behavior, by ? SNAP_BY : SNAP_TO, axes);
   return job ? job.promise : Promise.resolve({interrupted:false});
 };
 // Offsets in a body that isn't positioned are the document's.

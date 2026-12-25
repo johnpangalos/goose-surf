@@ -411,6 +411,7 @@ struct DNodeExt {
     slot_len: i32 = 0,   // for a manual <slot> element: count in es.slot_pool
     slot_manual: bool = false, // for a shadow root fragment: slotAssignment === "manual"
     shadow_closed: bool = false, // for a shadow root fragment: mode === "closed"
+    scrolled: bool = false, // by the page or a person, so scroll-initial-target is over
     // A scroll container that temporarily loses overflow keeps its
     // stored position, but neither placement nor CSSOM sees it.
     suspend_x: bool = false,
@@ -994,6 +995,41 @@ struct ScrollAnchor {
     focus: i64 = -1, version: i64, suppressed: bool = false,
     reported: f64 = 0.0, pending: bool = false,
 }
+// Scroll snapping, see ks_snap.goose. How an area asks to be placed on an
+// axis (0 not at all), from where to where it is with its margins, and the
+// scroll position that this gives.
+struct SnapSide { mode: i64 = 0, lo: f64 = 0.0, hi: f64 = 0.0,
+    raw: f64 = 0.0, at: f64 = 0.0 } // where it wants to be, and can be
+struct SnapArea {
+    node: i64 = -1, part: i64 = 0, // 1 its ::before, 2 its ::after, from 16 on its columns
+    stop: bool = false, next: i64 = -1,
+    x: SnapSide = SnapSide {}, y: SnapSide = SnapSide {}
+}
+// On an axis of a container: does it snap, the part inside its scroll-padding,
+// the scroll positions it can have, and how near something must be.
+struct SnapView { on: bool = false, lo: f64 = 0.0, hi: f64 = 0.0, min: f64 = 0.0, max: f64 = 0.0, near: f64 = 0.0 }
+struct SnapPort {
+    owner: i64 = -1, box: i64 = -1, first: i64 = -1, last: i64 = -1, sig: u64 = 0,
+    down: bool = false, back: bool = false, rtl: bool = false, // its lines are vertical, run to the left, start at the other end
+    strict: bool = false, pair: bool = false,
+    x: SnapView = SnapView {}, y: SnapView = SnapView {}
+}
+// What a container shows to begin with, for scroll-initial-target.
+struct SnapStart { doc: i64 = -1, owner: i64 = -1, node: i64 = -1, x: f64 = 0.0, y: f64 = 0.0, seen: bool = false, moved: bool = false }
+// One of what a container rests at on an axis.
+struct SnapTie { owner: i64 = -1, axis: i64 = 0, node: i64 = -1, part: i64 = 0 }
+struct SnapTarget { node: i64 = -1, part: i64 = 0, short: bool = false } // short: it ends before the place asked for
+// What a container is snapped to. Node ids are weak.
+struct SnapState {
+    doc: i64 = -1, owner: i64 = -1, sig: u64 = 0,
+    x: SnapTarget = SnapTarget {}, y: SnapTarget = SnapTarget {},
+    told_x: SnapTarget = SnapTarget {}, told_y: SnapTarget = SnapTarget {}, // what the page knows of
+    at_x: f64 = 0.0, at_y: f64 = 0.0, // where it was when it took note of them
+    to_x: f64 = 0.0, to_y: f64 = 0.0, asked: bool = false, // where it is to move to smoothly
+    down: bool = false, seen: bool = false, moved: bool = false,
+    ties: i64 = 0,
+    held: bool = false // a gesture or an animation moves it
+}
 struct Rect { x: f64, y: f64, w: f64, h: f64 }
 // The box an SVG transform goes by, found in a viewport of w by h.
 struct SvgBox { box: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, w: f64 = 0.0, h: f64 = 0.0, done: bool = false }
@@ -1378,6 +1414,7 @@ root struct Es {
     focus_part: i64 = -1, hover_part: i64 = -1, press_part: i64 = -1, hit_part: i64 = -1,
     part_list: i64[>..] = [],
     any_parts: bool = false, // may a page have scroll markers?
+    any_column: bool = false, // does a page's rule name ::column?
     part_owner: i64 = -1, part_side: i64 = -1, part_now: i64 = -1, part_ask: bool = false, // which one is matched
     hover: i64 = -1,
     hover_end: i64 = -1,    // a select around what's hovered that isn't: that is in its picker
@@ -1539,6 +1576,9 @@ root struct Es {
     anchor_names_listed: bool = false,
     doc_sy: f64 = 0.0,
     anchors: ScrollAnchor[>..] = [],
+    snaps: SnapState[>..] = [],
+    snap_ports: SnapPort[>..] = [], snap_areas: SnapArea[>..] = [], snap_ties: SnapTie[>..] = [], snap_last: i64 = 0, starts: SnapStart[>..] = [], has_scroll_start: bool = false,
+    snap_ver: i64 = -1, snap_doc: i64 = -1,
     doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,
     icb: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
     ext_l: f64 = 0.0, ext_t: f64 = 0.0, ext_tf: i64 = -1,   // how far left and up what is being placed reaches, in that transform

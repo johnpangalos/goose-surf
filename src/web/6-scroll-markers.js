@@ -182,7 +182,7 @@ const canScroll = (el, way) => {
   if (!css.scrollSnapType.includes('mandatory')) return true;
   // The end may be out of reach, for what snaps to something before it.
   end[1 - i] = s.at[1 - i];
-  return left(snapPosition(el, el === document.documentElement, end[0], end[1], css, false, true)[i]);
+  return left(($.snapTo(el, end[0], end[1], SNAP_TO, i ? 2 : 1) || end)[i]);
 };
 // Work out which markers are current and which buttons do something.
 let partsSeen = -1;

@@ -228,7 +228,7 @@ fn css_init(es: Es&) {
     // The initial values and the browser's own sheet say nothing of the page.
     let sizes = es.has_intrinsic_sizes;
     let flow = es.has_reading_flow;
-    let parts = es.any_parts;
+    let parts = es.any_parts; let column = es.any_column;
     css_keywords(es);
     W_PERSPECTIVE = atom(es, "perspective");
     W_WEBKIT_PERSPECTIVE = atom(es, "-webkit-perspective");
@@ -250,6 +250,7 @@ fn css_init(es: Es&) {
     es.keep_bits.insert(atom(es, "alignment-baseline"), 6);
     for w in [atom(es, "text-emphasis-style"), atom(es, "text-emphasis"), atom(es, "-webkit-text-emphasis-style"), atom(es, "-webkit-text-emphasis")] { es.keep_bits.insert(w, 7); }
     es.keep_bits.insert(atom(es, "scroll-snap-type"), 9);
+    es.keep_bits.insert(atom(es, "scroll-initial-target"), 24);
     es.keep_bits.insert(atom(es, "interactivity"), 23);
     for w in ["scroll-marker-group", "scroll-target-group"] { es.keep_bits.insert(atom(es, w), 22); }
     for w in ["contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-block-size", "contain-intrinsic-size"] {
@@ -363,7 +364,7 @@ fn css_init(es: Es&) {
     es.ua_sheet = css_sheet(es, ua, 0);
     es.has_intrinsic_sizes = sizes;
     es.has_reading_flow = flow;
-    es.any_parts = parts;
+    es.any_parts = parts; es.any_column = column;
     var mb: u8[>..] = [];
     ua_math_css(mb);
     math_tags(es);
@@ -1265,6 +1266,7 @@ fn css_decl(es: Es&, name: i64, lo0: i64, hi0: i64, imp: bool) {
         let id = dict_or(es.css_ids, name, -1);
         if id >= 0 {
             if css_legacy_length(id) && !css_length_list(es,mark,n) { es.vt.resize(mark); return; }
+            if (id == X_BACKGROUND_POSITION || id == X_MASK_POSITION || id == X_OBJECT_POSITION) && !css_positions_ok(es, id, mark, n) { es.vt.resize(mark); return; }
             if css_whole(id) && css_has_point(es, es.vt[mark]) { es.vt.resize(mark); return; }
             let first = es.decls.len;
             es.quirks_color_prop = es.doc_quirks && css_quirky_color_prop(id);
@@ -2355,6 +2357,53 @@ fn css_layer_part(es: Es&, mask: bool, t: VTok) -> i64 {
     if !mask && css_value(es, t, 'c').k != CV_NONE { return 8; }
     return -1;
 }
+// Do the n words from m on make a place in a box? Beside an edge and its offset
+// there is another edge or `center`, on the other axis.
+fn css_position_ok(es: Es&, m: i64, n: i64) -> bool {
+    var kinds: i64[4] = [0; 4]; // 0 an offset, 1 left or right, 2 top or bottom, 3 center
+    if n < 1 || n > 4 { return false; }
+    for i in n {
+        let t = es.vt[m + i];
+        if t.t == VT_IDENT { kinds[i] = if t.s == W_CENTER { 3 } else if t.s == W_LEFT || t.s == W_RIGHT { 1 } else { 2 }; }
+    }
+    if n == 1 { return true; }
+    if n == 2 { return kinds[0] == 3 || kinds[1] == 3 || (if kinds[0] == 0 { kinds[1] != 1 } else if kinds[1] == 0 { kinds[0] == 1 } else { kinds[0] != kinds[1] }); }
+    var i: i64 = 0; var axes: i64 = 0;
+    for _k in 2 {
+        if i >= n || kinds[i] == 0 { return false; }
+        let k = kinds[i];
+        i += 1;
+        if k == 3 { continue; }
+        if (axes & k) != 0 { return false; }
+        axes |= k;
+        if i < n && kinds[i] == 0 { i += 1; }
+    }
+    return i == n;
+}
+// A list of them. Three words are only for a background.
+fn css_positions_ok(es: Es&, id: i64, m: i64, n: i64) -> bool {
+    if n == 1 && css_wide(es, es.vt[m]) { return true; }
+    var from = m;
+    for i in m..(m + n + 1) {
+        let last = i == m + n;
+        if last || es.vt[i].t == VT_CHAR && es.vt[i].s == ',' {
+            if !css_position_ok(es, from, i - from) || i - from == 3 && id != X_BACKGROUND_POSITION { return false; }
+            if !last && id == X_OBJECT_POSITION { return false; }
+            from = i + 1;
+            continue;
+        }
+        let t = es.vt[i];
+        if t.t == VT_IDENT && t.s != W_LEFT && t.s != W_RIGHT && t.s != W_TOP && t.s != W_BOTTOM && t.s != W_CENTER {
+            // Edges by the direction of the text aren't told apart here.
+            for w in ["x-start", "x-end", "y-start", "y-end", "block-start", "block-end", "inline-start", "inline-end", "start", "end"] {
+                if str_eq_ascii(es, t.s, w) { return true; }
+            }
+            return false;
+        }
+        if t.t == VT_CHAR || t.t == VT_NUM && t.a != 0.0 && !(es.doc_quirks && id == X_BACKGROUND_POSITION) { return false; }
+    }
+    return true;
+}
 // The background and mask shorthands.
 const BG_PARTS: i64[7] = [X_BACKGROUND_IMAGE, X_BACKGROUND_POSITION, X_BACKGROUND_SIZE, X_BACKGROUND_REPEAT, X_BACKGROUND_ORIGIN, X_BACKGROUND_CLIP, X_BACKGROUND_ATTACHMENT];
 const MASK_PARTS: i64[8] = [X_MASK_IMAGE, X_MASK_POSITION, X_MASK_SIZE, X_MASK_REPEAT, X_MASK_ORIGIN, X_MASK_CLIP, X_MASK_COMPOSITE, X_MASK_MODE];
@@ -2392,6 +2441,14 @@ fn css_layers(es: Es&, mask: bool, m: i64, n: i64, imp: bool) {
         last = p;
     }
     if !any { return; }
+    var from = m;
+    while from < end {
+        if es.vt[from].t == VT_CHAR || es.vt[from].part != 1 { from += 1; continue; }
+        var to = from;
+        while to < end && es.vt[to].t != VT_CHAR && es.vt[to].part == 1 { to += 1; }
+        if !css_position_ok(es, from, to - from) { return; }
+        from = to;
+    }
     var parts: i64 = 7;
     if mask { parts = 8; }
     for f in parts {
@@ -4714,7 +4771,6 @@ fn style_update(es: Es&) {
             return;
         }
     }
-    es.has_scroll_snap = false;
     es.has_vt_rule = false;
     es.layout_struct_dirty = true;
     es.act.clear();
@@ -5490,7 +5546,7 @@ recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i6
     var xform_checked = false;
     var xform_ok = false;
     if a.parts != b.parts {
-        if depth > 0 || node < 0 || es.anchors.len > 0 { return false; }
+        if depth > 0 || node < 0 || (es.anchors.len > 0 || es.snaps.len > 0 || es.starts.len > 0) { return false; }
         xform_checked = true;
         xform_ok = box_no_oob_desc(es, node);
         if !xform_ok { return false; }
@@ -5513,7 +5569,7 @@ recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i6
     }
     var left = a.vars;
     var right = b.vars;
-    let can_toggle = depth == 0 && node >= 0 && es.anchors.len == 0;
+    let can_toggle = depth == 0 && node >= 0 && es.anchors.len == 0 && es.snaps.len == 0 && es.starts.len == 0;
     while left != right {
         while left >= 0 && es.cvars[left].name >= 0 {
             let nm = es.cvars[left].name;
@@ -5539,7 +5595,7 @@ recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i6
         let y = es.cvars[right];
         if x.name != y.name || x.how != y.how || x.lev != y.lev || x.taint != y.taint || x.unit_deps != y.unit_deps || x.image_taint != y.image_taint { return false; }
         if x.val != y.val && (x.val < 0 || y.val < 0 || !str_eq(es, x.val, y.val)) {
-            if (str_eq_ascii(es, x.name, "translate") || str_eq_ascii(es, x.name, "rotate") || str_eq_ascii(es, x.name, "scale")) && es.anchors.len == 0 &&
+            if (str_eq_ascii(es, x.name, "translate") || str_eq_ascii(es, x.name, "rotate") || str_eq_ascii(es, x.name, "scale")) && es.anchors.len == 0 && es.snaps.len == 0 &&
                x.val >= 0 && y.val >= 0 && !str_eq_ascii(es, x.val, "none") && !str_eq_ascii(es, y.val, "none") {
                 po_need_place = true;
                 po_cur_flags = po_cur_flags | 2;
@@ -5560,7 +5616,7 @@ recursive fn styles_paint_only_check(es: const Es&, node: i64, old: i64, nst: i6
             if (x.a == 1.0) != (y.a == 1.0) { po_need_place = true; po_cur_flags = po_cur_flags | 1; }
             continue;
         }
-        if p == X_TRANSFORM && es.anchors.len == 0 {
+        if p == X_TRANSFORM && es.anchors.len == 0 && es.snaps.len == 0 {
             if x.k == y.k && x.a == y.a && x.b == y.b && x.s == y.s { continue; }
             if x.k == CV_STR && y.k == CV_STR && x.s >= 0 && y.s >= 0 &&
                !str_eq_ascii(es, x.s, "none") && !str_eq_ascii(es, y.s, "none") {
@@ -5709,7 +5765,7 @@ recursive fn po_sub_extent(es: const Es&, b: i64, cnt: i64&, max_x: f64&, max_y:
 }
 // Incremental placement for paint-only opacity/transform updates (avoids full-tree layout_place!).
 fn po_place_incremental(es: Es&, np: i64) -> bool {
-    if es.clips.len == 0 || es.placement_pending || es.paginating || es.anchors.len > 0 ||
+    if es.clips.len == 0 || es.placement_pending || es.paginating || (es.anchors.len > 0 || es.snaps.len > 0 || es.starts.len > 0) ||
        es.root_box < 0 || es.svg_has_foreign || np <= 0 || np > 32 { return false; }
     var changed: i64 = 0;
     for k in np { if po_flags[k] != 0 { changed += 1; } }
@@ -5838,7 +5894,7 @@ fn cvar_skippable_for_children(es: const Es&, nm: i64) -> bool {
 fn styles_anim_self_only(es: const Es&, old: i64, nst: i64) -> bool {
     if old == nst { return true; }
     if old < 0 || nst < 0 { return false; }
-    if es.anchors.len > 0 || es.funcs.count > 0 { return false; }
+    if (es.anchors.len > 0 || es.snaps.len > 0 || es.starts.len > 0) || es.funcs.count > 0 { return false; }
     let a = es.styles[old];
     let b = es.styles[nst];
     if a.fabs != b.fabs || a.cols != b.cols || a.broken != b.broken || a.deep != b.deep || a.own_color != b.own_color { return false; }
@@ -6150,7 +6206,7 @@ fn node_has_pseudo_over(es: const Es&, n: i64) -> bool {
 }
 fn style_motion_fast(es: Es&, c: i64) -> bool {
     if !es.css_motion || es.rule_stale ||
-       es.tops.len > 0 || es.forced_pseudo.count > 0 || es.anchors.len > 0 || es.funcs.count > 0 ||
+       es.tops.len > 0 || es.forced_pseudo.count > 0 || (es.anchors.len > 0 || es.snaps.len > 0 || es.starts.len > 0) || es.funcs.count > 0 ||
        es.nodes[c].ns != 0 || es.motion_base.count == 0 || node_has_pseudo_over(es, c) { return false; }
     let hit = es.motion_base.get(c);
     if !hit { return false; }
@@ -8080,7 +8136,7 @@ recursive fn style_under(es: Es&, n: i64, parent: i64) {
     if es.css_motion {
         let ease0 = es.css_easing.len;
         if parent >= 0 && es.nodes[n].ns == 0 && !es.matched_starting && !node_has_pseudo_over(es, n) &&
-           es.tops.len == 0 && es.forced_pseudo.count == 0 && es.anchors.len == 0 && es.funcs.count == 0 &&
+           es.tops.len == 0 && es.forced_pseudo.count == 0 && es.anchors.len == 0 && es.snaps.len == 0 && es.funcs.count == 0 &&
            es.css_over.count > 0 && es.css_over.contains(n) &&
            !(es.motion_values.len > 0 && motion_destination(es, parent) >= 0) {
             mb_base = style_clone_for_motion(es, st, n);
@@ -9612,6 +9668,10 @@ fn style_keep(es: Es&, st: i64, name: i64, text: i64, source: i64 = -1) {
         }
         if bits == 9 {
             if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_scroll_snap = true; }
+            return;
+        }
+        if bits == 24 {
+            if text >= 0 && !str_eq_ascii(es, text, "none") { es.has_scroll_start = true; }
             return;
         }
         if bits == 23 { es.has_interactivity = true; return; }
