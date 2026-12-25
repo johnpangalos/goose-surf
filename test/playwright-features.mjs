@@ -1305,6 +1305,61 @@ T.stringPieces = async ({page,context}) => {
   await c.detach();
 };
 
+// Compiled code takes a long loop over while it runs. The locals, operands
+// and handlers of that moment must come along, in every kind of function.
+T.runningLoops = async ({page,context}) => {
+  const loops=()=>{
+    const log=[], n=5000;
+    const run=(name,f,...args)=>{ let r; try { r=f.apply({k:7},args); } catch (e) { r=`${e.name}: ${e.message}`; } log.push([name,r]); };
+    run('locals',(a,b=3)=>{ let q=0; const o={x:1}; for (let i=0;i<n;i++) { q=(q+i*a+b)%9973; o.x^=q; } return [q,o.x]; },5);
+    run('do',()=>{ let q=0, i=0; do { q+=i&7; i++; } while (i!==n); return q; });
+    run('this and arguments',function() { let q=0; for (let i=0;i<n;i++) q+=this.k+arguments.length+arguments[4]; return q; },1,2,3,4,5);
+    run('sloppy this',Function('n',`return [1].map(function() { let q=0; for (let i=0;i<n;i++) q+=typeof this==='object'?1:0; return q; },5)[0]`),n);
+    run('closures',()=>{ const fs=[]; let q=0; for (let i=0;i<n;i++) { q+=i; if (i%1000===999) fs.push(()=>i+q); } return fs.map(f=>f()); });
+    run('iterator closed',()=>{
+      let closed=0, q=0;
+      const it={[Symbol.iterator]:()=>({i:0,next() { return {value:this.i++,done:false}; },return() { closed++; return {}; }})};
+      for (const x of it) { q+=x; if (x===n) break; }
+      try { for (const x of it) { q-=x; if (x===n) throw new Error('out'); } } catch (e) { q+=e.message.length; }
+      return [q,closed];
+    });
+    run('keys',()=>{ const o={}; for (let i=0;i<n;i++) o['k'+i]=i; let q=0; for (const k in o) q+=o[k]+k.length; return q; });
+    run('finally',()=>{
+      let q=0, last=0;
+      const f=m=>{ try { for (let i=0;;i++) { try { q+=i; if (i===m) return i; } finally { last=i; } } } finally { q=-q; } };
+      return [f(n),q,last];
+    });
+    run('caught each time',()=>{ let q=0; for (let i=0;i<n;i++) { try { if (i%5===0) null.x; q++; } catch (e) { q+=e.message.length; } } return q; });
+    run('uncaught',()=>{ for (let i=0;;i++) if (i===n) throw new RangeError('at '+i); });
+    run('nested',()=>{ let q=0; outer: for (let i=0;i<200;i++) { for (let j=0;;j++) { if (j>60) continue outer; if (i*j===9000) break outer; q+=i^j; } } return q; });
+    run('constructor',()=>{ class A { constructor() { this.q=0; for (let i=0;i<n;i++) this.q+=i; } } return new A().q; });
+    run('generator',()=>{ function* g() { for (let i=0;i<n;i++) if (i%1000===0) yield i; } return [...g()]; });
+    return log;
+  };
+  assert.deepEqual(await page.evaluate(loops),loops());
+  // Removed documents are collected while a script runs, for which its loop
+  // has to go back to the interpreter.
+  const c=await context.newCDPSession(page);
+  const {result,exceptionDetails}=await c.send('Runtime.evaluate',{returnByValue:true,expression:`(function(a,...rest) {
+    let q=0, frames=0, closed=0;
+    const list={*[Symbol.iterator]() { try { for (let i=0;;i++) yield i; } finally { closed++; } }};
+    try {
+      for (const x of list) {
+        q+=x+a+rest.length+arguments.length+this.k;
+        if (x>=1000) {
+          const frame=document.createElement('iframe');
+          document.body.append(frame); frame.remove(); frames++;
+        }
+        if (x===4000) break;
+      }
+    } finally { q=-q; }
+    return [q,frames,closed];
+  }).call({k:7},5,6,7)`});
+  assert.equal(exceptionDetails,undefined);
+  assert.deepEqual(result.value,[-(4000*4001/2+4001*(5+2+3+7)),3001,1]);
+  await c.detach();
+};
+
 // A collected script gives its number to the next one. Hot code compiled
 // while the first was there must run the body that is there now.
 T.replacedCallback = async ({page,context}) => {

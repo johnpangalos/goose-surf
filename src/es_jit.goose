@@ -3,6 +3,7 @@
 import es_vm;
 import es_typed;
 
+const HAS_JIT = true;
 const HAS_VECTORS = true;  // Clang compiles this build
 extern fn es_jit_set_arenas_a(
     objs: Obj[:], props: Prop[:], els: u64[:],
@@ -34,6 +35,7 @@ extern fn es_jit_drop_from(cut: i64);
 const JIT_DONE_OK: i64 = 0;
 const JIT_DONE_EXC: i64 = 1;
 const JIT_DONE_BAIL: i64 = 2;
+const JIT_DONE_MID: i64 = 3;   // the frame goes back to the interpreter, see jit_enter_loop
 
 const JIT_REQ_REFILL: i64 = 10;      // req[1]=kind (0=objs,1=props,2=els,3=envs,4=env_vals,5=strs,6=units), req[2]=need
 const JIT_REQ_GET_PROP: i64 = 11;    // req[1]=base_pv, req[2]=key, req[3]=site_pc
@@ -585,36 +587,113 @@ fn jit_push_frame(es: Es&, fobj: i64, tmpl: i64, pc: i64, world: i64) {
 //   (true, true)  -> executed via JIT and pushed return value at es.stack[argbase-2] (sp = argbase-1).
 //   (true, false) -> executed via JIT and threw exception (es.exc set, sp = argbase-2).
 recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, bool {
-    if es.loading_prelude || es.gc_host || es.debug_bps.count > 0 || es.debug_step != 0 || es.gc_retired > 0 {
-        return false, true;
-    }
+    if !jit_allowed(es, f, argc) { return false, true; }
     let tmpl_id = es.objs[f].a;
     if tmpl_id < es.quiet_tmpls {
         if tmpl_id >= 16384 || (prejit_bits[tmpl_id >> 6] & ((1 as u64) << ((tmpl_id & 63) as u64))) == 0 {
             return false, true;
         }
     }
-    let world = fn_world(es.objs[f].pv);
-    let r = world_realm(world);
-    if (es.realms[r].debug_mask & 7) != 0 { return false, true; }
-    if es.depth > 380 || argc > 64 { return false, true; }
-
     var req: i64[16] = [0; 16];
     var lens: i64[26] = [0; 26];
-    var args_pv: u64[64] = [PV_UNDEF; 64];
+    var none: u64[1] = [0];
 
     // Zero-sync fast probe: reject unsupported or cold templates BEFORE jit_sync_arenas!
     req[0] = tmpl_id;
     req[1] = 0;
-    if es_jit_run(2, req[..], args_pv[..], lens[..]) == JIT_DONE_BAIL {
+    if es_jit_run(2, req[..], none[..], lens[..]) == JIT_DONE_BAIL {
         return false, true;
     }
-    let already_counted = req[1];
+    let status = jit_run(es, f, argbase, argc, es.stack[argbase - 1], req[1], req[0..0], none[0..0], false);
+    return status != JIT_DONE_BAIL, status != JIT_DONE_EXC;
+}
 
+fn jit_allowed(es: const Es&, f: i64, argc: i64) -> bool {
+    if es.loading_prelude || es.gc_host || es.debug_bps.count > 0 || es.debug_step != 0 || es.gc_retired > 0 {
+        return false;
+    }
+    let r = world_realm(fn_world(es.objs[f].pv));
+    return (es.realms[r].debug_mask & 7) == 0 && es.depth <= 380 && argc <= 64;
+}
+
+const MAX_LOOP_HANDLERS: i64 = 16;  // MAX_TRY_DEPTH and MAX_MID_STACK in es_jit.c
+const MAX_LOOP_OPERANDS: i64 = 16;
+// The interpreter's top frame is at a loop head, `pc`, and has gone round often.
+// Let compiled code finish it. The frame leaves the interpreter's stack, so this
+// is from then on like a call of its function, except where the code starts.
+// With `can_pause`, a frame that has to let retired documents go comes back here.
+//   JIT_DONE_BAIL -> nothing happened, interpret on.
+//   JIT_DONE_OK   -> the function returned, its result is on the stack as after any call.
+//   JIT_DONE_EXC  -> it threw es.exc.
+//   JIT_DONE_MID  -> the frame is back, further on. Its pc and env are in es.frames.
+recursive fn jit_enter_loop(es: Es&, pc: i64, env: i64, can_pause: bool) -> i64 {
+    let fi = es.fp - 1;
+    var fr = es.frames[fi];
+    let f = fr.fobj;
+    let t = fr.tmpl;
+    let base = fr.base;
+    let hbase = fr.hbase;
+    let nstack = es.sp - base;
+    let ntry = es.hp - hbase;
+    if fr.construct || fr.gen >= 0 || t < es.quiet_tmpls ||
+       (es.tmpls[t].flags & (TF_GEN | TF_ASYNC | TF_CTOR)) != 0 ||
+       ntry > MAX_LOOP_HANDLERS || nstack > MAX_LOOP_OPERANDS || fr.args + fr.argc != base || !jit_allowed(es, f, fr.argc) {
+        return JIT_DONE_BAIL;
+    }
+    let code_start: i64 = es.tmpls[t].code_start;
+    var vals: u64[64] = [PV_UNDEF; 64];
+    var n: i64 = 0;
+    while n < nstack { vals[n] = val_pack(es.stack[base + n]); n += 1; }
+    for i in ntry {
+        let h = es.handlers[hbase + i];
+        vals[n] = (h.pc - code_start) as! u64;
+        vals[n + 1] = (h.sp - base) as! u64;
+        vals[n + 2] = h.env as! u64;
+        n += 3;
+    }
+    var at: i64[8] = [f, pc - code_start, env, es.envs[env].start as i64, fr.entry_env, es.envs[fr.entry_env].parent as i64, nstack, ntry];
+    let sp = es.sp;
+    es.fp = fi;
+    es.sp = base;
+    es.hp = hbase;
+    let status = jit_run(es, f, fr.args, fr.argc, fr.thisv, 1, at[..], vals[..], can_pause);
+    if status == JIT_DONE_BAIL {
+        es.fp = fi + 1;
+        es.sp = sp;
+        es.hp = hbase + ntry;
+    } else if status == JIT_DONE_MID {
+        fr.pc = code_start + at[0];
+        fr.env = if at[1] >= 0 { at[1] } else { env };
+        es.fp = fi + 1;
+        es.frames[fi] = fr;
+        es.sp = base;
+        for i in at[2] { push(es, val_unpack(vals[i])); }
+        n = at[2];
+        for _i in at[3] {
+            // Only a generator cares which handlers are of catch, and none gets here.
+            let h = Handler { frame: fi, pc: code_start + (vals[n] as! i64), sp: base + (vals[n + 1] as! i64), env: if at[1] >= 0 { vals[n + 2] as! i64 } else { env } };
+            if es.hp < es.handlers.len { es.handlers[es.hp] = h; } else { es.handlers.push(h); }
+            es.hp += 1;
+            n += 3;
+        }
+    } else if status == JIT_DONE_OK && (es.tmpls[t].flags & TF_CLOSED) != 0 {
+        drop_envs(es, env, fr.entry_env);
+    }
+    return status;
+}
+
+// Run `f` from its start, or from the loop head that `at` and `vals` describe.
+recursive fn jit_run(es: Es&, f: i64, argbase: i64, argc: i64, thisv: Val, already_counted: i64,
+                     at: i64[:], vals: u64[:], can_pause: bool) -> i64 {
+    let tmpl_id = es.objs[f].a;
+    let world = fn_world(es.objs[f].pv);
+    var req: i64[16] = [0; 16];
+    var lens: i64[26] = [0; 26];
+    var args_pv: u64[64] = [PV_UNDEF; 64];
     for i in argc { args_pv[i] = val_pack(es.stack[argbase + i]); }
 
     req[0] = f;
-    req[1] = val_pack(es.stack[argbase - 1]) as! i64;
+    req[1] = val_pack(thisv) as! i64;
     req[2] = argc;
     req[3] = world;
     req[4] = already_counted;
@@ -635,11 +714,13 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
     var synced_protos = es.protos.count;
     var prev0 = lens[0]; var prev1 = lens[1]; var prev2 = lens[2]; var prev3 = lens[3];
     var prev4 = lens[4]; var prev5 = lens[5]; var prev6 = lens[6]; var prev10 = lens[10];
-    var status = es_jit_run(0, req[..], args_pv[..], lens[..]);
+    var status = JIT_DONE_OK;
+    if at.len > 0 { status = es_jit_run(4, at, vals, lens[..]); }
+    if status == JIT_DONE_OK { status = es_jit_run(if at.len > 0 { 5 } else { 0 }, req[..], args_pv[..], lens[..]); }
     if status == JIT_DONE_BAIL {
         jit_trim_arenas(es, lens[..]);
         es.depth -= 1;
-        return false, true;
+        return JIT_DONE_BAIL;
     }
 
     var refill_scale: i64 = 1;
@@ -2021,6 +2102,7 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
         }
         prev0 = lens[0]; prev1 = lens[1]; prev2 = lens[2]; prev3 = lens[3];
         prev4 = lens[4]; prev5 = lens[5]; prev6 = lens[6]; prev10 = lens[10];
+        if can_pause && es.gc_retired >= RETIRED_FRAME_LIMIT { let _s = es_jit_run(6, req[..], args_pv[..], lens[..]); }
         req[0] = res_pv as! i64;
         req[1] = if ok { 1 } else { 0 };
         if !ok { req[4] = val_pack(es.exc) as! i64; }
@@ -2032,9 +2114,14 @@ recursive fn jit_try_call(es: Es&, f: i64, argbase: i64, argc: i64) -> bool, boo
     if status == JIT_DONE_OK {
         es.stack[argbase - 2] = val_unpack(req[0] as! u64);
         es.sp = argbase - 1;
-        return true, true;
+        return JIT_DONE_OK;
+    }
+    if status == JIT_DONE_MID {
+        for i in 4 { at[i] = req[i]; }
+        for i in req[2] + 3 * req[3] { vals[i] = args_pv[i]; }
+        return JIT_DONE_MID;
     }
     // Exception thrown inside JIT; es.exc is already set.
     es.sp = argbase - 2;
-    return true, false;
+    return JIT_DONE_EXC;
 }
