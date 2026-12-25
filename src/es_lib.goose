@@ -1545,6 +1545,7 @@ recursive fn native_function(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc:
             if argc > 0 { let s = es.ktmp[mark + argc - 1]; append_str_utf8_src(es, s); }
             es.src.append("\n})");
             es.ktmp.resize(mark);
+            es.src_host = HOST_FUNCTION;
             let file = es.srcs.len;
             let script, world = compile_global_in(es, start, es.src.len, pv_r(es.objs[f].pv));
             if (es.realms[world_realm(world)].debug_mask & 8) != 0 && !es.in_pause_loop && es.srcs.len > file {

@@ -110,6 +110,7 @@ fn running_host(es: const Es&, world: i64) -> i64 {
 fn script_host(es: Es&, world: i64) -> i64 {
     let said = es.src_host;
     es.src_host = -1;
+    if said == HOST_HANDLER { return 0; }
     return if said >= 0 { said } else { running_host(es, world) };
 }
 // "url:line:column" of a place in es.src.

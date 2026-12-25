@@ -1587,6 +1587,71 @@ T.sharedArguments = async ({page}) => {
   assert.deepEqual(got, ['[5,6]', '[1,0]', '1', '1', '1', '[2,3]', '[8,7]', '[4,9]', '3', '[6000,6000]', '[1,8]', '"function"', 'TypeError']);
 };
 
+// Boxes beside an anchor go with it when it scrolls, and hide once it is out of sight.
+T.anchorFollows = async ({page}) => {
+  await page.setContent(`<!DOCTYPE html><style>body{margin:0}.s{position:relative;width:300px;height:200px;overflow:scroll}.i{height:900px;width:900px;padding:60px}
+    .a{anchor-name:--a;width:50px;height:40px}.t{position:fixed;position-anchor:--a;width:20px;height:20px}</style>
+    <div class=s id=s><div class=i><div class=a id=a></div></div></div>
+    <div class=t id=t1 style="left:anchor(right);top:anchor(bottom)"></div>
+    <div class=t id=t2 style="position-area:top center;position-visibility:anchors-visible"></div>
+    <p style="font:20px/1 monospace">one <span style="anchor-name:--b">two</span> three</p>
+    <div class=t id=t3 style="position-anchor:--b;left:anchor(left);width:anchor-size(width);top:anchor(top)"></div>
+    <div style="position:relative;direction:rtl;width:200px;height:50px"><div class=a style="anchor-name:--c;margin:0 30px"></div>
+    <div class=t id=t4 style="position:absolute;position-anchor:--c;left:anchor(start);right:auto;zoom:2;width:anchor-size(inline);top:anchor(25%)"></div></div>
+    <div style="position:relative;left:anchor(--a left, 7px);width:anchor-size(--a width, 33px)" id=t5>x</div>`);
+  const got = await page.evaluate(async () => {
+    const at = e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); };
+    const b = document.querySelector('span').getBoundingClientRect(), c = t3.getBoundingClientRect();
+    const first = [at(t1), at(t2), c.x === b.x && c.width === b.width && c.y === b.y, at(t4), at(t5), document.elementFromPoint(85, 50) === t2];
+    const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    s.scrollTop = 30; s.scrollLeft = 10; await frames();
+    const second = [at(t1), at(t2)];
+    s.scrollTop = 300; await frames();
+    return [...first, ...second, at(t1), document.elementFromPoint(75, 5) !== t2];
+  });
+  assert.deepEqual(got, ["110,100,20,20", "75,40,20,20", true, "170,270,50,40", "7,310,33,18", true, "100,70,20,20", "65,10,20,20", "100,-200,20,20", true]);
+};
+
+// Styles that ask which position fallback their container took.
+T.anchoredQueries = async ({page}) => {
+  await page.setContent(`<!DOCTYPE html><style>body{margin:0}#a{anchor-name:--a;margin-top:100px;width:100px;height:100px}
+    #t{position:absolute;position-anchor:--a;position-area:top;position-try-fallbacks:flip-block,--f;width:100px;height:100px;container-type:anchored}
+    #i{color:red}@container anchored(fallback){#i{padding-left:3px}}@container anchored(fallback: flip-block){#i{color:green}}
+    @container anchored(fallback: none){#i{color:blue}}@container anchored(fallback: --f){#i{color:black}}</style><div id=a></div><div id=t><div id=i></div></div>`);
+  const got = await page.evaluate(() => {
+    const now = () => getComputedStyle(i).color + ' ' + getComputedStyle(i).paddingLeft, out = [now()];
+    a.style.marginTop = '50px'; out.push(now());
+    a.style.marginTop = '100px'; out.push(now());
+    t.style.height = '200px'; out.push(now());
+    t.style.containerType = 'size anchored'; out.push(getComputedStyle(t).containerType);
+    const e = document.createElement('style'); e.textContent = '@position-try --x{color:red;left:1px;inset-block:2px}@container anchored( FALLBACK:flip-INLINE ){}'; document.head.append(e);
+    const [r, c] = e.sheet.cssRules; r.style.setProperty('color', 'red'); r.style.width = '5px';
+    out.push(r.cssText, r.style.constructor.name, c.conditionText);
+    return out;
+  });
+  assert.deepEqual(got, ["rgb(0, 0, 255) 0px", "rgb(0, 128, 0) 3px", "rgb(0, 0, 255) 0px", "rgb(0, 128, 0) 3px", "size anchored",
+    "@position-try --x { left: 1px; inset-block: 2px; width: 5px; }", "CSSPositionTryDescriptors", "anchored(fallback: flip-inline)"]);
+};
+
+// Inline handlers and Function() do not bind their own name.
+T.handlerScope = async ({page}) => {
+  await page.setContent(`<body onresize="onresize(1)"><button onclick="window.got=typeof onclick+value+typeof event" value=v></button><script>window.calls=0;function onresize(n){window.calls+=n===1?1:0}</script>`);
+  const got = await page.evaluate(() => {
+    const was = window.calls; window.dispatchEvent(new Event("resize"));
+    document.querySelector('button').click();
+    return [window.calls - was, window.got, String(document.querySelector('button').onclick).split('\n')[0], typeof Function('return typeof anonymous')(), Function('return typeof anonymous')(), document.body.onresize.name];
+  });
+  assert.deepEqual(got, [1, "functionvobject", "function onclick(event) {", "string", "undefined", "onresize"]);
+};
+
+// Cells without text stand on the bottom of what they hold.
+T.cellBaselines = async ({page}) => {
+  await page.setContent(`<!DOCTYPE html><style>table{border-spacing:0;font:16px/20px monospace}td{padding:0;vertical-align:baseline}i{display:block;width:20px}</style>
+    <table><tr><td><i style="height:30px"></i><td>x<td><i style="height:50px"></i><td><tr><td rowspan=2><i style="height:70px"></i><td>x<tr><td><i style="height:20px"></i></table>`);
+  const got = await page.evaluate(() => [...document.querySelectorAll('tr,i')].map(e => { const r = e.getBoundingClientRect(), t = document.querySelector('table').getBoundingClientRect(); return [r.y - t.y, r.height].map(Math.round).join(); }));
+  assert.deepEqual(got, ["0,55", "20,30", "0,50", "55,75", "55,70", "130,20", "130,20"]);
+};
+
 // The same for functions that are called again and again, or call themselves.
 T.garbageInCalls = async ({page}) => {
   const parts=[

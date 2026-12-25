@@ -562,6 +562,8 @@ const CV_STR: u8 = 6;     // s = text
 const CV_CALC: u8 = 7;    // s = text of a math function; a = font size it resolves against
 const CV_VAR: u8 = 8;     // s = text holding var()
 const CV_SIZE: u8 = 9;    // s = calc-size() text, b = innermost sizing basis
+const HOST_HANDLER: i64 = -2;  // Es.src_host: a handler in an attribute
+const HOST_FUNCTION: i64 = -3; // Es.src_host: made by Function
 const CV_ANCHOR: u8 = 10; // s = anchor(...) function text
 
 // X_COLOR only: s holds the inherited paint value. Its otherwise unused
@@ -853,7 +855,7 @@ struct ColRun {
     nested_flow: f64 = 0.0, // length of the continuous flex layout awaiting outer column breaks
 }
 // A piece of a box, from its corner: what is `off` down of the `all` there is.
-struct Slice { x: f64, y: f64, w: f64, h: f64, off: f64, all: f64, columns: i32 = -1, before_clip: i32 = -1, whole: bool = false } // whole: with borders and padding of its own
+struct Slice { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0, off: f64 = 0.0, all: f64 = 0.0, columns: i32 = -1, before_clip: i32 = -1, whole: bool = false } // whole: with borders and padding of its own
 // A box that repeats its borders and padding in each column.
 struct ColClone { unit: i64, up: i64, y0: f64, y1: f64, before: f64, after: f64, sum_before: f64 = 0.0, sum_after: f64 = 0.0 }
 struct RubyLine {
@@ -931,7 +933,7 @@ struct GArea { name: i64, c0: i64, c1: i64, r0: i64, r1: i64 }
 struct GInfo { sub_x: bool = false, sub_y: bool = false, track_w: f64 = 0.0, track_h: f64 = 0.0, lane_breaks: bool = false, fill_x: bool = false, fill_y: bool = false, reverse_x: bool = false, reverse_y: bool = false, at: i64, rat: i64, row_pos: i64 = -1, nc: i64, nr: i64, oc: i64, orw: i64, ac: i64, ar: i64 }
 // A fallback is committed only at the rendering boundary, never by
 // reading geometry from an intermediate style in the same frame.
-struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0 }
+struct TryResult { key: i64, doc: i64, frame: i64 = -1, list: i64, choice: i64, body: i64, order: i64 = 0, entry: i64 = -1 }
 // The area of an absolutely positioned child: how far in from the padding
 // edges; d is its bottom counted from the top, or -1e9.
 // Where the tracks of a grid, or the lines and items of a flex container are,
@@ -959,8 +961,24 @@ struct GAbs {
     col: bool = false, row: bool = false, box: i64 = -1,
     // Insets before transforms, resolved against the actual containing block.
     left: f64 = 0.0, right: f64 = 0.0, top: f64 = 0.0, bottom: f64 = 0.0,
-    tried: bool = false, explicit_insets: u8 = 0, trial: i32 = -1
+    tried: bool = false, explicit_insets: u8 = 0, trial: i32 = -1,
+    // How far a box went along with its anchor, and is it hidden by
+    // position-visibility?
+    follow_x: f64 = 0.0, follow_y: f64 = 0.0, unseen: bool = false
 }
+// A box with an anchor name, and the box with the same name before it.
+struct AnchorName { b: i64 = -1, scope: i64 = -1, before: i64 = -1 }
+struct AnchorTravel { x: f64 = 0.0, y: f64 = 0.0, x_by: i64 = -1, y_by: i64 = -1 }
+// The default anchor of the box being placed, and how far it has travelled.
+struct Anchoring {
+    ab: i64 = -1, now: AnchorTravel = AnchorTravel {},
+    follow_x: bool = false, follow_y: bool = false,
+    missing: bool = false, // it is asked for, but isn't there
+    over: bool = false     // the box doesn't fit its place
+}
+// What an anchor gave box c while boxes were being placed: a rectangle, or
+// with a clip whether it is out of sight.
+struct AnchorUse { ab: i64, c: i64, cb: i64 = -1, tf: i64 = -1, clip: i64 = -1, gone: bool = false, live: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, x: f64 = 0.0, y: f64 = 0.0 }
 // A transformed box: its matrix (page coordinates to its parent's), the clip
 // it is seen through, and the transformed box around it.
 struct TForm { parent: i64, clip: i64, a: f64 = 1.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 1.0, e: f64 = 0.0, f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, w: f64 = 1.0 }
@@ -1441,6 +1459,8 @@ root struct Es {
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
     remembered_sizes: RememberedSize[>..] = [],
     try_pending: TryResult[>..] = [],
+    // The fallbacks that anchored() containers had at the last layout.
+    cq_tried: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},
     position_before: PositionBefore[>..] = [],
     try_rules: dictionary<i64, i64> = dictionary<i64, i64> {},   // @position-try bodies by (root, name)
     css_discrete: bool = false,  // a transition may need the previous box
@@ -1508,7 +1528,15 @@ root struct Es {
     // what holds fixed boxes, if not the viewport, and its clip
     fcb: i64 = -1,
     fclip: i64 = 0,
-    saw_sticky: bool = false, anchor_redo: bool = false, anchor_pass: i64 = 0,
+    saw_sticky: bool = false,
+    anchoring: Anchoring = Anchoring {},
+    anchor_uses: AnchorUse[>..] = [],
+    anchor_vals: bool = false,
+    has_anchor_names: bool = false,
+    anchor_names: AnchorName[>..] = [],
+    anchor_last: dictionary<i64, i64> = dictionary<i64, i64> {}, // name -> its last entry
+    anchor_names_kept: bool = false,  // boxes are being placed, so the list stays right
+    anchor_names_listed: bool = false,
     doc_sy: f64 = 0.0,
     anchors: ScrollAnchor[>..] = [],
     doc_w: f64 = 0.0, doc_back: bool = false, doc_up: bool = false,

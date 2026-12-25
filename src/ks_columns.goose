@@ -2742,7 +2742,7 @@ recursive fn cut_move(es: Es&, c: i64, ox: f64, oy: f64, nx: f64, ny: f64, posit
     }
     // The physical x may include a margin or a relative offset. Record
     // the actual column, including in RTL, before applying those offsets.
-    if !positioned && k > 0 && x.kind == BX_BLOCK && x.first >= 0 && !x.anon && holds_positioned(es, c) {
+    if !positioned && k > 0 && x.kind == BX_BLOCK && !x.anon && (x.first >= 0 && holds_positioned(es, c) || es.has_anchor_names && anchor_named(es, x.st)) {
         let ext = bx_ext_at(es, c);
         es.b_ext[ext].col_first = k as i32;
     }

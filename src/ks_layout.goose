@@ -618,8 +618,9 @@ fn layout_place(es: Es&) {
     es.fclip = 0;
     es.unstuck = 1;
     es.saw_sticky = false;
-    es.anchor_redo = false;
-    es.anchor_pass = 0;
+    es.anchor_uses.clear();
+    es.anchor_names_kept = true;
+    es.anchor_names_listed = false;
     es.ext_l = view.x; es.ext_t = view.y; es.ext_tf = -1;
     let mr, mb = place(es, r, left, mt, 0, 0, -1, 1.0);
     es.unstuck = 0;
@@ -636,14 +637,17 @@ fn layout_place(es: Es&) {
     let clamped = sx != es.doc_sx || sy != es.doc_sy;
     es.doc_sx = sx;
     es.doc_sy = sy;
-    if es.saw_sticky || es.anchor_redo || clamped && es.placed_absolute {
-        es.anchor_redo = false;
-        es.anchor_pass = 1;
+    var again = es.saw_sticky || clamped && es.placed_absolute || es.anchor_uses.len > 0 && anchors_moved(es);
+    // Boxes that follow an anchor which follows another one settle one by one.
+    for _pass in 5 {
+        if !again { break; }
         es.try_pending.clear();
+        es.anchor_uses.clear();
         let _r, _d = place(es, r, left, mt, 0, 0, -1, 1.0);
-        if es.anchor_redo { es.anchor_redo = false; es.anchor_pass = 2; es.try_pending.clear(); let _r2, _d2 = place(es, r, left, mt, 0, 0, -1, 1.0); }
+        again = es.anchor_uses.len > 0 && anchors_moved(es);
     }
-    es.anchor_pass = 0;
+    es.anchor_names_kept = false;
+    es.anchor_names_listed = false;
     if es.vts.len > 0 { place_transitions(es); }
     if es.svg_has_foreign { svg_layout_foreign(es); }
 }

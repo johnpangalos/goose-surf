@@ -562,6 +562,7 @@ const blockData = (load, save, extra) => ({
   priority: p => DECLS.priority(load(), p),
   text: () => blockText(load()),
   set(p, v, imp) {
+    if (extra?.takes && !extra.takes(p)) return;
     const map = load();
     if (v === '') { if (DECLS.remove(map, p)) save(map); return; }
     if (DECLS.declare(map, p, v, imp, false, extra?.element || !!extra?.rule)) save(map, p);
