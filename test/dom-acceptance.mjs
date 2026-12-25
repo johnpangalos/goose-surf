@@ -200,6 +200,50 @@ export function domAcceptance(base) {
       assert.deepEqual(thrown, Array(6).fill(Array(7).fill('TypeError')));
       assert.equal(await page.evaluate(() => document.body.lastChild.localName), 'div');
     },
+    // Every way to look something up by its id, against a walk over the tree.
+    async idLookups({page}) {
+      await page.setContent('<!doctype html><body><section></section></body>');
+      const wrong = await page.evaluate(() => {
+        const section = document.querySelector('section'), wrong = [];
+        const loose = document.createElement('div');
+        const walk = root => { const all = []; (function go(n) { for (const c of n.children) { all.push(c); go(c); } })(root); return all; };
+        const above = (e, id) => { for (e = e.parentElement; e; e = e.parentElement) if (e.id === id) return true; return false; };
+        const check = step => {
+          for (const root of [document, section, loose, host.shadowRoot]) for (const id of ['a', 'b', 'c', 'none']) {
+            const all = walk(root), found = all.filter(e => e.id === id), below = all.filter(e => e.localName === 'i' && above(e, id));
+            const same = (kind, got, want) => { if (got.length !== want.length || got.some((e, i) => e !== want[i])) wrong.push([step, root.nodeName, id, kind]); };
+            same('all', [...root.querySelectorAll('#' + id)], found);
+            same('first', [root.querySelector('#' + id)], [found[0] ?? null]);
+            same('below', [...root.querySelectorAll('#' + id + ' i')], below);
+            if (root.getElementById) same('getElementById', [root.getElementById(id)], [found[0] ?? null]);
+          }
+        };
+        const host = document.body.appendChild(document.createElement('p'));
+        host.attachShadow({mode: 'open'}).innerHTML = '<b id=a><i></i></b>';
+        check('shadow root');
+        section.innerHTML = '<b id=a><i id=b></i></b><u id=c></u>'; check('innerHTML');
+        section.append(section.firstChild.cloneNode(true)); check('clone');
+        section.firstChild.remove(); check('remove');
+        section.lastChild.id = 'b'; check('id');
+        section.firstChild.removeAttribute('id'); check('removeAttribute');
+        const attr = document.createAttribute('id'); attr.value = 'c'; section.firstChild.setAttributeNode(attr); check('setAttributeNode');
+        loose.append(section.lastChild); check('move out');
+        section.prepend(loose.firstChild); check('move in');
+        for (let i = 0; i < 40; i++) section.innerHTML = '<b id=a><i id=b></i></b>';
+        check('many');
+        section.innerHTML = '<b id=a></b>'.repeat(30) + '<b id=c><i></i></b>'; check('many alike');
+        // A form owner is found by its id.
+        section.innerHTML = '<form id=f></form><input form=f required>';
+        const invalid = () => section.firstChild.matches(':invalid');
+        const forms = [invalid()];
+        section.firstChild.id = 'g'; forms.push(invalid());
+        section.firstChild.id = 'f'; forms.push(invalid());
+        section.insertAdjacentHTML('afterbegin', '<b id=f></b>'); forms.push(section.children[1].matches(':invalid'));
+        if (forms.join() !== 'true,false,true,false') wrong.push(forms);
+        return wrong;
+      });
+      assert.deepEqual(wrong, []);
+    },
     async collapsedRanges({page}) {
       const positions = await page.evaluate(() => {
         const root = document.createElement('main');

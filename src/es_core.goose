@@ -455,6 +455,8 @@ const NS_XML_DOC: i64 = 32768; // document or detached subtree owned by an XML d
 // ns: 0 none, else as a node's. local: the name without its prefix, -1 the same.
 struct DAttr { name: i32, val: i32, resolved: i32 = -1, next: i32 = -1, ns: i32 = 0, local: i32 = -1 }
 struct ParseChange { parent: i64, node: i64, prev: i64, next: i64, added: bool }
+// An element that was given an id. It can have lost it since.
+struct IdHolder { node: i32, next: i32 }
 // Where the content of an open element goes, if not in it (ks_html).
 struct Mark { node: i64, name: i64, point: bool }
 struct Into { node: i64, parent: i64, start: i64 = -1, end: i64 = -1, kind: i64, ns: i64 = 0 }
@@ -1421,7 +1423,8 @@ root struct Es {
     css_flow: bool = false,
     hbuf: u16[>..] = [], hint_tags: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_known: dictionary<i64, i64> = dictionary<i64, i64> {}, hint_pool: CssHint[>..] = [],   // see ks_hints
     sub_node: i64 = -1, sub_taint: bool = false, sub_deep: i64 = 0,   // for attr()
-    names_used: dictionary<i64, bool> = dictionary<i64, bool> {},   // every id and name an element has had
+    names_used: dictionary<i64, i64> = dictionary<i64, i64> {},   // every id and name an element has had, and its first IdHolder
+    id_holders: IdHolder[>..] = [],
     keyframes: dictionary<i64, i64> = dictionary<i64, i64> {},   // @keyframes bodies by name
     try_values: CVal[>..] = [],
     try_last: dictionary<i64, TryResult> = dictionary<i64, TryResult> {},

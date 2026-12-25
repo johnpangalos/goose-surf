@@ -1693,6 +1693,8 @@ fn sel_form_owner(es: Es&, n: i64) -> i64 {
     if owner >= 0 && node_connected(es, n) {
         if es.strs[owner].len == 0 { return -1; }
         let root = node_root(es, n);
+        let one = id_holder(es, intern(es, owner), root);
+        if one >= -1 { return if one >= 0 && es.nodes[one].name == A_FORM { one } else { -1 }; }
         var item = node_next(es, root, root);
         while item >= 0 {
             if es.nodes[item].kind == NK_ELEMENT {
@@ -2495,15 +2497,46 @@ fn sel_list_possible(es: const Es&, l: i64) -> bool {
     }
     return false;
 }
+// The id that a compound asks for, or -1.
+fn sel_id(es: const Es&, at: i64) -> i64 {
+    for j in es.sel[at + 2] {
+        let s = es.sel[at + 1] + j * 5;
+        if es.sel[s] == SK_ID { return es.sel[s + 1]; }
+    }
+    return -1;
+}
 // Append matches below root (in document order) to es.sel_out.
 recursive fn sel_query(es: Es&, root: i64, l: i64, all: bool) {
     if !sel_list_possible(es, l) { return; }
-    var n = node_next(es, root, root);
+    var top = root;
+    // An id says where to look: `#a` is at most one element, and
+    // `#a .b` is under one.
+    if es.sel[l] == 1 && !es.doc_quirks {
+        let c = es.sel[l + 1];
+        let id = sel_id(es, c + 3);
+        if id >= 0 {
+            let one = id_holder(es, id, root);
+            if one >= 0 && sel_list_match(es, one, l, root) { es.sel_out.push(one); }
+            if one >= -1 { return; }
+        } else if es.nodes[root].kind == NK_DOCUMENT {
+            var i: i64 = 0;
+            while i + 1 < es.sel[c + 2] && (es.sel[c + 3 + i * 3] == ' ' || es.sel[c + 3 + i * 3] == '>') {
+                i += 1;
+                let above = sel_id(es, c + 3 + i * 3);
+                if above < 0 { continue; }
+                let one = id_holder(es, above, root);
+                if one == -1 { return; }
+                if one >= 0 { top = one; }
+                break;
+            }
+        }
+    }
+    var n = node_next(es, top, top);
     while n >= 0 {
         if es.nodes[n].kind == NK_ELEMENT && sel_list_match(es, n, l, root) {
             es.sel_out.push(n);
             if !all { return; }
         }
-        n = node_next(es, n, root);
+        n = node_next(es, n, top);
     }
 }
