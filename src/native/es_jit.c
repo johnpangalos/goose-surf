@@ -369,7 +369,7 @@ enum {
 
 /* Yield codes (exact match with src/es_jit.goose) */
 enum {
-    JIT_DONE_OK = 0, JIT_DONE_EXC = 1, JIT_DONE_BAIL = 2,
+    JIT_DONE_OK = 0, JIT_DONE_EXC = 1, JIT_DONE_BAIL = 2, JIT_DONE_MID = 3,
     JIT_REQ_REFILL = 10, JIT_REQ_GET_PROP = 11, JIT_REQ_SET_PROP = 12,
     JIT_REQ_GET_ELEM = 13, JIT_REQ_SET_ELEM = 14,
     JIT_REQ_GET_GLOBAL = 15, JIT_REQ_SET_GLOBAL = 16,
@@ -440,6 +440,8 @@ typedef struct {
 } JitCallIC;
 
 #define JIT_OSR_SKIP 0xFFFFFFFFFFFFFFFEULL
+/* A frame that the interpreter started goes back to it, see jit_h_mid_out */
+#define JIT_MID_EXIT 0xFFFFFFFFFFFFFFFDULL
 
 typedef struct {
     void *entry;            /* entry_generic machine code pointer (NULL if not compiled) */
@@ -461,11 +463,20 @@ typedef struct {
     int32_t *call_pcs;      /* Tier-1 OP_CALL pcs for OSR feedback */
     JitCallIC **call_ics;   /* Tier-1 live JitCallICs for OSR feedback */
     int32_t ncalls;
-    int32_t pad2;
+    int32_t off_mid;        /* frame layout for jit_h_mid_in and jit_h_mid_out */
+    int32_t off_locals;
+    int32_t off_vstack;
+    int32_t off_handlers;   /* 0 without try */
+    int32_t nslots;         /* locals kept in the frame, -1 when they are in an env */
+    void *mid_entry;        /* takes over a frame of the interpreter at a loop head */
+    const uint32_t *mid_heads; /* count, then pc and code offset from `entry` of each head */
     int64_t uses_tmpl;      /* highest template in the code, inlined ones too */
 } JitFunc;
 
 #define MAX_FIBERS 128
+#define MAX_TRY_DEPTH 16
+#define MAX_MID_HEADS 32
+#define MAX_MID_STACK 16 /* so that the operands and handlers of a loop head fit in 64 values */
 #define JIT_STACK_SIZE (4u * 1024u * 1024u)
 #define JIT_CODE_CAP   (32u * 1024u * 1024u)
 
@@ -475,6 +486,7 @@ typedef struct {
     void *host_sp;
     void *jit_sp;
     uint8_t *stack_hi;      /* saved ctx->stack_cur before this fiber */
+    void *start;            /* the function's entry or its mid_entry */
     int64_t fobj;
     uint64_t this_pv;
     int64_t argc;
@@ -674,6 +686,14 @@ struct JitCtx {
     } str_num_cache[1024];
 
     int64_t uses_tmpl;      /* highest template seen by the current compilation */
+
+    /* A frame that moves between the interpreter and compiled code at a loop head */
+    int64_t mid_want_out;   /* nonzero: such frames go back at their next loop head */
+    int64_t mid_inherit;    /* off_mid slot for the Tier-2 frame about to start */
+    void *mid_target;       /* code of the loop head to enter at */
+    int64_t mid_env, mid_entry_env, mid_env_start;
+    int64_t mid_pc, mid_nstack, mid_ntry;
+    uint64_t mid_vals[MAX_MID_STACK + 3 * MAX_TRY_DEPTH]; /* operand stack, then (pc, sp, env) of each handler */
 
     /* One permanent string per character below 256 (sid + 1, 0 = none yet) */
     int32_t char_sid[256];
@@ -6264,6 +6284,9 @@ static void x_sub_mi(AsmBuf *a, int base, int32_t disp, int32_t imm) {
     if (imm >= -128 && imm <= 127) { e8(a, 0x83); modrm_disp(a, 5, base, disp); e8(a, (uint8_t)(int8_t)imm); }
     else { e8(a, 0x81); modrm_disp(a, 5, base, disp); e32(a, (uint32_t)imm); }
 }
+static void x_cmp_mi8(AsmBuf *a, int base, int32_t disp, int8_t imm) {
+    rex_opt(a, 1, 0, base); e8(a, 0x83); modrm_disp(a, 7, base, disp); e8(a, (uint8_t)imm);
+}
 static void x_cmp_rr(AsmBuf *a, int lhs, int rhs) { x_alu_rr(a, 0x39, lhs, rhs); }
 static void x_cmp_rm(AsmBuf *a, int r, int base, int32_t disp) {
     rex_opt(a, 1, r, base); e8(a, 0x3B); modrm_disp(a, r, base, disp);
@@ -6319,6 +6342,7 @@ static void x_shr32_cl(AsmBuf *a, int r) { rex_opt(a, 0, 0, r); e8(a, 0xD3); mod
 static void x_movsxd_rr(AsmBuf *a, int dst, int src) { rex_opt(a, 1, dst, src); e8(a, 0x63); modrm_reg(a, dst, src); }
 static void x_cdq(AsmBuf *a) { e8(a, 0x99); }
 static void x_idiv32(AsmBuf *a, int r) { rex_opt(a, 0, 0, r); e8(a, 0xF7); modrm_reg(a, 7, r); }
+static void x_jmp_r(AsmBuf *a, int r) { rex_opt(a, 0, 0, r); e8(a, 0xFF); modrm_reg(a, 4, r); }
 static void x_call_r(AsmBuf *a, int r) { rex_opt(a, 0, 0, r); e8(a, 0xFF); modrm_reg(a, 2, r); }
 static void x_call_abs(AsmBuf *a, const void *fn) { x_mov_ri64(a, RAX, (uint64_t)(uintptr_t)fn); x_call_r(a, RAX); }
 static void x_call_rel32_self(AsmBuf *a, size_t target_off) {
@@ -6829,6 +6853,7 @@ typedef struct {
     int32_t off_inline_locs;
     int32_t off_inline_stk;
     int32_t off_uloop_extra; /* 6 * 8 bytes for unboxed loop double slots 6..11 */
+    int32_t off_mid;         /* 0, or where the interpreter keeps this frame's locals plus 1 */
     int32_t off_uloop_poff;  /* 4 * 8 bytes for hoisted prop byte offsets 0..3 */
     int32_t loc_base_off;   /* active locals base (off_locals or off_inline_locs) */
     int32_t stk_base_off;   /* active vstack base (off_vstack or off_inline_stk) */
@@ -6866,7 +6891,6 @@ typedef struct {
 #define OFF_PREV_TMPL (-96)
 #define OFF_CUR_RELPC (-104)
 #define OFF_OSR_CTR   (-112)
-#define MAX_TRY_DEPTH 16
 
 static inline int32_t c_stk_off(Comp *c, int32_t slot) { return c->stk_base_off - 8 * (slot + 1); }
 static inline int32_t c_loc_off(Comp *c, int32_t slot) { return c->loc_base_off - 8 * (slot + 1); }
@@ -14508,6 +14532,56 @@ static int emit_obj_array_loop(Comp *c, const UnboxedLoopPlan *p, size_t **out_b
 static int jit_compile_template_ex(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                                    const int32_t *fb_pcs, JitCallIC *const *fb_ics, int32_t n_fb);
 
+#define MID_AT(off_) (*(uint64_t *)(rbp + (off_)))
+/* Fill the frame at `rbp` from the interpreter's frame, and answer where to go on. */
+static void *jit_h_mid_in(JitCtx *ctx, uint8_t *rbp, int64_t tmpl) {
+    const JitFunc *jf = &ctx->funcs[tmpl];
+    MID_AT(OFF_CUR_ENV) = (uint64_t)ctx->mid_env;
+    MID_AT(OFF_ENTRY_ENV) = (uint64_t)ctx->mid_entry_env;
+    MID_AT(OFF_OSR_CTR) = 64;
+    MID_AT(jf->off_mid) = (uint64_t)(ctx->mid_env_start + 1);
+    const uint64_t *locals = ctx->env_vals + ctx->mid_env_start;
+    for (int32_t s = 0; s < jf->nslots; s++) MID_AT(jf->off_locals - 8 * (s + 1)) = locals[s];
+    const uint64_t *v = ctx->mid_vals;
+    for (int64_t i = 0; i < ctx->mid_nstack; i++) MID_AT(jf->off_vstack - 8 * (i + 1)) = *v++;
+    if (jf->off_handlers != 0) {
+        MID_AT(OFF_HP) = (uint64_t)ctx->mid_ntry;
+        for (int64_t h = 0; h < ctx->mid_ntry; h++, v += 3) {
+            int64_t rec = jf->off_handlers - 24 * h;
+            MID_AT(rec - 8) = v[0];
+            MID_AT(rec - 24) = v[1];
+            MID_AT(rec - 16) = v[2];
+        }
+    }
+    return ctx->mid_target;
+}
+
+/* At the loop head `pc`: give the frame at `rbp` back if it came from the interpreter. */
+static int64_t jit_h_mid_out(JitCtx *ctx, uint8_t *rbp, int64_t tmpl, int64_t pc, int64_t nstack) {
+    const JitFunc *jf = &ctx->funcs[tmpl];
+    if (jf->off_mid == 0) return 0; /* its code was dropped meanwhile */
+    int64_t mark = (int64_t)MID_AT(jf->off_mid);
+    if (mark == 0) return 0;
+    ctx->mid_want_out = 0;
+    uint64_t *locals = ctx->env_vals + (mark - 1);
+    for (int32_t s = 0; s < jf->nslots; s++) locals[s] = MID_AT(jf->off_locals - 8 * (s + 1));
+    uint64_t *v = ctx->mid_vals;
+    for (int64_t i = 0; i < nstack; i++) *v++ = MID_AT(jf->off_vstack - 8 * (i + 1));
+    int64_t ntry = jf->off_handlers != 0 ? (int64_t)MID_AT(OFF_HP) : 0;
+    for (int64_t h = 0; h < ntry; h++, v += 3) {
+        int64_t rec = jf->off_handlers - 24 * h;
+        v[0] = MID_AT(rec - 8);
+        v[1] = MID_AT(rec - 24);
+        v[2] = MID_AT(rec - 16);
+    }
+    ctx->mid_nstack = nstack;
+    ctx->mid_ntry = ntry;
+    ctx->mid_pc = pc;
+    ctx->mid_env = jf->nslots >= 0 ? -1 : (int64_t)MID_AT(OFF_CUR_ENV);
+    return 1;
+}
+#undef MID_AT
+
 static uint64_t jit_h_osr(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                           int64_t fobj, uint64_t this_pv, int64_t outer_env,
                           const uint64_t *locals_base) {
@@ -14828,6 +14902,27 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         comp.off_uloop_poff = off;
         off -= 34 * 8;
     }
+    /* Loop heads where a frame can move between the interpreter and this code */
+    int32_t mid_pcs[MAX_MID_HEADS];
+    size_t mid_jumps[MAX_MID_HEADS], mid_back[MAX_MID_HEADS];
+    int nmid = 0;
+    if (has_loop && tmpl >= ctx->quiet_tmpls) {
+        for (int32_t pc = 0; pc < clen; pc += (insns[pc].len ? insns[pc].len : 1)) {
+            const DecInsn *in = &insns[pc];
+            if (!in->reachable) continue;
+            /* The interpreter keeps the value that a finally block returns in the frame's `this` */
+            if (in->op == OP_SET_RET) { nmid = 0; break; }
+            if ((in->op != OP_JMP && in->op != OP_JT) || in->a > pc || insns[in->a].vsp > MAX_MID_STACK) continue;
+            int seen = 0;
+            for (int m = 0; m < nmid; m++) seen |= mid_pcs[m] == in->a;
+            if (!seen && nmid < MAX_MID_HEADS) mid_pcs[nmid++] = in->a;
+        }
+    }
+    if (nmid > 0) {
+        off -= 8;
+        comp.off_mid = off;
+        comp.frame_size = ((-off) + 15) & ~15;
+    }
     comp.loc_base_off = comp.off_locals;
     comp.stk_base_off = comp.off_vstack;
     comp.env_slot_off = OFF_CUR_ENV;
@@ -14855,9 +14950,10 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
     x_mov_mr(a, RBP, OFF_ARG0, RDX);
     x_mov_mr(a, RBP, OFF_ARG1, RCX);
     x_mov_mr(a, RBP, OFF_ARG2, R8);
-    if (has_try) {
+    if (has_try || nmid > 0) {
         x_mov_ri64(a, RAX, 0);
-        x_mov_mr(a, RBP, OFF_HP, RAX);
+        if (has_try) x_mov_mr(a, RBP, OFF_HP, RAX);
+        if (nmid > 0) x_mov_mr(a, RBP, comp.off_mid, RAX);
     }
 
     /* Optional unboxed i64 fast-path check for self-recursive numeric functions! */
@@ -15145,6 +15241,12 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
                 j_t1_osr_trigger = x_jcc_rel32(a, CC_LE);
                 t1_osr_resume = a->len;
             }
+        }
+        for (int m = 0; m < nmid; m++) {
+            if (mid_pcs[m] != pc) continue;
+            x_cmp_mi8(a, RBX, (int32_t)offsetof(JitCtx, mid_want_out), 0);
+            mid_jumps[m] = x_jcc_rel32(a, CC_NE);
+            mid_back[m] = a->len;
         }
         if (!in->reachable) { pc += (in->len ? in->len : 1); continue; }
         int32_t sp = in->vsp;
@@ -17380,6 +17482,10 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         x_mov_rm(a, R8, RBP, OFF_THIS);
         if (reads_outer_env) x_mov_rm(a, R9, RBP, OFF_CUR_ENV);
         else                 x_mov_ri64(a, R9, (uint64_t)-1LL);
+        if (nmid > 0) {
+            x_mov_rm(a, RAX, RBP, comp.off_mid);
+            x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, mid_inherit), RAX);
+        }
         x_call_abs(a, (const void *)jit_h_osr);
         x_add_ri(a, RSP, 16);
         x_mov_ri64(a, R10, JIT_OSR_SKIP);
@@ -17413,6 +17519,10 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         x_mov_mr(a, RBP, OFF_FOBJ, RDI);
         x_mov_mr(a, RBP, OFF_THIS, RSI);
         x_mov_mr(a, RBP, OFF_CUR_ENV, RDX);
+        if (nmid > 0) {
+            x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, mid_inherit));
+            x_mov_mr(a, RBP, comp.off_mid, RAX);
+        }
         for (int32_t s = 0; s < comp.nslots; s++) {
             x_mov_rm(a, RAX, RCX, -8 * (s + 1));
             x_mov_mr(a, RBP, comp.off_locals - 8 * (s + 1), RAX);
@@ -17425,6 +17535,65 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
         x_mov_ri64(a, RAX, (uint64_t)tmpl);
         x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, cur_tmpl), RAX);
         x_jmp_to(a, comp.pc_off[osr_head]);
+    }
+
+    size_t mid_entry_off = 0, mid_heads_off = 0;
+    if (nmid > 0) {
+        /* The way out: hand the frame to the interpreter, or go on when it wasn't its frame */
+        size_t to_out[MAX_MID_HEADS];
+        for (int m = 0; m < nmid; m++) {
+            x_patch_rel32(a, mid_jumps[m], a->len);
+            x_mov_rr(a, RDI, RBX);
+            x_mov_rr(a, RSI, RBP);
+            x_mov_ri64(a, RDX, (uint64_t)tmpl);
+            x_mov_ri64(a, RCX, (uint64_t)mid_pcs[m]);
+            x_mov_ri64(a, R8, (uint64_t)insns[mid_pcs[m]].vsp);
+            x_call_abs(a, (const void *)jit_h_mid_out);
+            x_test_rr(a, RAX, RAX);
+            to_out[m] = x_jcc_rel32(a, CC_NE);
+            x_jmp_to(a, mid_back[m]);
+        }
+        for (int m = 0; m < nmid; m++) x_patch_rel32(a, to_out[m], a->len);
+        x_mov_rm(a, R10, RBP, OFF_PREV_FOBJ);
+        x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, cur_fobj), R10);
+        x_mov_rm(a, R10, RBP, OFF_PREV_TMPL);
+        x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, cur_tmpl), R10);
+        x_mov_ri64(a, RAX, JIT_MID_EXIT);
+        x_mov_rr(a, RSP, RBP);
+        x_pop(a, RBP);
+        x_ret(a);
+
+        /* The way in: same registers as the generic entry */
+        while ((a->len & 15) != 0) e8(a, 0x90);
+        mid_entry_off = a->len;
+        x_push(a, RBP);
+        x_mov_rr(a, RBP, RSP);
+        x_sub_ri(a, RSP, comp.frame_size);
+        x_mov_mr(a, RBP, OFF_FOBJ, RDI);
+        x_mov_mr(a, RBP, OFF_THIS, RSI);
+        x_mov_mr(a, RBP, OFF_ARGC, R9);
+        x_mov_mr(a, RBP, OFF_ARG0, RDX);
+        x_mov_mr(a, RBP, OFF_ARG1, RCX);
+        x_mov_mr(a, RBP, OFF_ARG2, R8);
+        x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, cur_fobj));
+        x_mov_mr(a, RBP, OFF_PREV_FOBJ, RAX);
+        x_mov_rm(a, RAX, RBX, (int32_t)offsetof(JitCtx, cur_tmpl));
+        x_mov_mr(a, RBP, OFF_PREV_TMPL, RAX);
+        x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, cur_fobj), RDI);
+        x_mov_ri64(a, RDX, (uint64_t)tmpl);
+        x_mov_mr(a, RBX, (int32_t)offsetof(JitCtx, cur_tmpl), RDX);
+        x_mov_rr(a, RDI, RBX);
+        x_mov_rr(a, RSI, RBP);
+        x_call_abs(a, (const void *)jit_h_mid_in);
+        x_jmp_r(a, RAX);
+
+        while ((a->len & 3) != 0) e8(a, 0x90);
+        mid_heads_off = a->len;
+        e32(a, (uint32_t)nmid);
+        for (int m = 0; m < nmid; m++) {
+            e32(a, (uint32_t)mid_pcs[m]);
+            e32(a, (uint32_t)(comp.pc_off[mid_pcs[m]] - generic_off));
+        }
     }
 
     /* Patch all bytecode jump fixups */
@@ -17449,6 +17618,13 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
     }
     jf->entry = (uint8_t *)code + generic_off;
     jf->entry_i64 = i64_off ? ((uint8_t *)code + i64_off) : NULL;
+    jf->mid_entry = nmid > 0 ? (uint8_t *)code + mid_entry_off : NULL;
+    jf->mid_heads = nmid > 0 ? (const uint32_t *)((uint8_t *)code + mid_heads_off) : NULL;
+    jf->off_mid = comp.off_mid;
+    jf->off_locals = comp.off_locals;
+    jf->off_vstack = comp.off_vstack;
+    jf->off_handlers = comp.off_handlers;
+    jf->nslots = comp.flat_locals ? comp.nslots : -1;
     jf->status = 1;
     if (is_tier2) {
         free(comp.rec_call_pcs); free(comp.rec_call_ics);
@@ -17473,11 +17649,9 @@ static int jit_compile_body(JitCtx *ctx, int64_t tmpl, int32_t osr_head,
  * ------------------------------------------------------------------------- */
 static void es_jit_fiber_main(JitFiber *f) {
     JitCtx *ctx = &g_jit;
-    int64_t tmpl = ctx->objs[f->fobj].a;
-    JitFunc *jf = &ctx->funcs[tmpl];
-    uint64_t rv = es_jit_call_entry(ctx, jf->entry, f->fobj, f->this_pv, f->args_copy, f->argc);
+    uint64_t rv = es_jit_call_entry(ctx, f->start, f->fobj, f->this_pv, f->args_copy, f->argc);
     f->result_pv = rv;
-    f->done_status = (rv == JIT_EXC) ? JIT_DONE_EXC : JIT_DONE_OK;
+    f->done_status = (rv == JIT_EXC) ? JIT_DONE_EXC : (rv == JIT_MID_EXIT) ? JIT_DONE_MID : JIT_DONE_OK;
     es_jit_switch(&f->jit_sp, f->host_sp, f->done_status);
 }
 
@@ -17630,6 +17804,48 @@ void es_jit_set_meta(SliceI64 meta, SliceI64 lens) {
     }
 }
 
+/* Command 4: get ready to take over an interpreter's frame at a loop head.
+ * jit_enter_loop in es_jit.goose lays out the request. */
+static int jit_mid_take(JitCtx *ctx, const int64_t *req, const uint64_t *vals) {
+    int64_t nstack = req[6], ntry = req[7];
+    if (ctx->disabled || nstack > MAX_MID_STACK || ntry > MAX_TRY_DEPTH) return 0;
+    int64_t tmpl = ctx->objs[req[0]].a;
+    JitFunc *jf = jit_ensure_func(ctx, tmpl);
+    if (!jf || jf->status == -1) return 0;
+    if (jf->status == 0) {
+        if (jf->hits < 2) jf->hits = 2;
+        if (!jit_should_compile(ctx, tmpl, jf) || !jit_compile_template(ctx, tmpl)) return 0;
+    }
+    if (!jf->mid_entry || (ntry > 0 && jf->off_handlers == 0)) return 0;
+    const uint32_t *heads = jf->mid_heads + 1;
+    uint32_t n = jf->mid_heads[0], m = 0;
+    while (m < n && heads[2 * m] != (uint32_t)req[1]) m++;
+    if (m == n) return 0;
+    ctx->mid_target = (uint8_t *)jf->entry + heads[2 * m + 1];
+    /* Code with its locals in the frame only reads the environment around it */
+    ctx->mid_env = jf->nslots >= 0 ? req[5] : req[2];
+    ctx->mid_env_start = req[3];
+    ctx->mid_entry_env = req[4];
+    ctx->mid_nstack = nstack;
+    ctx->mid_ntry = ntry;
+    memcpy(ctx->mid_vals, vals, (size_t)(nstack + 3 * ntry) * sizeof(uint64_t));
+    if (jf->nslots >= 0) {
+        for (int64_t i = 0; i < ntry; i++) ctx->mid_vals[nstack + 3 * i + 2] = (uint64_t)ctx->mid_env;
+    }
+    return 1;
+}
+
+/* Tell the interpreter where its frame goes on, after jit_h_mid_out. */
+static void jit_mid_give(const JitCtx *ctx, int64_t *req, uint64_t *vals) {
+    req[0] = ctx->mid_pc;
+    req[1] = ctx->mid_env;
+    req[2] = ctx->mid_nstack;
+    req[3] = ctx->mid_ntry;
+    memcpy(vals, ctx->mid_vals, (size_t)(ctx->mid_nstack + 3 * ctx->mid_ntry) * sizeof(uint64_t));
+}
+
+/* Commands: 0 calls a function, 1 goes on after a request, 2 asks if a function should run
+ * here, 3 compiles ahead, 4 takes over a frame that 5 then runs, 6 asks such frames to leave. */
 int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
     JitCtx *ctx = &g_jit;
     ctx->lens = lens.data;
@@ -17679,7 +17895,12 @@ int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
         req.data[1] = 1;
         return JIT_DONE_OK;
     }
-    if (cmd == 0) {
+    if (cmd == 4) return jit_mid_take(ctx, req.data, args.data) ? JIT_DONE_OK : JIT_DONE_BAIL;
+    if (cmd == 6) {
+        ctx->mid_want_out = 1;
+        return JIT_DONE_OK;
+    }
+    if (cmd == 0 || cmd == 5) {
         if (ctx->disabled || ctx->fiber_depth >= MAX_FIBERS) return JIT_DONE_BAIL;
         int64_t fobj = req.data[0];
         uint64_t this_pv = (uint64_t)req.data[1];
@@ -17704,6 +17925,7 @@ int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
         }
         JitFiber *f = &ctx->fibers[ctx->fiber_depth++];
         f->stack_hi = ctx->stack_cur;
+        f->start = cmd == 5 ? jf->mid_entry : jf->entry;
         f->fobj = fobj;
         f->this_pv = this_pv;
         f->argc = argc;
@@ -17721,10 +17943,11 @@ int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
         f->jit_sp = (void *)sp;
 
         int64_t st = es_jit_switch(&f->host_sp, f->jit_sp, (int64_t)(uintptr_t)f);
-        if (st == JIT_DONE_OK || st == JIT_DONE_EXC) {
+        if (st == JIT_DONE_OK || st == JIT_DONE_EXC || st == JIT_DONE_MID) {
             ctx->stack_cur = f->stack_hi;
             ctx->fiber_depth--;
             if (st == JIT_DONE_OK) req.data[0] = (int64_t)f->result_pv;
+            if (st == JIT_DONE_MID) jit_mid_give(ctx, req.data, args.data);
         }
         return st;
     } else {
@@ -17734,10 +17957,11 @@ int64_t es_jit_run(int64_t cmd, SliceI64 req, SliceU64 args, SliceI64 lens) {
         f->args_out = args.data;
         f->lens_out = lens.data;
         int64_t st = es_jit_switch(&f->host_sp, f->jit_sp, 0);
-        if (st == JIT_DONE_OK || st == JIT_DONE_EXC) {
+        if (st == JIT_DONE_OK || st == JIT_DONE_EXC || st == JIT_DONE_MID) {
             ctx->stack_cur = f->stack_hi;
             ctx->fiber_depth--;
             if (st == JIT_DONE_OK) req.data[0] = (int64_t)f->result_pv;
+            if (st == JIT_DONE_MID) jit_mid_give(ctx, req.data, args.data);
         }
         return st;
     }
