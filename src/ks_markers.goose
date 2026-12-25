@@ -380,7 +380,8 @@ fn part_style(es: Es&, n: i64, st: i64, pe: i64) -> i64 {
     let ns: i64 = if str_eq_ascii(es, pe, "scroll-marker-group") { NS_MARKERS } else if str_eq_ascii(es, pe, "scroll-marker") { NS_MARKER } else { NS_COLUMN };
     var p = part_of(es, n, ns, 0);
     if p >= 0 && !part_shown(es, p) { p = -1; }
-    if ns != NS_MARKERS && (p < 0 && ns == NS_MARKER || p >= 0 && group_of(es, p) < 0) { return -1; }
+    // Without a marker of its own, what is in a group still has a style for one.
+    if ns != NS_MARKERS && (if p >= 0 { group_of(es, p) < 0 } else { ns == NS_MARKER && group_around(es, n) < 0 }) { return -1; }
     if p >= 0 && es.nodes[p].style >= 0 { return es.nodes[p].style; }
     es.part_owner = n;
     let bare = cached_pseudo_style(es, st, n, part_name(es, ns));

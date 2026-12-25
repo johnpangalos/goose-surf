@@ -55,7 +55,7 @@ try {
   await page.mouse.click(50, 10);
   await frames();
   check('a click scrolls to it', [await place('s'), await current()], [[20, 200], 's3']);
-  check('no style is left of a marker that went', await page.evaluate(() => { const color = () => getComputedStyle(s4, '::scroll-marker').color; const was = color(); s4.className = ''; const without = color(); s4.className = 'i'; return [was, without, color()]; }), ['rgb(255, 0, 0)', '', 'rgb(255, 0, 0)']);
+  check('a marker that went has the same style as one that never was', await page.evaluate(() => { const color = () => getComputedStyle(s4, '::scroll-marker').color; const was = color(); s4.className = ''; const without = color(), never = getComputedStyle(s4.appendChild(document.createElement('p')), '::scroll-marker').color; s4.textContent = ''; s4.className = 'i'; return [was, without, never, color(), getComputedStyle(document.body, '::scroll-marker').color]; }), ['rgb(255, 0, 0)', 'rgb(0, 0, 238)', 'rgb(0, 0, 238)', 'rgb(255, 0, 0)', '']);
   check('those before it', await page.evaluate(() => [s1, s2, s3, s4].map(e => getComputedStyle(e, '::scroll-marker').outlineStyle)), ['solid', 'solid', 'none', 'none']);
   await page.evaluate(() => { s.scrollTop = 100; });
   await frames();
