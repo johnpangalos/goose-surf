@@ -72,7 +72,7 @@ try {
     '<b>new</b>|M|<template for="no">x</template>');
   check('markers need quotes', await run(`a.setHTMLUnsafe('<?marker name=p>1<?marker name="p"x="y">2<?marker x="&no;" name="p">3<?marker name="p">4<template for=p>x</template>'); return a.textContent`), '123x4');
   check('attributes of instructions', await run(`const p = document.createProcessingInstruction('t', \`a='1' b = "&#x41;&lt;"\`), got = [p.getAttributeNames().join(), p.getAttribute('b')]; p.setAttribute('a', '"'); got.push(p.data);
-    p.data = 'a="1" a="2"'; got.push(p.hasAttributes()); try { p.setAttribute('1', 'x'); } catch (e) { got.push(e.name); } return got`), ['a,b', 'A<', 'a="&quot;" b="A&lt;"', false, 'InvalidCharacterError']);
+    p.data = 'a="1" a="2"'; got.push(p.hasAttributes()); try { p.setAttribute('a b', 'x'); } catch (e) { got.push(e.name); } return got`), ['a,b', 'A<', 'a="&quot;" b="A&lt;"', false, 'InvalidCharacterError']);
   check('update from a stream', await run(`const seen = [], w = a.streamHTMLUnsafe().getWriter(); for (const p of ['<p><?start name="p">wait<?end></p>', '<template for="p"><b>ne', 'w</b>', '</template>.']) { await w.write(p); seen.push(a.textContent); } await w.close(); return seen`),
     ['wait', 'ne', 'new', 'new.']);
   check('observers hear of updates', await run(`const got = [], m = new MutationObserver(l => got.push(...l)); a.innerHTML = '<?start name="p">old<i>w</i><?end>'; m.observe(a, {childList: true, subtree: true}); await 0;
