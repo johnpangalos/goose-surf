@@ -1,5 +1,6 @@
 // The absolute pass over the box tree (positions, clips, scrolling), the
 // display list, hit testing, and the natives and queries built on them.
+import ks_snap;
 import ks_layout;
 import ks_motion;
 
@@ -1155,7 +1156,8 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
     var sy = 0.0;
     let scroll_x = clips && scroll_axis(es, st, X_OVERFLOW_X);
     let scroll_y = clips && scroll_axis(es, st, X_OVERFLOW_Y);
-    let node = es.boxes[b].node;
+    // What the element is scrolled by says nothing of its ::before and ::after.
+    let node = if es.boxes[b].node >= 0 && es.nodes[es.boxes[b].node].box == b { es.boxes[b].node as i64 } else { -1 };
     if node >= 0 && !anon {
         let ext = es.nodes[node].ext;
         if ext >= 0 {
@@ -1232,6 +1234,10 @@ recursive fn place_in(es: Es&, b: i64, ox: f64, oy: f64, clip_: i64, aclip: i64,
                         es.ext_l = min(es.ext_l, bx + es.boxes[c].x - bx_ml(es, c) - bpl);
                         es.ext_t = min(es.ext_t, by + es.boxes[c].y - max(0.0, bx_mt(es, c)) - bpt);
                     }
+                } else if es.boxes[c].inl {
+                    // A line is as long as what stands in it with its margins.
+                    let ck = es.boxes[c].kind;
+                    if ck != BX_TEXT && ck != BX_INLINE && ck != BX_BR { r = max(r, bx + es.boxes[c].x + es.boxes[c].w + bx_mr(es, c)); }
                 }
             }
             mr = max(mr, r);
@@ -4784,6 +4790,7 @@ fn anchor_adjust(es: Es&) -> bool {
 }
 fn scroll_set(es: Es&, n: i64, x: f64, y: f64) -> bool {
     layout_update(es);
+    if es.has_scroll_start && n >= 0 { let ext = nd_ext_at(es, if n == scroll_node(es) { es.doc } else { n }); es.node_ext[ext].scrolled = true; }
     return scroll_offset(es,n,x,y,true);
 }
 fn scroll_offset(es: Es&, n: i64, x: f64, y: f64, explicit: bool) -> bool {
@@ -6832,6 +6839,26 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
                 el_push(es,events,node);
             }
         }
+        for i in es.starts.len {
+            if es.starts[i].doc != es.doc { continue; }
+            active = true;
+            if es.starts[i].moved {
+                es.starts[i].moved = false;
+                if events < 0 { events = array_new(es); }
+                let node = v_node(es, es.starts[i].owner);
+                el_push(es, events, node);
+            }
+        }
+        for i in es.snaps.len {
+            if es.snaps[i].doc != es.doc { continue; }
+            active = true;
+            if es.snaps[i].moved {
+                es.snaps[i].moved = false;
+                if events < 0 { events = array_new(es); }
+                let node = v_node(es, es.snaps[i].owner);
+                el_push(es, events, node);
+            }
+        }
         if events >= 0 { return v_obj(events), true; }
         return v_bool(active), true;
     }
@@ -6847,9 +6874,9 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         if r != es.shown { return v_bool(es.realms[r].sx == 0.0 && es.realms[r].sy == 0.0), true; }
         return v_bool(es.doc_sx == 0.0 && es.doc_sy == 0.0), true;
     }
-    if id == 1653 {
+    if id == 1653 { // hasScrollSnap(): may something snap, or begin at an element of its own?
         if es.style_ver != es.dom_ver { style_update(es); }
-        return v_bool(es.has_scroll_snap), true;
+        return v_bool(es.has_scroll_snap || es.has_scroll_start), true;
     }
     if id == 1456 {
         if !(a1.k == VK_BOOL && !truthy(es, a1) && es.doc_sx == 0.0 && es.doc_sy == 0.0) {
@@ -7374,7 +7401,11 @@ recursive fn native_layout(es: Es&, id: i64, a0: Val, a1: Val, a2: Val) -> Val, 
         el_push(es, o, v_num(if (x.back & 1) != 0 { cw - sw } else { 0.0 })); el_push(es, o, v_num(if (x.back & 2) != 0 { ch - sh } else { 0.0 }));
         return v_obj(o), true;
     }
-    if id == 1454 { return v_bool(scroll_set(es, n, a1.n, a2.n)), true; }
+    if id == 1454 {
+        let moved = scroll_set(es, n, a1.n, a2.n);
+        snap_after_scroll(es, n);
+        return v_bool(moved), true;
+    }
     if id == 1573 { // selectedText(): what of this is selected, as it reads
         style_now(es);
         let u0 = es.units.len;

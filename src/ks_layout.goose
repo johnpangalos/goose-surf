@@ -12,6 +12,7 @@ import ks_draw;
 import ks_bidi;
 import ks_container;
 import ks_markers;
+import ks_snap;
 import ks_columns;
 import ks_pages;
 import ks_table;
@@ -235,7 +236,7 @@ fn layout_ensure(es: Es&, size_only: bool) {
             es.cq_again = false;
         }
         if es.anchors.len != 0 { anchor_check_flow(es); }
-        layout_pass(es, size_only && !watching && es.anchors.len == 0);
+        layout_pass(es, size_only && !watching && es.anchors.len == 0 && !es.has_scroll_snap && !es.has_scroll_start);
         if es.has_intrinsic_sizes && initial_offscreen_sizes(es) { layout_pass(es, false); }
         // A marker for each column can move what the columns are in.
         if es.any_parts {
@@ -259,9 +260,18 @@ fn layout_ensure(es: Es&, size_only: bool) {
                 layout_pass(es, false);
             }
         }
-        if es.anchors.len != 0 && anchor_adjust(es) {
-            if !reposition_scroll(es, false) { layout_pass(es, false); }
+        var moved = es.anchors.len != 0 && anchor_adjust(es);
+        let starts = es.has_scroll_start || es.starts.len > 0;
+        let snaps = es.has_scroll_snap || es.snaps.len > 0;
+        // Both read where the boxes are now.
+        if moved && (starts || snaps) && !reposition_scroll(es, false) { layout_pass(es, false); }
+        if starts || snaps { moved = false; }
+        if starts && start_adjust(es) {
+            moved = true;
+            if snaps { if !reposition_scroll(es, false) { layout_pass(es, false); } moved = false; }
         }
+        if snaps { moved = snap_adjust(es); }
+        if moved && !reposition_scroll(es, false) { layout_pass(es, false); }
     }
     if start >= 0 { violation(es, "longLayout", "", limit, ((page_ticks(es) - start) as f64) / 10.0); }
     if watching { damage_sample(es, false); }

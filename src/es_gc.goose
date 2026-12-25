@@ -2002,6 +2002,35 @@ fn gc_dom(es: Es&) {
         live += 1;
     }
     es.anchors.resize(live);
+    live = 0;
+    for i in es.snaps.len {
+        var s = es.snaps[i];
+        if !es.gc_nodes[s.doc] || !es.gc_nodes[s.owner] { continue; }
+        if s.x.node >= 0 && !es.gc_nodes[s.x.node] { s.x.node = -1; }
+        if s.y.node >= 0 && !es.gc_nodes[s.y.node] { s.y.node = -1; }
+        if s.told_x.node >= 0 && !es.gc_nodes[s.told_x.node] { s.told_x.node = -1; }
+        if s.told_y.node >= 0 && !es.gc_nodes[s.told_y.node] { s.told_y.node = -1; }
+        es.snaps[live] = s;
+        live += 1;
+    }
+    es.snaps.resize(live);
+    live = 0;
+    for i in es.snap_ties.len {
+        let t = es.snap_ties[i];
+        if !es.gc_nodes[t.node] || !es.gc_nodes[t.owner] { continue; }
+        es.snap_ties[live] = t;
+        live += 1;
+    }
+    es.snap_ties.resize(live);
+    live = 0;
+    for i in es.starts.len {
+        let t = es.starts[i];
+        if !es.gc_nodes[t.doc] || !es.gc_nodes[t.owner] || !es.gc_nodes[t.node] { continue; }
+        es.starts[live] = t;
+        live += 1;
+    }
+    es.starts.resize(live);
+    es.snap_ver = -1;
     // A detached fragment target is weak. Never transfer its :target
     // state to an unrelated element reusing the same node slot.
     for r in es.realms.len {

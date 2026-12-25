@@ -919,6 +919,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                         else if es.units[sp.pos - 2] as i64 != '*' { sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0); }
                     }
                     if str_starts_ascii(es, nm, "scroll-") { es.any_parts = true; }
+                    if str_eq_ascii(es, nm, "column") { es.any_column = true; }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }

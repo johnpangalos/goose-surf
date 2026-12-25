@@ -515,7 +515,7 @@ scroll-padding-inline-start ~ auto | <lp0> ~ auto
 scroll-padding-inline-end ~ auto | <lp0> ~ auto
 scroll-snap-align ~ [ none | start | end | center ]{1,2} ~ none
 scroll-snap-stop ~ normal | always ~ normal
-scroll-snap-type ~ none | [ x | y | block | inline | both ] [ mandatory | proximity ]? ~ none
+scroll-snap-type ~ none | [ x | y | block | inline | both | pair ] [ mandatory | proximity ]? ~ none
 scroll-target-group ~ none | auto ~ none
 scroll-timeline-axis ~ [ block | inline | x | y ]# ~ block
 scroll-timeline-name ~ [ none | <dashed-ident> ]# ~ none
