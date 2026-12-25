@@ -534,6 +534,9 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
     let px = inline_origin(es, b);
     let st = es.boxes[b].st;
     let rtl = is_rtl(es, b);
+    // Cells that columns can break don't line up by their baselines, though
+    // their row has the room for it.
+    let lines_up = !column_broken(es, b);
     let cap_t = lay_captions(es, b, 0.0, false);
     bx_set_cap_t(es, b, cap_t);
     let py = cap_t + bx_bt(es, b) + bx_pt(es, b);
@@ -724,14 +727,14 @@ recursive fn lay_table(es: Es&, b: i64, cw: f64, ch0: f64) -> f64 {
         if turned { }
         else if q.anon {
             let line = cell_baseline(es, g.box);
-            if line >= 0.0 { shift = es.gt[k].minv - line; }
+            if lines_up && line >= 0.0 { shift = es.gt[k].minv - line; }
         } else {
             let va = s_kw(es, q.st, X_VERTICAL_ALIGN);
             if va == W_MIDDLE { shift = (h - tall) / 2.0; }
             else if va == W_BOTTOM { shift = h - tall; }
             else if va == W_BASELINE {
                 let line = cell_baseline(es, g.box);
-                if line >= 0.0 { shift = es.gt[k].minv - line; }
+                if lines_up && line >= 0.0 { shift = es.gt[k].minv - line; }
             }
         }
         shift = max(0.0, shift);

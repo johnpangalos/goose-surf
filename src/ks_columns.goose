@@ -221,6 +221,29 @@ fn column_monolith(es: Es&, c: i64) -> bool {
     return x.kind == BX_REPL || sizeless(es, c) & 2 != 0 ||
         x.h > 0.0 && (lb_pt(es, x) + lb_bt(es, x) >= x.h || lb_pb(es, x) + lb_bb(es, x) >= x.h);
 }
+// Can columns break b, or something that it is in? Nothing breaks in a box of
+// a line, in one that scrolls or is sized without its contents, across columns,
+// or in one whose lines run the other way.
+fn column_broken(es: Es&, b: i64) -> bool {
+    var c = b;
+    while c >= 0 {
+        let x = es.boxes[c];
+        let p = x.parent as i64;
+        if p < 0 || x.inl || x.out >= 3 { return false; }
+        if !x.anon && x.st >= 0 {
+            if c != b {
+                let overflow = s_kw(es, x.st, X_OVERFLOW_Y);
+                if overflow == W_AUTO || overflow == W_SCROLL || overflow == W_HIDDEN || sizeless(es, c) & 2 != 0 { return false; }
+            }
+            if spans_columns(es, c) { return false; }
+            let up = es.boxes[p].st;
+            if up >= 0 && (writing_axis(s_kw(es, x.st, X_WRITING_MODE)) != 0) != (writing_axis(s_kw(es, up, X_WRITING_MODE)) != 0) { return false; }
+        }
+        if in_columns(es, p) { return true; }
+        c = p;
+    }
+    return false;
+}
 fn column_parallel(es: const Es&, b: i64) -> bool {
     return b >= 0 && es.boxes[b].ext >= 0 && es.b_ext[es.boxes[b].ext].parallel_columns;
 }
