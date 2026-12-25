@@ -1305,6 +1305,32 @@ T.stringPieces = async ({page,context}) => {
   await c.detach();
 };
 
+// A collected script gives its number to the next one. Hot code compiled
+// while the first was there must run the body that is there now.
+T.replacedCallback = async ({page,context}) => {
+  const c=await context.newCDPSession(page);
+  const run=async expression => {
+    const {result,exceptionDetails}=await c.send('Runtime.evaluate',{expression,returnByValue:true});
+    assert.equal(exceptionDetails,undefined);
+    return result.value;
+  };
+  await run('var step=null; 0');
+  for (let round=0;round<4;round++) {
+    await run(`var total${round}=n=>{ let s=0; for (let i=0;i<n;i++) s+=step(i); return s; };
+      var sum${round}=(o,n)=>{ let s=0; for (let i=0;i<n;i++) s+=o.step(i); return s; }; 0`);
+    for (const [a,b] of [[2,1],[5,3],[7,0],[1,9]]) {
+      assert.equal(await run(`(() => { step=x=>x*${a}+${b}; let s=0;
+        for (let i=0;i<4;i++) s=total${round}(500); return s; })()`),a*124750+b*500);
+      assert.equal(await run(`(() => { const o={step:x=>x*${b}-${a}}; let s=0;
+        for (let i=0;i<4;i++) s=sum${round}(o,500); return s; })()`),b*124750-a*500);
+      await run('step=x=>x; 0');
+      await run('step=null; 0');
+      await c.send('HeapProfiler.collectGarbage');
+    }
+  }
+  await c.detach();
+};
+
 T.motionTiming = async ({ page }) => {
   const values = await page.evaluate(() => {
     const t = document.body.animate({opacity:[0, 1]}, {duration:100, delay:20, endDelay:30, iterations:2});

@@ -28,6 +28,7 @@ extern fn es_jit_sync_dom(objs: Obj[:], strs: Str[:], units: u16[:], nodes: DNod
 extern fn es_jit_set_meta(meta: i64[:], lens: i64[:]);
 extern fn es_jit_run(cmd: i64, req: i64[:], args: u64[:], lens: i64[:]) -> i64;
 extern fn es_jit_invalidate(kind: i64);
+extern fn es_jit_drop_from(cut: i64);
 
 // Yield request codes (shared with src/native/es_jit.c).
 const JIT_DONE_OK: i64 = 0;
@@ -98,6 +99,13 @@ fn jit_on_script_gc() {
     jit_sync_gen += 1;
     for i in 16384 { tmpl_seen_mask[i] = 0; tmpl_alloc_mask[i] = 0; }
     es_jit_invalidate(1);
+}
+
+// Only templates at the end went away. The rest did not move.
+fn jit_on_script_cut(cut: i64) {
+    jit_sync_gen += 1;
+    for i in min(cut, 16384)..16384 { tmpl_seen_mask[i] = 0; tmpl_alloc_mask[i] = 0; }
+    es_jit_drop_from(cut);
 }
 
 var prejit_bits: u64[256] = [0; 256];

@@ -239,6 +239,7 @@ fn gc_pack_scripts(es: Es&) {
         n += 1;
     }
     truncate_scripts(es, n, dst);
+    jit_on_script_gc();
     // Both caches contain absolute positions. Rebuild them lazily.
     es.src_nl.clear();
     for i in es.srcs.len { es.srcs[i].l0 = -1; es.srcs[i].ln = 0; }
@@ -271,5 +272,4 @@ fn truncate_scripts(es: Es&, n: i64, cut: ScriptMark) {
     es.mark_pos.resize(cut.marks);
     es.src.resize(cut.src);
     es.srcs.resize(cut.files);
-    jit_on_script_gc();
 }
