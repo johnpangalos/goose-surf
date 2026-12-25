@@ -11,6 +11,7 @@ import ks_paint;
 import ks_draw;
 import ks_bidi;
 import ks_container;
+import ks_markers;
 import ks_columns;
 import ks_pages;
 import ks_table;
@@ -227,9 +228,26 @@ fn layout_ensure(es: Es&, size_only: bool) {
     let watching = es.realms[es.shown].damage_mark > 0;
     if es.realms[es.shown].layout_off { rough_layout(es); }
     else {
+        if es.any_parts && bodies_moved(es) {
+            es.style_ver = -1;
+            es.cq_again = true;
+            style_update(es);
+            es.cq_again = false;
+        }
         if es.anchors.len != 0 { anchor_check_flow(es); }
         layout_pass(es, size_only && !watching && es.anchors.len == 0);
         if es.has_intrinsic_sizes && initial_offscreen_sizes(es) { layout_pass(es, false); }
+        // A marker for each column can move what the columns are in.
+        if es.any_parts {
+            for _k in 4 {
+                if !columns_measure(es) { break; }
+                es.style_ver = -1;
+                es.cq_again = true;
+                style_update(es);
+                es.cq_again = false;
+                layout_pass(es, false);
+            }
+        }
         // Containers' sizes bear on styles, and those on sizes.
         if es.cq_used {
             for _k in 8 {
@@ -725,6 +743,17 @@ fn text_piece(es: Es&, parent: i64, node: i64, st: i64, text: i64) -> i64 {
 }
 // Children of n in the flat tree.
 recursive fn build_children(es: Es&, n: i64, pb: i64, st: i64) {
+    if is_part(es, n) {
+        if es.nodes[n].ns == NS_MARKERS { build_group(es, n, pb, st); } else { build_label(es, n, pb, st); }
+        return;
+    }
+    // Those of the root are in it.
+    let parts = es.any_parts && pb >= 0 && es.boxes[pb].parent < 0 && nd_parts(es, n) >= 0 && n == doc_element(es);
+    if parts { build_parts(es, n, pb, st, false); }
+    build_inside(es, n, pb, st);
+    if parts { build_parts(es, n, pb, st, true); }
+}
+recursive fn build_inside(es: Es&, n: i64, pb: i64, st: i64) {
     let bef = st_before(es, st);
     // What a control draws comes first in an option and last in a select.
     let glyph = if es.nodes[n].ns == 0 && (es.nodes[n].name == A_OPTION || es.nodes[n].name == A_SELECT) { st_glyph(es, st) } else { -1 };
@@ -951,6 +980,9 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
     let disp = s_kw(es, d.style, X_DISPLAY);
     if disp == W_NONE { return; }
     for t in es.tops { if t == c { es.tops_shown.insert(c, pst); return; } }
+    if is_part(es, c) && part_empty(es, c) { return; }
+    let parts = es.any_parts && pb >= 0 && d.ns == 0 && nd_parts(es, c) >= 0;
+    if parts { build_parts(es, c, pb, pst, false); }
     let mark = es.cnt_mark;
     let held = disp != W_CONTENTS;
     let scope = es.cnts.len;
@@ -978,6 +1010,7 @@ recursive fn build_node(es: Es&, c: i64, pb: i64, pst: i64) {
         }
     }
     es.cnt_mark = mark;
+    if parts { build_parts(es, c, pb, pst, true); }
 }
 // A list box reserves a row for each group caption even if its label
 // is absent. The caption inherits the group's font but has its own
@@ -1106,7 +1139,7 @@ recursive fn build_box(es: Es&, c: i64, pb: i64, pst: i64) {
     // In a ruby run it still participates as one inline atom.
     let ruby_part = lay_has_ruby && (es.boxes[b].kind == BX_ROW || es.boxes[b].kind == BX_GROUP ||
         disp == W_TABLE_CELL) && es.boxes[b].out == 0 && inside_ruby_flow(es, pb);
-    if content_is_image(es, st) {
+    if !is_part(es, c) && content_is_image(es, st) {
         if es.boxes[b].kind == BX_INLINE || ruby_part { es.boxes[b].inl = true; }
         es.boxes[b].kind = BX_REPL as u8;
         es.boxes[b].ctl = CT_OTHER as u8;

@@ -361,7 +361,47 @@ K.keepTabPlace = (node, moving) => {
   else for (before = $.prev(node); before && $.kind(before) !== 1; before = $.prev(before));
   if (before) tabStartsAt(before, PAST_IT); else tabStartsAt(up, INTO_IT);
 };
+// Before what scrolls come its scroll markers, one for a list of tabs, and then
+// its buttons, wherever those are shown.
+const partStops = el => {
+  const stops = [], group = $.scrollParts(el, 'scroll-marker-group');
+  if (blocked(el)) return stops;
+  if (group) {
+    const markers = $.scrollParts(group);
+    if ($.partInfo(group)[2]) stops.push(...markers.filter((m, i) => m === (markers.find(x => $.partMark(x) === MARK_CURRENT) || markers[0])));
+    else stops.push(...markers);
+  }
+  for (const b of $.scrollParts()) if ($.parent(b) === el && $.partInfo(b)?.[0] === PART_BUTTON && canScroll(el, $.partInfo(b)[1])) stops.push(b);
+  return stops.filter(p => $.rects(p).length && $.style(p, 'visibility') === 'visible');
+};
 const tabStop = backward => {
+  if (!$.partInfo()) return elementStop(backward);
+  const owners = new Set($.scrollParts().filter(p => $.partInfo(p)).map(p => $.parent(p)));
+  if (!owners.size) return elementStop(backward);
+  const { tree, stops } = tabOrder($.kids(document, true)), place = n => tree.indexOf(n);
+  const part = $.partAt(3);
+  let next, from;
+  if (part) {
+    const el = $.partInfo(part)[0] === PART_BUTTON ? $.parent(part) : $.parent($.partInfo(part)[3] || part), list = partStops(el);
+    const beside = list[list.indexOf(part) + (backward ? -1 : 1)];
+    if (beside) return beside;
+    if (!backward && stops.has(el)) return el;
+    next = nextTabFocus(el, backward);
+    from = place(el);
+  } else {
+    next = elementStop(backward);
+    from = tabFrom && $.connected(tabFrom) && docOf(tabFrom) === document ? tabFrom : $.focus();
+    from = from ? place(from) + (backward ? 1 : 0) : backward ? tree.length : -1;
+  }
+  const to = next ? place(next) : backward ? -1 : tree.length;
+  const between = [...owners].map(el => [place(el), el]).filter(([i]) => (backward ? i < from && i > to : i > from && i <= to)).sort((a, b) => (backward ? b[0] - a[0] : a[0] - b[0]));
+  for (const [, el] of between) {
+    const list = partStops(el);
+    if (list.length) return list[backward ? list.length - 1 : 0];
+  }
+  return next;
+};
+const elementStop = backward => {
   const now = $.focus();
   if (!tabFrom || !$.connected(tabFrom) || docOf(tabFrom) !== document) return nextTabFocus(now, backward);
   if (!now || tabFrom === now) {
@@ -512,6 +552,11 @@ const nextIn = (all, current, backward) => {
   return null;
 };
 const focusStop = n => {
+  if ($.partInfo(n)) {
+    focusPart(n, true);
+    K.reveal(flatUp($.parent($.partInfo(n)[3] || n)) || document.documentElement, { ifNeeded: true }, () => $.rect(n));
+    return;
+  }
   K.focus(n);
   if (isEditable(n)) caret(n, 0, n.value.length);
 };

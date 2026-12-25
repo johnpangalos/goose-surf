@@ -1,6 +1,7 @@
 // Painting: the display list into an RGB framebuffer, and PNG.
 import ks_place;
 import ks_vertical;
+import ks_markers;
 import os;
 import ks_image;
 import ks_png;
@@ -2278,8 +2279,10 @@ fn gap_back(es: Es&, held: i64, x0: i64, y0: i64, x1: i64, y1: i64) {
 // or a background of its own?
 fn native_look(es: Es&, b: i64) -> bool {
     let q = es.boxes[b];
-    if q.node < 0 || q.anon || es.nodes[q.node].ns != 0 { return false; }
-    let nm = es.nodes[q.node].name;
+    if q.node < 0 || q.anon { return false; }
+    let part = es.nodes[q.node].ns == NS_BUTTON;
+    if es.nodes[q.node].ns != 0 && !part { return false; }
+    let nm = if part { A_BUTTON } else { es.nodes[q.node].name as i64 };
     // A list box uses its CSS border, even when the author squares
     // the default corners. Only the drop-down uses a native face.
     if nm == A_SELECT && q.kind != BX_REPL { return false; }
@@ -2307,15 +2310,16 @@ fn native_look(es: Es&, b: i64) -> bool {
 }
 fn draw_native(es: Es&, b: i64, s: const Shape&) {
     let q = es.boxes[b];
-    let off = node_disabled(es, q.node);
+    let part = es.nodes[q.node].ns == NS_BUTTON;
+    let off = if part { nd_mark(es, q.node) == MARK_DISABLED } else { node_disabled(es, q.node) };
     var line = GREY;
     var face = WHITE;
     if off { line = 0xD0D0D0FF; face = 0xF8F8F8FF; }
     let z = max(1.0, es.p_s);
-    if es.nodes[q.node].name == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR) {
+    if part || es.nodes[q.node].name == A_BUTTON || q.kind == BX_REPL && (q.ctl == CT_BUTTON || q.ctl == CT_COLOR) {
         if !off {
             face = 0xEFEFEFFF;
-            if es.hover >= 0 && node_contains(es, q.node, es.hover) { face = 0xE5E5E5FF; line = 0x4F4F4FFF; }
+            if part && es.hover_part == q.node || es.hover >= 0 && node_contains(es, q.node, es.hover) { face = 0xE5E5E5FF; line = 0x4F4F4FFF; }
         }
         native_face(es, s, 2.0 * es.p_s, z, face, line);
         return;

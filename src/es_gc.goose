@@ -516,7 +516,7 @@ fn gc_scope(es: Es&, env: i64) {
 }
 fn gc_realm(es: Es&, r: Realm) {
     gc_mark(es, r.global); gc_mark(es, r.window_proxy); gc_mark(es, r.alone); gc_mark(es, r.hooks);
-    gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.hover);
+    gc_node(es, r.doc); gc_node(es, r.focus); gc_node(es, r.focus_part); gc_node(es, r.hover);
     gc_mark(es, es.realms[r.parent].global);
     for id in r.w_hooks { gc_mark(es, id); }
     for id in r.intrinsics { gc_mark(es, id); }
@@ -979,6 +979,7 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     }
     if es.nodes.len > 0 { gc_node(es, es.doc); }
     gc_node(es, es.focus); gc_node(es, es.hover); gc_node(es, es.pressed);
+    gc_node(es, es.focus_part); gc_node(es, es.hover_part); gc_node(es, es.press_part); gc_node(es, es.hit_part);
     // A script can detach an element that a paused parser still has open.
     // A finished parser's stacks are empty, and it must not keep its document.
     for n in es.hp_stack { gc_node(es, n); }
@@ -1140,7 +1141,7 @@ fn gc_drain(es: Es&) {
             }
             gc_mark(es, d.wrap);
             gc_node(es, d.parent); gc_node(es, d.first); gc_node(es, d.next);
-            if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.picker); gc_node(es, ex.host); }
+            if d.ext >= 0 { let ex = es.node_ext[d.ext]; gc_node(es, ex.content); gc_node(es, ex.shadow); gc_node(es, ex.picker); gc_node(es, ex.parts); gc_node(es, ex.host); }
             continue;
         }
         let id = es.gc_work[es.gc_work.len - 1];

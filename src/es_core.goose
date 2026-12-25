@@ -398,6 +398,13 @@ struct DNodeExt {
     shadow: i32 = -1,    // attached shadow root fragment
     picker: i32 = -1,    // for a select: its ::picker(select), for a details: what it opens,
                          // and for that the summary it shows when it has none
+    parts: i32 = -1,     // the first of an element's scroll markers and buttons; for one, the next
+    side: i32 = 0,       // which button, or the marker of which column
+    columns: i32 = 0,    // how many columns had a marker the last time, and
+    columns_now: i32 = 0, // how many there are
+    mark: i8 = 0,        // MARK_CURRENT and the like
+    on: bool = false,    // is this part shown?
+    after: bool = false, tabs: bool = false, // of a ::scroll-marker-group
     host: i32 = -1,      // for a shadow root fragment: its host element
     slot_node: i32 = -1, // for a slottable child: manual <slot> element it is assigned to
     slot_start: i32 = 0, // for a manual <slot> element: start in es.slot_pool
@@ -529,7 +536,7 @@ struct Realm {
     styled_ver: i64 = -1,  // last render_ver/render_all styled for this document
     // the state of the document while another is shown
     doc: i64 = -1,
-    focus: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
+    focus: i64 = -1, focus_part: i64 = -1, hover: i64 = -1, adopted: i64 = -1,
     details_asked: i64 = -1, // the document, once a page asks for boxes in a closed details
     quirks: bool = true, doc_lang: i64 = -1, limited: bool = false,
     vw: f64 = 1280.0, vh: f64 = 720.0, dpr: f64 = 1.0, frame_zoom: f64 = 1.0, frame_hidden: bool = false, framed: bool = false,
@@ -1010,6 +1017,13 @@ const NS_PICKER: i32 = -8;
 // ::details-content, and the summary it shows when it has none.
 const NS_DETAILS: i32 = -9;
 const NS_LABEL: i32 = -10;
+// What a scroll container shows of itself, and the marker of an element in
+// one: a ::scroll-marker-group, ::scroll-button(), ::scroll-marker and
+// ::column::scroll-marker. See ks_markers.goose.
+const NS_MARKERS: i32 = -11;
+const NS_BUTTON: i32 = -12;
+const NS_MARKER: i32 = -13;
+const NS_COLUMN: i32 = -14;
 // Items up to f belong to an element that a transition captured.
 const DL_CAPTURED: u8 = 7;
 struct ZEnt { z: f64, box: i64, order: i32, sc: bool }
@@ -1328,6 +1342,12 @@ root struct Es {
     focus_seen: bool = false, // is it :focus-visible?
     focus_line: dictionary<i64, i64> = dictionary<i64, i64> {}, // it and what it is shown in
     focus_line_of: i64 = -1, focus_line_ver: i64 = -1,
+    // The scroll marker or button that has the focus, the pointer on it, or is
+    // held down. The element it belongs to is in `focus` and so on.
+    focus_part: i64 = -1, hover_part: i64 = -1, press_part: i64 = -1, hit_part: i64 = -1,
+    part_list: i64[>..] = [],
+    any_parts: bool = false, // may a page have scroll markers?
+    part_owner: i64 = -1, part_side: i64 = -1, part_now: i64 = -1, part_ask: bool = false, // which one is matched
     hover: i64 = -1,
     hover_end: i64 = -1,    // a select around what's hovered that isn't: that is in its picker
     pressed: i64 = -1,      // what a pointer is held down on, and the same for it
@@ -1659,6 +1679,7 @@ root struct Es {
     gap_boxes: GapBox[>..] = [], gap_edges: f64[>..] = [], gap_cells: u8[>..] = [], gap_lines: f64[>..] = [],
     has_emphasis: bool = false,
     has_scroll_snap: bool = false,
+    has_interactivity: bool = false,   // a page's styles say what is inert
     has_vt_rule: bool = false,
     w_base_select: i64 = -1, // the word `base-select`
     vt_rules_read: i64 = 0,

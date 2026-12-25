@@ -3298,6 +3298,7 @@ fn column_row(y: f64, h: f64, stride: f64) -> f64 {
 // than 0 if that's not known. Returns their height.
 recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) -> f64 {
     let st = es.boxes[b].st;
+    count_columns(es, b, 0);
     let row_said, wrap_said = column_rows(es, st);
     let ch = if row_said >= 0.0 { row_said } else { own_height };
     // The columns go in rows this high, a gap apart.
@@ -3569,6 +3570,7 @@ recursive fn lay_columns(es: Es&, b: i64, cw: f64, own_height: f64, cbh: f64) ->
             }
             es.cut_m = cm;
             es.cut_n = es.cuts.len - cm;
+            count_columns(es, b, es.cut_n);
             es.cut_pitch = pitch;
             es.cut_top = py + y;
             es.cut_h = h;

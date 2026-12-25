@@ -42,6 +42,7 @@ const applyScroll = (t,x,y,gesture) => {
   if (t === document) K.navigationScroll?.();
   if (gesture) gesture.scrolled.add(t);
   scrollNotice(t);
+  partsSeen = -1;
   K.anchoring = true; $.stir();
   return true;
 };
@@ -82,6 +83,8 @@ K.scroll = (n, x, y, gesture, behavior = 'instant') => {
   const t = isDoc ? document : n;
   const el = isDoc ? document.documentElement : n;
   const active = scrollMotions.get(t);
+  scrollAims.delete(el);
+  partsSeen = -1;
   x = +x || 0;
   y = +y || 0;
   if (!gesture && el && $.connected(el)) {
@@ -122,12 +125,13 @@ const scrollNotice = ev => {
   scrollPending.add(ev);
   setTimeout(() => {
     scrollPending.delete(ev);
-    const isDoc = ev === document;
-    fireSimple(ev,'scroll',isDoc);
+    // A group of scroll markers tells the element that it belongs to.
+    const isDoc = ev === document, to = !isDoc && $.partInfo(ev) ? $.parent(ev) : ev;
+    fireSimple(to,'scroll',isDoc);
     // A scroll listener can move the same box again. That movement
     // has its own pending scroll event and must finish before scrollend.
     if (!scrollPending.has(ev) && !scrollMotions.has(ev) && !K.touching?.scrolled.has(ev))
-      fireSimple(ev,'scrollend',isDoc);
+      fireSimple(to,'scrollend',isDoc);
     K.frame();
   },0);
 };
@@ -153,9 +157,9 @@ const snapTargets = new WeakMap();
 // Resolve physical snap positions in the scrollport's coordinate space.
 // Nested scrollers own their descendants. Oversized snap areas allow free
 // movement while the entire snapport remains inside the area.
-const snapPosition = (el, root, x, y, css, resnap = false) => {
+const snapPosition = (el, root, x, y, css, resnap = false, look = false) => {
   const [axis,strictness] = (css.scrollSnapType || 'none').split(' ');
-  if (strictness !== 'mandatory') snapTargets.delete(el);
+  if (strictness !== 'mandatory' && !look) snapTargets.delete(el);
   if (!axis || axis === 'none') return [x,y];
   const m = $.metrics(el, 'scrollport'), bounds = root ? [m[3],m[2]] : $.rect(el);
   const size = [m[0],m[1]];
@@ -166,7 +170,7 @@ const snapPosition = (el, root, x, y, css, resnap = false) => {
   const start = ['left','top'], end = ['right','bottom'];
   const lo = start.map((s,i) => usedScrollPadding(css,s,size[i]));
   const hi = end.map((s,i) => size[i]-usedScrollPadding(css,s,size[i]));
-  const stack = $.kids(el,false).reverse();
+  const stack = ($.partInfo(el) ? $.scrollParts(el) : $.kids(el,false)).reverse();
   while (stack.length) {
     const child = stack.pop();
     if ($.kind(child) !== 1) continue;
@@ -196,7 +200,7 @@ const snapPosition = (el, root, x, y, css, resnap = false) => {
       }
     }
   }
-  if (strictness === 'mandatory') {
+  if (strictness === 'mandatory' && !look) {
     snapTargets.set(el,targets);
     K.hasSnap = true; $.stir();
   }
@@ -289,8 +293,10 @@ K.reveal = (n, o, area) => {
       const scale = G.devicePixelRatio || 1;
       dy = Math.round(dy * scale) / scale;
     }
-    if (dx || dy) {
+    if (!dx && !dy) { if (!o.ifNeeded) scrollAims.set(p, { node: n, column: o.column }); }
+    else {
       const job = K.scroll(isRoot ? document : p,m[7]+dx,m[6]+dy,null,behavior);
+      if (!o.ifNeeded) scrollAims.set(p, { node: n, column: o.column });
       if (job) {
         // Outer scrollports must see the final inner position, even
         // though the inner box hasn't moved on screen yet.
@@ -300,8 +306,9 @@ K.reveal = (n, o, area) => {
       }
     }
     // Nearest stops at the first scrollport even if alignment is already satisfied.
-    if (o.container === 'nearest') break;
+    if (o.container === 'nearest' || p === o.until) break;
   }
+  if (o.until) return pending[0];
   if (K.svgObject && K.contentType === 'image/svg+xml' && K.frameParent && !K.left &&
       o.container !== 'nearest' && !o.ifNeeded) {
     const r = $.rect(n);
@@ -421,7 +428,7 @@ K.flushAutofocus = () => {
 let focusFixedAt = -1, focusTimer = false;
 K.fixFocus = () => {
   const n = $.focus();
-  if (!n || focusFixedAt === $.renderVersion()) return;
+  if (!n || focusFixedAt === $.renderVersion() || $.partAt(3)) return;
   if (!focusable(n, true)) K.focus(null);
   focusFixedAt = $.renderVersion();
 };
@@ -439,7 +446,7 @@ K.focus = (n, o) => {
   if (n && delegates(n)) { if (old && flatHas(n, old)) return; n = blocked(n) ? null : focusDelegate(n, false); if (!n) return; }
   const switchWindow = (n || o?.mouse) && K.realms && K.focusOwner.current !== K;
   // Repeating focus on the active element needs no geometry read.
-  if (n && old === n && !switchWindow && !K.frameKey(n)) return;
+  if (n && old === n && !switchWindow && !K.frameKey(n)) { $.partAt(3, null); return; }
   if (n && !focusable(n, true)) return;
   if (n && old === n && K.frameKey(n)) { K.focusFrame(n); return; }
   if (switchWindow) {
@@ -1960,6 +1967,7 @@ K.key = p => {
   if (p.key === ' ') spaced = null;
   keyHeld = !fire(keyTarget(), new KeyboardEvent('keydown', init));
   if (keyHeld) return;
+  if (partKey(p)) { keyHeld = true; return; }
   if (p.key === ' ' && $.focus() === on) spaced = on;
   if (activateAccessKey(p)) { keyHeld = true; return; }
   if (selectKey(p)) { keyHeld = true; return; }
@@ -2312,8 +2320,10 @@ const dragSelect = (t, p) => {
 };
 // Scrolls what is around an element that can still go that way: a box, the
 // document, or what is around the frame it is in.
-const scrollFrom = (t, dx, dy, gesture) => {
-  for (const n of openPickers.size ? pickerChain(t) : chain(t)) {
+const scrollFrom = (t, dx, dy, gesture, part) => {
+  // A group of scroll markers, and a scroll button, are beside what scrolls.
+  const group = part && ($.partInfo(part)[3] || part), beside = group && $.parent(group);
+  for (const n of group ? [group, ...(flatUp(beside) ? chain(flatUp(beside)) : [beside])] : openPickers.size ? pickerChain(t) : chain(t)) {
     const root = n === document.documentElement, m = $.metrics(n);
     if (!root && (n === document.body || !/auto|scroll/.test($.style(n, 'overflow-y') + $.style(n, 'overflow-x')))) continue;
     if (root && visual.scale > 1) {
@@ -2342,7 +2352,11 @@ const scrollFrom = (t, dx, dy, gesture) => {
       continue;
     }
     if (root) K.scroll(document, vp()[2] + dx, vp()[3] + dy,gesture);
-    else K.scroll(n, m[7] + dx, m[6] + dy,gesture);
+    else {
+      K.scroll(n, m[7] + dx, m[6] + dy,gesture);
+      // It did move, though it snaps back to where it was.
+      if (!gesture && !scrollMotions.has(n)) scrollNotice(n);
+    }
     return;
   }
   if (K.inFrame) $.post('scrollOn', JSON.stringify({ dx, dy }));
@@ -2359,6 +2373,7 @@ K.rehit = () => {
   if (p && !pointers.get(1)?.next && !dragging && !working && !selecting) {
     const hit = K.hitTest(p.x,p.y,true), t = Array.isArray(hit) ? hit[0] : hit;
     p[HIT_PICKER] = hit !== t && partHit(hit[1]);
+    $.partAt(1, hit !== t && hit[1] === 7 ? $.partAt(0) : null);
     hover(t, p);
   }
 };
@@ -2369,7 +2384,9 @@ K.mouse = (p, hosted = false) => {
   const t = Array.isArray(hit) ? hit[0] : hit;
   if (hit !== t && (hit[1] === 4 || hit[1] === 6)) p[HIT_PICKER] = partHit(hit[1]);
   else if (hit !== t && hit[1] === 5) p[HIT_LABEL] = true;
+  else if (hit !== t && hit[1] === 7) p[HIT_PART] = $.partAt(0);
   else if (hit !== t) p[HIT_PSEUDO] = getPseudo(t,['','::before','::after','::marker'][hit[1]]);
+  if (p.type !== 'mouseWheel') $.partAt(1, p[HIT_PART] || null);
   if (p.type === 'mouseMoved') {
     if (wheelTxn && (p.x !== wheelTxn.x || p.y !== wheelTxn.y)) clearWheelTxn();
     if (dragging) {
@@ -2400,15 +2417,18 @@ K.mouse = (p, hosted = false) => {
     K.recordActivation();
     hover(t, p);
     const n = p.clickCount || 1;
-    downAt = { t, x: p.x, y: p.y, label: !!p[HIT_LABEL] };
+    downAt = { t, x: p.x, y: p.y, label: !!p[HIT_LABEL], part: p[HIT_PART] };
     K.keyed = false; K.moused = true;
     pointers.set(1,{current:null,next:null,info:{cancelable:false}});
     $.press(t, p[HIT_PICKER] || false);
+    $.partAt(2, p[HIT_PART] || null);
     quiet = !fire(t, pointer('pointerdown', p));
     lightDown(t, p);
     const ok = !quiet && fire(t, new MouseEvent('mousedown', mouseInit(p, { detail: n })));
     if (!ok) downAt.tried = true;
-    if (ok && !(mouseInit(p).button === 0 && selectDown(t, p))) {
+    if (p[HIT_PART] && partPressed(p[HIT_PART])) {
+      if (ok && n === 1) theSelection.removeAllRanges();
+    } else if (ok && !(mouseInit(p).button === 0 && selectDown(t, p))) {
       let f = t;
       while (f && !($.kind(f) === 1 && takesClick(f) && !(labelStop(f) && !(f === t && p[HIT_LABEL])))) f = flatUp(f);
       const lab = !f && $.closest(t, 'label');
@@ -2431,6 +2451,7 @@ K.mouse = (p, hosted = false) => {
     selecting = null;
     hover(t, p);
     $.press(null);
+    $.partAt(2, null);
     fire(t, pointer('pointerup', p)); lightUp(t, p);
     // What a page did to the press may have taken the ::before or ::after away.
     const part = p[HIT_PSEUDO]?.type;
@@ -2444,7 +2465,9 @@ K.mouse = (p, hosted = false) => {
     if (d && n > 0 && $.connected(t)) {
       const ds = chain(d.t), c = chain(t).find(x => ds.includes(x));
       if (c) {
-        if (p.button === 'left' || p.button === undefined) {
+        if ((p.button === 'left' || p.button === undefined) && d.part && d.part === p[HIT_PART] && partActs(d.part)) {
+          if (fire(c, pointer('click', p, { detail: n, pressure: 0 }))) activatePart(d.part);
+        } else if (p.button === 'left' || p.button === undefined) {
           K.click(c, pointer('click', p, { detail: n, pressure: 0 }), true, d.label && !!p[HIT_LABEL] && c === t && c === d.t);
           if (n === 2 && $.connected(c)) fire(c, new MouseEvent('dblclick', mouseInit(p, { detail: n })));
         } else fire(c, pointer('auxclick', p, { detail: n }));
@@ -2466,7 +2489,7 @@ K.mouse = (p, hosted = false) => {
     // the content scrolls underneath the pointer.
     if (!fire(wt, new WheelEvent('wheel', mouseInit(p, { relatedTarget: t, deltaX: p.deltaX || 0, deltaY: p.deltaY || 0 })))) return;
     let dx = p.deltaX || 0, dy = p.deltaY || 0;
-    scrollFrom(wt, dx, dy);
+    scrollFrom(wt, dx, dy, undefined, p[HIT_PART]);
   }
   K.mx = p.x; K.my = p.y;
 };

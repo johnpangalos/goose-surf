@@ -35,7 +35,7 @@ fn show_realm(es: Es&, r: i64) {
     if r == o { return; }
     es.shown = r;
     if es.web_fonts.len > 0 { es.face_of.clear(); font_cache_gen += 1; }
-    es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].adopted = es.adopted;
+    es.realms[o].doc = es.doc; es.realms[o].focus = es.focus; es.realms[o].hover = es.hover; es.realms[o].focus_part = es.focus_part; es.realms[o].adopted = es.adopted;
     es.realms[o].quirks = es.doc_quirks; es.realms[o].doc_lang = es.doc_lang; es.realms[o].limited = es.doc_limited; es.realms[o].vw = es.vw; es.realms[o].vh = es.vh; es.realms[o].dpr = es.dpr;
     es.realms[o].mobile = es.mobile; es.realms[o].print = es.print; es.realms[o].dark = es.dark; es.realms[o].reduced = es.reduced;
     es.realms[o].media_type = es.media_type; es.realms[o].contrast = es.contrast; es.realms[o].forced_colors = es.forced_colors; es.realms[o].reduced_transparency = es.reduced_transparency; es.realms[o].inverted_colors = es.inverted_colors;
@@ -52,7 +52,7 @@ fn show_realm(es: Es&, r: i64) {
     es.hp_into.clear();
     es.hp_stack.clear(); es.hp_fmt.clear(); es.hp_options.clear(); es.hp_tmodes.clear();
     let n = es.realms[r];
-    es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.adopted = n.adopted;
+    es.doc = n.doc; es.focus = n.focus; es.hover = n.hover; es.focus_part = n.focus_part; es.hover_part = -1; es.press_part = -1; es.adopted = n.adopted;
     es.doc_quirks = n.quirks; es.doc_lang = n.doc_lang; es.doc_limited = n.limited; es.vw = n.vw; es.vh = n.vh; es.dpr = n.dpr;
     es.mobile = n.mobile; es.print = n.print; es.dark = n.dark; es.reduced = n.reduced;
     es.media_type = n.media_type; es.contrast = n.contrast; es.forced_colors = n.forced_colors; es.reduced_transparency = n.reduced_transparency; es.inverted_colors = n.inverted_colors;
@@ -250,7 +250,7 @@ fn font_from(es: Es&, t: i64) -> i64 {
 }
 // Whether what a native answers depends on the document shown.
 fn about_document(id: i64) -> bool {
-    return (id == 1674 || id == 1675 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
+    return (id >= 1684 && id <= 1688 || id == 1674 || id == 1675 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668) || (id >= 1450 && id <= 1461) || (id >= 1475 && id <= 1479) || (id >= 1423 && id <= 1425) || id == 1435 || id == 1436 || (id >= 1444 && id <= 1448) || id == 1485 || id == 1495 || id == 1525 || id == 1526 || id == 1527 || id == 1529 || id == 1515 || id == 1565 || id == 1567 || id == 1572 || id == 1575 || id == 1603 || id == 1609 || id == 1618 || id == 1619 || id == 1620 || id == 1622 || id == 1656;
 }
 var html_proto_gen: i64 = 0;
 var html_proto_count: i64 = -1;
@@ -726,6 +726,11 @@ fn web_init(es: Es&) {
     web_fn(es, o, "streamOpen", 1681);
     web_fn(es, o, "streamFeed", 1682);
     web_fn(es, o, "piAttrs", 1683);
+    web_fn(es, o, "scrollParts", 1684);
+    web_fn(es, o, "partAt", 1685);
+    web_fn(es, o, "partMark", 1686);
+    web_fn(es, o, "partInfo", 1687);
+    web_fn(es, o, "targetPlaces", 1688);
     web_fn(es, o, "media", 1457);
     web_fn(es, o, "motion", 1476);
     web_fn(es, o, "animate", 1477);
@@ -1613,7 +1618,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         // the document of the node asked about, if it is in one
         let k = node_of(es, if id == 1495 { arg(es, ab, argc, 1) } else { a0 });
         let r = if k >= 0 { node_realm(es, k) } else { realm_now(es) };
-        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1674 || id == 1677 || id == 1678 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
+        if (id >= 1450 && id <= 1458) || id == 1461 || id == 1526 || id == 1529 || id == 1609 || id == 1618 || id == 1619 || id == 1674 || id == 1677 || id == 1678 || id == 1684 || id == 1688 || id >= 1656 && id <= 1668 { sync_frame_layout(es, r); }
         show_realm(es, r);
     }
     if id == 1620 {
@@ -1962,7 +1967,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
                 var q = p;
                 loop {
                     let comma = css_scan(es, q, e, ',', -1, -1);
-                    if cq_one(es, n, q, comma, pe >= 0) { any_c = true; break; }
+                    if cq_one(es, n, q, comma, pe >= 0, false) { any_c = true; break; }
                     if comma >= e { break; }
                     q = comma + 1;
                 }
@@ -2684,6 +2689,103 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         else if s == HP_SHADOW_END { es.hp_event[0] = es.h.closed; es.h.closed = -1; }
         return feed_answer(es, s, records, slots), true;
     }
+    if id == 1684 {
+        // scrollParts(): the groups of scroll markers that show, and the
+        // buttons. scrollParts(group): its markers. With an element and a
+        // name: that part of it. With an element and true: does it scroll?
+        let l = array_new(es);
+        style_now(es);
+        if a1.k == VK_BOOL {
+            let n = node_of(es, a0);
+            return v_bool(n >= 0 && es.nodes[n].style >= 0 && scrolls_itself(es, n, es.nodes[n].style)), true;
+        }
+        if a0.k != VK_OBJ {
+            if es.any_parts {
+                for n in es.nodes.len {
+                    if es.nodes[n].kind != NK_ELEMENT || es.nodes[n].style < 0 || !part_shown(es, n) { continue; }
+                    if es.nodes[n].ns != NS_MARKERS && es.nodes[n].ns != NS_BUTTON && es.nodes[n].ns != 0 { continue; }
+                    let p = if es.nodes[n].ns == 0 { n } else { es.nodes[n].parent as i64 };
+                    if es.nodes[p].style >= 0 && node_root_shown(es, p) { el_push(es, l, v_node(es, n)); }
+                }
+            }
+            return v_obj(l), true;
+        }
+        let n = node_of(es, a0);
+        if a1.k == VK_STR {
+            let ns: i64 = if str_eq_ascii(es, a1.r, "scroll-marker-group") { NS_MARKERS } else { NS_MARKER };
+            let p = part_of(es, n, ns, 0);
+            return if p >= 0 && part_shown(es, p) { v_node(es, p) } else { v_null() }, true;
+        }
+        if n >= 0 && es.nodes[n].ns == NS_MARKERS {
+            var list: i64[>..] = [];
+            markers_in(es, es.nodes[n].parent, list);
+            for m in list { if !part_empty(es, m) { el_push(es, l, v_node(es, m)); } }
+        }
+        return v_obj(l), true;
+    }
+    if id == 1685 {
+        // partAt(which[, part or null]): the part that 0 was hit last, 1 has
+        // the pointer on it, 2 is held down, 3 has the focus. Sets it if told.
+        let which = a0.n as! i64;
+        var now = if which == 0 { es.hit_part } else if which == 1 { es.hover_part } else if which == 2 { es.press_part } else { es.focus_part };
+        if a1.k == VK_OBJ || a1.k == VK_NULL {
+            let to = if a1.k == VK_OBJ { node_of(es, a1) } else { -1 };
+            if to != now {
+                if which == 1 { es.hover_part = to; } else if which == 2 { es.press_part = to; } else { es.focus_part = to; }
+                now = to;
+                touch_shown(es);
+            }
+        }
+        if now >= 0 && (!is_part(es, now) || !part_shown(es, now)) { now = -1; }
+        return if now >= 0 { v_node(es, now) } else { v_null() }, true;
+    }
+    if id == 1686 {
+        // partMark(marker, link or button, MARK_CURRENT or the like): is that
+        // news? Without a mark: the one it has.
+        let n = node_of(es, a0);
+        let mark = if a1.k == VK_NUM { a1.n as! i64 } else { 0 };
+        if a1.k != VK_NUM { return v_num((if n < 0 { 0 } else { nd_mark(es, n) }) as f64), true; }
+        if n < 0 || nd_mark(es, n) == mark { return v_bool(false), true; }
+        let x = nd_ext_at(es, n);
+        es.node_ext[x].mark = mark as! i8;
+        touch_shown(es);
+        return v_bool(true), true;
+    }
+    if id == 1688 {
+        // targetPlaces([element or null...]): of each its rectangle in the
+        // viewport, its scroll margins, and its scroll-snap-align if it has one
+        layout_update(es);
+        let l = array_new(es);
+        if a0.k != VK_OBJ { return v_obj(l), true; }
+        for i in es.objs[a0.r].el_len {
+            let n = node_of(es, el_get(es, a0.r, i));
+            let st = if n >= 0 { es.nodes[n].style as i64 } else { -1 };
+            if st < 0 { for _k in 9 { el_push(es, l, v_num(0.0)); } continue; }
+            peek_inside(es, n);
+            let r = node_rect(es, n);
+            el_push(es, l, v_num(r.x)); el_push(es, l, v_num(r.y)); el_push(es, l, v_num(r.w)); el_push(es, l, v_num(r.h));
+            for p in SCROLL_SIDES { el_push(es, l, v_num(s_len(es, st, p, 0.0))); }
+            let snap, _which = kept_of(es, st, "scroll-snap-align", "", "", false);
+            el_push(es, l, if snap >= 0 { v_str(snap) } else { v_num(0.0) });
+        }
+        return v_obj(l), true;
+    }
+    if id == 1687 {
+        // partInfo(part): [what it is, its side, tabs, its group]. partInfo():
+        // may there be any?
+        if a0.k != VK_OBJ { return v_bool(es.any_parts), true; }
+        let n = node_of(es, a0);
+        if n < 0 || !is_part(es, n) { return v_null(), true; }
+        let l = array_new(es);
+        let ns = es.nodes[n].ns;
+        let side = nd_side(es, n);
+        el_push(es, l, v_num((0 - ns) as f64));
+        el_push(es, l, v_num((if ns == NS_BUTTON { way_there(es, side, es.nodes[n].parent) } else { side }) as f64));
+        let g = if ns == NS_MARKERS { n } else if ns == NS_BUTTON { -1 } else { group_of(es, n) };
+        el_push(es, l, v_bool(g >= 0 && es.node_ext[es.nodes[g].ext].tabs));
+        el_push(es, l, if g >= 0 { v_node(es, g) } else { v_null() });
+        return v_obj(l), true;
+    }
     if id == 1683 {
         // piAttrs(pi): the names and values in its data. piAttrs(string, name):
         // can an attribute have that value, or that name?
@@ -3045,10 +3147,12 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
         return v_node(es, n), true;
     }
     if id == 1435 {
+        let had = es.focus;
         if a1.k == VK_BOOL { es.focus_seen = truthy(es, a1); }
         if a0.k == VK_NULL { es.focus = -1; touch_shown(es); }
         else if a0.k == VK_OBJ { es.focus = node_of(es, a0); touch_shown(es); }
         if es.focus >= 0 && !node_connected(es, es.focus) { es.focus = -1; }
+        if es.focus != had { es.focus_part = -1; }
         return v_node(es, es.focus), true;
     }
     if id == 1436 { // hover(what the pointer is on, whether it's on the select's picker)
@@ -3069,7 +3173,7 @@ recursive fn native_host(es: Es&, id: i64, f: i64, this: Val, ab: i64, argc: i64
             es.doc_realm.insert(d, r);
             es.realms[r].doc = d;
             es.doc = d;
-            es.focus = -1; es.hover = -1;
+            es.focus = -1; es.hover = -1; es.focus_part = -1;
             es.doc_sx = 0.0; es.doc_sy = 0.0;
             touch_shown(es);
         }

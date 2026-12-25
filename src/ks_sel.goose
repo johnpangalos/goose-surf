@@ -22,6 +22,7 @@ const SK_NS: i64 = 12;      // the namespace, as a node has it
 const SK_LANG: i64 = 13;
 const SK_DIR: i64 = 14;
 const SK_PICKER: i64 = 16;  // of ::picker(select): a pseudo-class it is in
+const SK_WAY: i64 = 17;     // of ::scroll-button(): the direction in its parentheses
 const SK_VT: i64 = 15;      // of a view transition pseudo-element: a name, a class, or :only-child
 // Flags of an attribute selector; its name as written is above them.
 const AS_FOLD: i64 = 1;
@@ -36,6 +37,7 @@ const PS_SCOPE: i64 = 17; const PS_INDETERMINATE: i64 = 18; const PS_ALWAYS: i64
 const PS_VALID: i64 = 21; const PS_INVALID: i64 = 22; const PS_DEFINED: i64 = 23; const PS_POPOVER: i64 = 24;
 const PS_DEFAULT: i64 = 25; const PS_IN_RANGE: i64 = 26; const PS_OUT_RANGE: i64 = 27; const PS_TOOL: i64 = 28; const PS_TARGET: i64 = 29; const PS_MODAL: i64 = 30; const PS_FOCUS_VISIBLE: i64 = 31;
 const PS_USER_VALID: i64 = 32; const PS_USER_INVALID: i64 = 33; const PS_VISITED: i64 = 34;
+const PS_MARK_CURRENT: i64 = 48; const PS_MARK_BEFORE: i64 = 49; const PS_MARK_AFTER: i64 = 50;
 
 var ever_parsed_host: bool = false;
 
@@ -167,6 +169,7 @@ fn sp_simple(es: Es&, kind: i64, a: i64, b: i64, c: i64, d: i64) {
     }
     else if kind == SK_HAS { es.sx_has += 1; }
     else if kind == SK_PSEUDO && a == PS_ACTIVE { if es.ua_sheet >= 0 { es.uses_active = true; } }
+    else if kind == SK_PSEUDO && a >= PS_MARK_CURRENT && a <= PS_MARK_AFTER { es.any_parts = true; }
     else if kind == SK_PSEUDO && a == PS_EMPTY { es.sx_struct += 1; es.sx_empty = true; }
     else if kind == SK_ATTR && a == A_STYLE { es.sx_style_attr = true; }
     es.ktmp.push(kind); es.ktmp.push(a); es.ktmp.push(b); es.ktmp.push(c); es.ktmp.push(d);
@@ -488,12 +491,17 @@ fn pseudo_id(es: const Es&, n: i64) -> i64 {
         || str_eq_ascii(es, n, "autofill") || str_eq_ascii(es, n, "playing") || str_eq_ascii(es, n, "paused") { return PS_NEVER; }
     if str_eq_ascii(es, n, "tool-form-active") || str_eq_ascii(es, n, "tool-submit-active") { return PS_TOOL; }
     if str_eq_ascii(es, n, "target") { return PS_TARGET; }
+    if str_eq_ascii(es, n, "target-current") { return PS_MARK_CURRENT; }
+    if str_eq_ascii(es, n, "target-before") { return PS_MARK_BEFORE; }
+    if str_eq_ascii(es, n, "target-after") { return PS_MARK_AFTER; }
     if str_eq_ascii(es, n, "target-within") || str_eq_ascii(es, n, "picture-in-picture") || str_eq_ascii(es, n, "current") { return PS_NEVER; }
     return -1;
 }
 fn is_pseudo_el(es: const Es&, n: i64) -> bool {
     return str_eq_ascii(es, n, "before") || str_eq_ascii(es, n, "after") || str_eq_ascii(es, n, "first-line") || str_eq_ascii(es, n, "first-letter");
 }
+// Is it a part that a scroll container has a node for?
+fn part_pe(es: const Es&, pe: i64) -> bool { return pe_starts(es, pe, "scroll-") || str_eq_ascii(es, pe, "column::scroll-marker"); }
 // Can a select's picker have this part?
 fn in_picker_too(es: const Es&, n: i64) -> bool {
     let s = es.strs[n];
@@ -503,7 +511,7 @@ fn in_picker_too(es: const Es&, n: i64) -> bool {
 // May pseudo-element pe be in pseudo-class c?
 fn sel_after_pe(es: const Es&, pe: i64, c: i64) -> bool {
     if str_eq_ascii(es, pe, "picker") && str_eq_ascii(es, c, "popover-open") { return false; }
-    if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || pe_starts(es, pe, "picker") { return true; }
+    if str_eq_ascii(es, pe, "part") || pe_starts(es, pe, "-webkit-") || pe_starts(es, pe, "scroll-") || str_eq_ascii(es, pe, "column::scroll-marker") || pe_starts(es, pe, "picker") { return true; }
     if str_eq_ascii(es, pe, "file-selector-button") || str_eq_ascii(es, pe, "placeholder") || str_eq_ascii(es, pe, "details-content") || str_eq_ascii(es, pe, "checkmark") || str_eq_ascii(es, pe, "cue") {
         return str_eq_ascii(es, c, "hover") || str_eq_ascii(es, c, "active") || str_eq_ascii(es, c, "focus") || str_eq_ascii(es, c, "focus-visible") || str_eq_ascii(es, c, "focus-within") || str_eq_ascii(es, c, "enabled") || str_eq_ascii(es, c, "disabled") || str_eq_ascii(es, c, "state") || str_eq_ascii(es, c, "window-inactive") || str_eq_ascii(es, c, "horizontal") || str_eq_ascii(es, c, "vertical") || str_eq_ascii(es, c, "is") || str_eq_ascii(es, c, "where") || str_eq_ascii(es, c, "not") || str_eq_ascii(es, c, "past") || str_eq_ascii(es, c, "future") || str_eq_ascii(es, c, "popover-open") || str_eq_ascii(es, c, "open");
     }
@@ -891,6 +899,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                 }
                 else if dbl || (!func && is_pseudo_el(es, nm)) {
                     var target = nm;
+                    let from_at = sp.pos;
                     if func && str_eq_ascii(es, nm, "highlight") {
                         target = sp_highlight(es, sp, true);
                         if target < 0 { sp.err = true; return -1; }
@@ -904,6 +913,12 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                             spec -= 1;
                         }
                     }
+                    if str_eq_ascii(es, nm, "scroll-button") {
+                        let way = way_named(es, from_at, sp.pos - 1);
+                        if way >= 0 { sp_simple(es, SK_WAY, way, 0, 0, 0); }
+                        else if es.units[sp.pos - 2] as i64 != '*' { sp_simple(es, SK_PSEUDO, PS_NEVER, 0, 0, 0); }
+                    }
+                    if str_starts_ascii(es, nm, "scroll-") { es.any_parts = true; }
                     if str_eq_ascii(es, nm, "marker") { es.any_marker = true; }
                     if str_eq_ascii(es, nm, "first-letter") { es.any_letter = true; }
                     if sp.mode & 4 != 0 || !sel_pe_known(es, nm, func) { sp.err = true; return -1; }
@@ -926,7 +941,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     let before = es.sel.len;
                     let mode = sp.mode;
                     sp.mode = mode | 4;
-                    if pe >= 0 && str_eq_ascii(es, pe, "picker") { sp.mode = mode | 4 | SP_PICKER; }
+                    if pe >= 0 && (str_eq_ascii(es, pe, "picker") || part_pe(es, pe)) { sp.mode = mode | 4 | SP_PICKER; }
                     if str_eq_ascii(es, nm, "not") {
                         let l = sel_parse_list(es, sp, true, false, false);
                         if sp.err { return -1; }
@@ -1025,7 +1040,7 @@ recursive fn sel_parse_complex(es: Es&, sp: SelP&, nested: bool, relative: bool)
                     let pid = pseudo_id(es, nm);
                     if pid < 0 { sp.err = true; return -1; }
                     let of_label = pe >= 0 && str_eq_ascii(es, pe, "-internal-summary");
-                    let of_picker = pe >= 0 && (of_label || str_eq_ascii(es, pe, "picker") || str_eq_ascii(es, pe, "details-content")) || pe < 0 && sp.mode & SP_PICKER != 0;
+                    let of_picker = pe >= 0 && (of_label || str_eq_ascii(es, pe, "picker") || str_eq_ascii(es, pe, "details-content") || part_pe(es, pe)) || pe < 0 && sp.mode & SP_PICKER != 0;
                     sp_simple(es, if of_picker { SK_PICKER } else { SK_PSEUDO }, pid, if of_label { 1 } else { 0 }, 0, 0);
                     spec += 1000;
                 }
@@ -1564,6 +1579,8 @@ fn base_control(es: const Es&, n: i64) -> bool {
 fn has_focus_itself(es: const Es&, n: i64) -> bool {
     if es.focus < 0 { return false; }
     if es.nodes[n].ns == NS_LABEL { return label_focused(es, es.nodes[n].parent); }
+    if is_part(es, n) { return es.focus_part == n; }
+    if es.focus == n && es.focus_part >= 0 { return false; }
     return es.focus == n && !label_focused(es, n);
 }
 // Instead of such an element: over what a details element opens, not over
@@ -1583,6 +1600,7 @@ fn pointer_end(es: const Es&, n: i64, in_picker: bool) -> i64 {
 }
 recursive fn pointed(es: const Es&, n: i64, at: i64, end: i64) -> bool {
     if at < 0 { return false; }
+    if is_part(es, n) { return false; }
     if es.nodes[n].ns == NS_PICKER { return end >= 0 && es.nodes[n].parent == end; }
     if es.nodes[n].ns == NS_DETAILS {
         let owner = es.nodes[n].parent as i64;
@@ -1809,13 +1827,16 @@ fn sel_pseudo(es: Es&, n: i64, id: i64, scope: i64) -> bool {
             }
             return nm == A_INPUT_TAG && (es.nodes[n].state & NS_CHECKED) != 0;
         },
-        PS_DISABLED => { return shows_disabled(es, n); },
-        PS_ENABLED => { return is_disableable(es, n) && !shows_disabled(es, n); },
-        PS_ACTIVE => { return pointed(es, n, es.pressed, es.pressed_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0); },
+        PS_DISABLED => { return nd_mark(es, n) == MARK_DISABLED || shows_disabled(es, n); },
+        PS_ENABLED => { return es.nodes[n].ns == NS_BUTTON && nd_mark(es, n) != MARK_DISABLED || is_disableable(es, n) && !shows_disabled(es, n); },
+        PS_MARK_CURRENT => { return nd_mark(es, n) == MARK_CURRENT; },
+        PS_MARK_BEFORE => { return nd_mark(es, n) == MARK_BEFORE; },
+        PS_MARK_AFTER => { return nd_mark(es, n) == MARK_AFTER; },
+        PS_ACTIVE => { return is_part(es, n) && part_pointed(es, n, es.press_part) || pointed(es, n, es.pressed, es.pressed_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 1) != 0); },
         PS_FOCUS => { return has_focus_itself(es, n) || host_has_focus(es, n) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 2) != 0); },
         PS_FOCUS_VISIBLE => { return (has_focus_itself(es, n) && es.focus_seen) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 32) != 0); },
-        PS_FOCUS_WITHIN => { return holds_focus(es, n) || es.nodes[n].ns == NS_LABEL && label_focused(es, es.nodes[n].parent) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
-        PS_HOVER => { return pointed(es, n, es.hover, es.hover_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
+        PS_FOCUS_WITHIN => { return is_part(es, n) && part_pointed(es, n, es.focus_part) || holds_focus(es, n) || es.nodes[n].ns == NS_LABEL && label_focused(es, es.nodes[n].parent) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 16) != 0); },
+        PS_HOVER => { return is_part(es, n) && part_pointed(es, n, es.hover_part) || pointed(es, n, es.hover, es.hover_end) || (es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 4) != 0); },
         PS_VISITED => { return es.forced_pseudo.count > 0 && (dict_or(es.forced_pseudo, n, 0) & 8) != 0; },
         PS_LINK => { return (nm == A_A || str_eq_ascii(es, nm, "area")) && attr_has(es, n, A_HREF); },
         PS_REQUIRED => { return can_require(es, n) && attr_has(es, n, A_REQUIRED); },
@@ -2162,7 +2183,9 @@ recursive fn sel_simple(es: Es&, n: i64, at: i64, scope: i64) -> bool {
             }
             return sel_pseudo(es, n, a, scope);
         },
-        SK_PICKER => { if es.sh_track_impure { es.sh_impure_hit = true; } 
+        SK_WAY => { return es.part_owner >= 0 && way_fits(es, a, es.part_side, es.part_owner); },
+        SK_PICKER => { if es.sh_track_impure { es.sh_impure_hit = true; }
+            if es.part_owner >= 0 { return es.part_ask || es.part_now >= 0 && sel_pseudo(es, es.part_now, a, scope); }
             let p = nd_picker(es, n);
             if p < 0 || (es.nodes[p].ns == NS_DETAILS) != (es.nodes[n].name == A_DETAILS) { return false; }
             return sel_pseudo(es, if es.sel[at + 2] == 1 { nd_picker(es, p) } else { p }, a, scope);
