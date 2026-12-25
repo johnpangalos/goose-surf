@@ -580,6 +580,10 @@ struct CssLazyBody { text: i32, base: i32, lo: i32, hi: i32, d0: i32 = -1, dn: i
 struct CssCont { text: i64, up: i64 }
 // An @scope rule: optional start/end selector lists, enclosing scope and sheet owner node.
 struct CssScope { start: i32, end: i32, up: i32, owner: i32 }
+// How far each store reached when a script began to run. The native code that
+// waits for it can only know what was there before. See gc_task.
+struct HeapMark { objs: i64 = 0, props: i64 = 0, accessors: i64 = 0, els: i64 = 0, envs: i64 = 0, env_vals: i64 = 0, maptabs: i64 = 0, mapents: i64 = 0, strs: i64 = 0, units: i64 = 0, bytes: i64 = 0, pixels: i64 = 0, nodes: i64 = 0 }
+struct TextRange { lo: i64, hi: i64 }
 // A custom property registered by @property or by script (syntax and initial
 // value are strings; -1 for none), and where in es.cvars its initial value is.
 struct CssReg { name: i64, syntax: i64, inherits: bool, initial: i64, media: i64 = -1, layer: i64 = -1, slot: i64 = -1 }
@@ -1062,7 +1066,8 @@ root struct Es {
     gc_base_maptabs: i64 = 0, gc_base_mapents: i64 = 0, map_rehashed: bool = false,
     gc_free: i64 = -1, gc_next: i64 = 0, gc_bytes_min: i64 = 0, gc_started: bool = false,
     gc_strings: bool[>..] = [], gc_str_min: i64 = 1, gc_str_max: i64 = 0, gc_text_size: i64 = 0,
-    gc_units_at: i64 = 0,
+    gc_units_at: i64 = 0, gc_left: TextRange[>..] = [],
+    gc_spare: i64 = 0, gc_pin: HeapMark = HeapMark {}, gc_pinned: bool = false, gc_tight: bool = false,
     // Strings from here on, and the recycled IDs in text_given from
     // text_given_at on, can come from compiled code. See text_adopt.
     text_seen: i64 = 0, text_given: i64[>..] = [], text_given_at: i64 = 0,

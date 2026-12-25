@@ -1468,6 +1468,54 @@ T.runningLoops = async ({page,context}) => {
   await c.detach();
 };
 
+// Each part makes 1 to 2 GB of values in one task, more than a page can have.
+// Only what is still used may stay, wherever the script holds it.
+T.garbageInTask = async ({page,context}) => {
+  const parts=[
+    ['arrays',() => { let q=0; for (let i=0;i<200000;i++) q+=new Array(1000).fill(i)[999]; return q; }],
+    ['text',() => { let q=0; for (let i=0;i<500000;i++) q+=('v'.repeat(2000)+i).length; return q; }],
+    ['bytes',() => { let q=0; for (let i=0;i<1500;i++) { const b=new Uint8Array(1e6); b[5]=i; q+=b[5]; } return q; }],
+    ['kept',() => {
+      const list=[], map=new Map, text=[]; let last=null;
+      for (let i=0;i<150000;i++) {
+        const o={i,b:new Array(1000).fill(i),up:last&&{i:last.i}};
+        if (i%5000===0) { list.push(o); map.set('k'+i,{o}); text.push('t'+i+'x'.repeat(i%7)); }
+        last=o;
+      }
+      return [list.map(o=>o.i+o.b[0]+o.b[999]+(o.up?.i??0)),[...map].map(([k,v])=>k+v.o.i),text.join()];
+    }],
+    ['closures',() => { const keep=[]; for (let i=0;i<150000;i++) { const a=new Array(1000).fill(i), f=()=>a[i%1000]; if (i%9999===0) keep.push(f); } return keep.map(f=>f()); }],
+  ];
+  const c=real?null:await context.newCDPSession(page);
+  for (const [name,f] of parts) assert.deepEqual(await page.evaluate(f),f(),name);
+  assert.deepEqual(await page.evaluate(async () => {
+    const wait=async x=>{ await null; return x; };
+    let q=0, o={n:0}; for (let i=0;i<20000;i++) { o={n:o.n+await wait(1),old:o.n}; q+=new Array(10000).fill(o.n)[i%7]; } return [q,o];
+  }),[200010000,{n:20000,old:19999}]);
+  if (!c) return;
+  const {targetInfo:{targetId}}=await c.send('Target.getTargetInfo');
+  await c.send('Kitesurf.boaForceCollect',{targetId});
+  assert.ok((await c.send('Kitesurf.getMemoryStats',{targetId})).textBytes<8e6);
+};
+
+// The same for functions that are called again and again, or call themselves.
+T.garbageInCalls = async ({page}) => {
+  const parts=[
+    ['calls',() => {
+      const work=(n,s)=>{ let q=0; for (let i=0;i<n;i++) { const o={a:new Array(1000).fill(i),s}; q=(q+o.a[7]+o.s)%9973; } return q; };
+      let q=0; for (let i=0;i<9;i++) q+=work(5,i); for (let i=0;i<4;i++) q+=work(50000,i); return q;
+    }],
+    ['recursion',() => {
+      const walk=(d,p)=>{ let q=0; if (d) for (let k=0;k<3;k++) q+=walk(d-1,{p,d}); for (let i=0;i<150;i++) { const a=new Array(1000).fill(p.d); q+=a[i]; } return q%99991; };
+      return walk(6,{d:7});
+    }],
+    ['callbacks',() => { let q=0; for (let k=0;k<30;k++) [1,2,3,4,5].forEach(x=>{ for (let i=0;i<1000;i++) q+=new Array(1000).fill(x)[i]; }); return q; }],
+    ['generator',() => { function* g(n) { let old=[0]; for (let i=0;i<n;i++) { const a=new Array(1000).fill(i); yield a[1]+old[0]; old=a; } } let q=0; for (const x of g(150000)) q+=x; return q; }],
+    ['thrown',() => { let q=0; for (let i=0;i<150000;i++) { try { throw {a:new Array(1000).fill(i)}; } catch (e) { q+=e.a[3]; } finally { q++; } } return q; }],
+  ];
+  for (const [name,f] of parts) assert.deepEqual(await page.evaluate(f),f(),name);
+};
+
 // A collected script gives its number to the next one. Hot code compiled
 // while the first was there must run the body that is there now.
 T.replacedCallback = async ({page,context}) => {

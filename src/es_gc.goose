@@ -17,6 +17,7 @@ fn gc_slot_bytes(es: const Es&) -> i64 {
 }
 fn gc_budget(es: Es&) {
     es.gc_retired = 0;
+    es.gc_tight = false;
     let used = gc_slots(es);
     let slack = if es.gc_host { max(262144, used * 2) } else { max(65536, used) };
     es.gc_next = used + slack;
@@ -254,8 +255,46 @@ fn gc_unlink_atom(es: Es&, id: i64) {
         cur = es.strs[cur].chain;
     }
 }
+const TEXT_FREE: i32 = -3;  // Str.chain of a free slot
+// After much short-lived text the table ends in free slots. Drop them, so that
+// the next passes don't walk over them.
+fn gc_cut_strs(es: Es&) {
+    var end = es.strs.len;
+    while end > 0 && es.strs[end - 1].chain == TEXT_FREE { end -= 1; }
+    // Compiled code has these.
+    for id in es.text_given { end = max(end, id + 1); }
+    if es.strs.len - end < 4096 { return; }
+    var n: i64 = 0;
+    for i in es.gc_text_free.len {
+        let id = es.gc_text_free[i];
+        if id < end { es.gc_text_free[n] = id; n += 1; }
+    }
+    es.gc_text_free.resize(n);
+    es.strs.resize(end);
+    es.text_seen = min(es.text_seen, end);
+}
+// Text from before the running script stays where it is. Note what is unused
+// there, for the first collection that can move it.
+fn gc_leave_text(es: Es&, end: i64) {
+    var lo: i64 = -1;
+    for b in (end + 63) / 64 {
+        let mask = es.gc_drop[b];
+        if (mask == 0 && lo < 0) || (mask == ~(0 as u64) && lo >= 0 && (b + 1) * 64 <= end) { continue; }
+        for i in min(64, end - b * 64) {
+            let unused = (mask & ((1 as u64) << (i as u64))) != 0;
+            if unused && lo < 0 { lo = b * 64 + i; }
+            if !unused && lo >= 0 {
+                es.gc_left.push(TextRange { lo: lo, hi: b * 64 + i });
+                lo = -1;
+            }
+        }
+    }
+    if lo >= 0 { es.gc_left.push(TextRange { lo: lo, hi: end }); }
+    gc_range(es, 0, end, false);
+    es.rooms.resize(0);
+}
 fn gc_text(es: Es&) {
-    let share = !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
+    let share = !es.gc_pinned && !es.gc_host && es.units.len >= es.gc_units_at + 1048576;
     if es.gc_candidates.len == 0 && !share { return; }
     if es.gc_candidates.len > 0 {
         for i in es.syms.len { gc_keep_text(es, es.syms[i].desc); }
@@ -358,10 +397,11 @@ fn gc_text(es: Es&) {
                 if s.start < drop_min { drop_min = s.start; }
                 lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, true);
             }
-            es.strs[id] = Str { start: 0, len: 0 };
+            es.strs[id] = Str { start: 0, len: 0, chain: TEXT_FREE };
             es.gc_text_free.push(id);
         }
     }
+    gc_cut_strs(es);
     // URLs, CSS values and decoded response bodies can have the same
     // immutable contents under different string IDs. Share storage only
     // after comparing the entire range. Never merge IDs or atom chains.
@@ -396,6 +436,12 @@ fn gc_text(es: Es&) {
             es.gc_index[slot] = id;
         }
     }
+    while es.gc_left.len > 0 {
+        let r = es.gc_left[es.gc_left.len - 1];
+        es.gc_left.pop();
+        gc_range(es, r.lo, r.hi, true);
+        drop_min = min(drop_min, r.lo);
+    }
     // Compaction closes all growable strings, even without a sharing
     // pass. Release unused ends while their room records still exist.
     // The following live-range pass protects overlapping slices.
@@ -412,9 +458,20 @@ fn gc_text(es: Es&) {
     if drop_min < es.units.len {
         lo = 0;
         hi = 0;
+        // Most of a long table can be free slots. Walk it once.
+        var moved: i32[>..] = [];
         for id in es.strs.len {
-            let s = es.strs[id];
-            if s.len > 0 && s.start + s.len > drop_min { lo, hi = gc_union(es, lo, hi, s.start, s.start + s.len, false); }
+            let start = es.strs[id].start;
+            let len = es.strs[id].len;
+            if len == 0 { if start != 0 { es.strs[id].start = 0; } continue; }
+            if start + len > drop_min {
+                lo, hi = gc_union(es, lo, hi, start, start + len, false);
+                moved.push(id as i32);
+            }
+        }
+        if drop_min < es.gc_pin.units {
+            drop_min = es.gc_pin.units;
+            gc_leave_text(es, drop_min);
         }
         let b0 = drop_min / 64;
         var n: i64 = b0 * 64;
@@ -463,11 +520,9 @@ fn gc_text(es: Es&) {
         }
         if n < es.units.len {
             let cut0 = b0 * 64;
-            for id in es.strs.len {
+            for id in moved {
                 let s = es.strs[id];
-                if s.len == 0 {
-                    if s.start != 0 { es.strs[id].start = 0; }
-                } else if s.start >= cut0 {
+                if s.start >= cut0 {
                     let sb = s.start / 64;
                     let before = s.start % 64;
                     let gone = popcount(es.gc_drop[sb] & gc_low_bits(before));
@@ -484,8 +539,7 @@ fn gc_text(es: Es&) {
     var keep: i64 = 0;
     for i in es.gc_candidates.len {
         let id = es.gc_candidates[i];
-        let s = es.strs[id];
-        if s.managed {
+        if id < es.strs.len && es.strs[id].managed {
             es.gc_candidates[keep] = id;
             keep += 1;
         }
@@ -798,6 +852,25 @@ fn gc_is_collection(cls: i64) -> bool {
 fn gc_collection_iterator(o: Obj) -> bool {
     return o.cls == OC_ITER && o.a >= ITK_MAP_ENTRIES && o.a <= ITK_SET_ENTRIES;
 }
+// Older maps can have got entries since the running script began. Cut these
+// off, the compaction links the ones that are left again. Only the entry that
+// was last then can lead to a newer one.
+fn gc_cut_maps(es: Es&, tabs: i64, ents: i64) {
+    for i in tabs {
+        if es.maptabs[i].last >= ents { es.maptabs[i].last = -1; }
+        if es.maptabs[i].first >= ents { es.maptabs[i].first = -1; }
+    }
+    for i in ents {
+        let item = es.mapents[i];
+        if item.next < ents { continue; }
+        es.mapents[i].next = -1;
+        es.maptabs[item.tab].last = i as i32;
+    }
+    for i in ents..es.mapents.len {
+        let item = es.mapents[i];
+        if item.live && item.tab < tabs { es.maptabs[item.tab].size -= 1; }
+    }
+}
 // Preserve insertion order while rebuilding the hash index. A cursor on
 // a deleted entry resumes after its closest surviving predecessor, or at
 // the beginning (-2) if every earlier entry in this table was deleted.
@@ -822,6 +895,11 @@ fn gc_compact_maps(es: Es&) {
         for i in base_me {
             if !es.mapents[i].live { pre_ents_intact = false; break; }
         }
+    }
+    if es.gc_pinned {
+        if es.map_buckets.len == 0 { return; }
+        gc_cut_maps(es, base_mt, base_me);
+        pre_ents_intact = true;
     }
     if pre_ents_intact {
         // Preserve all pre-fork maptabs and mapents in shared RO pages;
@@ -858,13 +936,15 @@ fn gc_compact_maps(es: Es&) {
             }
             es.gc_index[i] = n;
             es.mapents[n] = MapEnt { key: item.key, v: item.v, tab: tab as i32, chain: -1 };
-            if last >= 0 { es.mapents[last].next = n as i32; } else { es.maptabs[tab].first = n as i32; }
+            if last >= 0 { es.mapents[last].next = n as i32; }
+            if es.maptabs[tab].first < 0 { es.maptabs[tab].first = n as i32; }
             es.maptabs[tab].last = n as i32;
             es.maptabs[tab].size += 1;
             n += 1;
         }
         es.mapents.resize(n);
         es.map_live = n;
+        if es.gc_pinned { for i in base_me { if !es.mapents[i].live { es.map_live -= 1; } } }
         let mask = (es.map_buckets.len - 1) as u64;
         for i in base_me..n {
             let item = es.mapents[i];
@@ -936,6 +1016,15 @@ fn gc_compact_maps(es: Es&) {
         }
     }
 }
+// Everything older than the running script counts as used, see gc_task.
+fn gc_pin_roots(es: Es&) {
+    let pin = es.gc_pin;
+    for i in min(pin.objs, es.objs.len) { gc_mark(es, i); }
+    for i in min(pin.envs, es.envs.len) { gc_scope(es, i); }
+    for i in min(pin.nodes, es.nodes.len) { if es.nodes[i].kind != 0 { gc_node(es, i); } }
+    // A frame that is still on the stack knows its own number.
+    for i in es.susp.len { if (es.fp > 0 || es.depth > 0) && es.susp[i].state != GEN_DONE { gc_suspended(es, i); } }
+}
 fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
     es.gc_susp.clear();
     es.gc_susp.resize(es.susp.len, -1);
@@ -956,7 +1045,7 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
         var cmin = es.strs.len;
         var cmax: i64 = -1;
         for id in es.gc_candidates {
-            if es.strs[id].managed {
+            if es.strs[id].managed && id >= es.gc_pin.strs {
                 es.gc_strings[id] = true;
                 if id < cmin { cmin = id; }
                 if id > cmax { cmax = id; }
@@ -1025,9 +1114,10 @@ fn gc_trace(es: Es&, request: Val, mark_text: bool = true) {
         }
         for i in es.hp { gc_scope(es, es.handlers[i].env); }
     }
+    if es.gc_pinned { gc_pin_roots(es); }
     // A paused script may dereference a weak reference again in the
     // same job. Only a command boundary can end that keep-alive period.
-    es.gc_weak = es.fp == 0;
+    es.gc_weak = es.fp == 0 && !es.gc_pinned;
     gc_drain(es);
     // A window, DOM tree, callback or remote handle can keep a removed
     // frame live. Retain all its globals and prototypes together. Following
@@ -1373,6 +1463,12 @@ fn gc_scopes(es: Es&) {
     var n: i64 = base_e;
     var at: i64 = min(es.gc_base_env_vals, es.env_vals.len);
     var ngk: i64 = 0;
+    if es.gc_pinned && base_e > 0 {
+        // An older environment can have ended since, and its place be taken by one of another size.
+        at = (es.envs[base_e - 1].start as i64) + (es.envs[base_e - 1].len as i64);
+        // Keep the global names of the environments that stay.
+        for i in base_e { if es.envs[i].parent <= -2 { ngk = max(ngk, -1 - (es.envs[i].parent as i64)); } }
+    }
     for i in base_e..es.envs.len {
         let old = es.envs[i];
         let gk = env_gkey(es, old);
@@ -1458,7 +1554,7 @@ fn gc_suspensions(es: Es&) {
             let s = es.susp[kept];
             if s.state != GEN_DONE {
                 es.susp[kept].frame.gen = kept;
-                es.gc_index[s.stack_start] = kept;
+                if s.stack_len > 0 { es.gc_index[s.stack_start] = kept; }
             }
             kept += 1;
         }
@@ -1509,6 +1605,7 @@ fn gc_sweep(es: Es&) {
     es.gc_index.resize(0);
     es.gc_index.resize(post_p, -1);
     es.gc_free = -1;
+    es.gc_spare = es.gc_text_free.len * 30;
     // A discarded suffix needs no free list entries or tombstone writes.
     // Drop its side table entries before shrinking the object store.
     let min_end = max(es.gc_floor, es.gc_base_objs);
@@ -1546,6 +1643,7 @@ fn gc_sweep(es: Es&) {
                 es.objs[i] = Obj { cls: -1, a: es.gc_free };
             }
             es.gc_free = i;
+            es.gc_spare += 85;
             continue;
         }
         let cls = es.objs[i].cls;
@@ -1666,7 +1764,15 @@ fn gc_sweep(es: Es&) {
     }
     // Array storage can include abandoned blocks after growth. Copy only
     // occupied post-fork ranges in ascending order, always toward lower addresses.
-    let base_el = min(es.gc_base_els, es.els.len);
+    var base_el = min(es.gc_base_els, es.els.len);
+    if es.gc_pinned {
+        // An older array at the end of the store can have grown in place.
+        let pin = base_el;
+        for i in es.objs.len {
+            let o = es.objs[i];
+            if es.gc_live[i] && o.el_cap > 0 && (o.el_start as i64) < pin { base_el = max(base_el, (o.el_start as i64) + (o.el_cap as i64)); }
+        }
+    }
     if es.els.len > base_el {
         let post_el = es.els.len - base_el;
         es.gc_index.resize(0);
@@ -1734,6 +1840,7 @@ fn gc_bytes(es: Es&) {
             es.w_mems[i] = WMem {};
         } else { gc_byte_range(es, m.start, m.cap); }
     }
+    gc_byte_range(es, 0, min(es.gc_pin.bytes, es.bytes.len));
     for i in es.objs.len {
         if es.gc_live[i] && es.objs[i].cls == OC_BUFFER {
             let o = es.objs[i];
@@ -1788,6 +1895,7 @@ fn gc_images(es: Es&) {
         }
         es.img_order[live] = i;
         live += 1;
+        if m.at < es.gc_pin.pixels { n = m.at; }
         if n != m.at {
             es.ipix[n..n+m.room].copy_from(es.ipix[m.at..m.at+m.room]);
             es.imgs[i].at = n;
@@ -2049,6 +2157,65 @@ fn gc_paused(es: Es&, request: Val) {
     es.gc_retired = 0;
     es.gc_finish = true;
     es.collections += 1;
+}
+// Free memory in the middle of a script. What the script holds is on the
+// interpreter's stack, but the native code that called it may hold anything
+// under a bare number, and expects older data to stay in place. All of that is
+// from before the script began to run (`since`). So count everything older as
+// used, move none of it, and collect only what is newer.
+const TASK_SLACK: i64 = 33554432;
+// How much a script can allocate before the next collection inside it. Less when
+// the page nears the end of its memory: nested scripts each take their share.
+fn task_slack(used: i64) -> i64 {
+    return max(min(max(TASK_SLACK, used / 2), (TASK_SLACK * 24 - used) / 4), TASK_SLACK / 4);
+}
+fn task_limit(es: const Es&) -> i64 {
+    let used = gc_weight(es);
+    return used + task_slack(used);
+}
+// Answers the weight at which to come again.
+fn gc_task(es: Es&, since: HeapMark) -> i64 {
+    es.heap_peak = max(es.heap_peak, gc_weight(es));
+    jit_flush_spares(es);
+    let base = HeapMark { props: es.gc_base_props, accessors: es.gc_base_accessors, els: es.gc_base_els, envs: es.gc_base_envs,
+        env_vals: es.gc_base_env_vals, maptabs: es.gc_base_maptabs, mapents: es.gc_base_mapents };
+    es.gc_pinned = true;
+    es.gc_pin = since;
+    es.gc_base_props = max(base.props, since.props);
+    es.gc_base_accessors = max(base.accessors, since.accessors);
+    es.gc_base_els = max(base.els, since.els);
+    es.gc_base_envs = max(base.envs, since.envs);
+    es.gc_base_env_vals = max(base.env_vals, since.env_vals);
+    es.gc_base_maptabs = max(base.maptabs, since.maptabs);
+    es.gc_base_mapents = max(base.mapents, since.mapents);
+    gc_trace(es, v_undef());
+    if es.fp > 0 || es.depth > 0 {
+        for i in es.gc_susp.len { es.gc_susp[i] = i; }
+        for i in es.gc_await.len { es.gc_await[i] = i; }
+    } else { gc_suspensions(es); }
+    for i in min(since.maptabs, es.gc_tables.len) { if es.gc_tables[i] < 0 { es.gc_tables[i] = 0; } }
+    gc_compact_maps(es);
+    gc_text(es);
+    gc_bytes(es);
+    gc_images(es);
+    gc_scopes(es);
+    gc_sweep(es);
+    gc_dom(es);
+    jit_on_gc();
+    es.gc_pinned = false;
+    es.gc_pin = HeapMark {};
+    es.gc_base_props = base.props;
+    es.gc_base_accessors = base.accessors;
+    es.gc_base_els = base.els;
+    es.gc_base_envs = base.envs;
+    es.gc_base_env_vals = base.env_vals;
+    es.gc_base_maptabs = base.maptabs;
+    es.gc_base_mapents = base.mapents;
+    es.gc_finish = true;
+    es.collections += 1;
+    // New objects and strings use free places first, so these are room as well.
+    let used = gc_weight(es);
+    return used + max(TASK_SLACK / 4, task_slack(used - es.gc_spare) - es.gc_spare);
 }
 fn gc_reclaim(es: Es&) -> bool {
     if es.fp != 0 || es.depth != 0 || es.sp != 0 || es.in_jobs || es.w_fp != 0 || es.w_sp != 0 { return false; }
