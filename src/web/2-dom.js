@@ -559,6 +559,7 @@ class Comment extends CharacterData { constructor(d = '') { const n = $.create(8
 tag(Comment, 'Comment');
 const piAttrs = pi => {
   const map = new Map(), list = $.piAttrs(pi);
+  if (!list) throw new TypeError('Illegal invocation');
   for (let i = 0; i < list.length; i += 2) map.set(list[i], list[i + 1]);
   return map;
 };
@@ -923,7 +924,7 @@ class Attr extends Node {
   get localName() { return this[AINFO].local; }
   get name() { return this[AINFO].name; }
   get value() { const el = this[AOWNER]; if (!el) return $.data(this) || ''; const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); return x ? x.value : ''; }
-  set value(v) { const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
+  set value(v) { if (!$.isNode(this) || $.kind(this) !== 2) throw new TypeError('Illegal invocation'); const el = this[AOWNER]; v = str(v); if (!el) $.setData(this, v); else { const x = findAttrNS(el, this.namespaceURI, this[AINFO].local); if (x) putAttr(el, x, v); } }
   get ownerElement() { return this[AOWNER]; }
   get specified() { return true; }
 }

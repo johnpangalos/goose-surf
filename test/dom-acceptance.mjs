@@ -186,6 +186,20 @@ async function writtenPages(page) {
 export function domAcceptance(base) {
   return {
     writtenPages: ({page}) => writtenPages(page),
+    // Methods called on something they aren't for throw, and the page lives on.
+    async wrongReceivers({page}) {
+      const thrown = await page.evaluate(() => {
+        const pi = ProcessingInstruction.prototype, value = Object.getOwnPropertyDescriptor(Attr.prototype, 'value').set;
+        const div = document.body.appendChild(document.createElement('div'));
+        const kind = fn => { try { fn(); return 'none'; } catch (e) { return e.name; } };
+        return [{}, null, pi, div, document.createTextNode('a'), document].map(it => [
+          ...['getAttribute', 'hasAttribute', 'hasAttributes', 'getAttributeNames', 'removeAttribute'].map(name => kind(() => pi[name].call(it, 'a'))),
+          kind(() => pi.setAttribute.call(it, 'a', 'b')), kind(() => value.call(it, 'a')),
+        ]);
+      });
+      assert.deepEqual(thrown, Array(6).fill(Array(7).fill('TypeError')));
+      assert.equal(await page.evaluate(() => document.body.lastChild.localName), 'div');
+    },
     async collapsedRanges({page}) {
       const positions = await page.evaluate(() => {
         const root = document.createElement('main');
